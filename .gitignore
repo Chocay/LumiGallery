@@ -1,0 +1,13 @@
+# 签名证书与密码：绝对不能进版本库
+keystore.properties
+*.jks
+*.keystore
+
+# 高德 key 等本机配置
+local.properties
+
+# 构建产物
+build/
+.gradle/
+*.apk
+*.aab

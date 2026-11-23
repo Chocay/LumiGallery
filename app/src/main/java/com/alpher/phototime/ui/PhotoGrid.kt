@@ -1,0 +1,632 @@
+package com.alpher.phototime.ui
+
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Image
+import com.alpher.phototime.ImageLoader
+import com.alpher.phototime.PhotoItem
+import com.alpher.phototime.PhotoRotation
+import com.alpher.phototime.groupModeOf
+import com.alpher.phototime.formatDuration
+import com.alpher.phototime.rememberImage
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlin.math.ln
+import kotlin.math.roundToInt
+
+/**
+ * 缩略图角标的内边距。
+ *
+ * 横向用 [CELL_TAG_PAD]，纵向用 [CELL_TAG_PAD_V]（更小）：文字本身自带约 2dp 的
+ * 行高空白（字形上下留白），上下再垫 4dp 看着就比左右宽。视觉上对齐 4dp 靠两边各省 2dp。
+ */
+private val CELL_TAG_PAD = 4.dp
+private val CELL_TAG_PAD_V = 0.dp
+
+/** 角标文字颜色：压在照片上，透一点比纯白柔和 */
+private val CELL_TAG_COLOR = Color.White.copy(alpha = 0.75f)
+
+/**
+ * 相册网格：按月份分组，一行 N 张。
+ *
+ * [state] 必须由外面（AppScreen）持有：点进详情页时整个网格会离开组合，
+ * 如果 state 建在这里，返回时就是全新的 LazyGridState，滚动位置直接丢回顶部。
+ */
+@Composable
+fun PhotoGrid(
+    groups: List<Pair<String, List<PhotoItem>>>,
+    columns: Int,
+    selectionMode: Boolean,
+    /** 勾选中的路径。单独传一份集合，而不是往每张照片里塞 `selected` 字段 —— 见 AppScreen 的说明 */
+    selectedPaths: Set<String>,
+    state: LazyGridState,
+    onOpen: (PhotoItem) -> Unit,
+    onToggle: (PhotoItem) -> Unit,
+    onEnterSelection: (PhotoItem) -> Unit,
+    modifier: Modifier = Modifier,
+    /**
+     * 底部额外留白：手势条高度 + 浮在网格上的底栏高度。
+     *
+     * 网格本身要一直画到屏幕最底下（否则手势条后面就是一条空背景，
+     * 看起来像导航栏没沉浸），但最后一行得能滚到浮层上面去，
+     * 所以只靠 contentPadding 让位，而不是把整个视口缩小。
+     */
+    bottomInset: Dp = 0.dp,
+    /**
+     * 双指缩放换列数：传「该用多少列」。
+     *
+     * 传 null = 不接这个手势（别的调用方不用改）。
+     */
+    onColumns: ((Int) -> Unit)? = null
+) {
+    // 手势回调/参数都会随重组换新实例，而 pointerInput 只注册一次 ——
+    // 这里用 rememberUpdatedState 接住，闭包里读到的才是最当前的值
+    val columnsCb = rememberUpdatedState(onColumns)
+    val columnsNow = rememberUpdatedState(columns)
+
+    // 手势期间的连续缩放。列数由「起始列数 + 累计倍数」换算，所以不需要中间基准。
+    var pinchScale by remember { mutableFloatStateOf(1f) }
+    // 手势状态：当前列数、本档内的缩放、上一帧的累计倍数（用来取增量）
+    var gestureCols by remember { mutableIntStateOf(0) }
+    var gestureScale by remember { mutableFloatStateOf(1f) }
+    var lastAcc by remember { mutableFloatStateOf(1f) }
+    var gridWidth by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val cellGap = gapFor(columns)
+    val gapPx = with(LocalDensity.current) { cellGap.roundToPx() }
+
+    // 分组标题常显：换档已经足够平滑，再淡出淡入反而像在闪
+    // 分组表头 → 该组第一张照片路径。合并分组时要用它把"旧标题"插回原位。
+    val headerMap = remember(groups) {
+        groups.filter { it.first.isNotEmpty() }
+            .associate { it.first to (it.second.firstOrNull()?.path ?: "") }
+    }
+    var prevHeaders by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    // 正在收起的旧标题：(分组键, 该组第一张照片路径)
+    var collapsingHeaders by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    val groupMode = groupModeOf(columns)
+    var lastMode by remember { mutableStateOf(groupMode) }
+
+    // 分组粒度变化（日→月、月→年）时，被合并掉的标题先慢慢收起，再真正消失
+    LaunchedEffect(groupMode) {
+        val gone = prevHeaders.filterKeys { it !in headerMap }
+        if (groupMode != lastMode && gone.isNotEmpty()) {
+            collapsingHeaders = gone.toList()
+            delay(320)
+            collapsingHeaders = emptyList()
+        }
+        lastMode = groupMode
+        prevHeaders = headerMap
+    }
+    // 普通刷新（换相册、筛选）也要更新基准，否则下次合并会把陈年标题当"刚消失的"
+    LaunchedEffect(headerMap) { if (groupMode == lastMode) prevHeaders = headerMap }
+
+    val entries = remember(groups, collapsingHeaders) {
+        buildList {
+            groups.forEach { (key, list) ->
+                if (key.isNotEmpty()) add(GridEntry.Header(key, list.size))
+                list.forEach { p ->
+                    collapsingHeaders.forEach { (gk, anchorPath) ->
+                        if (anchorPath == p.path) add(GridEntry.Collapsing(gk))
+                    }
+                    add(GridEntry.Cell(p))
+                }
+            }
+        }
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(columns),
+        state = state,
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { gridWidth = it.width }
+            .graphicsLayer {
+                scaleX = pinchScale
+                scaleY = pinchScale
+                // 钉在**左上角**：缩放时左边界与顶边都不动，照片始终贴着屏幕左侧长/缩，
+                // 也就不会出现"往左溢出被裁掉"的情况。（之前以两指中心为轴，左边会跑出去）
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
+            .then(
+                if (onColumns == null) Modifier
+                else Modifier.pinchZoom(
+                    // 锚点固定在左上角，两指中心只影响手感、不影响布局，这里不再记它。
+                    onZoom = { acc, _ ->
+                        // 手势开始：记下当前列数与"本档内的缩放"
+                        if (gestureCols <= 0) {
+                            gestureCols = columnsNow.value
+                            gestureScale = 1f
+                            lastAcc = 1f
+                        }
+                        // 用增量而不是累计值：换档时会把基准重置，累计值就不再有意义
+                        val dz = if (lastAcc > 0f) acc / lastAcc else 1f
+                        lastAcc = acc
+                        gestureScale = (gestureScale * dz).coerceIn(0.15f, 6f)
+
+                        var cur = gestureCols
+                        // 变密：缩到"正好等于下一档的自然尺寸"才换 —— 换档那一刻
+                        // 视觉尺寸完全不变，只有布局重排，不会有一帧放大/缩小
+                        // 换档条件：这一行**刚好多放得下一张同尺寸照片**就换 ——
+                        // 不再等缩到"整屏都放得下下一档"才换（那样右侧会先空一大片）
+                        while (cur < TINY_COLUMNS &&
+                            gestureScale * cellWidthPx(cur, gridWidth, gapPx) * (cur + 1) <= gridWidth.toFloat()
+                        ) {
+                            cur = denserOf(cur)
+                            gestureScale = 1f
+                            columnsCb.value?.invoke(cur)
+                        }
+                        // 变疏：同理，放大到等于上一档的自然尺寸才换
+                        while (cur > MIN_COLUMNS &&
+                            gestureScale * cellWidthPx(cur, gridWidth, gapPx) >= cellWidthPx(sparserOf(cur), gridWidth, gapPx)
+                        ) {
+                            cur = sparserOf(cur)
+                            gestureScale = 1f
+                            columnsCb.value?.invoke(cur)
+                        }
+                        gestureCols = cur
+                        // 到两头就钉死在自然尺寸：4 列不能再放大，16 列不能再缩小。
+                        // 值没变时**不写状态**，免得每帧都触发一次重组（手指在极限上抖动时尤其明显）
+                        val clamped = when {
+                            cur <= MIN_COLUMNS -> gestureScale.coerceAtMost(1f)
+                            cur >= TINY_COLUMNS -> gestureScale.coerceAtLeast(1f)
+                            else -> gestureScale
+                        }
+                        gestureScale = clamped
+                        if (pinchScale != clamped) pinchScale = clamped
+                    },
+                onEnd = { _ ->
+                    // 列数在手势过程中已经换好了，抬手把残余缩放收回 1
+                    gestureCols = 0
+                    gestureScale = 1f
+                    lastAcc = 1f
+                    scope.launch {
+                        Animatable(pinchScale).animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
+                        ) { pinchScale = value }
+                    }
+                }
+                )
+            ),
+        contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 12.dp + bottomInset),
+        horizontalArrangement = Arrangement.spacedBy(cellGap),
+        verticalArrangement = Arrangement.spacedBy(cellGap)
+    ) {
+        // 内容统一成一张表：分组标题 / 正在收起的旧标题 / 照片。
+        // 「收起」的标题在分组合并时还要占位一小会儿，让它的高度慢慢变成 0，
+        // 而不是数据一变就整块消失。
+        items(
+            items = entries,
+            key = { it.key },
+            span = { e -> if (e is GridEntry.Cell) GridItemSpan(1) else GridItemSpan(maxLineSpan) },
+            contentType = { it.type }
+        ) { e ->
+            when (e) {
+                is GridEntry.Header -> GroupHeader(
+                    e.groupKey, e.count, pinchScale,
+                    // 换列时表头跟着"挪位"，而不是瞬移
+                    Modifier.animateItem(
+                        fadeInSpec = null,
+                        fadeOutSpec = null,
+                        placementSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                    )
+                )
+
+                is GridEntry.Collapsing -> CollapsingHeader(e.groupKey)
+
+                is GridEntry.Cell -> PhotoCell(
+                    item = e.item,
+                    // 只做位移过渡：fade 在 LazyGrid 回收/重排时会反复触发，
+                    // 16 列那种小格子里就是"疯狂闪"。16 列干脆不做动画 ——
+                    // 格子太小，位移动画既看不出来，还会让几百个 item 同时跑动画。
+                    modifier = if (columns >= TINY_COLUMNS) Modifier
+                    else Modifier.animateItem(
+                        fadeInSpec = null,
+                        fadeOutSpec = null,
+                        placementSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                    ),
+                    selectionMode = selectionMode,
+                    // 只有按日分组（4/5 列，格子够大）才显示角标与播放三角；
+                    // 8 列、16 列时格子小，标上去只会糊成一片
+                    showTags = columns < MAX_COLUMNS,
+                    selected = e.item.path in selectedPaths,
+                    onClick = { if (selectionMode) onToggle(e.item) else onOpen(e.item) },
+                    onLongClick = { if (selectionMode) onToggle(e.item) else onEnterSelection(e.item) },
+                    onToggle = { onToggle(e.item) }
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 双指缩放：连续跟随手指，松手才提交。
+ *
+ * 只在**两指及以上**时介入：单指拖拽原样放给列表滚动。
+ * 事件在 Initial 阶段消费 —— 否则 LazyGrid 的滚动会先吃掉第二根手指，
+ * 捏合就变成「一边滚一边缩」。
+ *
+ * 不再边捏边换列：那样一格一格地跳，手感是"咔哒"。现在 [onZoom] 每帧回传累计倍数，
+ * 由调用方直接缩画布；抬手时 [onEnd] 拿到最终倍数，换算成目标列数再换布局。
+ */
+private fun Modifier.pinchZoom(
+    onZoom: (acc: Float, focusX: Float) -> Unit,
+    onEnd: (acc: Float) -> Unit
+): Modifier = pointerInput(Unit) {
+    var acc = 1f
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        var multi = false
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.changes.size >= 2) {
+                multi = true
+                val z = event.calculateZoom()
+                if (z.isFinite() && z > 0f) acc = (acc * z).coerceIn(0.2f, 5f)
+                val c = event.calculateCentroid(useCurrent = true)
+                val fx = if (size.width > 0) (c.x / size.width).coerceIn(0f, 1f) else 0.5f
+                onZoom(acc, fx)
+                event.changes.forEach { it.consume() }
+            }
+        } while (event.changes.any { it.pressed })
+        if (multi) onEnd(acc)
+        acc = 1f
+    }
+}
+
+/**
+ * 格子之间的缝：列数越多、每格越小，缝也得跟着收，否则 16 列时全是缝隙看不到图。
+ * 换列判断用的是同一个像素值。
+ */
+private fun gapFor(columns: Int) = when {
+    columns >= MAX_COLUMNS -> 1.dp
+    else -> 2.dp
+}
+
+/** 列数只有这四档：4（大图）→ 5 → 8 → 16（按年分组的小图） */
+internal const val MIN_COLUMNS = 4
+internal const val MAX_COLUMNS = 8
+internal const val TINY_COLUMNS = 16
+
+/**
+ * 列数阶梯。
+ *
+ * 必须是一张**有序表**而不是一个 coerceIn 区间：从 16 列往回捏时，
+ * 按线性区间算会得到 15 → 再被夹回 16，于是卡在 16 列出不来（这个 bug 出现过）。
+ * 有了阶梯表，16 的下一档就是 8。
+ */
+internal val COLUMN_LADDER = intArrayOf(4, 5, 8, TINY_COLUMNS)
+
+/** 下一档"更密"（列更多）；已在最密就返回自己 */
+internal fun denserOf(columns: Int): Int =
+    COLUMN_LADDER.firstOrNull { it > columns } ?: columns
+
+/** 下一档"更疏"（列更少）；已在最疏就返回自己 */
+internal fun sparserOf(columns: Int): Int =
+    COLUMN_LADDER.lastOrNull { it < columns } ?: columns
+
+/**
+ * 某一列数下，一个格子的像素宽度。
+ *
+ * 换档点就取"当前视觉宽度正好等于下一档的自然宽度"那一刻：这一刻换列不需要任何缩放补偿，
+ * 眼睛看到的是尺寸不变、只是布局重排（照片被挤到上一行）。
+ */
+private fun cellWidthPx(columns: Int, width: Int, gapPx: Int): Float {
+    if (columns <= 0 || width <= 0) return 0f
+    return (width - gapPx * (columns - 1)).toFloat() / columns
+}
+
+/** 把任意列数吸到最近的合法档位（对外部传进来的值兜底用） */
+internal fun normalizeColumns(n: Int): Int =
+    COLUMN_LADDER.minByOrNull { kotlin.math.abs(it - n) } ?: MIN_COLUMNS
+
+/**
+ * 网格里一行内容的三种可能。
+ *
+ * 之所以要合成一张表而不是「groups.forEach { 外加 items(list) }」：
+ * 分组合并时需要在某张照片**前面**插一个正在收起的旧标题，混合迭代是唯一能表达这件事的方式。
+ */
+private sealed class GridEntry {
+    abstract val key: String
+    abstract val type: String
+
+    data class Header(val groupKey: String, val count: Int) : GridEntry() {
+        override val key get() = "header-$groupKey"
+        override val type get() = "header"
+    }
+
+    data class Collapsing(val groupKey: String) : GridEntry() {
+        override val key get() = "collapsing-$groupKey"
+        override val type get() = "collapsing"
+    }
+
+    data class Cell(val item: PhotoItem) : GridEntry() {
+        override val key get() = item.path
+        override val type get() = "cell"
+    }
+}
+
+/** 分组标题被合并掉时的高度 */
+private val HEADER_HEIGHT = 40.dp
+
+/**
+ * 正在收起的旧标题：高度 40dp → 0、同时淡出。
+ *
+ * 缩小到一定程度（日→月）时，几个旧标题要合并成一个新标题。如果直接换数据，
+ * 那几个标题会"啪"地消失、下面的照片瞬间跳上去；现在它们先慢慢收成 0 高度，
+ * 照片再顺势补位。
+ */
+@Composable
+private fun CollapsingHeader(groupKey: String) {
+    var collapsed by remember { mutableStateOf(false) }
+    LaunchedEffect(groupKey) { collapsed = true }
+    val height by animateDpAsState(
+        targetValue = if (collapsed) 0.dp else HEADER_HEIGHT,
+        animationSpec = tween(durationMillis = 300),
+        label = "collapsingHeaderHeight"
+    )
+    val alpha by animateFloatAsState(
+        targetValue = if (collapsed) 0f else 1f,
+        animationSpec = tween(durationMillis = 220),
+        label = "collapsingHeaderAlpha"
+    )
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(height)
+            .clipToBounds(),
+        contentAlignment = Alignment.BottomStart
+    ) {
+        Text(
+            groupTitle(groupKey),
+            fontSize = AppText.Emphasis,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = alpha),
+            modifier = Modifier.padding(start = 10.dp, bottom = 6.dp)
+        )
+    }
+}
+
+/**
+ * 分组的表头：年 / 月 / 日。
+ *
+ * 两件事很容易做错：
+ *  - 捏合时整个网格是**整张画布缩放**的，表头会跟着变大变小。这里用 `1/scale` 反向抵消，
+ *    让字号在捏合过程中保持固定。
+ *  - 列数变化会让分组粒度变化（5 列上下是月/日，16 列是年）。旧表头在换档前先淡出、
+ *    换档后淡入，避免硬闪。
+ */
+@Composable
+private fun GroupHeader(
+    key: String,
+    count: Int,
+    scale: Float,
+    modifier: Modifier = Modifier
+) {
+    val safe = if (scale <= 0.01f) 1f else scale
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = 1f / safe
+                scaleY = 1f / safe
+                // 锚在左侧居中：字变"大"时向右长，不会把左边距顶歪
+                transformOrigin = TransformOrigin(0f, 0.5f)
+            }
+            // 与顶栏「返回箭头」左对齐：箭头图标落在屏幕 16dp 处，
+            // 网格本身有 6dp 内容边距，这里再补 10dp 正好对齐
+            .padding(start = 10.dp, end = 8.dp, top = 14.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            groupTitle(key),
+            fontSize = AppText.Emphasis,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            "$count 张",
+            fontSize = AppText.Label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+private fun groupTitle(key: String): String {
+    if (key == "未知时间") return key
+    val parts = key.split("-")
+    // 年 / 月 / 日三种粒度
+    if (parts.size == 1) return parts[0].toIntOrNull()?.let { "${it}年" } ?: key
+    if (parts.size == 3) {
+        val y = parts[0].toIntOrNull() ?: return key
+        val m = parts[1].toIntOrNull() ?: return key
+        val d = parts[2].toIntOrNull() ?: return key
+        // 今年的日期省掉年份：翻相册绝大多数时候就在今年，写上年份只是重复噪声
+        return if (y == java.time.LocalDate.now().year) "${m}月${d}日" else "${y}年${m}月${d}日"
+    }
+    if (parts.size != 2) return key
+    val y = parts[0].toIntOrNull() ?: return key
+    val m = parts[1].toIntOrNull() ?: return key
+    return "${y}年${m}月"
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PhotoCell(
+    item: PhotoItem,
+    modifier: Modifier = Modifier,
+    selectionMode: Boolean,
+    /** 格子太小（16 列）时不画右上角标签 */
+    showTags: Boolean = true,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onToggle: () -> Unit
+) {
+    val bmp = rememberImage(item.path, ImageLoader.THUMB_PX)
+    // 详情页里转正过的照片，网格也要跟着正 —— 否则列表里还是躺着的
+    val ctx = LocalContext.current
+    val rotation = remember(item.path) { PhotoRotation.of(ctx, item.path) }
+
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            // 缩略图不做圆角：照片本身就该是方的，圆角会在密排时切掉四个角
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = item.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    // 方块裁剪后再旋转，四周仍是方的，不用额外补缩放
+                    .graphicsLayer { rotationZ = rotation.toFloat() }
+            )
+        }
+
+        // 视频：中央一个播放标记，右上角给时长（视频没有 GPS，不跟那个角标打架）。
+        // 只有按日分组、格子够大时才画 —— 8/16 列时那点像素根本看不出是三角
+        if (item.isVideo && showTags) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.38f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("▶", fontSize = AppText.Caption, color = Color.White)
+            }
+            if (showTags && item.durationMs > 0) {
+                Text(
+                    formatDuration(item.durationMs),
+                    fontSize = AppText.Caption,
+                    color = CELL_TAG_COLOR,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = CELL_TAG_PAD_V, end = CELL_TAG_PAD)
+                )
+            }
+        }
+
+        if (!item.isVideo && item.hasGps && !selectionMode && showTags) {
+            Text(
+                "GPS",
+                fontSize = AppText.Caption,
+                color = CELL_TAG_COLOR,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = CELL_TAG_PAD_V, end = CELL_TAG_PAD)
+            )
+        }
+
+        if (selectionMode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.35f))
+                    .border(1.dp, Color.White.copy(alpha = 0.9f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (selected) Text("✓", fontSize = AppText.Label, color = Color.White)
+            }
+            // 选中时压一层半透明，跟小米相册的选中反馈一致
+            if (selected) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                )
+            }
+        }
+    }
+}
+
+/** 网格为空时的提示 */
+@Composable
+fun GridPlaceholder(title: String, detail: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 60.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(title, fontSize = AppText.Emphasis, fontWeight = FontWeight.Medium)
+        Text(
+            detail,
+            fontSize = AppText.Label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 6.dp, start = 24.dp, end = 24.dp)
+        )
+    }
+}

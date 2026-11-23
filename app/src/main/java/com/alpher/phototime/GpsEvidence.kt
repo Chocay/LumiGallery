@@ -1,0 +1,267 @@
+package com.alpher.phototime
+
+import java.time.Duration
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
+
+/**
+ * **一张照片**的位置推断依据（v2.16）。
+ *
+ * v2.15 的全局方案图把整个相册的锚点、空档连线、所有落点画在一张图上，
+ * 结果是「看得见全局、看不清某一张」。用户要的核对单位是**每一张照片**：
+ * 打开这一张，只画它推断时真正参考的那几张带坐标照片（[refs]）、
+ * 两端之间的插值走廊（[corridor]）、以及推出来的那个点（[inferred]），
+ * 然后人自己判断「这两头之间是不是真的能走过去、这个点该不该信」。
+ *
+ * 参考照片不是地图另算的：`GpsCluster.plan` 在生成每条 [GpsCluster.Fix] 时
+ * 就把实际用到的锚点 key 记在 [GpsCluster.Fix.refs] 里，这里只是查表。
+ * 判定理由也直接取 [GpsCluster.Fix.verdict] —— 和「真正写不写」同一个来源。
+ *
+ * 全部纯函数，不碰 Android API / 高德 SDK，坐标一律 WGS-84。
+ */
+object GpsEvidence {
+
+    /** 一张图上最多画几张参考照片。再多就只是互相压住的针 */
+    const val MAX_REFS = 8
+
+    /** 一张被参考的照片（原图自带坐标，是这次推断的依据） */
+    data class RefPoint(
+        val key: String,
+        val wgs: GeoPoint,
+        val title: String,
+        val snippet: String
+    )
+
+    /** 两个参考锚点之间的插值走廊。实线=会插，虚线=被两道门挡下 */
+    data class Corridor(
+        val from: GeoPoint,
+        val to: GeoPoint,
+        val accepted: Boolean,
+        val label: String
+    )
+
+    /** 这一张被推出来的位置 */
+    data class Inferred(
+        val wgs: GeoPoint,
+        val willWrite: Boolean,
+        val low: Boolean,
+        /** 只有会写入的点才画误差圈，和落点预览口径一致 */
+        val accuracyMeters: Double?,
+        val title: String,
+        val snippet: String,
+        /**
+         * 时间偏向：0 = 贴着参考 1，1 = 贴着参考 2，null = 没有两侧参考。
+         *
+         * 用来回答「这个点为什么落在这儿」—— 插值是按**时间差**加权的，
+         * 不是两端取中点。把比例显示出来，用户才知道它是真按时间算的。
+         */
+        val bias: Double? = null
+    ) {
+        /** 「更靠近参考 1（62%）」这类说法；比例接近端点时换成更直白的描述 */
+        val biasLabel: String?
+            get() {
+                val b = bias ?: return null
+                val pct = (b * 100).roundToInt()
+                return when {
+                    pct <= 5 -> "时间上几乎贴着参考 1"
+                    pct >= 95 -> "时间上几乎贴着参考 2"
+                    b < 0.5 -> "时间上更靠近参考 1（${100 - pct}%）"
+                    else -> "时间上更靠近参考 2（$pct%）"
+                }
+            }
+    }
+
+    data class Evidence(
+        val targetKey: String,
+        /** 文件名，显示在这一页最上面 */
+        val title: String,
+        /** 拍摄时间 + 当前状态 */
+        val subtitle: String,
+        val sourceLabel: String,
+        val stateLabel: String,
+        /** 一句话说清「凭什么这么推」或「为什么不推」 */
+        val reason: String,
+        val refs: List<RefPoint>,
+        val corridor: Corridor?,
+        val inferred: Inferred?,
+        val willWrite: Boolean,
+        val detail: String?,
+        /** 参考照片总数（可能被 [MAX_REFS] 截断） */
+        val refCount: Int,
+        val refTruncated: Boolean,
+        /**
+         * 这张照片的拍摄时间（纯文本，不带状态）。
+         *
+         * 底栏要拿它当主标题；`subtitle` 里混了「会写入 / 原图坐标」这类状态词，
+         * 直接从那里切字符串太脆，所以单独给一份。
+         */
+        val timeText: String = "无时间"
+    ) {
+        val isEmpty: Boolean get() = refs.isEmpty() && inferred == null
+    }
+
+    /**
+     * 取某一张的推断依据。
+     *
+     * @param samples 与生成 [plan] 时**同一份**样本（整个相册），用来查参考照片的坐标和时间
+     * @return 目标不在计划里时返回 null；存在但一条依据都没有时返回 [Evidence.isEmpty] 的证据
+     */
+    fun of(
+        targetKey: String,
+        name: String,
+        samples: List<GpsCluster.Sample>,
+        plan: GpsCluster.Plan,
+        params: GpsCluster.Params,
+        writeLow: Boolean,
+        /** 用户在地图上手动拖过的位置：优先于自动推断值 */
+        override: GeoPoint? = null,
+        maxRefs: Int = MAX_REFS
+    ): Evidence? {
+        val fix = plan.byKey[targetKey] ?: return null
+        val byKey = samples.associateBy { it.key }
+        val targetSample = byKey[targetKey]
+
+        val allRefs = fix.refs.distinct().mapNotNull { key ->
+            val s = byKey[key] ?: return@mapNotNull null
+            // 坐标取 plan 里的 ORIGINAL 结果，和推断时用的锚点完全一致；
+            // sample.geo 只是兜底（样本被外部改过、plan 里查不到时）
+            val g = plan.byKey[key]?.geo ?: s.geo ?: return@mapNotNull null
+            if (!g.isValid) return@mapNotNull null
+            RefPoint(
+                key = key,
+                wgs = g,
+                title = "参考照片",
+                snippet = "${timeLabel(s.time)} · ${Geo.format(g)}"
+            )
+        }
+        val limit = maxRefs.coerceAtLeast(1)
+        val refs = allRefs.take(limit)
+
+        // 只有「经过两道门」的那类（插值 / 被拒绝）才有走廊；
+        // 停留簇是「好几张都在同一处」，单侧外推只有一个锚点，都不该硬拉一条线
+        val verdict = fix.verdict
+        val corridor = if (allRefs.size >= 2 && verdict != null) {
+            val a = allRefs.first()
+            val b = allRefs.last()
+            val dd = Geo.distanceMeters(a.wgs, b.wgs)
+            val dt = seconds(byKey[a.key]?.time, byKey[b.key]?.time)
+            Corridor(
+                from = a.wgs,
+                to = b.wgs,
+                accepted = verdict == GpsCluster.GapVerdict.CERTAIN ||
+                    verdict == GpsCluster.GapVerdict.WALK,
+                label = corridorLabel(verdict, dt, dd, params)
+            )
+        } else null
+
+        val willWrite = fix.willWrite(writeLow)
+        val stateLabel = when {
+            // 手动拖过的位置不归算法解释，状态直接说「手动调整」
+            override != null -> "手动调整 · 会写入"
+            !fix.source.isInferred -> "原图坐标"
+            willWrite -> if (fix.source.isLow) "低置信 · 会写入" else "会写入"
+            fix.source.isLow -> "低置信 · 默认不写"
+            else -> "不写入"
+        }
+        // 原图坐标不是「推出来的」，不该在这一页被画成推断落点
+        val auto = fix.geo?.takeIf { it.isValid }
+        // 时间偏向：目标在两端锚点之间的位置。只有两侧都有参考时才谈得上「偏向」
+        val bias = if (allRefs.size >= 2) {
+            biasOf(
+                byKey[allRefs.first().key]?.time,
+                byKey[allRefs.last().key]?.time,
+                targetSample?.time
+            )
+        } else null
+        val inferred = if (!fix.source.isInferred) null else (override ?: auto)?.let { g ->
+            val manual = override != null
+            Inferred(
+                wgs = g,
+                willWrite = willWrite,
+                low = fix.source.isLow,
+                accuracyMeters = if (willWrite && !manual) fix.accuracyMeters else null,
+                title = if (manual) "手动调整 · 会写入"
+                else "${fix.source.label} · ${if (willWrite) "会写入" else "不写入"}",
+                snippet = buildString {
+                    append(Geo.format(g))
+                    if (!manual) {
+                        fix.accuracyMeters?.let {
+                            append(" · ±").append(GpsCluster.describeDistance(it))
+                        }
+                    }
+                    append("\n").append(if (manual) "手动调整 · 会写入" else stateLabel)
+                },
+                bias = if (manual) null else bias
+            )
+        }
+
+        val reason = when {
+            fix.source == GpsCluster.Source.ORIGINAL -> "这张已有位置，不需要推断"
+            fix.detail != null -> fix.detail!!
+            else -> fix.source.label
+        }
+
+        return Evidence(
+            targetKey = targetKey,
+            title = name,
+            subtitle = "${timeLabel(targetSample?.time)} · $stateLabel",
+            sourceLabel = fix.source.label,
+            stateLabel = stateLabel,
+            reason = reason,
+            refs = refs,
+            corridor = corridor,
+            inferred = inferred,
+            willWrite = willWrite,
+            detail = fix.detail,
+            refCount = allRefs.size,
+            timeText = timeLabel(targetSample?.time),
+            refTruncated = allRefs.size > refs.size
+        )
+    }
+
+    /**
+     * 目标在两端参考之间的时间位置：0 = 贴着 from，1 = 贴着 to。
+     *
+     * 和 `GpsCluster` 插值用的是同一条公式，这里只是把它露出来显示 ——
+     * 让用户看到「点确实偏向时间更近的那一端」，而不是两端取中点。
+     * 任一端没有时间、或两端时间完全相同（span = 0）时返回 null：那时候没有偏向可言。
+     */
+    fun biasOf(from: LocalDateTime?, to: LocalDateTime?, t: LocalDateTime?): Double? {
+        if (from == null || to == null || t == null) return null
+        val span = Duration.between(from, to).seconds.toDouble()
+        if (span == 0.0) return null
+        return (Duration.between(from, t).seconds / span).coerceIn(0.0, 1.0)
+    }
+
+    private fun corridorLabel(
+        v: GpsCluster.GapVerdict,
+        dt: Long,
+        dd: Double,
+        p: GpsCluster.Params
+    ): String = when (v) {
+        GpsCluster.GapVerdict.CERTAIN ->
+            "两端只差 ${GpsCluster.describeDistance(dd)}，基本是同一处"
+
+        GpsCluster.GapVerdict.WALK ->
+            "步行范围 · ${GpsCluster.describeDistance(dd)} / ${GpsCluster.describeGap(dt)} · 按时间比例插"
+
+        GpsCluster.GapVerdict.TOO_LONG ->
+            "跳过 · 隔了 ${GpsCluster.describeGap(dt)}，超过设定的 " +
+                GpsCluster.describeGap(p.interpMaxSeconds)
+
+        GpsCluster.GapVerdict.TOO_FAR ->
+            "跳过 · 相距 ${GpsCluster.describeDistance(dd)}，超过设定的 " +
+                GpsCluster.describeDistance(p.interpMaxMeters)
+    }
+
+    private fun timeLabel(t: LocalDateTime?): String =
+        t?.format(TIME_FMT) ?: "无时间"
+
+    private fun seconds(a: LocalDateTime?, b: LocalDateTime?): Long {
+        if (a == null || b == null) return 0L
+        return Duration.between(a, b).seconds
+    }
+
+    private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+}

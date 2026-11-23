@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色模式下也必须是「深色窗口 + 透明系统栏」。
+         少了这一份，窗口背景会沿用浅色主题的近白色：任何没被内容盖住的缝隙
+         （冷启动首帧、手势条后面）都会露出一条白边。 -->
+    <style name="Theme.PhotoTimeFixer" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowBackground">#FF111318</item>
+    </style>
+</resources>

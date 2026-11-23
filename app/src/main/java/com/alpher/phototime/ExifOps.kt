@@ -1,0 +1,264 @@
+package com.alpher.phototime
+
+import androidx.exifinterface.media.ExifInterface
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+
+/**
+ * EXIF 读写：时间字段 + 拍摄参数。
+ *
+ * 时间的关键点（少一个字段就等于没改）：
+ *  - DateTimeOriginal / DateTimeDigitized / DateTime 三个都要写，不同 ROM 读的不是同一个；
+ *  - OffsetTimeOriginal 必须写，否则系统无法把本地时间换算成 epoch，DATE_TAKEN 会不可靠。
+ */
+object ExifOps {
+
+    private val EXIF_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")
+    private val EXIF_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy:MM:dd")
+
+    /** 老字段名，常量已废弃但数据仍在，用字面量避免编译告警 */
+    private const val ATTR_ISO_SPEED = "ISOSpeedRatings"
+
+    data class Meta(
+        val time: LocalDateTime?,
+        val rawOriginal: String?,
+        val hasGps: Boolean,
+        val params: ShootingParams
+    )
+
+    /** 读取时间 + 全部拍摄参数；任何异常都退化成「没有 EXIF」，不影响扫描流程 */
+    fun read(path: String): Meta {
+        val file = java.io.File(path)
+        val fallback = ShootingParams(
+            format = file.extension.lowercase(),
+            fileSize = file.length()
+        )
+        return try {
+            val e = ExifInterface(path)
+            val raw = e.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: e.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
+                ?: e.getAttribute(ExifInterface.TAG_DATETIME)
+            Meta(
+                time = parse(raw),
+                rawOriginal = raw,
+                hasGps = hasGps(e),
+                params = readParams(e, fallback)
+            )
+        } catch (_: Throwable) {
+            Meta(null, null, false, fallback)
+        }
+    }
+
+    private fun readParams(e: ExifInterface, fallback: ShootingParams): ShootingParams {
+        fun attr(tag: String): String? =
+            runCatching { e.getAttribute(tag)?.trim()?.takeIf { it.isNotEmpty() } }.getOrNull()
+
+        fun intAttr(tag: String): Int? =
+            runCatching { e.getAttributeInt(tag, Int.MIN_VALUE) }
+                .getOrNull()
+                ?.takeIf { it != Int.MIN_VALUE }
+
+        val latLong = runCatching { e.latLong }.getOrNull()
+
+        return ShootingParams(
+            make = attr(ExifInterface.TAG_MAKE),
+            model = attr(ExifInterface.TAG_MODEL),
+            lens = attr(ExifInterface.TAG_LENS_MODEL),
+            software = attr(ExifInterface.TAG_SOFTWARE),
+            aperture = ParamsFormat.aperture(attr(ExifInterface.TAG_F_NUMBER)),
+            shutter = ParamsFormat.shutter(attr(ExifInterface.TAG_EXPOSURE_TIME)),
+            iso = ParamsFormat.iso(
+                attr(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY) ?: attr(ATTR_ISO_SPEED)
+            ),
+            focal = ParamsFormat.focal(attr(ExifInterface.TAG_FOCAL_LENGTH)),
+            focal35 = ParamsFormat.focal35(attr(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM)),
+            exposureBias = ParamsFormat.exposureBias(attr(ExifInterface.TAG_EXPOSURE_BIAS_VALUE)),
+            flash = ParamsFormat.flash(intAttr(ExifInterface.TAG_FLASH)),
+            whiteBalance = ParamsFormat.whiteBalance(intAttr(ExifInterface.TAG_WHITE_BALANCE)),
+            metering = ParamsFormat.metering(intAttr(ExifInterface.TAG_METERING_MODE)),
+            program = ParamsFormat.program(intAttr(ExifInterface.TAG_EXPOSURE_PROGRAM)),
+            width = intAttr(ExifInterface.TAG_PIXEL_X_DIMENSION) ?: 0,
+            height = intAttr(ExifInterface.TAG_PIXEL_Y_DIMENSION) ?: 0,
+            orientation = intAttr(ExifInterface.TAG_ORIENTATION) ?: 0,
+            colorSpace = ParamsFormat.colorSpace(intAttr(ExifInterface.TAG_COLOR_SPACE)),
+            dateOriginal = attr(ExifInterface.TAG_DATETIME_ORIGINAL),
+            offsetOriginal = attr(ExifInterface.TAG_OFFSET_TIME_ORIGINAL),
+            lat = latLong?.takeIf { it.size >= 2 }?.get(0)?.toDouble(),
+            lon = latLong?.takeIf { it.size >= 2 }?.get(1)?.toDouble(),
+            altitude = ParamsFormat.altitude(
+                attr(ExifInterface.TAG_GPS_ALTITUDE),
+                attr(ExifInterface.TAG_GPS_ALTITUDE_REF)
+            ),
+            gpsSource = attr(ExifInterface.TAG_GPS_PROCESSING_METHOD),
+            format = fallback.format,
+            fileSize = fallback.fileSize
+        )
+    }
+
+    /**
+     * 写入时间（可选 GPS）。
+     *
+     * **写完必须回读**：`saveAttributes()` 不抛异常 ≠ 真的落了盘。
+     * 只读容器、双 APP1 段、非标准 APP 段、HEIF 原地改写失败这几种情况，
+     * 库会「成功地什么都没做」，上层如果只看有没有异常就会报「成功」，
+     * 而相册依旧显示旧时间 —— 这种假成功比直接报错更难查。
+     *
+     * @return Result.failure 表示没写进去（异常或回读不一致）
+     */
+    fun write(path: String, dt: LocalDateTime, gps: Pair<Double, Double>?): Result<Unit> {
+        return runCatching {
+            val e = ExifInterface(path)
+            val s = dt.format(EXIF_FMT)
+            val off = offsetString(dt)
+
+            e.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, s)
+            e.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, s)
+            e.setAttribute(ExifInterface.TAG_DATETIME, s)
+            e.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, off)
+            e.setAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED, off)
+            e.setAttribute(ExifInterface.TAG_OFFSET_TIME, off)
+
+            if (gps != null) {
+                e.setLatLong(gps.first, gps.second)
+                e.setAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD, "GPS")
+            }
+
+            e.saveAttributes()
+
+            // 重新开一个句柄读，确认值真的在文件里
+            val got = readRaw(path, ExifInterface.TAG_DATETIME_ORIGINAL)
+            if (got != s) {
+                throw java.io.IOException(
+                    "EXIF 写入未生效：回读 DateTimeOriginal=${got ?: "空"}，期望 $s"
+                )
+            }
+        }
+    }
+
+    /** 只读某个 tag 的原始字符串；读不到返回 null（不抛异常） */
+    fun readRaw(path: String, tag: String): String? =
+        runCatching { ExifInterface(path).getAttribute(tag) }.getOrNull()
+
+    /**
+     * 只写坐标，**一个时间字段都不碰**。
+     *
+     * 和 [write] 分开是有意的：批量补位置时，那些照片的拍摄时间是对的，
+     * 走 [write] 会把三个时间字段连带改写一遍（还顺手盖掉原来的时区），
+     * 等于为了补坐标去动一堆本来没问题的数据。
+     *
+     * 来源标记写进 `GPSProcessingMethod`：这个字段的语义本来就是「这个坐标是怎么来的」
+     * （标准取值是 GPS / NETWORK / CELLID），装 `INFERRED_STAY` 之类完全契合，
+     * 而且它是 GPS IFD 里的 ASCII 字段，不会有 UserComment 那种字符集前缀的编码坑。
+     * 事后想区分「原图坐标」和「我推断的」，读这一个字段就够。
+     *
+     * @param marker 来源标记，见 [GpsCluster.Source.tag]
+     */
+    fun writeGps(path: String, geo: GeoPoint, marker: String): Result<Unit> = runCatching {
+        val e = ExifInterface(path)
+        e.setLatLong(geo.lat, geo.lon)
+        e.setAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD, marker)
+        e.setAttribute(ExifInterface.TAG_GPS_MAP_DATUM, "WGS-84")
+        e.saveAttributes()
+
+        // 回读：`saveAttributes()` 不抛异常 ≠ 真的落了盘（HEIC、只读 APP 段都会静默失败）
+        val got = runCatching { ExifInterface(path).latLong }.getOrNull()
+        if (got == null || got.size < 2) {
+            throw java.io.IOException("GPS 没写进去：回读不到坐标（该格式可能不支持写入）")
+        }
+        val back = GeoPoint(got[0], got[1])
+        if (!back.isValid) {
+            throw java.io.IOException("GPS 没写进去：回读得到 ${back.lat}, ${back.lon}")
+        }
+        // 1 米容差：不同实现存分秒时的舍入不同，但绝不会差出几百米
+        if (Geo.distanceMeters(back, geo) > 1.0) {
+            throw java.io.IOException(
+                "GPS 写入与预期不符：回读 ${Geo.format(back)}，期望 ${Geo.format(geo)}"
+            )
+        }
+    }
+
+    /**
+     * 清掉坐标，让这张照片回到「没有位置」。
+     *
+     * 只该用在**我们自己写进去的**位置上（推断 / 手动）。原图坐标是相机记录的事实，
+     * 删了就再也找不回来 —— 这一层判断放在调用方，这里只负责把活干完。
+     *
+     * 三个 IFD 里的 GPS 字段逐一删除，而不是写 `0,0`：`(0,0)` 会被当成
+     * 「几内亚湾的一个点」，是个比没有位置更糟的状态（见 Geo.isValid 的判断）。
+     *
+     * 和 [writeGps] 一样要回读 —— `saveAttributes()` 不抛异常 ≠ 真的删掉了。
+     */
+    fun clearGps(path: String): Result<Unit> = runCatching {
+        val e = ExifInterface(path)
+        listOf(
+            ExifInterface.TAG_GPS_LATITUDE,
+            ExifInterface.TAG_GPS_LATITUDE_REF,
+            ExifInterface.TAG_GPS_LONGITUDE,
+            ExifInterface.TAG_GPS_LONGITUDE_REF,
+            ExifInterface.TAG_GPS_ALTITUDE,
+            ExifInterface.TAG_GPS_ALTITUDE_REF,
+            ExifInterface.TAG_GPS_PROCESSING_METHOD,
+            ExifInterface.TAG_GPS_MAP_DATUM,
+            ExifInterface.TAG_GPS_DATESTAMP,
+            ExifInterface.TAG_GPS_TIMESTAMP,
+            ExifInterface.TAG_GPS_VERSION_ID
+        ).forEach { e.setAttribute(it, null) }
+        e.saveAttributes()
+
+        val got = runCatching { ExifInterface(path).latLong }.getOrNull()
+        if (got != null && got.size >= 2) {
+            throw java.io.IOException(
+                "坐标没清掉：回读仍是 ${Geo.format(GeoPoint(got[0], got[1]))}"
+            )
+        }
+    }
+
+    /** 读坐标；顺带把来源标记带出来（原图是 `GPS`，推断的是 `INFERRED_*`） */
+    fun readGps(path: String): Pair<GeoPoint, String?>? = runCatching {
+        val e = ExifInterface(path)
+        val ll = e.latLong ?: return@runCatching null
+        if (ll.size < 2) return@runCatching null
+        val p = GeoPoint(ll[0], ll[1])
+        if (!p.isValid) return@runCatching null
+        p to e.getAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD)
+    }.getOrNull()
+
+    /** 只取拍摄时间，不解析拍摄参数 —— 批量回读时用它，比 read() 轻得多 */
+    fun readTime(path: String): LocalDateTime? =
+        parse(readRaw(path, ExifInterface.TAG_DATETIME_ORIGINAL))
+
+    private fun hasGps(e: ExifInterface): Boolean {
+        return try {
+            val lat = e.getAttribute(ExifInterface.TAG_GPS_LATITUDE)
+            val lon = e.getAttribute(ExifInterface.TAG_GPS_LONGITUDE)
+            !lat.isNullOrBlank() && !lon.isNullOrBlank()
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun parse(raw: String?): LocalDateTime? {
+        val t = raw?.trim().orEmpty()
+        if (t.isEmpty()) return null
+        try {
+            return LocalDateTime.parse(t, EXIF_FMT)
+        } catch (_: Exception) {
+        }
+        try {
+            return java.time.LocalDate.parse(t, EXIF_DATE_FMT).atStartOfDay()
+        } catch (_: Exception) {
+        }
+        return null
+    }
+
+    /** 生成 EXIF 时区串，如 +08:00 */
+    fun offsetString(dt: LocalDateTime): String {
+        val off = ZoneId.systemDefault().rules.getOffset(dt)
+        val totalMinutes = off.totalSeconds / 60
+        val sign = if (totalMinutes >= 0) "+" else "-"
+        val m = abs(totalMinutes)
+        return String.format("%s%02d:%02d", sign, m / 60, m % 60)
+    }
+}

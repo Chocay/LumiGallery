@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    「用其他应用打开」要临时把这个文件授权给外部应用。
+
+    Android 7 起 file:// 一律抛 FileUriExposedException，必须走 FileProvider 换成
+    content:// 再授予 FLAG_GRANT_READ_URI_PERMISSION。
+
+    这里用 root-path 从存储根开始：照片可能在任何位置（内置存储的 DCIM、
+    Tencent/MicroMsg、甚至外置 SD 卡），逐条列举 external-path 一定会漏。
+    provider 本身 exported=false，只有本 app 主动发起的这次授权能读到对应文件。
+-->
+<paths>
+    <root-path name="root" path="/" />
+</paths>

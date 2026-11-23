@@ -1,0 +1,3575 @@
+package com.alpher.phototime.ui
+
+import android.app.Activity
+import android.net.Uri
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.Canvas
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.alpher.phototime.AlbumEntry
+import com.alpher.phototime.Applier
+import com.alpher.phototime.BuildConfig
+import com.alpher.phototime.CrashLog
+import com.alpher.phototime.Diagnose
+import com.alpher.phototime.Geo
+import com.alpher.phototime.GroupMode
+import com.alpher.phototime.groupModeOf
+import com.alpher.phototime.GeoPoint
+import com.alpher.phototime.GpsCluster
+import com.alpher.phototime.GpsEvidence
+import com.alpher.phototime.GpsFixer
+import com.alpher.phototime.ImageLoader
+import com.alpher.phototime.Keyword
+import com.alpher.phototime.MediaRenamer
+import com.alpher.phototime.ParamsFormat
+import com.alpher.phototime.PhotoCache
+import com.alpher.phototime.PhotoFilter
+import com.alpher.phototime.PhotoItem
+import com.alpher.phototime.PhotoScanner
+import com.alpher.phototime.PhotoSync
+import com.alpher.phototime.RenameTemplate
+import com.alpher.phototime.SortKey
+import com.alpher.phototime.selectAllIn
+import com.alpher.phototime.rememberImage
+import com.alpher.phototime.TargetTimes
+import com.alpher.phototime.TimePlan
+import com.alpher.phototime.TimeResolver
+import com.alpher.phototime.TrackPoint
+import com.alpher.phototime.TrailExport
+import com.alpher.phototime.TrailFile
+import com.alpher.phototime.TrailTrack
+import com.alpher.phototime.TrashBin
+import kotlin.math.roundToInt
+import com.alpher.phototime.ui.nav.AppRoute
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * 默认扫整个内部存储：相册是按文件夹分的，扫 DCIM 会漏掉 Pictures/WeChat、Download 这些。
+ * 索引只 stat 不读 EXIF，多扫几个目录的代价可以忽略。
+ */
+private fun defaultRoot(): String = Environment.getExternalStorageDirectory().absolutePath
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
+    /**
+     * 手势条（那条小白条）盖住的高度。
+     *
+     * 界面现在一律画到屏幕最底下，只在**内容留白**里让出这一段 ——
+     * 要是像以前那样让 Scaffold 把整条导航栏高度从内容里扣掉，
+     * 手势条后面就是一块纯页面背景，看上去就像「没沉浸、多了一条白条」。
+     */
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    // ---- 导航栈 ----
+    // 一个 20 行的返回栈，而不是 navigation-compose。两个原因：
+    // 1) 它的 NavHost 会把导航图按 builder 闭包缓存，而闭包捕获了每帧重算的
+    //    ordered / viewerItems 这类派生值 —— 图会被反复重建；`setGraph` 又是用 `==`
+    //    比较图实例的，重建就会走「换图」那条路，把返回栈按新图重排。
+    // 2) 这里要的只有「压栈 / 出栈 / 栈顶是谁」，深链、转场、按 entry 分 ViewModel 都用不上。
+    // 对象参数（照片、计划）本来就放在下面的状态里，路由只表示「去哪一页」。
+    val backStack = remember { mutableStateListOf(AppRoute.GALLERY) }
+    val currentRoute = backStack.last()
+
+    /** 同页不重复入栈：连点两下「设置」不会叠出两层 */
+    fun go(route: String) {
+        if (backStack.last() != route) backStack.add(route)
+    }
+
+    fun back() {
+        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+    }
+
+    /** 一路退到某一页（含它自己）：批量写完位置要把补全面板一起关掉 */
+    fun popTo(route: String) {
+        val idx = backStack.indexOfLast { it == route }
+        while (backStack.size > (if (idx > 0) idx else 1)) {
+            backStack.removeAt(backStack.lastIndex)
+        }
+    }
+
+    // 系统返回：栈里还有页面就出栈。栈底不拦 —— 网格页自己那个
+    // BackHandler 要先把「相册内 / 多选态」退掉，交给它。
+    BackHandler(enabled = backStack.size > 1) { back() }
+
+    // ---- 配置 ----
+    var rootPath by remember { mutableStateOf(defaultRoot()) }
+    var preferFilename by remember { mutableStateOf(false) }
+    // 「修改时间跟随拍摄时间」自动规则已移除（v2.16）：
+    // 只有用户在「设置时间」里手动填/手动勾「跟随」时，文件 mtime 才允许变。
+    var columns by remember { mutableStateOf(MIN_COLUMNS) }
+    /** 排序方向：true = 从新到旧（也就等于「降序」）；具体按什么排看 [sortKey] */
+    var newestFirst by remember { mutableStateOf(true) }
+    /** 当前排序方式：添加时间 / 拍摄时间 / 文件名称 / 文件大小 */
+    var sortKey by remember { mutableStateOf(SortKey.SHOT) }
+
+    // ---- 相册索引（只 stat，不读 EXIF）----
+    var albums by remember { mutableStateOf<List<AlbumEntry>>(emptyList()) }
+    var indexing by remember { mutableStateOf(false) }
+    var indexInfo by remember { mutableStateOf("") }
+    var indexed by remember { mutableStateOf(false) }
+
+    // ---- 当前相册 ----
+    var currentAlbum by remember { mutableStateOf<AlbumEntry?>(null) }
+    var loadingAlbum by remember { mutableStateOf(false) }
+    /**
+     * 用户**主动下拉**才置 true。
+     *
+     * 下拉刷新的转圈不能直接绑在 loadingAlbum / indexing 上 —— 首次进相册也会把它们置 true，
+     * 于是界面中间一个转圈、顶部又挂一个下拉圈，两个圈同时转。
+     */
+    var pullIndex by remember { mutableStateOf(false) }
+    var pullAlbum by remember { mutableStateOf(false) }
+    // 加载结束就收起下拉圈
+    LaunchedEffect(indexing) { if (!indexing) pullIndex = false }
+    LaunchedEffect(loadingAlbum) { if (!loadingAlbum) pullAlbum = false }
+    var loadedAll by remember { mutableStateOf(false) }
+    /** 轻量重扫相册目录（只为了首页的封面/张数）在跑，别和 startIndex 抢着写 albums */
+    var albumScanBusy by remember { mutableStateOf(false) }
+
+    /**
+     * 所有**已加载**相册的照片都放这一个列表里。
+     * 换相册不清空 —— 这样在 A 相册设过的方案、勾选状态，切到 B 再回来还在。
+     */
+    val photos = remember { mutableStateListOf<PhotoItem>() }
+    /**
+     * 缓存里每条路径对应的文件 mtime。
+     *
+     * 增量对账只拿它跟磁盘比：一样就说明文件没动过，直接复用内存里的对象，不读 EXIF。
+     */
+    val cacheMtime = remember { HashMap<String, Long>() }
+    /** 写缓存的去抖 Job：连着改十张只写一次盘 */
+    var cacheJob by remember { mutableStateOf<Job?>(null) }
+    /** 对账 Job：同一时刻只跑一个，新的顶掉旧的（旧快照晚到会把新读到的条目冲掉） */
+    var syncJob by remember { mutableStateOf<Job?>(null) }
+    /**
+     * 每一次对账的序号。
+     *
+     * 只有**最新那一轮**有资格把 [loadingAlbum] 收掉：旧的 job 被顶掉时也会跑 finally，
+     * 不认序号就会出现「新的一轮还在读，圈已经被旧的收了」；反过来，
+     * 如果标志在 launch 之前就置位，那么被 cancel 且还没开跑的那一轮永远没人收圈 ——
+     * 下拉刷新的转圈就会一直卡在屏幕上。所以置位放协程体内、收圈按序号认人。
+     */
+    val syncSeq = remember { AtomicLong(0) }
+
+    // ---- 交互状态 ----
+    var filter by remember { mutableStateOf(PhotoFilter.ALL) }
+    /** 文件名关键词（空格分隔多个，AND 匹配）。空串 = 不过滤 */
+    var keyword by remember { mutableStateOf("") }
+    var selectionMode by remember { mutableStateOf(false) }
+    /**
+     * 勾选中的照片路径。
+     *
+     * 之前把 `selected` 塞在每张 PhotoItem 里：长按进多选时要先把整表 copy 一遍清空标记，
+     * 一千多张的相册就是一千多次列表写入 + 一千多个对象分配，`LazyGrid` 还要按新列表重建一遍
+     * —— 这就是「长按半天没反应」。现在勾选只在下面这一个集合里，切换一次改一个字符串。
+     */
+    var selection by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    // ---- 系统回收站 ----
+    var trashEntries by remember { mutableStateOf<List<TrashBin.Entry>>(emptyList()) }
+    var trashLoading by remember { mutableStateOf(false) }
+    var trashWorking by remember { mutableStateOf(false) }
+    /** 待确认「彻底删除」的那一批；非 null = 确认框开着 */
+    var purgePending by remember { mutableStateOf<List<TrashBin.Entry>?>(null) }
+    /** 「写入位置」是改原图文件，落盘前必须问一次 */
+    var gpsWriteConfirm by remember { mutableStateOf(false) }
+
+    /**
+     * 二级页的滚动位置。
+     *
+     * 全都提到这一层：页面切换时子页会整个离开组合，`ScrollState` 要是留在页面内部，
+     * 回来就是个新的 —— 每次都从顶部开始，这就是「返回上一级状态被重置」的主要来源。
+     */
+    val settingsScroll = rememberScrollState()
+    val aboutScroll = rememberScrollState()
+    val gpsScroll = rememberScrollState()
+    val trashGridState = rememberLazyGridState()
+    var viewerIndex by remember { mutableStateOf<Int?>(null) }
+    /** 内置地图页要打的点；null = 不显示地图 */
+    var mapPin by remember { mutableStateOf<MapPin?>(null) }
+    var editing by remember { mutableStateOf<PhotoItem?>(null) }
+    var batchEditing by remember { mutableStateOf(false) }
+    var applying by remember { mutableStateOf(false) }
+    var progressDone by remember { mutableStateOf(0) }
+    var progressTotal by remember { mutableStateOf(0) }
+    var outcome by remember { mutableStateOf<Applier.Outcome?>(null) }
+    // 单张诊断面板的文本；null = 不显示
+    var diagText by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var deletePending by remember { mutableStateOf<List<PhotoItem>?>(null) }
+
+    // ---- 批量重命名 ----
+    var renameOpen by remember { mutableStateOf(false) }
+    // 模板放在这里而不是对话框里：关掉再打开还是上次那个写法
+    var renameTemplate by remember { mutableStateOf(RenameTemplate.DEFAULT) }
+    var renaming by remember { mutableStateOf(false) }
+
+    // ---- 位置补全 ----
+    // 参数留在外层：调过一次速度阈值，下次打开还是那一档
+    var gpsParams by remember { mutableStateOf(GpsCluster.Params()) }
+    /**
+     * 推断时参照哪些照片。
+     *
+     * 默认只用当前相册 —— 跨相册的照片可能根本不在同一趟行程里，混进来会把
+     * 相隔千里的两张按时间插成一条直线。用户明确选「全部相册」才扩大范围。
+     */
+    var gpsScope by remember { mutableStateOf(GpsScope.ALBUM) }
+    var gpsPlan by remember { mutableStateOf<GpsCluster.Plan?>(null) }
+    var gpsWorking by remember { mutableStateOf(false) }
+    var locMenuOpen by remember { mutableStateOf(false) }
+    /** 排序方式菜单（顶部那个箭头按钮） */
+    var sortMenuOpen by remember { mutableStateOf(false) }
+
+    // ---- 给单张照片补位置 ----
+    // 详情页点「设置位置」直接进「位置选点」地图，中间不再有中间页。
+    // 旧的单点选点模式（pickTarget / pickCenter）已无入口，v2.26 一并删除。
+    // 待确认「清空位置」的那张。删坐标是改原图且不可撤销，必须问一次
+    var clearLocPending by remember { mutableStateOf<PhotoItem?>(null) }
+    // 「清空本相册全部推断位置」要清的那批；非 null = 确认框开着
+    var clearAllPending by remember { mutableStateOf<List<PhotoItem>?>(null) }
+    /** 「清除本相册的位置」确认框里的两个勾选：推断默认勾，手动默认不勾 */
+    var clearPickInferred by remember { mutableStateOf(true) }
+    var clearPickManual by remember { mutableStateOf(false) }
+
+    // ---- 位置预览 ----
+    /**
+     * 逐条预览的滚动位置。
+     *
+     * 仍然放在这一层：切页时目的地会离开组合，滚动状态留在页面内部就是全新的。
+     * 返回栈只解决「从哪来回哪去」，不替我们保存这个 state。
+     */
+    val previewListState = rememberLazyListState()
+    /** 落点预览要画的点；非 null = 地图页有东西可画 */
+    var gpsDots by remember { mutableStateOf<List<MapDot>?>(null) }
+    /**
+     * 地图足迹的线；非 null = 足迹页有东西可画。
+     *
+     * 存在这一层而不是页面内部：从足迹点进照片详情是压栈，返回时这一页要原样渲染，
+     * 状态留在页面里会被销毁，回来就是一片空白地图。
+     */
+    var trailTrack by remember { mutableStateOf<TrailTrack.Track?>(null) }
+    /** 位置选点的依据图；非 null = 该页有数据 */
+    var gpsEvidence by remember { mutableStateOf<GpsEvidence.Evidence?>(null) }
+
+    // ---- 选择位置 ----
+    /** 「选择位置」正在处理的那张；非 null = 页面开着 */
+    var positionTarget by remember { mutableStateOf<PhotoItem?>(null) }
+    /** 页面打开时的落点：用户改过的 override > 照片现有坐标 > 算法值 */
+    var positionAuto by remember { mutableStateOf<GeoPoint?>(null) }
+    /**
+     * 纯算法值（参考图推出来的），和「照片现在有什么坐标」无关。
+     *
+     * `重置` 要回到它、确认时要用它判断「用户有没有真的动过指针」：
+     * - 没动、而且这就是算法值 → 写 `INFERRED_*`，算推断；
+     * - 动了 → 写 `MANUAL_PICK`，才是手动选点。
+     */
+    var positionAlgo by remember { mutableStateOf<GeoPoint?>(null) }
+    /** 用户当前选中的位置；null = 还没选 */
+    var positionDraft by remember { mutableStateOf<GeoPoint?>(null) }
+    /**
+     * 没坐标也没参考照片时的地图初始视野。
+     *
+     * 直接落 DEFAULT_CENTER（北京）会让人从零开始长途平移 —— 拿相册里第一张带坐标的
+     * 照片当参照，至少落在这一趟旅行经过的地方。
+     */
+    var positionHint by remember { mutableStateOf<GeoPoint?>(null) }
+    /**
+     * 用户在地图上拖出来的位置（按照片路径）。
+     *
+     * 只存在内存里：拖是「这一次写什么」的修正，不改推断结果本身。
+     * 清过位置或重扫相册后要作废 —— 那些照片的锚点已经变了，旧的调整没有意义。
+     */
+    val gpsOverrides = remember { mutableStateMapOf<String, GeoPoint>() }
+    /**
+     * 逐条预览当前停在哪一组（全部 / 会写入 / 低置信 / 不写）。
+     *
+     * 提到这里而不是留在预览页内部：点开一张照片会把预览页关掉，
+     * 返回时若还停在「全部」，用户刚筛出的那一组就白筛了。
+     */
+    var previewSection by remember { mutableStateOf(PreviewSection.ALL) }
+    /**
+     * 详情页正在浏览的集合（照片路径）。
+     *
+     * null = 跟着网格的 [ordered] 走；非 null = 从逐条预览的某一组、
+     * 或核对地图的缩略图点进来 —— 这时左右滑动只在这一批里翻，
+     * 而不是悄悄换成整个相册（那会让用户翻着翻着发现照片全变了）。
+     *
+     * 存路径而不是 PhotoItem：photos 里的对象会因为改时间、改位置被整条替换，
+     * 存快照的话详情页会一直显示旧值。
+     */
+    var viewerPaths by remember { mutableStateOf<List<String>?>(null) }
+    /** 进度对话框的标题（补位置和清位置共用一套进度） */
+    var progressTitle by remember { mutableStateOf("正在写入位置") }
+
+    /**
+     * 整体偏移已移除；自动模式下**不再让修改时间跟随拍摄时间**。
+     *
+     * v2.16 的硬规矩：只有用户在「设置时间」里手动填了修改时间（或手动勾了批量里的
+     * 「跟随」），文件 mtime 才会变。其余任何操作 —— 只改拍摄时间、设位置、清位置 ——
+     * 都必须保持原来的修改时间。固定传 false 就是这条规矩的落点。
+     */
+    fun targetOf(p: PhotoItem): TargetTimes =
+        TimeResolver.resolve(p, 0L, followShot = false)
+
+    /**
+     * 轻提示。
+     *
+     * 单张写入成功、清空成功这类「看一眼就够了」的反馈走这里：
+     * 弹窗要点一下才消失，而用户此时正看着刚改完的那张照片，多一次点击就是打断。
+     * 需要解释原因（失败、部分成功）的仍然用 [message] 弹窗 —— 那种信息量 toast 显示不下。
+     */
+    fun toast(text: String) {
+        // 长一点的信息（写失败原因、警告）给 LONG，否则 SHORT 还没看完就没了
+        val dur = if (text.length > 24) android.widget.Toast.LENGTH_LONG
+        else android.widget.Toast.LENGTH_SHORT
+        android.widget.Toast.makeText(ctx, text, dur).show()
+    }
+
+    /**
+     * 把当前清单写进缓存（去抖 800ms）。
+     *
+     * 读 EXIF 是整条链最贵的一步；缓存让「下次打开 app」直接有内容，
+     * 之后只用 mtime/大小对账，只有变过的文件才重读。
+     */
+    fun saveCache() {
+        cacheJob?.cancel()
+        cacheJob = scope.launch {
+            delay(800)
+            val snapshot = photos.toList()
+            withContext(Dispatchers.IO) { PhotoCache.save(ctx, snapshot) }
+        }
+    }
+
+    /**
+     * 把详情页的坐标交给地图。
+     *
+     * 传的始终是 EXIF 原值（WGS-84）—— 高德要的 GCJ-02 由 MapStage / MapLaunch 各自转，
+     * 不在这里转，因为 GPX 导出用的是 WGS-84，两边共用一个不转换的原值最不容易搞错。
+     */
+    fun openMap(item: PhotoItem) {
+        val lat = item.params.lat ?: return
+        val lon = item.params.lon ?: return
+        val g = GeoPoint(lat, lon)
+        if (!g.isValid) {
+            message = "GPS 是 0,0，不是真实位置"
+            return
+        }
+        mapPin = MapPin(
+            label = item.name,
+            wgs = g,
+            subtitle = item.displayTime?.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),
+            path = item.path
+        )
+        go(AppRoute.MAP_PIN)
+    }
+
+    /**
+     * 打开「地图足迹」：把带坐标的照片按拍摄时间连成线，直接画在内置地图上。
+     *
+     * 这里以前是导出 GPX 文件 —— 菜单上写着「地图上看足迹」，点下去却落一个文件，
+     * 还得再找别的 app 打开。现在同一份数据直接画出来；真要带走，
+     * 足迹页底部还有一个「导出 GPX」，用同一套数据生成，不用来回切。
+     */
+    fun openTrail(items: List<PhotoItem>, title: String) {
+        val photos = items.mapNotNull { p ->
+            val lat = p.params.lat ?: return@mapNotNull null
+            val lon = p.params.lon ?: return@mapNotNull null
+            val g = GeoPoint(lat, lon)
+            if (!g.isValid) return@mapNotNull null
+            TrailTrack.Photo(
+                key = p.path,
+                name = p.name,
+                wgs = g,
+                // 只信 EXIF 时间，没有才退到文件时间：足迹是时间轴，不能乱
+                time = p.exifTime ?: p.mediaModify
+            )
+        }
+        val track = TrailTrack.of(photos, title)
+        if (track.isEmpty) {
+            toast("相册里没有带位置的照片")
+            return
+        }
+        trailTrack = track
+        // 每次从列表进来都重新 fit：足迹是一条新线，不该继承上次的镜头
+        MapCameraMemo.clear()
+        go(AppRoute.TRAIL)
+    }
+
+    /**
+     * 把一批照片导成 GPX，给两步路 / Google Earth 看。
+     *
+     * 不带自己的滤镜：调用方传什么就导什么（这里是「当前相册 ∩ 当前筛选」）。
+     * 视频没有 EXIF GPS，`params.lat` 恒为 null，会被自动略过，不用单独判。
+     */
+    fun exportTrail(items: List<PhotoItem>, title: String) {
+        val pts = items.mapNotNull { p ->
+            val lat = p.params.lat ?: return@mapNotNull null
+            val lon = p.params.lon ?: return@mapNotNull null
+            if (!GeoPoint(lat, lon).isValid) return@mapNotNull null
+            TrackPoint(
+                name = p.name,
+                lat = lat,
+                lon = lon,
+                time = p.exifTime ?: p.mediaModify,
+                // 海拔在界面上是 "43 m" 这种字符串，导出要数字；"—"（含缓存里的 0 m / "-"）转不出数字 → 不写 <ele>
+                altitudeMeters = ParamsFormat.altitudeDisplay(p.params.altitude)
+                    ?.removeSuffix("m")?.trim()?.toDoubleOrNull(),
+                offset = p.params.offsetOriginal
+            )
+        }
+        if (pts.isEmpty()) {
+            message = "相册里没有带位置的照片"
+            return
+        }
+        val fileName = TrailExport.fileName(title)
+        scope.launch {
+            val r = TrailExport.gpx(title, pts, ZoneId.systemDefault(), Instant.now())
+            val saved = withContext(Dispatchers.IO) { TrailFile.save(ctx, fileName, r.xml) }
+            message = if (saved == null) "导出失败" else "已导出 ${r.used} 个点 → ${java.io.File(saved).name}"
+        }
+    }
+
+    val album = currentAlbum
+
+    /**
+     * 当前相册里的照片（相册列表页为空）。
+     *
+     * 曾经试过 `derivedStateOf` 缓存这份过滤，结果相册会**显示为空**：
+     * 派生状态只在登记到依赖时重算，而这条链（photos → albumPhotos → keywordBase →
+     * ordered → groups）嵌套太深，某一环没登记上就永远停在空表。性能收益抵不上这个风险，
+     * 现在老老实实现算 —— 卡顿的真正来源（长按把整表 copy 一遍）已经用选中集合解决了。
+     */
+    val albumPhotos: List<PhotoItem> = when {
+        album == null -> emptyList()
+        album.isAll -> photos
+        else -> photos.filter { it.dirPath == album.path }
+    }
+
+    // ---------------------------------------------------------------- 位置补全
+
+    /**
+     * 用当前相册构建聚类结果。
+     *
+     * 视频不参与：它的坐标存在 MP4 的 `©xyz` 里，改写会让后面所有 box 的偏移整体移动，
+     * 属于重写容器的活，这一版不做。混进来只会让「能补 N 张」这个数字虚高。
+     */
+    /**
+     * 参与推断的样本：**整个相册**，排除视频。
+     *
+     * 抽出来是因为「生成计划」和「逐张核对地图」必须用同一份样本。
+     * 核对图要按 key 查参考照片的坐标与拍摄时间，用当前筛选后的列表会查不到那些锚点。
+     */
+    fun gpsSamples(): List<GpsCluster.Sample> {
+        // 「全部相册」用所有**已加载**的照片：没加载过的相册本来就没读过 EXIF，
+        // 硬加进去只会得到一批没有时间的样本，反而把时间轴弄乱。
+        val base = if (gpsScope == GpsScope.ALL) photos else albumPhotos
+        return base.filter { !it.isVideo }.map { item ->
+            GpsCluster.Sample(
+                key = item.path,
+                // 只信 EXIF 时间。mediaModify 可能是导入那一刻，拿它排时间轴会把顺序彻底搞乱
+                time = item.exifTime,
+                geo = if (item.params.lat != null && item.params.lon != null) {
+                    GeoPoint(item.params.lat!!, item.params.lon!!)
+                } else null
+            )
+        }
+    }
+
+    fun buildGpsPlan(p: GpsCluster.Params): GpsCluster.Plan =
+        GpsCluster.plan(gpsSamples(), p)
+
+    // ---------------------------------------------------------------- 回收站
+
+    /**
+     * 「重扫当前相册」的空引用。
+     *
+     * Kotlin 的局部函数不能前向引用，而 `refreshAlbum` 依赖后面才定义的
+     * `loadAlbum` / `loadAllAlbums`，所以这里先留一个口子，定义好之后再填。
+     */
+    var reloadCurrent: (() -> Unit)? = null
+
+    fun reloadTrash() {
+        trashLoading = true
+        scope.launch {
+            trashEntries = withContext(Dispatchers.IO) { TrashBin.list() }
+            trashLoading = false
+        }
+    }
+
+    fun openTrash() {
+        reloadTrash()
+        go(AppRoute.TRASH)
+    }
+
+    /**
+     * 恢复 / 彻底删除。
+     *
+     * 自己搬文件之后不再有系统确认框：恢复是可逆的，直接做；
+     * 彻底删除仍然要问一次（[purgePending]），删了就找不回来。
+     */
+    fun runTrashAction(action: TrashBin.Action, items: List<TrashBin.Entry>) {
+        if (items.isEmpty() || trashWorking) return
+        trashWorking = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                when (action) {
+                    TrashBin.Action.RESTORE -> TrashBin.restore(ctx, items)
+                    TrashBin.Action.PURGE -> TrashBin.purge(items)
+                }
+            }
+            trashWorking = false
+            purgePending = null
+            val label = if (action == TrashBin.Action.RESTORE) "已恢复" else "已删除"
+            if (r.failed.isEmpty()) {
+                toast("$label ${r.ok} 项")
+            } else {
+                message = "$label ${r.ok} 项，失败 ${r.failed.size} 项"
+            }
+            reloadTrash()
+            // 恢复出来的文件要回到相册里，重扫当前目录
+            if (action == TrashBin.Action.RESTORE && r.ok > 0) reloadCurrent?.invoke()
+        }
+    }
+
+    fun openGpsSheet() {
+        if (gpsWorking) return
+        gpsPlan = buildGpsPlan(gpsParams)
+        go(AppRoute.GPS)
+    }
+
+    /**
+     * 参数一改就重算：预览上的数字必须和最终会写进去的一致。
+     *
+     * 「也写入低置信结果」不影响推断结果本身，只影响写不写 —— 单独走开关就不要重算整本相册，
+     * 拖动三个滑块时每一帧都重建聚类会明显卡手。
+     */
+    fun updateGpsParams(p: GpsCluster.Params) {
+        val onlyToggle = p.copy(writeLowConfidence = gpsParams.writeLowConfidence) == gpsParams
+        gpsParams = p
+        if (!onlyToggle) gpsPlan = buildGpsPlan(p)
+    }
+
+    /**
+     * 换参照范围：整份计划重算。
+     *
+     * 只重建计划、不动参数 —— 「空档多长、要多远」和「拿哪些照片当锚点」是两件事。
+     */
+    fun setGpsScope(s: GpsScope) {
+        if (s == gpsScope) return
+        gpsScope = s
+        if (gpsPlan != null) gpsPlan = buildGpsPlan(gpsParams)
+    }
+
+    /**
+     * 真正要写的那些 = 当前列表 ∩ 推断成功 ∩ 过了置信门槛。
+     *
+     * 聚类按整个相册算（锚点越全越准），但动手只动用户看得见的 ——
+     * 和全选、批量改时间是同一条规矩，否则又会出现「看到 3 张、改了 20 张」。
+     *
+     * 低置信的那批要用户自己打开开关才会进来，判断统一走 `Fix.willWrite`，
+     * 免得「按钮上写 117」和这里实际写的数量漂移。
+     */
+    fun gpsTargets(
+        plan: GpsCluster.Plan,
+        scopeItems: List<PhotoItem>,
+        writeLow: Boolean
+    ): List<Pair<PhotoItem, GpsCluster.Fix>> = scopeItems.mapNotNull { item ->
+        val fix = plan.byKey[item.path] ?: return@mapNotNull null
+        if (!fix.willWrite(writeLow)) return@mapNotNull null
+        item to fix
+    }
+
+    fun runGpsFill(scopeItems: List<PhotoItem>) {
+        val plan = gpsPlan ?: return
+        val targets = gpsTargets(plan, scopeItems, gpsParams.writeLowConfidence)
+            .map { (item, fix) ->
+                // 地图上手动拖过的位置优先 —— 那是用户对着参考照片看过的判断，
+                // 比按时间插出来的点可信；误差也就不再适用
+                val moved = gpsOverrides[item.path]
+                if (moved != null) {
+                    item to fix.copy(geo = moved, accuracyMeters = null, detail = "手动调整")
+                } else {
+                    item to fix
+                }
+            }
+        if (targets.isEmpty()) return
+        gpsWorking = true
+        progressTitle = "正在写入位置"
+        progressDone = 0
+        progressTotal = targets.size
+        scope.launch {
+            val out = GpsFixer.apply(ctx, targets) { done, total ->
+                // 回调在 IO 线程，写 Compose 状态必须回主线程
+                mainHandler.post { progressDone = done; progressTotal = total }
+            }
+            // 写成功的就地更新内存模型，省掉一次全量重扫（重扫要重读几千个 EXIF）
+            for (r in out.results) {
+                val g = r.geo
+                if (!r.ok || g == null) continue
+                val idx = photos.indexOfFirst { it.path == r.path }
+                if (idx < 0) continue
+                val p = photos[idx]
+                photos[idx] = p.copy(
+                    hasGps = true,
+                    // 用实际写进去的那串（含 ;ACC= 误差），详情页马上就能显示「位置误差」
+                    params = p.params.copy(
+                        lat = g.lat,
+                        lon = g.lon,
+                        gpsSource = r.marker ?: r.source.tag
+                    )
+                )
+            }
+            gpsWorking = false
+            saveCache()
+            // 清零，否则下一次「给单张设位置」会误弹出上次批量的进度框
+            progressTotal = 0
+            gpsPlan = null
+            // 批量写完全部退出补全面板：留在面板上没有意义，而且计划已经作废
+            popTo(AppRoute.GPS)
+            // 全成功只 toast；有失败或媒体库没刷新才弹窗说明
+            if (out.fail == 0 && out.mediaStale == 0) {
+                toast("已写入 ${out.ok} 张的位置")
+            } else {
+                // toast 只有一两行，能看清的只有结论；失败清单留给诊断页
+                message = buildString {
+                    append("写入 ${out.ok} 张")
+                    if (out.fail > 0) append("，失败 ${out.fail}")
+                    if (out.mediaStale > 0) append("，${out.mediaStale} 张待刷新")
+                }
+            }
+        }
+    }
+
+    /**
+     * 给单张照片写坐标。
+     *
+     * @param marker 写进 `GPSProcessingMethod` 的来源标记。手动设的用 `MANUAL_*`，
+     *               这样详情页能显示「手动 · 地图选点」，事后也能筛出来撤回。
+     */
+    fun writeLocation(item: PhotoItem, geo: GeoPoint, marker: String) {
+        if (gpsWorking) return
+        gpsWorking = true
+        // 单张不显示进度框（progressTotal = 0 是它的开关）
+        progressTotal = 0
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                GpsFixer.writeOne(ctx, item.path, item.isVideo, geo, marker)
+            }
+            if (r.ok) {
+                val idx = photos.indexOfFirst { it.path == item.path }
+                if (idx >= 0) {
+                    photos[idx] = photos[idx].copy(
+                        hasGps = true,
+                        params = photos[idx].params.copy(
+                            lat = geo.lat,
+                            lon = geo.lon,
+                            gpsSource = marker
+                        )
+                    )
+                }
+            }
+            gpsWorking = false
+            saveCache()
+            if (r.ok && r.warning == null) {
+                toast("已写入位置")
+            } else {
+                message = if (r.ok) "已写入，相册可能延迟" else "写入失败"
+            }
+        }
+    }
+
+    /**
+     * 清空一张照片的位置。
+     *
+     * 只清**本 app 写进去的**（推断 / 手动）：原图坐标是相机记录的事实，删了没法恢复。
+     * 这个判断放在这里而不是界面里，免得详情页「显示按钮」和这里「实际执行」两处条件漂移。
+     */
+    fun runClearLocation(item: PhotoItem) {
+        if (item.isVideo) {
+            message = "视频里没有可清除的位置"
+            return
+        }
+        if (item.params.gpsSourceLabel == null) {
+            message = "这是原图自带的位置，不在可清理的范围内。\n" +
+                "只清本 app 推断或手动写入的坐标 —— 原图坐标删了就找不回来了。"
+            return
+        }
+        if (gpsWorking) return
+        gpsWorking = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                GpsFixer.clearOne(ctx, item.path, item.isVideo)
+            }
+            if (r.ok) {
+                val idx = photos.indexOfFirst { it.path == item.path }
+                if (idx >= 0) {
+                    photos[idx] = photos[idx].copy(
+                        hasGps = false,
+                        params = photos[idx].params.copy(
+                            lat = null,
+                            lon = null,
+                            altitude = null,
+                            gpsSource = null
+                        )
+                    )
+                }
+                // 补全面板的计划是按「谁有坐标」算的，这张刚变成没坐标，旧计划作废
+                gpsPlan = null
+                // 手动拖出来的位置也跟着作废：锚点都变了，那个调整不再有意义
+                gpsOverrides.remove(item.path)
+            }
+            gpsWorking = false
+            clearLocPending = null
+            if (r.ok && r.warning == null) {
+                toast("已清空位置")
+            } else {
+                message = if (r.ok) "已清空，相册可能延迟" else "清除失败"
+            }
+        }
+    }
+
+    /**
+     * 一次清掉一批「本 app 写进去的」位置（推断 / 手动都算，由调用方决定清哪一类）。
+     *
+     * 为什么需要它：补位置是「整批」操作，撤回时一张张点详情页显然不现实。
+     * 范围严格限定在 `gpsSourceLabel != null` —— 原图坐标不在此列
+     * （那是相机记录的事实，删了找不回来）。
+     */
+    fun runClearPositions(items: List<PhotoItem>) {
+        if (gpsWorking || items.isEmpty()) return
+        val paths = items.mapTo(HashSet(items.size * 2)) { it.path }
+        // 先关确认框：否则它和进度框会叠在一起
+        clearAllPending = null
+        gpsWorking = true
+        progressTitle = "正在清除位置"
+        progressDone = 0
+        progressTotal = items.size
+        scope.launch {
+            var ok = 0
+            var fail = 0
+            withContext(Dispatchers.IO) {
+                items.forEachIndexed { i, item ->
+                    val r = GpsFixer.clearOne(ctx, item.path, item.isVideo)
+                    if (r.ok) ok++ else fail++
+                    mainHandler.post { progressDone = i + 1 }
+                }
+            }
+            if (ok > 0) {
+                for (i in photos.indices) {
+                    val p = photos[i]
+                    if (p.path !in paths) continue
+                    photos[i] = p.copy(
+                        hasGps = false,
+                        params = p.params.copy(
+                            lat = null,
+                            lon = null,
+                            altitude = null,
+                            gpsSource = null
+                        )
+                    )
+                }
+                // 补全面板/落点预览都是按「谁有坐标」算的，刚清完旧结果全部作废
+                gpsPlan = null
+                gpsDots = null
+            }
+            gpsWorking = false
+            saveCache()
+            progressTotal = 0
+            clearAllPending = null
+            // 有一条没成功就说明需要看原因，这种情况留给弹窗；全成功只 toast
+            if (fail == 0) toast("已清除 $ok 张的位置")
+            else message = "清除 $ok 张，失败 $fail 张"
+        }
+    }
+
+    /**
+     * 滚动位置必须在这里持有。
+     *
+     * 点进详情页时整个网格会离开组合（`if (viewer != null)` 走另一支），
+     * 如果 LazyGridState 建在网格内部，返回时是全新 state，位置直接丢回顶部。
+     * 相册之间也各记一份：从 A 相册返回列表、再进 B、再回 A，位置都还在。
+     */
+    val albumListState = rememberLazyGridState()
+    val albumGridStates = remember { HashMap<String, LazyGridState>() }
+    val gridState = remember(album?.key) {
+        if (album == null) LazyGridState()
+        else albumGridStates.getOrPut(album.key) { LazyGridState() }
+    }
+
+    // 过滤（保持既有顺序，不在每次重组时重新排序 ——
+    // 否则详情页里改完时间，正在看的那张会被换掉）
+    //
+    // 两个维度是**叠加**的：先按关键词收窄，再按筛选分类。筛选条上的数字也用这个基数算，
+    // 否则搜了 `mp4` 之后还显示「缺 GPS 3」，点进去却是空的。
+    val keywordKeys = remember(keyword) { Keyword.parse(keyword) }
+    val keywordBase: List<PhotoItem> =
+        if (keywordKeys.isEmpty()) albumPhotos
+        else albumPhotos.filter { Keyword.matches(it.name, keywordKeys) }
+    val ordered: List<PhotoItem> = keywordBase
+        .filter { filter.matches(it) }
+        .sortedWith(sortKey.comparator(newestFirst))
+    // 按名称/大小排时顺序是跨月的，再插月份表头只会更乱，所以那两项不分组（空 key 不画表头）
+    // 分表头的粒度跟列数走：格子小（>=5 列）按月，格子大（<=4 列）按日，16 列按年
+    val groupMode = if (sortKey.byMonth) groupModeOf(columns) else GroupMode.NONE
+    val groups: List<Pair<String, List<PhotoItem>>> =
+        if (groupMode != GroupMode.NONE) ordered.groupBy { sortKey.groupOf(it, groupMode) }.toList()
+        else listOf("" to ordered)
+
+    // 排序/筛选/换相册之后回到顶部。
+    //
+    // 不能在点击回调里直接 scrollToItem(0)：LazyGrid 是**按 key 记住可见项**的，
+    // 顺序一变它会把原来那张"追"到新位置 —— 图片少的时候就是"停在最底部"。
+    // 放到 LaunchedEffect 里，等新顺序重组、且锚点重算完之后再归零，才是真的顶部。
+    LaunchedEffect(filter, sortKey, newestFirst, album?.path) {
+        gridState.scrollToItem(0)
+    }
+
+    // 回到首页就把排序菜单收掉：它挂在相册顶栏上，相册都没了还展开着很怪
+    LaunchedEffect(album?.path) { if (album == null) sortMenuOpen = false }
+
+    /**
+     * 「已选」只数**当前筛选与关键词下看得见的**那些。
+     *
+     * 之前数全部 photos，于是筛到「缺 GPS」再全选时，底部会显示一个比屏幕上多得多的数字，
+     * 而且批量操作会连带改掉被筛掉的照片 —— 看到 3 张、实际动了 20 张。
+     */
+    val selectedCount = ordered.count { it.path in selection }
+
+    /** 应用范围：多选模式只作用于勾选的，否则作用于当前相册（含筛选）下的全部 */
+    fun scopeItems(): List<PhotoItem> =
+        if (selectionMode) ordered.filter { it.path in selection } else ordered
+
+    /**
+     * 落点预览的数据。
+     *
+     * 和「写入」共用同一份 [gpsPlan] 与同一个 [GpsCluster.Params.writeLowConfidence] 判断，
+     * 预览里看到什么就写什么，不会出现「预览 117 张、实际写 108 张」。
+     *
+     * 定义在这里而不是更靠前，是因为它要用 [ordered] —— 相册过滤后的顺序，
+     * 也就是用户此刻在屏幕上看到的那些。
+     */
+    fun openGpsDots() {
+        val plan = gpsPlan ?: return
+        val entries = ordered.mapNotNull { item ->
+            val fix = plan.byKey[item.path] ?: return@mapNotNull null
+            if (fix.source == GpsCluster.Source.ORIGINAL) return@mapNotNull null
+            GpsDots.Entry(fix, item.exifTime)
+        }
+        val dots = GpsDots.of(entries, gpsParams.writeLowConfidence)
+        if (dots.isEmpty()) {
+            toast("没有可预览的落点")
+            return
+        }
+        gpsDots = dots.map { d ->
+            MapDot(
+                wgs = d.geo,
+                title = "${d.count} 张照片",
+                snippet = buildString {
+                    val from = d.firstTime?.format(DOT_FMT)
+                    val to = d.lastTime?.format(DOT_FMT)
+                    when {
+                        from == null -> append("没有时间信息")
+                        from == to -> append(from)
+                        else -> append("$from → $to")
+                    }
+                    d.maxAccuracy?.let { append(" · ±${GpsCluster.describeDistance(it)}") }
+                    if (d.lowCount > 0) append(" · 其中 ${d.lowCount} 张低置信")
+                },
+                count = d.count
+            )
+        }
+        go(AppRoute.MAP_DOTS)
+    }
+
+    /**
+     * 打开「位置选点」：一张照片的推断依据 + 可以自己点/拖的位置。
+     *
+     * 详情页点「设置位置」、逐条预览点「位置选点」都走这里 ——
+     * 看参考照片和决定位置本来就是同一件事，分成两页只会让人猜哪个能改。
+     *
+     * 返回回哪儿不用记：从详情页按进来就回详情页，从预览按进来就回预览。
+     */
+    fun openPickPosition(item: PhotoItem) {
+        if (item.isVideo) {
+            toast("视频不参与位置推断")
+            return
+        }
+        val plan = gpsPlan ?: buildGpsPlan(gpsParams)
+        val fix = plan.byKey[item.path]
+        // 已经有坐标的（原图 / 之前写过）也允许进来：手改往往比自动推断准
+        val existing = item.params.lat?.let { la ->
+            item.params.lon?.let { lo -> GeoPoint(la, lo) }
+        }?.takeIf { it.isValid }
+        // 算法值：只有「推断出来的坐标」才算，原图坐标不是推断结果
+        val algo = fix?.geo?.takeIf { it.isValid }?.takeIf { fix?.source?.isInferred == true }
+        val auto = gpsOverrides[item.path] ?: existing ?: algo
+        val samples = gpsSamples()
+
+        positionTarget = item
+        positionAuto = auto
+        positionAlgo = algo
+        positionDraft = auto
+        // 什么都没有的时候，至少把视野落在这一趟旅行经过的地方
+        positionHint = if (auto == null) samples.firstNotNullOfOrNull { it.geo } else null
+        gpsEvidence = if (fix != null && fix.source != GpsCluster.Source.ORIGINAL) {
+            GpsEvidence.of(
+                targetKey = item.path,
+                name = item.name,
+                samples = samples,
+                plan = plan,
+                params = gpsParams,
+                writeLow = gpsParams.writeLowConfidence,
+                override = gpsOverrides[item.path]
+            )
+        } else {
+            null
+        }
+        // 地图页自己会随导航进入；这里只把「要画什么」准备好
+        go(AppRoute.PICK)
+    }
+
+    /**
+     * 点核对地图上的缩略图 → 打开那张照片的详情。
+     *
+     * 浏览集合用**整个相册**而不是当前列表：地图上那几张参考照片可能被筛选
+     * 挡在 [ordered] 之外，用筛选后的列表会出现「点了没反应」或翻不到下一页。
+     */
+    fun openPhotoFromEvidence(key: String) {
+        // 参考照片可能来自**别的相册**（参照范围选了「全部相册」），
+        // 所以先在已加载的全部照片里找，再退回当前相册 / 当前筛选。
+        // 只用 albumPhotos 找的话，跨相册的参考图一点就提示「不在当前相册列表里」。
+        val list = when {
+            photos.any { it.path == key } -> photos.toList()
+            albumPhotos.any { it.path == key } -> albumPhotos
+            else -> ordered
+        }
+        val idx = list.indexOfFirst { it.path == key }
+        if (idx < 0) {
+            toast("找不到这张照片")
+            return
+        }
+        // 注意：**不要**清 positionTarget / gpsEvidence。
+        // 详情页是压在这一页**上面**的一层，返回时这一页还要照原样渲染；
+        // 清掉之后地图只剩一个孤零零的针，看起来就像「啥都没有」。
+        viewerPaths = list.map { it.path }
+        viewerIndex = idx
+        go(AppRoute.VIEWER)
+    }
+
+    fun toggle(path: String, on: Boolean) {
+        selection = if (on) selection + path else selection - path
+    }
+
+    fun enterSelection(item: PhotoItem) {
+        // 长按直接「只选中这一张」：不需要再清一遍全表
+        selection = setOf(item.path)
+        selectionMode = true
+    }
+
+    fun exitSelection() {
+        selectionMode = false
+        selection = emptySet()
+    }
+
+    /**
+     * 全选 / 全不选：**只作用于当前筛选下看得见的项**。
+     *
+     * 原来遍历的是整个 photos 并按目录匹配，于是筛到「缺 GPS」再点全选，
+     * 被筛掉的那些也一起被勾上了；批量改时间时就成了「只看到 3 张、实际改了 20 张」。
+     */
+    fun selectAllVisible(on: Boolean) {
+        // 作用范围仍然是「当前筛选下看得见的那些」，逻辑见 selectAllIn（顺手修掉了取消勾选不生效）
+        val visible = ordered.mapTo(HashSet(ordered.size * 2)) { it.path }
+        selection = selectAllIn(selection, visible, on)
+    }
+
+    /**
+     * 切筛选之前先把「马上要看不见的」从选中集合里摘掉。
+     *
+     * 不这么做的话，勾选状态会留在隐藏项上：底部计数（只数可见）和批量作用范围虽然一致，
+     * 但一换回「全部」，那些幽灵选中又冒出来，用户会莫名其妙。
+     */
+    fun pruneSelection(next: PhotoFilter) {
+        val keeping = keywordBase.asSequence()
+            .filter { next.matches(it) }
+            .mapTo(HashSet()) { it.path }
+        selection = selection.intersect(keeping)
+    }
+
+    // ---------------------------------------------------------------- 索引 / 加载
+
+
+    /**
+     * 把对账结果回写到「首页那份相册摘要」里。
+     *
+     * 相册页和首页其实是两份数据：相册页读的是 [photos]（含 EXIF、可编辑），
+     * 首页读的是 [albums]（只扫目录 + 看文件 mtime）。以前只更新前者，
+     * 于是别处删了照片：相册页里已经没了，首页还挂着旧封面和旧张数 —— 两个页面像在两个世界。
+     *
+     * 封面沿用扫描器的规则：目录里 mtime 最新的那一项。
+     */
+    fun patchAlbumMeta(targets: List<AlbumEntry>, items: List<PhotoItem>, mtimes: Map<String, Long>) {
+        if (albums.isEmpty()) return
+        val mixed = targets.filterNot { it.isAll }
+        if (mixed.isEmpty()) return
+        val byDir = items.groupBy { it.dirPath }
+        val patch = HashMap<String, AlbumEntry>(mixed.size)
+        mixed.forEach { t ->
+            val list = byDir[t.path].orEmpty()
+            var cover: String? = null
+            var newest = Long.MIN_VALUE
+            list.forEach { p ->
+                val m = mtimes[p.path] ?: 0L
+                if (m > newest) {
+                    newest = m
+                    cover = p.path
+                }
+            }
+            patch[t.path] = t.copy(
+                photoCount = list.size,
+                coverPath = cover,
+                newestMtime = newest.coerceAtLeast(0L)
+            )
+        }
+        // 只换这几个字段，别整体替换：整表换会重新排序，首页卡片会在用户眼皮底下跳位置
+        albums = albums.map { a ->
+            val p = patch[a.path] ?: return@map a
+            a.copy(photoCount = p.photoCount, coverPath = p.coverPath, newestMtime = p.newestMtime)
+        }
+    }
+
+    /**
+     * 按目录增量对账 —— 「缓存 + 增量」的核心。
+     *
+     * 只列目录、比 mtime/大小，**只有变过的文件才读 EXIF**；外部删除的条目直接消失。
+     * 结果一次性替换 [photos]（不先清空再等 IO），不会闪一下空相册。
+     *
+     * @param markAllLoaded 这次覆盖了全部相册（「全部照片」）
+     * @param silent 后台对账：不打下拉刷新的圈，也不改顶部统计文案
+     */
+    fun syncAlbums(
+        targets: List<AlbumEntry>,
+        markAllLoaded: Boolean = false,
+        silent: Boolean = false
+    ) {
+        if (targets.isEmpty()) return
+        // 新的顶掉旧的：用户在哪本相册，就只该读那本。旧的 job 先 cancel，
+        // 再用 seq 让它的 IO 循环尽快断掉、结果一律丢弃 ——
+        // 只 cancel 不生效：读文件是阻塞 IO，不检查标记会一直占着线程读完。
+        syncJob?.cancel()
+        val mySeq = syncSeq.incrementAndGet()
+        val stale = { syncSeq.get() != mySeq }
+        syncJob = scope.launch {
+            // 标志在协程体内置位：被 cancel 且还没来得及开跑的那一轮，永远设不到 true，
+            // 也就不会出现「圈转着，但没人负责收」的死状态
+            if (!silent) loadingAlbum = true
+            try {
+                val snapshot = photos.toList()
+                val stamps = HashMap(cacheMtime)
+                val res = withContext(Dispatchers.IO) {
+                    PhotoSync.sync(
+                        ctx, targets, snapshot, stamps, preferFilename, newestFirst,
+                        // 首次进相册（非静默）：读到一批就往前塞一批，不等全部读完
+                        onItems = { batch ->
+                            if (!silent && !stale()) mainHandler.post {
+                                if (stale()) return@post
+                                val have = photos.mapTo(HashSet()) { it.path }
+                                val add = batch.filter { it.path !in have }
+                                if (add.isNotEmpty()) photos.addAll(add)
+                            }
+                        },
+                        shouldStop = stale
+                    )
+                }
+                // 已经被新相册顶掉了：这份结果不能往界面上贴，否则 B 相册里出现 A 的照片
+                if (stale()) return@launch
+                photos.clear()
+                photos.addAll(res.items)
+                cacheMtime.clear()
+                cacheMtime.putAll(res.mtimes)
+                // 首页的封面/张数跟着一起改，不然相册页已经刷新了、首页还是旧的
+                patchAlbumMeta(targets, res.items, res.mtimes)
+                if (markAllLoaded) loadedAll = true
+                if (!silent) {
+                    indexInfo = "「${currentAlbum?.name ?: "全部照片"}」${res.items.size} 项"
+                    // 真读过就顺带报一句，让人知道「不是每次都在扫全量」
+                    if (res.readCount > 0) {
+                        indexInfo = "${res.items.size} 项（重读 ${res.readCount}）"
+                    }
+                }
+                saveCache()
+            } finally {
+                // 只有最新一轮收圈：静默对账顶掉了正在转圈的那一轮，也由它来收
+                if (syncSeq.get() == mySeq) loadingAlbum = false
+            }
+        }
+    }
+
+    /**
+     * 只重扫「目录 / 张数 / 封面」，不动已加载的照片、也不动当前相册。
+     *
+     * 首页那份摘要来自目录扫描，别处增删照片不会自己变；回到前台时扫一遍，
+     * 才不会出现「相册页已经是新照片了，首页封面还在上一张」。全程静默，不转圈。
+     */
+    fun refreshAlbumIndex() {
+        if (indexing || albumScanBusy) return
+        albumScanBusy = true
+        scope.launch {
+            try {
+                val root = File(rootPath.trim())
+                val res = withContext(Dispatchers.IO) { PhotoScanner.scanAlbums(root) }
+                // startIndex 期间由它写 albums，这里让开；没变化就不换实例，
+                // 否则每次回前台首页所有卡片都要重画一遍
+                if (!indexing && (albums.isEmpty() || res != albums)) albums = res
+            } finally {
+                albumScanBusy = false
+            }
+        }
+    }
+
+    /**
+     * 重建「相册列表」（只遍历文件夹，不读 EXIF）。
+     *
+     * @param wipePhotos 换了照片目录才需要：连缓存、缩略图、已加载的条目一起清掉
+     * @param silent 后台静默重建（启动时用）：不清空相册/选择态、不转圈、全屏不该被它挡住。
+     *               扫描完用真实结果替换缓存派生的那份摘要。下拉刷新/换目录走非 silent。
+     */
+    fun startIndex(wipePhotos: Boolean = false, silent: Boolean = false) {
+        // silent 模式不置 indexing，用 albumScanBusy 兜住，避免和回前台的摘要扫描并发写 albums
+        if (indexing || albumScanBusy) return
+        if (silent) albumScanBusy = true
+        if (!silent) {
+            indexing = true
+            indexInfo = "正在统计文件夹…"
+            currentAlbum = null
+            selectionMode = false
+            selection = emptySet()
+            viewerIndex = null
+            viewerPaths = null
+            // 换了目录，之前拖出来的位置全部作废
+            gpsOverrides.clear()
+        }
+        if (wipePhotos) {
+            // 只在这一种情况下清：目录变了，旧条目一条都不该再用
+            photos.clear()
+            cacheMtime.clear()
+            ImageLoader.clear()
+            PhotoCache.clear(ctx)
+        }
+        // silent 模式保留已铺好的相册摘要；只有全新扫描（无缓存）才需要清
+        if (!silent) albums = emptyList()
+        loadedAll = false
+        outcome = null
+        scope.launch {
+            try {
+                val root = File(rootPath.trim())
+                val res = withContext(Dispatchers.IO) {
+                    PhotoScanner.scanAlbums(
+                        root,
+                        onProgress = { dirs, files ->
+                            // 静默重建不刷顶部文案，免得用户看到后台动作在跳数字
+                            if (!silent) mainHandler.post { indexInfo = "已遍历 $dirs 个文件夹 / $files 个媒体…" }
+                        }
+                        // 不再边扫边报：分批推上去会让列表每来一批就重排一次，
+                        // 打开 app 时相册列表一直在跳。缓存里已有摘要，扫完一次性替换更稳。
+                    )
+                }
+                albums = res
+                indexed = true
+                indexInfo = when {
+                    !root.exists() -> "路径不存在：${root.absolutePath}"
+                    res.isEmpty() -> "该目录下没有可处理的照片或视频"
+                    else -> "${res.size} 个相册 · 共 ${res.sumOf { it.photoCount }} 项"
+                }
+                // 已加载过的目录顺手对一次账：外部删了/加了相册，回来就能看到
+                val loaded = res.filter { a -> photos.any { it.dirPath == a.path } }
+                if (loaded.isNotEmpty()) syncAlbums(loaded, silent = true)
+            } finally {
+                if (!silent) indexing = false
+                if (silent) albumScanBusy = false
+            }
+        }
+    }
+
+
+    /**
+     * 用系统文件管理器选目录（SAF `ACTION_OPEN_DOCUMENT_TREE`）。
+     *
+     * 这里只把 tree URI 换成**文件路径**，之后仍然走原来的直接文件访问索引链。
+     * 选完自动重建相册索引 —— 设置页里不再需要「建立索引」按钮，
+     * 也不再展示扫到多少相册。
+     */
+    // 换了目录就整条索引重来：旧缓存一条都不能留，否则会拿别的目录的条目去对账
+    fun switchRoot(path: String) {
+        rootPath = path
+        startIndex(wipePhotos = true)
+    }
+
+    fun openAlbum(a: AlbumEntry) {
+        if (selectionMode) exitSelection()
+        // 进另一个相册就清掉关键词：上一个相册的搜索词带过来只会让人看到一片空白。
+        // 筛选条件保留 —— 逐个相册处理「缺 GPS」是常见流程，别打断。
+        if (keyword.isNotEmpty()) keyword = ""
+        currentAlbum = a
+        // 换相册回到顶部由下面那个 LaunchedEffect(album?.path) 负责，这里不再自己滚
+        val cached = photos.any { it.dirPath == a.path }
+        // 不管上一本相册读没读完：用户现在要看的是 a，就立刻切过去读 a。
+        // 旧 job 由 syncAlbums 里的 seq 机制停掉并丢弃结果，不会串到这本相册里。
+        when {
+            // 「全部照片」还没完整加载过：一次补齐（缓存过的只做 stat，不重读）
+            a.isAll -> if (!loadedAll) syncAlbums(albums, markAllLoaded = true)
+            // 有缓存：先把上次的结果显示出来，同时后台对账（外部改动/删除在这一步被抓到）
+            cached -> syncAlbums(listOf(a), silent = true)
+            // 第一次进这个相册
+            else -> syncAlbums(listOf(a))
+        }
+    }
+
+    // ---------------------------------------------------------------- 下拉刷新
+
+    /**
+     * 换排序方向（菜单里点当前那一项）。
+     *
+     * 只翻方向，不重扫、不动文件：顺序是每次渲染时按 [sortKey] 现排的。
+     */
+    fun flipOrder() {
+        newestFirst = !newestFirst
+    }
+
+    /** 换排序方式：方向跟着这一项的默认值走（时间类从新到旧、名称 A→Z、大小从大到小） */
+    fun chooseSort(key: SortKey) {
+        if (key == sortKey) return
+        sortKey = key
+        newestFirst = key.descFirst
+    }
+
+    /**
+     * 下拉刷新：**增量对账**，不是全量重扫。
+     *
+     * 列一遍目录、比 mtime/大小，只有新增或改过的文件才读 EXIF —— 一万张的相册，
+     * 没动过的时候就是「一次 listFiles + 一万次 stat」，几十毫秒。
+     * 外部软件删了照片、改了 EXIF，这里都会反映出来。
+     */
+    fun refreshAlbum() {
+        val a = currentAlbum ?: return
+        if (loadingAlbum) return
+        if (a.isAll) syncAlbums(albums, markAllLoaded = true)
+        else syncAlbums(listOf(a))
+    }
+
+    reloadCurrent = { refreshAlbum() }
+
+    // ---------------------------------------------------------------- 写入
+
+    /**
+     * 把计划写进文件。
+     *
+     * 反馈只有两种：全成功 → toast；有失败或警告 → 弹窗列清单。
+     */
+    fun runApply(items: List<PhotoItem>) {
+        if (applying) return
+        val pairs = items.mapNotNull { p ->
+            val t = targetOf(p)
+            if (t.hasWork) p to t else null
+        }
+        if (pairs.isEmpty()) {
+            toast("时间没有变化")
+            return
+        }
+        applying = true
+        progressDone = 0
+        progressTotal = pairs.size
+        scope.launch {
+            val r = Applier.apply(ctx, pairs, false, null) { done, total ->
+                mainHandler.post { progressDone = done; progressTotal = total }
+            }
+            for (i in photos.indices) {
+                val hit = r.results.firstOrNull { it.path == photos[i].path && it.ok } ?: continue
+                // 用**回读值**更新，不能用计划值：以前这里把「打算写的时间」直接记进内存，
+                // 底层要是没真写进去，界面就显示成功、相册却还是旧时间，根本无从查起
+                photos[i] = photos[i].copy(
+                    exifTime = hit.shotRead ?: photos[i].exifTime,
+                    mediaModify = hit.modifyRead ?: (hit.times.modify ?: photos[i].mediaModify),
+                    hasGps = photos[i].hasGps
+                )
+            }
+            applying = false
+            // 把**回读到**的真实值写回内存：网格、详情页立刻正确，缓存也跟着对；
+            // 不写回去的话，界面会拿着旧的 exifTime 继续显示，直到下一次重扫
+            r.results.forEach { one ->
+                if (!one.ok) return@forEach
+                val idx = photos.indexOfFirst { it.path == one.path }
+                if (idx < 0) return@forEach
+                val p = photos[idx]
+                photos[idx] = p.copy(
+                    exifTime = one.shotRead ?: p.exifTime,
+                    mediaModify = one.modifyRead ?: p.mediaModify
+                )
+            }
+            saveCache()
+            // 全成功只 toast：让用户为了「知道了」再点一下，纯粹是打断。
+            // 有失败或警告才弹窗 —— 那类信息 toast 显示不下，也不能一闪而过。
+            if (r.fail == 0 && r.warnCount == 0) {
+                toast(
+                    when {
+                        // 全部本来就已经是目标值：这是「无需写入」，不是一次写入成果
+                        r.ok > 0 && r.unchangedCount == r.ok -> "已经是目标值，无需写入"
+                        // 不报具体时间：写在哪个字段、相册跟不跟得上都是另一回事，
+                        // 把时间喷在 toast 里反而让人以为「只改了这一个」
+                        r.ok == 1 -> "时间已写入"
+                        else -> "已写入 ${r.ok} 项"
+                    }
+                )
+            } else {
+                outcome = r
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 重命名
+
+    /**
+     * 重命名用的时间：优先用户设定的拍摄时间，其次文件里现存的 EXIF / 视频头，最后才是推断值。
+     * 和「应用」用的是同一套解析，所以「先改时间再改名」和「先改名再改时间」结果一致。
+     */
+    fun nameTimeOf(p: PhotoItem): LocalDateTime? =
+        targetOf(p).shot ?: p.exifTime ?: p.guessTime
+
+    /** 可重命名的项（有时间的那些） */
+    fun renamable(): List<Pair<PhotoItem, LocalDateTime>> =
+        scopeItems().mapNotNull { p -> nameTimeOf(p)?.let { p to it } }
+
+    /**
+     * 按模板批量改名。
+     *
+     * 只动文件名：扩展名、时间、GPS、媒体库里的两列全都不碰。
+     * 改完必须把内存里的 `file` 一起换掉，否则网格用旧路径取缩略图会全部变成灰块。
+     */
+    fun runRename(template: String) {
+        renameOpen = false
+        val parsed = RenameTemplate.parse(template).getOrNull()
+        if (parsed == null) {
+            message = "重命名模板不可用"
+            return
+        }
+        // 视频用换过前缀的模板：IMG_yyyyMMdd_HHmmss → VID_yyyyMMdd_HHmmss。
+        // 换不动（模板里没有可识别前缀）时两者同一套，靠扩展名区分。
+        val videoTemplate = RenameTemplate.videoVariant(template)
+        val videoParsed = if (videoTemplate == template) parsed
+        else RenameTemplate.parse(videoTemplate).getOrNull() ?: parsed
+
+        val pairs = renamable()
+        if (pairs.isEmpty()) {
+            message = "这些项没有拍摄时间"
+            return
+        }
+        renaming = true
+        progressDone = 0
+        progressTotal = pairs.size
+        scope.launch {
+            val results = withContext(Dispatchers.IO) {
+                val session = MediaRenamer.Session(ctx)
+                val out = ArrayList<MediaRenamer.Result>(pairs.size)
+                pairs.forEachIndexed { i, (p, time) ->
+                    val base = RenameTemplate.format(if (p.isVideo) videoParsed else parsed, time)
+                    out.add(session.renameTo(p, base))
+                    mainHandler.post { progressDone = i + 1 }
+                }
+                out
+            }
+
+            // 成功的把 file 换掉（path / name / dirPath 都是从 file 派生的）
+            val oldToNew = HashMap<String, String>(results.size * 2)
+            results.forEach { r ->
+                val np = r.newPath ?: return@forEach
+                if (np == r.oldPath) return@forEach
+                val idx = photos.indexOfFirst { it.path == r.oldPath }
+                if (idx >= 0) photos[idx] = photos[idx].copy(file = File(np))
+                oldToNew[r.oldPath] = np
+            }
+            if (oldToNew.isNotEmpty()) {
+                // 缩略图缓存按路径存的，旧键不清会一直占着；新路径没缓存，会自己重新解码
+                ImageLoader.forget(oldToNew.keys)
+                albums = albums.map { a ->
+                    val c = a.coverPath
+                    val nc = if (c != null) oldToNew[c] ?: c else null
+                    if (nc == c) a else a.copy(coverPath = nc)
+                }
+            }
+
+            renaming = false
+            saveCache()
+            val failed = results.filter { !it.ok }
+            // 全成功只 toast；失败才弹窗，且只报第一条原因 —— 同一批失败通常是同一个原因
+            if (failed.isEmpty()) {
+                toast("已重命名 ${oldToNew.size} 项")
+            } else {
+                message = "重命名 ${oldToNew.size} 项，失败 ${failed.size} 项"
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 删除
+
+    /**
+     * 从本地状态里移除（**只在确实删成功之后调用**）。
+     * 顺带修正相册的张数与封面 —— 否则列表里那个相册会一直显示删之前的数量，
+     * 封面被删掉的那格还会空着。
+     */
+    fun removeLocal(paths: Set<String>) {
+        if (paths.isEmpty()) return
+        photos.removeAll { it.path in paths }
+        val byDir = paths.groupBy { File(it).parent.orEmpty() }
+        albums = albums.map { a ->
+            val gone = byDir[a.path]?.size ?: 0
+            if (gone == 0) a else {
+                val remain = photos.filter { it.dirPath == a.path }
+                a.copy(
+                    photoCount = (a.photoCount - gone).coerceAtLeast(remain.size),
+                    coverPath = if (a.coverPath != null && a.coverPath in paths) {
+                        remain.firstOrNull()?.path
+                    } else {
+                        a.coverPath
+                    }
+                )
+            }
+        }
+        ImageLoader.forget(paths)
+        paths.forEach { gpsOverrides.remove(it) }
+        paths.forEach { cacheMtime.remove(it) }
+        saveCache()
+        // 删掉的正好是详情页里看的那张：把详情页弹掉，别留一个空壳页
+        if (currentRoute == AppRoute.VIEWER) {
+            popTo(AppRoute.VIEWER)
+        }
+        viewerIndex = null
+        viewerPaths = null
+        // 删完退出多选（这里不调 exitSelection，那个函数定义在后面）
+        if (selectionMode) {
+            selectionMode = false
+            selection = emptySet()
+        }
+    }
+
+    /**
+     * 真正执行删除：**一律搬进自己的回收站**（`DCIM/.globalTrash`）。
+     *
+     * 不走 `MediaStore.createTrashRequest`：那个在不同 ROM 上行为不一致，有的原地改名、
+     * 有的不写 `IS_TRASHED`，结果就是「文件还在原相册、回收站里又看不到」。
+     * 自己搬之后回收站的意义才成立 —— App 里能列出来，也真的能恢复回原目录。
+     */
+    fun doDelete(items: List<PhotoItem>) {
+        deletePending = null
+        if (items.isEmpty()) return
+        scope.launch {
+            val paths = items.map { it.path }
+            val r = withContext(Dispatchers.IO) { TrashBin.moveToTrash(ctx, paths) }
+            val movedPaths = paths.filter { it !in r.failed }.toSet()
+            removeLocal(movedPaths)
+            if (r.failed.isEmpty()) {
+                toast("已移到回收站 ${r.ok} 项")
+            } else {
+                message = "移到回收站 ${r.ok} 项，失败 ${r.failed.size} 项"
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 选择 / 方案
+
+    fun setPlanFor(paths: Set<String>, plan: TimePlan) {
+        for (i in photos.indices) {
+            if (photos[i].path in paths) photos[i] = photos[i].copy(plan = plan)
+        }
+    }
+
+    fun patchPlan(path: String, plan: TimePlan) {
+        val idx = photos.indexOfFirst { it.path == path }
+        if (idx >= 0) photos[idx] = photos[idx].copy(plan = plan)
+    }
+
+    // 有权限后自动建一次索引，打开就能看到相册
+    /**
+     * 回到前台时静默对账。
+     *
+     * 外部相册/文件管理器删了照片、别的 app 改了 EXIF，用户切回来就该看到变化。
+     * 对账只 stat 不读 EXIF，代价很小；正在加载时跳过，避免和下拉刷新打架。
+     */
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event != Lifecycle.Event.ON_RESUME || indexing) return@LifecycleEventObserver
+            val a = currentAlbum
+            when {
+                // 在首页：把每个相册的张数/封面重新扫一遍（只扫目录，不动照片、不转圈）
+                a == null -> refreshAlbumIndex()
+                // 在相册里：对这一目录增量对账，顺手把首页那条摘要也修正
+                !loadingAlbum -> syncAlbums(listOf(a), silent = true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    /**
+     * 启动：缓存既是照片的内容来源，也是相册封面的来源 —— 两者都立刻铺界面。
+     *
+     * 以前每次打开 app 都要先 `scanAlbums` 全量遍历文件夹，那段时间首页是
+     * 「正在建立相册索引…」空状态，用户得干等。现在：
+     * 1. 从缓存的照片按目录派生相册摘要（[AlbumEntry.fromCache]），封面/张数立刻显示；
+     * 2. 真正的目录扫描丢到后台静默跑（[startIndex] 的 silent 模式），扫完用真实结果替换；
+     * 3. 只有变化的文件才重读 EXIF（[PhotoSync] 的 mtime 对账）。
+     * 全程不挡界面：用户一进来就能看到上次的相册和照片，后台慢慢校正。
+     */
+    LaunchedEffect(hasAccess) {
+        if (!hasAccess || indexed || albums.isNotEmpty() || indexing) return@LaunchedEffect
+        val cached = withContext(Dispatchers.IO) { PhotoCache.load(ctx) }
+        val hasCache = cached.isNotEmpty() && photos.isEmpty()
+        if (hasCache) {
+            cached.forEach { cacheMtime[it.item.path] = it.mtimeMs }
+            photos.addAll(cached.map { it.item })
+            // 关键：从缓存派生相册摘要立刻铺首页，不再等全量 scanAlbums
+            albums = AlbumEntry.fromCache(
+                cached.map { it.item.path to it.mtimeMs },
+                File(rootPath.trim())
+            )
+            indexed = true
+            indexInfo = "缓存 ${photos.size} 项 · 正在后台核对"
+        }
+        // 有缓存：后台静默重建，不清空、不转圈，扫完替换；
+        // 没缓存（首次安装）：正常扫描，显示「正在建立索引…」空状态
+        startIndex(silent = hasCache)
+    }
+
+    val viewer = viewerIndex
+    val evidence = gpsEvidence
+    /**
+     * 详情页的浏览集合。
+     *
+     * 从某个分组或核对地图进来时用那一批，否则就是网格当前的筛选结果。
+     * 按路径回查 [photos] 而不是直接用快照：改过时间/位置之后，
+     * 详情页要看到的是新值，不是点进来那一刻的旧对象。
+     *
+     * 只在详情页开着时才算这一份映射 —— 网格页没有理由为它付一次全量哈希。
+     */
+    val viewerItems: List<PhotoItem> = if (viewer == null) {
+        ordered
+    } else {
+        val paths = viewerPaths
+        if (paths == null) {
+            ordered
+        } else {
+            val byPath = photos.associateBy { it.path }
+            paths.mapNotNull { byPath[it] }
+        }
+    }
+    // ---- 页面 ----
+    // 栈顶是谁就渲染谁。以前是一条 if/else 链：分支顺序就是优先级，
+    // viewer 排在 positionTarget 前面时「从地图点缩略图」永远打不开详情；
+    // 现在是「谁在栈顶谁显示」，返回由栈决定，不再有 viewerFromPreview 这类标记。
+    // 栈顶是谁就渲染谁。分支之间互不遮挡，也不再有「顺序即优先级」。
+    // 系统返回由上面的 BackHandler 统一处理（栈深 > 1 才拦截）。
+    when (currentRoute) {
+
+        AppRoute.MAP_PIN -> {
+            MapStage(
+                pin = mapPin,
+                onClose = { back() }
+            )
+        }
+
+        AppRoute.MAP_DOTS -> {
+            // 落点预览：关掉就回补全面板 —— 它是从那儿按进来的，返回栈自己记得
+            MapStage(
+                pin = null,
+                onClose = {
+                    gpsDots = null
+                    back()
+                },
+                dots = gpsDots
+            )
+        }
+
+        AppRoute.TRAIL -> {
+            // 地图足迹：线按拍摄时间连，点停留点进那一处第一张照片的详情。
+            // 详情页压在这一页上面，返回时线还在（栈自己记得），不用手工恢复。
+            val t = trailTrack
+            if (t != null) MapStage(
+                pin = null,
+                onClose = {
+                    trailTrack = null
+                    MapCameraMemo.clear()
+                    back()
+                },
+                trail = t,
+                onOpenPhoto = { key -> openPhotoFromEvidence(key) },
+                // 真要带走时再导出；和地图上这条线用同一批照片，不另挑一遍
+                onExportGpx = {
+                    exportTrail(
+                        if (ordered.any { it.params.hasGps }) ordered else albumPhotos,
+                        t.title
+                    )
+                }
+            )
+        }
+
+        AppRoute.PICK -> {
+            // 「位置选点」：显示推断依据 + 点地图 / 拖针改位置。
+            // 关掉回上一页（详情页或逐条预览），点「确认」才写文件。
+            // 目标为 null 只可能出现在「刚确认完、正在出栈」的那一帧，什么都不画即可。
+            val target = positionTarget
+            if (target != null) MapStage(
+                pin = null,
+                onClose = {
+                    positionTarget = null
+                    gpsEvidence = null
+                    // 关掉这一页就把镜头记忆丢掉：下次再进来重新 fit 到这张的位置
+                    MapCameraMemo.clear()
+                    back()
+                },
+                evidence = evidence,
+                onOpenPhoto = { key -> openPhotoFromEvidence(key) },
+                picking = PickState(
+                    name = target.name,
+                    timeText = target.displayTime?.format(PICK_TIME_FMT) ?: "无时间",
+                    photoPath = target.path,
+                    current = positionDraft,
+                    auto = positionAuto,
+                    hint = positionHint,
+                    onPoint = { geo ->
+                        positionDraft = geo
+                        gpsOverrides[target.path] = geo
+                    },
+                    onReset = {
+                        // 回到参考图算出来的位置；没有参考就清空。
+                        // 注意用的是 positionAlgo 而不是 positionAuto ——
+                        // 后者可能是这张照片原本就有的坐标（原图 / 之前写过的）。
+                        positionDraft = positionAlgo
+                        gpsOverrides.remove(target.path)
+                    },
+                    onConfirm = {
+                        val g = positionDraft
+                        if (g == null) {
+                            toast("还没选位置")
+                        } else {
+                            // 来源按「用户动没动指针」定，不按「从哪一页写的」定：
+                            // 没动过就是算法的推断值 → 写 INFERRED_*；动过才算手动选点。
+                            val fix = (gpsPlan ?: buildGpsPlan(gpsParams)).byKey[target.path]
+                            val existing = target.params.lat?.let { la ->
+                                target.params.lon?.let { lo -> GeoPoint(la, lo) }
+                            }
+                            val inferred = fix?.takeIf { it.source.isInferred }
+                            val marker = when {
+                                // 原样确认一个已经存在的坐标：没变化，别把原图坐标改标成手动
+                                existing != null && g == existing -> null
+                                // 指针没动，用的就是算法的落点
+                                inferred != null && positionAlgo != null && g == positionAlgo ->
+                                    inferred.source.tag +
+                                        (inferred.accuracyMeters?.let { ";ACC=" + it.roundToInt() } ?: "")
+                                else -> "MANUAL_PICK"
+                            }
+                            positionTarget = null
+                            gpsEvidence = null
+                            MapCameraMemo.clear()
+                            back()
+                            if (marker == null) toast("位置没有变化")
+                            else writeLocation(target, g, marker)
+                        }
+                    }
+                )
+            )
+        }
+
+        AppRoute.PREVIEW -> {
+            // 逐条预览：从补全面板按进来，返回栈自己会把它送回去
+            val previewPlan = gpsPlan
+            if (previewPlan != null) GpsPreviewScreen(
+                plan = previewPlan,
+                items = ordered,
+                writeLow = gpsParams.writeLowConfidence,
+                section = previewSection,
+                onSection = { s ->
+                    if (s != previewSection) {
+                        previewSection = s
+                        // 换了一组，条目全变了：停在原位没有意义，还可能超出新列表长度
+                        scope.launch { previewListState.scrollToItem(0) }
+                    }
+                },
+                listState = previewListState,
+                onClose = { back() },
+                onOpen = { list, item ->
+                    // list 是**当前分组**里看得见的那些，不是整个相册：
+                    // 从「会写入」点进去，左右滑动就只在这批里翻。
+                    // 详情页压在预览页上面，返回时预览页与分组都还在。
+                    val idx = list.indexOfFirst { it.path == item.path }
+                    if (idx >= 0) {
+                        viewerPaths = list.map { it.path }
+                        viewerIndex = idx
+                        go(AppRoute.VIEWER)
+                    }
+                },
+                // 逐张核对：地图再压一层，关掉回到预览页
+                onEvidence = { item -> openPickPosition(item) }
+            )
+        }
+
+        AppRoute.VIEWER -> {
+            // 详情页自己去翻的那一页。返回只做一件事：出栈 ——
+            // 从网格进来就回网格，从逐条预览进来就回预览，从位置选点进来就回地图。
+            val index = viewerIndex
+            if (index != null && viewerItems.isNotEmpty()) PhotoViewer(
+                items = viewerItems,
+                initialIndex = index,
+                targetOf = { targetOf(it) },
+                onClose = {
+                    viewerIndex = null
+                    viewerPaths = null
+                    back()
+                },
+                onEditTime = { editing = it },
+                onDelete = { item -> deletePending = listOf(item) },
+                onDiagnose = { item ->
+                    scope.launch {
+                        diagText = withContext(Dispatchers.IO) { Diagnose.text(ctx, item) }
+                    }
+                },
+                // 左滑翻页后把当前页回写：被地图压住再回来时 PhotoViewer 会重建，
+                // 不然 initialIndex 还是最初点进来的那一张
+                onPageChanged = { page -> viewerIndex = page },
+                onShowMap = { item -> openMap(item) },
+                onSetLocation = { item -> openPickPosition(item) },
+                onClearLocation = { item -> clearLocPending = item },
+                onMessage = { message = it },
+                applying = applying
+            )
+        }
+
+        AppRoute.GPS -> {
+            // 全屏页而不是底部抽屉：抽屉从子界面（逐条预览 / 地图 / 文件选择器）返回时
+            // 会重新进入组合，先播收起动画再播弹出动画 —— 看起来就是「消失又弹出」。
+            // 换成普通页面，返回时它一直在，不存在重新进场。
+            val plan = gpsPlan
+            if (plan == null) {
+                PanelScaffold(title = "补全位置", onBack = { back() }) {
+                    Text("正在计算…", fontSize = AppText.Label, modifier = Modifier.padding(24.dp))
+                }
+            } else {
+                // 统计只看当前列表：按钮上写多少张，就真改多少张
+                val visibleFixes = ordered.mapNotNull { plan.byKey[it.path] }
+                val summary = GpsSummary.of(visibleFixes)
+                val writeLow = gpsParams.writeLowConfidence
+                // 「N 张照片 / M 张带坐标」跟着参照范围走：选了「全部相册」就该显示全部的数字，
+                // 否则用户会以为只用了当前相册
+                val sampleBase = if (gpsScope == GpsScope.ALL) photos else albumPhotos
+                val dotCount = remember(plan, ordered, writeLow) {
+                    val entries = ordered.mapNotNull { item ->
+                        val fix = plan.byKey[item.path] ?: return@mapNotNull null
+                        if (fix.source == GpsCluster.Source.ORIGINAL) return@mapNotNull null
+                        GpsDots.Entry(fix, item.exifTime)
+                    }
+                    GpsDots.of(entries, writeLow).size
+                }
+                GpsPanelScreen(
+                    plan = plan,
+                    summary = summary,
+                    params = gpsParams,
+                    onParams = { updateGpsParams(it) },
+                    // 只预览「会被写进去」的那些，原图和推不出来的都跳过
+                    preview = gpsTargets(plan, ordered, gpsParams.writeLowConfidence)
+                        .take(4)
+                        .map { (item, fix) ->
+                            GpsPreviewRow(
+                                name = item.name,
+                                time = item.exifTime,
+                                source = fix.source,
+                                detail = fix.detail,
+                                accuracyMeters = fix.accuracyMeters
+                            )
+                        },
+                    photoCount = sampleBase.count { !it.isVideo },
+                    hasGpsCount = sampleBase.count { !it.isVideo && it.params.hasGps },
+                    videoCount = sampleBase.count { it.isVideo },
+                    scope = gpsScope,
+                    albumCount = albumPhotos.count { !it.isVideo },
+                    allCount = photos.count { !it.isVideo },
+                    onScope = { s ->
+                        setGpsScope(s)
+                        // 「全部相册」还没加载过：先把没读过的相册读进来，
+                        // 否则两档拿到的是同一批照片，切了等于没切
+                        if (s == GpsScope.ALL && !loadedAll && !loadingAlbum) syncAlbums(albums, markAllLoaded = true)
+                    },
+                    working = gpsWorking,
+                    // 写入会改原图文件，先弹确认框（面板上的 N 张只是"预计"，以确认框里的为准）
+                    onApply = { gpsWriteConfirm = true },
+                    onPreview = { go(AppRoute.PREVIEW) },
+                    onDots = { openGpsDots() },
+                    dotCount = dotCount,
+                    scroll = gpsScroll,
+                    onBack = { if (!gpsWorking) back() }
+                )
+            }
+        }
+
+        AppRoute.TRASH -> {
+            // 回收站压在设置页上面（从设置进来），返回自动回设置
+            TrashScreen(
+                entries = trashEntries,
+                loading = trashLoading,
+                working = trashWorking,
+                state = trashGridState,
+                onBack = { back() },
+                onRestore = { list -> runTrashAction(TrashBin.Action.RESTORE, list) },
+                // 彻底删除不可恢复：先记下来弹确认框，确认后才真删
+                onPurge = { list -> purgePending = list },
+                // 清空 = 删掉回收站里所有东西，同样走确认
+                onEmpty = { purgePending = trashEntries }
+            )
+        }
+
+        AppRoute.SETTINGS -> {
+            SettingsScreen(
+                hasAccess = hasAccess,
+                onRequestAccess = onRequestAccess,
+                preferFilename = preferFilename,
+                onPreferFilename = { on ->
+                    preferFilename = on
+                    // 这个开关直接决定「拍摄时间从哪来」，缓存里的时间、来源、备注全都作废。
+                    // 清掉重读一次当前相册，而不是等下次启动才发现对不上。
+                    cacheMtime.clear()
+                    PhotoCache.clear(ctx)
+                    val a = currentAlbum
+                    photos.clear()
+                    if (a != null) syncAlbums(listOf(a))
+                },
+                onShowCrash = {
+                    // 设置页留着，诊断弹窗浮在上面 —— 关掉弹窗还在设置页
+                    diagText = CrashLog.read(ctx) ?: "还没有崩溃记录"
+                },
+                onOpenTrash = { openTrash() },
+                onOpenAbout = { go(AppRoute.ABOUT) },
+                scroll = settingsScroll,
+                onBack = { back() }
+            )
+        }
+
+        AppRoute.ABOUT -> {
+            AboutScreen(scroll = aboutScroll, onBack = { back() })
+        }
+
+        // 网格页（栈底）
+        else -> {
+            BackHandler(enabled = album != null || selectionMode) {
+                if (selectionMode) exitSelection() else currentAlbum = null
+            }
+
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                // 内容一律画到系统栏后面，系统栏的避让交给各个控件自己：
+                // 顶栏是 AppTopBar（自带状态栏高度），底栏是浮层（自带手势条高度）。
+                // 以前这里用默认值，Scaffold 会把导航栏那一整条从内容里扣掉，
+                // 手势条后面就只剩一块页面背景 —— 看着就是「底部多了条白条、没沉浸」。
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                topBar = {
+                    // 和其它页面共用 AppTopBar：统一 56dp 高、导航图标位、左右边距
+                    AppTopBar(
+                        modifier = Modifier
+                            .background(MaterialTheme.colorScheme.background)
+                            .statusBarsPadding(),
+                        // 首页（无相册、非多选）没有返回/叉图标，标题直接贴左，不留空图标位；
+                        // 多选态是叉、相册内是返回箭头，这两种要保留 48dp 图标位
+                        navIconSpace = selectionMode || album != null,
+                        title = {
+                            Text(
+                                when {
+                                    selectionMode -> "已选 $selectedCount 项"
+                                    album == null -> "相册"
+                                    else -> album.name
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = AppText.Title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        navigationIcon = {
+                            when {
+                                // 退出多选用一个叉，和其他页面的返回箭头区分开：
+                                // 箭头是"回上一层"，叉是"结束当前这个临时状态"
+                                selectionMode -> IconButton(onClick = { exitSelection() }) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "退出多选"
+                                    )
+                                }
+
+                                album != null -> IconButton(onClick = { currentAlbum = null }) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "返回相册"
+                                    )
+                                }
+
+                                else -> {}
+                            }
+                        },
+                        actions = {
+                            if (selectionMode) {
+                                // 批量动作统一放底栏，顶栏只留「选中范围 + 全选」。
+                                // 图标本身就是状态：蓝色 = 已经全选，再点一下变回普通色 = 取消全选
+                                val allSelected = ordered.isNotEmpty() &&
+                                    ordered.all { it.path in selection }
+                                IconButton(onClick = { selectAllVisible(!allSelected) }) {
+                                    ChecklistIcon(
+                                        allSelected = allSelected,
+                                        tint = if (allSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            } else {
+                                if (album != null) {
+                                    // 看足迹、补位置、清推断位置都跟「位置」有关，合成一个菜单：
+                                    // 顶栏已经挤了，再拆开就放不下
+                                    Box {
+                                        TextButton(
+                                            onClick = { locMenuOpen = true },
+                                            enabled = albumPhotos.isNotEmpty() && !applying && !renaming && !gpsWorking,
+                                            // 文字不染主色：跟其他顶栏按钮一致，图标已经足够提示
+                                            colors = ButtonDefaults.textButtonColors(
+                                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                                disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                            ),
+                                            contentPadding = PaddingValues(start = 6.dp, end = 8.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    Icons.Filled.LocationOn,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("位置", fontSize = AppText.Body)
+                                            }
+                                        }
+                                        DropdownMenu(
+                                            expanded = locMenuOpen,
+                                            onDismissRequest = { locMenuOpen = false }
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("查看地图足迹", fontSize = AppText.Body) },
+                                                // 一张带坐标的都没有时，连不成线
+                                                enabled = albumPhotos.any { it.params.hasGps },
+                                                onClick = {
+                                                    locMenuOpen = false
+                                                    openTrail(
+                                                        // 菜单是按「这个相册里有坐标」亮的；当前筛选
+                                                        // 恰好把有坐标的都筛掉了就退回整个相册，
+                                                        // 否则点进来只换来一句「没有带位置的照片」
+                                                        if (ordered.any { it.params.hasGps }) ordered
+                                                        else albumPhotos,
+                                                        (album?.name ?: "照片") + " 足迹"
+                                                    )
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("补全拍摄位置", fontSize = AppText.Body) },
+                                                // 没有锚点就推不出任何东西
+                                                enabled = albumPhotos.any { it.params.hasGps } && !gpsWorking,
+                                                onClick = {
+                                                    locMenuOpen = false
+                                                    openGpsSheet()
+                                                }
+                                            )
+                                            HorizontalDivider()
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        "清除本相册的位置",
+                                                        fontSize = AppText.Body,
+                                                        color = MaterialTheme.colorScheme.error
+                                                    )
+                                                },
+                                                // 故意不禁用：没有可清项时也要点得动，
+                                                // 否则用户只会觉得「按了没反应」
+                                                enabled = !gpsWorking,
+                                                onClick = {
+                                                    locMenuOpen = false
+                                                    val inferred = albumPhotos.filter { it.params.gpsIsInferred }
+                                                    val manual = albumPhotos.filter { it.params.gpsIsManual }
+                                                    if (inferred.isEmpty() && manual.isEmpty()) {
+                                                        toast("这个相册没有可清除的位置")
+                                                    } else {
+                                                        // 默认只清推断的：手动选点是人自己挑的，得单独勾
+                                                        clearPickInferred = inferred.isNotEmpty()
+                                                        clearPickManual = false
+                                                        clearAllPending = inferred + manual
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                // 「多选」入口只剩长按（底栏右侧那句提示），顶栏不再摆同义按钮
+                                if (album != null) {
+                                    // 排序：按钮上的箭头是**当前**方向，点开是四种排序方式；
+                                    // 点当前那一项换方向，点别的项换方式。箭头只画在生效的那一行前面
+                                    Box {
+                                        IconButton(onClick = { sortMenuOpen = true }) {
+                                            Icon(
+                                                if (newestFirst) Icons.Filled.KeyboardArrowDown
+                                                else Icons.Filled.KeyboardArrowUp,
+                                                contentDescription = "排序方式：${sortKey.label}"
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = sortMenuOpen,
+                                            onDismissRequest = { sortMenuOpen = false }
+                                        ) {
+                                            SortKey.entries.forEach { k ->
+                                                val active = k == sortKey
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            // 只在当前项画箭头，其余留等宽空位，
+                                                            // 四行文字才对得齐
+                                                            Box(Modifier.width(22.dp)) {
+                                                                if (active) {
+                                                                    Icon(
+                                                                        if (newestFirst) Icons.Filled.KeyboardArrowDown
+                                                                        else Icons.Filled.KeyboardArrowUp,
+                                                                        contentDescription = null,
+                                                                        tint = MaterialTheme.colorScheme.primary
+                                                                    )
+                                                                }
+                                                            }
+                                                            Text(
+                                                                k.label,
+                                                                fontSize = AppText.Body,
+                                                                color = if (active) MaterialTheme.colorScheme.primary
+                                                                else MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        sortMenuOpen = false
+                                                        if (active) flipOrder() else chooseSort(k)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    // 「设置」只在首页有：相册里要的是看图/改图的动作，
+                                    // 设置是全局的，退出去再进更符合直觉
+                                    IconButton(onClick = { go(AppRoute.SETTINGS) }) {
+                                        Icon(
+                                            Icons.Filled.Settings,
+                                            contentDescription = "设置"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    )
+                },
+                bottomBar = {
+                    // 故意留空：底栏改成浮在内容上的浮层（见下面的 Box）。
+                    // 放在 Scaffold 的 bottomBar 槽里会占掉一条内容高度，网格就画不到手势条后面，
+                    // 而且它的「有/没有」会改变 Scaffold 的 padding —— 就是刷新时那下「闪」。
+                }
+            ) { pad ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(pad)
+                ) {
+                    Column(Modifier.fillMaxSize()) {
+                        // 固定 3dp 的进度槽，而不是「要显示就往 Column 里插一条」：
+                        // 插/抽一次，下面的列表就整体上下跳 3dp。槽一直在，只是里面有时有东西。
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                        ) {
+                            // 下拉刷新有它自己的转圈，再叠一条线只是多一处闪，所以让开
+                            if (indexing || loadingAlbum) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                )
+                            }
+                        }
+
+                        when {
+                            !hasAccess -> PermissionCard(onRequestAccess)
+
+                            album == null -> {
+                                val total = albums.sumOf { it.photoCount }
+                                when {
+                                    // 扫到相册就直接摆出来，边扫边补；不再用「正在建立索引」挡界面
+                                    albums.isNotEmpty() -> PullToRefreshBox(
+                                        isRefreshing = indexing && pullIndex,
+                                        onRefresh = { pullIndex = true; startIndex() },
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        AlbumList(
+                                            albums = albums + AlbumEntry.all(File(rootPath.trim()), total),
+                                            state = albumListState,
+                                            onOpen = { openAlbum(it) },
+                                            // 列表一直画到手势条后面，只把最后一行让开那一条
+                                            bottomInset = navBottom
+                                        )
+                                    }
+
+                                    // 一张都还没扫到 / 还没开始扫：只转圈，不摆文案
+                                    indexing || !indexed -> LoadingPane()
+
+                                    else -> AlbumEmptyState(
+                                        title = "没有找到照片",
+                                        detail = indexInfo.ifEmpty { "先确认照片目录" },
+                                        action = "去设置目录",
+                                        onAction = { go(AppRoute.SETTINGS) }
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                when {
+                                    // 首次进相册：读到多少就画多少，没读到的位置留给进度条
+                                    albumPhotos.isEmpty() && loadingAlbum -> LoadingPane()
+
+                                    albumPhotos.isEmpty() -> {
+                                        FilterBar(filter, { filter = it }, emptyMap())
+                                        GridPlaceholder("这个相册里没有可处理的照片或视频", "回到相册列表换一个")
+                                    }
+
+                                    else -> {
+                                        KeywordBar(
+                                            keyword = keyword,
+                                            hits = keywordBase.size,
+                                            total = albumPhotos.size,
+                                            onKeyword = { keyword = it }
+                                        )
+                                        FilterBar(
+                                            filter = filter,
+                                            onFilter = { f ->
+                                                // 换了筛选条件，条目集合全变了，停在原来那个索引上没有意义
+                                                if (f != filter) {
+                                                    // 先摘掉马上要隐藏的选中，再换筛选 —— 顺序反了 counts 就对不上
+                                                    pruneSelection(f)
+                                                    // 回顶部交给上面那个 LaunchedEffect(filter, …)：这里先滚，
+                                                    // 会被 LazyGrid「按 key 追可见项」再拽回去
+                                                    filter = f
+                                                }
+                                            },
+                                            counts = mapOf(
+                                                PhotoFilter.ALL to keywordBase.size,
+                                                PhotoFilter.NO_EXIF to keywordBase.count { it.exifTime == null },
+                                                PhotoFilter.NO_GPS to keywordBase.count { !it.hasGps && !it.isVideo },
+                                                PhotoFilter.INFERRED_GPS to keywordBase.count { it.params.gpsSourceLabel != null },
+                                                PhotoFilter.INCONSISTENT to keywordBase.count { it.timesInconsistent }
+                                            )
+                                        )
+                                        if (ordered.isEmpty()) {
+                                            GridPlaceholder(
+                                                if (keywordKeys.isNotEmpty()) "没有名字里带「$keyword」的项目" else "当前筛选下没有照片",
+                                                if (keywordKeys.isNotEmpty()) "换个关键词，或者清空搜索框" else "换个筛选条件试试"
+                                            )
+                                        } else {
+                                            // 下拉刷新：只重扫这一目录，别把补全计划、勾选状态一起清掉。
+                                            // 转圈只在用户主动下拉时出现，首次进相册由中间的 LoadingPane 负责
+                                            PullToRefreshBox(
+                                                isRefreshing = loadingAlbum && pullAlbum,
+                                                onRefresh = { pullAlbum = true; refreshAlbum() },
+                                                modifier = Modifier.fillMaxSize()
+                                            ) {
+                                                PhotoGrid(
+                                                    groups = groups,
+                                                    columns = columns,
+                                                    selectionMode = selectionMode,
+                                                    selectedPaths = selection,
+                                                    state = gridState,
+                                                    onOpen = { item ->
+                                                        val idx = ordered.indexOfFirst { it.path == item.path }
+                                                        if (idx >= 0) {
+                                                            // 浏览集合在这一刻**定死**：拍下当前这一批的路径。
+                                                            // 之前传 null 表示"跟着 ordered 实时走"，可是相册还在流式加载时
+                                                            // ordered 会不断变长、顺序也会重排 —— 于是详情页里的"当前张"
+                                                            // 被后面的新照片顶走，看起来像自己在翻页，总张数还一直涨。
+                                                            // 用路径快照：张数固定、当前张固定，照片内容仍按路径取最新值。
+                                                            viewerPaths = ordered.map { it.path }
+                                                            viewerIndex = idx
+                                                            go(AppRoute.VIEWER)
+                                                        }
+                                                    },
+                                                    onToggle = { toggle(it.path, it.path !in selection) },
+                                                    onEnterSelection = { enterSelection(it) },
+                                                    // 手势条 + 浮层底栏：最后一行能滚到它们上面，
+                                                    // 而网格本身仍然铺到屏幕最底下（照片从底栏下面穿过去）
+                                                    bottomInset = navBottom + BAR_SPACE,
+                                                    // 双指缩放换列数：列数设置从设置页挪到了手指上
+                                                    onColumns = { n ->
+                                                        columns = normalizeColumns(n)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 底栏是浮在内容上的浮层：不占内容高度，也不参与「有/没有」的结构切换。
+                    // 下拉刷新、进出多选都只是它内部文字和按钮变，这层壳始终在 —— 界面不会再闪。
+                    if (album != null && albumPhotos.isNotEmpty()) {
+                        GalleryBottomBar(
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                            selectionMode = selectionMode,
+                            selected = selectedCount,
+                            total = ordered.size,
+                            willApply = scopeItems().size,
+                            applying = applying,
+                            renaming = renaming,
+                            onRename = { renameOpen = true },
+                            onSetTime = { batchEditing = true },
+                            onDelete = {
+                                val picked = ordered.filter { it.path in selection }
+                                if (picked.isEmpty()) toast("还没勾选项目") else deletePending = picked
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 进度对话框只服务批量操作；单张（progressTotal 被清零）不弹
+    if (gpsWorking && progressTotal > 0) {
+        ProgressDialog(progressTitle, progressDone, progressTotal)
+    }
+
+    // ---- 单张设置时间 ----
+    editing?.let { item ->
+        val t = targetOf(item)
+        TimeEditorDialog(
+            title = "设置时间",
+            subject = item.name,
+            currentShot = item.exifTime?.format(FMT_FULL),
+            currentModify = item.mediaModify?.format(FMT_FULL),
+            initialShot = t.shot?.format(FMT_FULL) ?: "",
+            initialModify = t.modify?.format(FMT_FULL) ?: "",
+            onDismiss = { editing = null },
+            onConfirm = { shot, modify, followShot, useGuess ->
+                patchPlan(item.path, TimeResolver.planOf(shot, modify, followShot, useGuess))
+                editing = null
+                if (shot == null && modify == null && !followShot && !useGuess) {
+                    // 两个输入框留空、两个开关都没开 = 没有任何修改请求。
+                    // 以前这里照样走 runApply，计划回到 AUTO → 按推断值写了一遍，
+                    // 于是「留空什么都不填」反而 toast「时间已写入」。
+                    toast("未填写时间，未做修改")
+                } else {
+                    // 确认即写入：原来还要再点一次「写入这张」，那一步纯属多余。
+                    // 这里必须重新取列表里的对象 —— item 是打开对话框那一刻的快照，plan 不在它身上
+                    photos.firstOrNull { it.path == item.path }?.let { fresh ->
+                        runApply(listOf(fresh))
+                    }
+                }
+            }
+        )
+    }
+
+    // ---- 批量设置时间 ----
+    if (batchEditing) {
+        val scope = scopeItems()
+        val count = scope.size
+        // 「跟随拍摄时间」时，一张照片得有可跟随的拍摄时间（EXIF 优先，其次推断值）
+        val anchors = scope.count { it.exifTime != null || it.guessTime != null }
+        TimeEditorDialog(
+            title = "批量设置时间",
+            subject = if (selectionMode) "将应用到已选的 $count 项" else "将应用到当前相册的 $count 项",
+            hint = buildString {
+                if (anchors < count) {
+                    append("其中 ${count - anchors} 项没有任何拍摄时间可用，跟随模式下只改拍摄时间。")
+                }
+            },
+            initialShot = "",
+            initialModify = "",
+            onDismiss = { batchEditing = false },
+            onConfirm = { shot, modify, followShot, useGuess ->
+                if (!followShot && !useGuess && shot == null && modify == null) {
+                    toast("两个时间都未填写，没有可写入的内容")
+                } else {
+                    val scopeNow = scopeItems()
+                    val paths = scopeNow.mapTo(HashSet()) { it.path }
+                    setPlanFor(paths, TimeResolver.planOf(shot, modify, followShot, useGuess))
+                    batchEditing = false
+                    // 对话框就是确认步：确认后直接写，不再多一步「应用」。
+                    // 重新取一遍列表对象，否则 runApply 拿到的是改 plan 之前的快照
+                    runApply(scopeItems())
+                }
+            }
+        )
+    }
+
+    // ---- 批量重命名 ----
+    if (renameOpen) {
+        val pairs = renamable()
+        RenameDialog(
+            subject = if (selectionMode) "已选 ${pairs.size} 项" else "当前列表 ${pairs.size} 项",
+            template = renameTemplate,
+            samples = pairs.take(4).map { (p, t) -> RenameSample(p.name, t, p.isVideo) },
+            skipCount = scopeItems().size - pairs.size,
+            onTemplate = { renameTemplate = it },
+            onDismiss = { renameOpen = false },
+            onConfirm = { runRename(it) }
+        )
+    }
+
+    if (renaming) ProgressDialog("正在重命名", progressDone, progressTotal)
+
+    if (applying) ProgressDialog("正在写入", progressDone, progressTotal)
+
+    outcome?.let { r ->
+        // 全成功且无警告：一条 toast 收工；有失败或有警告才弹窗说清原因。
+        if (r.fail == 0 && r.warnCount == 0) {
+            LaunchedEffect(r) {
+                outcome = null
+                toast("已写入 ${r.ok} 项")
+            }
+        } else {
+            val warned = r.results.filter { it.ok && it.warning != null }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { outcome = null },
+                title = {
+                    Text(if (r.fail == 0) "时间已写入" else "部分写入失败", fontSize = AppText.Title)
+                },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        // 正文统一 14sp：之前 13/12/13 混着，看着碎。
+                        Text(
+                            if (r.fail > 0) "已写入 ${r.ok} 项时间，${r.fail} 项失败"
+                            else "已写入 ${r.ok} 项时间",
+                            fontSize = AppText.Body
+                        )
+                        if (warned.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "${warned.size} 项只写入了一部分：",
+                                fontSize = AppText.Body,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            warned.take(6).forEach {
+                                Text(
+                                    "· ${it.name}：${it.warning}",
+                                    fontSize = AppText.Body,
+                                    color = Color(0xFFB26A00),
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+                            if (warned.size > 6) {
+                                Text(
+                                    "· 另有 ${warned.size - 6} 项同类情况",
+                                    fontSize = AppText.Body,
+                                    color = Color(0xFFB26A00),
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+                        }
+                        if (r.failedNames.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "写入失败：",
+                                fontSize = AppText.Body,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            r.failedNames.take(6).forEach {
+                                Text(
+                                    "· $it",
+                                    fontSize = AppText.Body,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { outcome = null }) { Text("知道了") }
+                }
+            )
+        }
+    }
+
+    // ---- 清空「本相册的位置」确认：推断 / 手动分开勾 ----
+    clearAllPending?.let { all ->
+        val inferred = remember(all) { all.filter { it.params.gpsIsInferred } }
+        val manual = remember(all) { all.filter { it.params.gpsIsManual } }
+        val chosen = buildList {
+            if (clearPickInferred) addAll(inferred)
+            if (clearPickManual) addAll(manual)
+        }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { clearAllPending = null },
+            title = { Text("清除本相册的位置？", fontSize = AppText.Title) },
+            text = {
+                Column {
+                    Text(
+                        "原图自带的坐标不在范围内。",
+                        fontSize = AppText.Label,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    ClearPickRow(
+                        title = "推断选点",
+                        detail = if (inferred.isEmpty()) "没有" else "${inferred.size} 张",
+                        checked = clearPickInferred,
+                        enabled = inferred.isNotEmpty(),
+                        onChange = { clearPickInferred = it }
+                    )
+                    ClearPickRow(
+                        title = "手动选点",
+                        detail = if (manual.isEmpty()) "没有" else "${manual.size} 张",
+                        checked = clearPickManual,
+                        enabled = manual.isNotEmpty(),
+                        onChange = { clearPickManual = it }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { runClearPositions(chosen) },
+                    enabled = chosen.isNotEmpty()
+                ) {
+                    Text(
+                        if (chosen.isEmpty()) "选择要清除的" else "清除 ${chosen.size} 张",
+                        color = if (chosen.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { clearAllPending = null }) { Text("取消") }
+            }
+        )
+    }
+
+    // ---- 清空位置确认 ----
+    clearLocPending?.let { item ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { clearLocPending = null },
+            title = { Text("清空这张照片的位置？", fontSize = AppText.Title) },
+            text = {
+                Column {
+                    Text(
+                        item.name,
+                        fontSize = AppText.Label,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "会删掉文件里的经纬度和来源标记，恢复成没有位置。",
+                        fontSize = AppText.Label
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "现在的位置是「${item.params.gpsSourceLabel ?: "未知"}」。",
+                        fontSize = AppText.Label,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { runClearLocation(item) }) {
+                    Text("清空", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { clearLocPending = null }) { Text("取消") }
+            }
+        )
+    }
+
+    // ---- 批量写入位置确认 ----
+    if (gpsWriteConfirm) {
+        val plan = gpsPlan
+        val willWrite = if (plan == null) emptyList()
+        else gpsTargets(plan, ordered, gpsParams.writeLowConfidence)
+        val low = willWrite.count { it.second.source.isLow }
+        val moved = willWrite.count { gpsOverrides[it.first.path] != null }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { gpsWriteConfirm = false },
+            title = { Text("写入 ${willWrite.size} 张照片的位置？", fontSize = AppText.Title) },
+            text = {
+                Column {
+                    Text(
+                        "只会改文件里的经纬度，不动拍摄时间。写错了可以在详情页清空或重新选点。",
+                        fontSize = AppText.Label
+                    )
+                    if (low > 0) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "其中 $low 张是低置信结果（面板里打开了「也写入低置信」）。",
+                            fontSize = AppText.Label,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (moved > 0) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "其中 $moved 张用的是地图上手动调整的位置。",
+                            fontSize = AppText.Label,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    gpsWriteConfirm = false
+                    runGpsFill(ordered)
+                }) { Text("写入") }
+            },
+            dismissButton = {
+                TextButton(onClick = { gpsWriteConfirm = false }) { Text("取消") }
+            }
+        )
+    }
+
+    // ---- 删除确认 ----
+    deletePending?.let { list ->
+        val n = list.size
+        val sample = list.firstOrNull()
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deletePending = null },
+            title = { Text(if (n == 1) "删除这 1 项？" else "删除 $n 项？", fontSize = AppText.Title) },
+            text = {
+                Column {
+                    if (n == 1 && sample != null) {
+                        Text(
+                            sample.name,
+                            fontSize = AppText.Label,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    Text("移到系统「最近删除」，可在设置 → 回收站里恢复。", fontSize = AppText.Label)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "不在媒体库里的文件只能直接删掉，恢复不了。",
+                        fontSize = AppText.Label,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { doDelete(list) }) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletePending = null }) { Text("取消") }
+            }
+        )
+    }
+
+    // ---- 回收站里彻底删除的确认（删了就找不回来，必须问一次） ----
+    purgePending?.let { list ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { purgePending = null },
+            title = {
+                Text(
+                    if (list.size == 1) "彻底删除这 1 项？" else "彻底删除 ${list.size} 项？",
+                    fontSize = AppText.Title
+                )
+            },
+            text = { Text("删除后找不回来。", fontSize = AppText.Label) },
+            confirmButton = {
+                TextButton(onClick = { runTrashAction(TrashBin.Action.PURGE, list) }) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { purgePending = null }) { Text("取消") }
+            }
+        )
+    }
+
+    // 「写完了 / 没写成」这类信息不再弹窗：读一眼就够，没必要再点一下「好」。
+    // 统一走 toast（长的走 LENGTH_LONG），操作完直接回到原来的界面。
+    LaunchedEffect(message) {
+        val m = message ?: return@LaunchedEffect
+        message = null
+        toast(m)
+    }
+
+    // 诊断面板：把三处原始值一次摊开，可整段复制发出来
+    diagText?.let { t ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { diagText = null },
+            title = { Text("诊断信息", fontSize = AppText.Emphasis) },
+            text = {
+                Column(
+                    Modifier
+                        .heightIn(max = 400.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    SelectionContainer {
+                        Text(
+                            t,
+                            fontSize = AppText.Caption,
+                            lineHeight = 15.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                        as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("诊断", t))
+                    diagText = null
+                    message = "已复制"
+                }) { Text("复制") }
+            },
+            dismissButton = {
+                TextButton(onClick = { diagText = null }) { Text("关闭") }
+            }
+        )
+    }
+}
+
+private val FMT_FULL: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+/** 选点页底栏的拍摄时间：到分钟就够了 */
+private val PICK_TIME_FMT: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
+/** 落点气泡里的时段，年月是冗余信息 —— 一处落点通常就在同一天 */
+private val DOT_FMT: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")
+
+// ------------------------------------------------------------------ 组件
+
+/**
+ * 关键词搜索条。
+ *
+ * 常驻在筛选条上方而不是藏进菜单：找「名字里带某个词」的照片是高频动作，
+ * 每次都要展开太麻烦。高度压到 36dp 上下，不抢网格的地方。
+ *
+ * 有输入时右侧显示 `命中 / 总数` —— 这比只给一个数字有用：能立刻看出关键词是太宽还是太窄。
+ */
+@Composable
+private fun KeywordBar(
+    keyword: String,
+    hits: Int,
+    total: Int,
+    onKeyword: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 10.dp, end = 10.dp, top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        BasicTextField(
+            value = keyword,
+            onValueChange = onKeyword,
+            singleLine = true,
+            textStyle = TextStyle(fontSize = AppText.Body, color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            modifier = Modifier.weight(1f),
+            decorationBox = { inner ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            RoundedCornerShape(18.dp)
+                        )
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        if (keyword.isEmpty()) {
+                            Text(
+                                "按文件名搜索，空格分隔多个关键词",
+                                fontSize = AppText.Label,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        inner()
+                    }
+                    if (keyword.isNotEmpty()) {
+                        Text(
+                            "$hits / $total",
+                            fontSize = AppText.Label,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Box(
+                            Modifier
+                                .clickable { onKeyword("") }
+                                .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
+                        ) {
+                            Text(
+                                "×",
+                                fontSize = AppText.Emphasis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun FilterBar(
+    filter: PhotoFilter,
+    onFilter: (PhotoFilter) -> Unit,
+    counts: Map<PhotoFilter, Int>
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        PhotoFilter.entries.forEach { f ->
+            FilterChip(
+                selected = filter == f,
+                onClick = { onFilter(f) },
+                label = {
+                    Text(
+                        "${f.label} ${counts[f] ?: 0}",
+                        fontSize = AppText.Label
+                    )
+                }
+            )
+        }
+    }
+}
+
+/**
+ * 「全选」用的清单图标：三行，每行一个勾 + 一条横线。
+ *
+ * 核心图标集里没有 checklist，为了一个图标引整个 extended 包不划算，
+ * 这里直接画。颜色由外面传：[allSelected] 时给主色，否则给普通前景色。
+ */
+@Composable
+private fun ChecklistIcon(allSelected: Boolean, tint: Color) {
+    Canvas(
+        Modifier
+            .size(24.dp)
+            .semantics {
+                contentDescription = if (allSelected) "取消全选" else "全选"
+            }
+    ) {
+        val w = size.width
+        val h = size.height
+        val sw = w * 0.085f
+        listOf(0.26f, 0.50f, 0.74f).forEach { f ->
+            val y = h * f
+            // ✓
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.08f, y),
+                end = Offset(w * 0.19f, y + h * 0.09f),
+                strokeWidth = sw,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.19f, y + h * 0.09f),
+                end = Offset(w * 0.38f, y - h * 0.10f),
+                strokeWidth = sw,
+                cap = StrokeCap.Round
+            )
+            // 横线
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.48f, y),
+                end = Offset(w * 0.92f, y),
+                strokeWidth = sw,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+/** 浮层底栏的内容高度：常态和多选态用同一个值，进多选时不会突然长高 */
+private val BAR_HEIGHT = 56.dp
+
+/** 底栏本体 + 它离手势条那条缝：网格底部要让出的总高度 */
+private val BAR_SPACE = BAR_HEIGHT + 8.dp
+
+
+/**
+ * 底栏。
+ *
+ * 只有**选中状态**下才出现动作按钮：以前常态就有「批量 / 应用」两个，
+ * 但那时候它们作用的是整个相册 —— 一个看起来像批量操作的按钮却会动全部文件，
+ * 误触代价太大。现在想动文件必须先长按进选择，动作才出现，范围就是勾选的那些。
+ *
+ * 三个动作的排布按「改了什么」收敛：重命名（只改文件名）、删除（不可恢复，标红）、
+ * 设置时间（最常用，主按钮）。
+ *
+ * 形态是**浮层卡片**：圆角、离手势条一条缝、四周留边。这样手势条浮在照片上，
+ * 底栏浮在手势条上面一层 —— 不再是一条铺满屏宽的实色带子。
+ * 高度写死 [BAR_HEIGHT]：常态和多选态一样高，进多选时下面这排不会突然长一截。
+ */
+@Composable
+private fun GalleryBottomBar(
+    modifier: Modifier = Modifier,
+    selectionMode: Boolean,
+    selected: Int,
+    total: Int,
+    willApply: Int,
+    applying: Boolean,
+    renaming: Boolean,
+    onRename: () -> Unit,
+    onSetTime: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .navigationBarsPadding()
+            .padding(bottom = 8.dp),
+        shape = RoundedCornerShape(18.dp),
+        // 近实色的页面底色：照片从底下穿过时不会花，也不会像纯白那样刺眼
+        color = MaterialTheme.colorScheme.background.copy(alpha = 0.97f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        shadowElevation = 8.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(BAR_HEIGHT)
+                .padding(start = 14.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // 左边只留一行：这条 bar 不写「教程」，第二行小字全是噪音
+            Text(
+                if (selectionMode) "已选 $selected / $total" else "共 $total 项",
+                fontSize = AppText.Body,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (selectionMode) {
+                // 删除放最左：它是唯一不可逆的动作，和「重命名 / 设置时间」这两个可再做一次的动作
+                // 拉开一点距离，误触的顺序也就从「顺手点第二个」变成「要点最边上那个」
+                TextButton(
+                    onClick = onDelete,
+                    enabled = willApply > 0 && !applying,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) { Text("删除", fontSize = AppText.Body, color = MaterialTheme.colorScheme.error) }
+                TextButton(
+                    onClick = onRename,
+                    enabled = willApply > 0 && !applying && !renaming,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) { Text("重命名", fontSize = AppText.Body) }
+                Spacer(Modifier.width(2.dp))
+                // 主操作也不再是实心蓝按钮：这一条是浮在照片上的浅色卡片，
+                // 里面再扣一块饱和色的块，既跳又抢眼。改用文字按钮 + 主色 + 加粗来强调就够了
+                TextButton(
+                    onClick = onSetTime,
+                    enabled = willApply > 0 && !applying,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        if (applying) "处理中" else "设置时间",
+                        fontSize = AppText.Body,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (willApply > 0 && !applying) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    )
+                }
+            } else {
+                // 没进多选时把入口提示放右边；进了多选，那里是三个动作按钮，不再重复提示
+                Text(
+                    "长按可多选",
+                    fontSize = AppText.Label,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 全屏二级页的外壳：顶部一行「返回图标 + 标题」，下面交给内容。
+ *
+ * 为什么不用 ModalBottomSheet：抽屉在子界面（逐条预览、地图、系统文件选择器）返回时
+ * 会重新进入组合，于是先播一遍收起动画、再播一遍弹出动画 —— 看起来就是「消失又弹出」。
+ * 换成普通页面之后，它在整个来回过程中一直都在，不存在重新进场。
+ */
+@Composable
+private fun PanelScaffold(
+    title: String,
+    subtitle: String? = null,
+    onBack: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    androidx.activity.compose.BackHandler(onBack = onBack)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+    ) {
+        AppTopBar(
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回"
+                    )
+                }
+            },
+            title = {
+                Column {
+                    Text(title, fontSize = AppText.Title, fontWeight = FontWeight.SemiBold)
+                    subtitle?.let {
+                        Text(
+                            it,
+                            fontSize = AppText.Caption,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        )
+        HorizontalDivider()
+        content()
+    }
+}
+
+/** 补全位置的全屏页：参数、预览、落点、写入都在这一页里，不再从底部升起 */
+@Composable
+private fun GpsPanelScreen(
+    plan: GpsCluster.Plan,
+    summary: GpsSummary,
+    params: GpsCluster.Params,
+    onParams: (GpsCluster.Params) -> Unit,
+    preview: List<GpsPreviewRow>,
+    photoCount: Int,
+    hasGpsCount: Int,
+    videoCount: Int,
+    scope: GpsScope,
+    albumCount: Int,
+    allCount: Int,
+    onScope: (GpsScope) -> Unit,
+    working: Boolean,
+    onApply: () -> Unit,
+    onPreview: () -> Unit,
+    onDots: () -> Unit,
+    dotCount: Int,
+    scroll: ScrollState,
+    onBack: () -> Unit
+) {
+    PanelScaffold(
+        // 标题只留四个字，副标题整行去掉：规则说明在正文第一句里，参数改完立即重算是默认行为，
+        // 不用每页都写一遍
+        title = "补全位置",
+        subtitle = null,
+        onBack = onBack
+    ) {
+        GpsSheet(
+            plan = plan,
+            summary = summary,
+            params = params,
+            onParams = onParams,
+            preview = preview,
+            photoCount = photoCount,
+            hasGpsCount = hasGpsCount,
+            videoCount = videoCount,
+            scope = scope,
+            albumCount = albumCount,
+            allCount = allCount,
+            onScope = onScope,
+            working = working,
+            onApply = onApply,
+            onPreview = onPreview,
+            onDots = onDots,
+            dotCount = dotCount,
+            scroll = scroll
+        )
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    hasAccess: Boolean,
+    onRequestAccess: () -> Unit,
+    preferFilename: Boolean,
+    onPreferFilename: (Boolean) -> Unit,
+    onShowCrash: () -> Unit,
+    onOpenTrash: () -> Unit,
+    onOpenAbout: () -> Unit,
+    /** 滚动位置由外层持有：从回收站返回时，设置页不该跳回顶部 */
+    scroll: ScrollState,
+    onBack: () -> Unit
+) {
+    PanelScaffold(title = "设置", onBack = onBack) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scroll)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (!hasAccess) {
+                SectionCard(title = "权限") {
+                    Text("需要「所有文件访问」权限才能改文件里的时间。", fontSize = AppText.Label)
+                    Spacer(Modifier.height(8.dp))
+                    Button(onClick = onRequestAccess) { Text("去授权") }
+                }
+            }
+
+            SectionCard(title = "回收站") {
+                Button(onClick = onOpenTrash, modifier = Modifier.fillMaxWidth()) {
+                    Text("打开回收站", fontSize = AppText.Body)
+                }
+            }
+
+            SectionCard(title = "自动规则") {
+                Text(
+                    "只有「设置时间」里手动填了修改时间，文件修改时间才会变。",
+                    fontSize = AppText.Label,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                SwitchRow(
+                    "以文件名推断为准",
+                    "文件名里有日期时覆盖 EXIF",
+                    preferFilename,
+                    onPreferFilename
+                )
+            }
+
+            SectionCard(title = "诊断") {
+                Text(
+                    "闪退堆栈会记在本地，可复制出来反馈。",
+                    fontSize = AppText.Label,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                TextButton(
+                    onClick = onShowCrash,
+                    contentPadding = PaddingValues(horizontal = 0.dp)
+                ) { Text("查看上次崩溃日志", fontSize = AppText.Body) }
+            }
+
+            SectionCard(title = "关于") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenAbout)
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("关于时光修复机", fontSize = AppText.Body, modifier = Modifier.weight(1f))
+                    Text(
+                        "v${BuildConfig.VERSION_NAME}",
+                        fontSize = AppText.Label,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("›", fontSize = AppText.Emphasis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+/** 关于页：常规 app 的「关于」该有的都有——是什么、什么版本、用了谁的 SDK、数据去哪了 */
+@Composable
+private fun AboutScreen(scroll: ScrollState, onBack: () -> Unit) {
+    PanelScaffold(title = "关于", onBack = onBack) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scroll)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SectionCard(title = "应用信息") {
+                InfoRow("名称", "时光修复机")
+                InfoRow("版本", BuildConfig.VERSION_NAME)
+            }
+
+            SectionCard(title = "功能") {
+                Text(
+                    "修复照片与视频的拍摄时间、文件修改时间，并为缺少位置的照片补全坐标。",
+                    fontSize = AppText.Label,
+                    lineHeight = 19.sp
+                )
+            }
+
+            SectionCard(title = "第三方组件") {
+                Text("高德地图 SDK", fontSize = AppText.Label)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "用于内置地图显示、选点与经纬度转地名。加载地图和查询地名时会联网，"
+                    + "把当前视野或坐标发送给高德服务器。",
+                    fontSize = AppText.Label,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            SectionCard(title = "隐私") {
+                Text(
+                    "照片、视频与其元数据都在本机处理，应用不会收集或上传照片内容；"
+                    + "联网仅用于内置地图显示与经纬度转地名（由高德提供）。"
+                    + "应用不含统计、广告或账号体系。",
+                    fontSize = AppText.Label,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+/** 关于页的一行：左标签、右值 */
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(
+            label,
+            fontSize = AppText.Label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(64.dp)
+        )
+        Text(value, fontSize = AppText.Label, modifier = Modifier.weight(1f))
+    }
+}
+
+/**
+ * 回收站：系统「最近删除」里的照片和视频。
+ *
+ * 每行只有「恢复」「删除」两个动作，且都要经系统确认框 —— 这里不再叠一层 App 内确认，
+ * 否则连可逆的恢复都要点两次。
+ */
+/**
+ * 回收站：缩略图网格 + 多选。
+ *
+ * 一屏看得到图才认得出是哪张 —— 只列文件名的话，「删错了要恢复」这件事根本没法做。
+ * 点一下看大图，多选态下点一下是勾选，两个动作靠 [multi] 区分。
+ */
+@Composable
+private fun TrashScreen(
+    entries: List<TrashBin.Entry>,
+    loading: Boolean,
+    working: Boolean,
+    state: LazyGridState,
+    onBack: () -> Unit,
+    onRestore: (List<TrashBin.Entry>) -> Unit,
+    onPurge: (List<TrashBin.Entry>) -> Unit,
+    onEmpty: () -> Unit
+) {
+    var multi by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var preview by remember { mutableStateOf<TrashBin.Entry?>(null) }
+
+    fun keyOf(e: TrashBin.Entry) = e.file.absolutePath
+    val chosen = entries.filter { keyOf(it) in selected }
+
+    PanelScaffold(
+        title = "回收站",
+        subtitle = if (loading || entries.isEmpty()) null else "${entries.size} 项",
+        onBack = onBack
+    ) {
+        when {
+            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+            }
+
+            entries.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    "回收站是空的",
+                    fontSize = AppText.Label,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            else -> Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (multi) "已选 ${selected.size}" else "共 ${entries.size} 项",
+                        fontSize = AppText.Label,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (multi) {
+                        TextButton(
+                            onClick = { multi = false; selected = emptySet() },
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) { Text("完成", fontSize = AppText.Label) }
+                    } else {
+                        TextButton(
+                            onClick = { multi = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) { Text("多选", fontSize = AppText.Label) }
+                    }
+                    TextButton(
+                        onClick = onEmpty,
+                        enabled = !working,
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) { Text("清空", fontSize = AppText.Label, color = MaterialTheme.colorScheme.error) }
+                }
+                HorizontalDivider()
+
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    state = state,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(entries, key = { keyOf(it) }) { e ->
+                        TrashTile(
+                            e = e,
+                            selected = keyOf(e) in selected,
+                            multi = multi,
+                            onClick = {
+                                if (multi) {
+                                    val k = keyOf(e)
+                                    selected = if (k in selected) selected - k else selected + k
+                                } else {
+                                    preview = e
+                                }
+                            }
+                        )
+                    }
+                }
+
+                if (multi) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onRestore(chosen.filter { it.canRestore }) },
+                            enabled = chosen.any { it.canRestore } && !working,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("恢复 ${chosen.count { it.canRestore }}", fontSize = AppText.Body) }
+                        Button(
+                            onClick = { onPurge(chosen) },
+                            enabled = chosen.isNotEmpty() && !working,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("删除 ${chosen.size}", fontSize = AppText.Body) }
+                    }
+                }
+            }
+        }
+    }
+
+    // 大图：缩略图太小，判断「是不是这张」得看到原图
+    preview?.let { p ->
+        Dialog(
+            onDismissRequest = { preview = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable { preview = null }
+            ) {
+                val big = rememberImage(p.file.absolutePath, ImageLoader.PREVIEW_PX)
+                if (big != null) {
+                    Image(
+                        bitmap = big,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.align(Alignment.Center).size(28.dp)
+                    )
+                }
+                Text(
+                    p.name,
+                    fontSize = AppText.Label,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrashTile(
+    e: TrashBin.Entry,
+    selected: Boolean,
+    multi: Boolean,
+    onClick: () -> Unit
+) {
+    val bmp = rememberImage(e.file.absolutePath, ImageLoader.THUMB_PX)
+    Box(
+        Modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onClick)
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        if (e.isVideo) {
+            Text(
+                "▶",
+                fontSize = AppText.Emphasis,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
+            )
+        }
+        if (selected) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)))
+            Text(
+                "✓",
+                fontSize = AppText.Title,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+            )
+        } else if (multi) {
+            // 多选态给个空心圈，提示「这里可以点」
+            Text(
+                "○",
+                fontSize = AppText.Emphasis,
+                color = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+            )
+        }
+    }
+}
+
+private val TRASH_TIME_FMT: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")
+
+/**
+ * 「清除本相册的位置」里的一行勾选。
+ *
+ * 复选框固定在行首、行高固定 —— 之前框放在右边、行高由文字和 48dp 触摸区一起决定，
+ * 两行的框就落在一高一右一左，看着像没对齐。现在左边一个 40dp 的槽装框，
+ * 右边是「标题 + 张数」，两行必然同高同起点。
+ *
+ * 没有对应项时整行置灰，但仍然显示「没有」—— 让用户看到分类是齐全的，
+ * 而不是以为漏了一种。
+ */
+@Composable
+private fun ClearPickRow(
+    title: String,
+    detail: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled) { onChange(!checked) }
+            .padding(end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
+            Checkbox(
+                checked = checked && enabled,
+                onCheckedChange = if (enabled) onChange else null,
+                enabled = enabled
+            )
+        }
+        Text(
+            title,
+            fontSize = AppText.Body,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            detail,
+            fontSize = AppText.Label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun PermissionCard(onRequest: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("需要「所有文件访问」权限", fontSize = AppText.Emphasis, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "下一步会跳到系统设置：找到「时光修复机」→ 打开「允许访问所有文件」→ 返回即可。",
+            fontSize = AppText.Label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(16.dp))
+        Button(onClick = onRequest) { Text("去授权") }
+    }
+}
+
+// ------------------------------------------------------------------ 工具

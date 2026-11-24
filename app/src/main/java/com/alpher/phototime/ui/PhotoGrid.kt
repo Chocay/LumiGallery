@@ -1,6 +1,7 @@
 package com.alpher.phototime.ui
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -175,6 +176,35 @@ fun PhotoGrid(
     var lastAcc by remember { mutableFloatStateOf(1f) }
     /** 这一趟捏合是否已经换过档了（一次手势最多一档，抬手才清零） */
     var steppedThisGesture by remember { mutableStateOf(false) }
+
+    /**
+     * 捏合中点（0–1，屏幕坐标比例）。缩放就以它为原点 ——
+     * 两指中间的这张才是用户在看的那张，缩放开在左上角会像"整块在飘"。
+     */
+    var focusX by remember { mutableFloatStateOf(0.5f) }
+    var focusY by remember { mutableFloatStateOf(0.5f) }
+
+    /**
+     * 刚换过档的这段时间为 true（约 220ms）。
+     *
+     * 换列那一刻**不能**播位移动画：每张都要从旧列数的位置滑到新位置，
+     * 中途会出现"一行只填了 5 张、右边空一片"的残缺状态（用户截图里那个）。
+     * 现在改成整块淡入（见下面的 `fade`），布局直接到位，眼睛看到的是
+     * "原来的淡下去、新位置的淡出来"。
+     */
+    var tierFading by remember { mutableStateOf(false) }
+    val fade = remember { Animatable(1f) }
+    var fadeReady by remember { mutableStateOf(false) }
+    LaunchedEffect(columns) {
+        if (!fadeReady) {
+            fadeReady = true
+            return@LaunchedEffect
+        }
+        tierFading = true
+        fade.snapTo(0.25f)
+        fade.animateTo(1f, tween(220, easing = LinearEasing))
+        tierFading = false
+    }
     var gridWidth by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val cellGap = gapFor(columns)
@@ -287,6 +317,38 @@ fun PhotoGrid(
             }
     }
 
+    /**
+     * 换一档，并把两指中点下面那张照片**留在中点附近**。
+     *
+     * 用户关心的是中点那张（他要放大看它、或缩小看它周围），换档后它跑到屏幕外
+     * 等于把注意点弄丢了。做法和 16 列点击退档一致：记下它的条目索引，
+     * 等新列数布好局再滚到"它落在中点高度"的位置。
+     * 这一刻整块正好在淡入，滚动是看不出来的。
+     */
+    fun stepTo(target: Int, fx: Float, fy: Float) {
+        val info = state.layoutInfo
+        val vw = info.viewportSize.width.toFloat()
+        val vh = info.viewportSize.height.toFloat()
+        val px = fx * vw
+        val py = fy * vh
+        val anchor = info.visibleItemsInfo.firstOrNull { i ->
+            px >= i.offset.x && px <= i.offset.x + i.size.width &&
+                py >= i.offset.y && py <= i.offset.y + i.size.height
+        }
+        columnsCb.value?.invoke(target)
+        if (anchor == null || vh <= 0f) return
+        val newCell = cellWidthPx(target, gridWidth, gapPx)
+        if (newCell <= 0f) return
+        // 中点上方还有几行？换档后这几行要保留，中点那张才会还在中点
+        val rowsAbove = (py / newCell).toInt().coerceAtLeast(0)
+        val dest = (anchor.index - rowsAbove * target).coerceAtLeast(0)
+        scope.launch {
+            withFrameNanos { }
+            withFrameNanos { }
+            state.scrollToItem(dest)
+        }
+    }
+
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         state = state,
@@ -296,15 +358,15 @@ fun PhotoGrid(
             .graphicsLayer {
                 scaleX = pinchScale
                 scaleY = pinchScale
-                // 钉在**左上角**：缩放时左边界与顶边都不动，照片始终贴着屏幕左侧长/缩，
-                // 也就不会出现"往左溢出被裁掉"的情况。（之前以两指中心为轴，左边会跑出去）
-                transformOrigin = TransformOrigin(0f, 0f)
+                alpha = fade.value
+                // 以**两指中点**为原点：手指下面那张照片原地不动，周围的往里收/往外张 ——
+                // 这才是"我在放大/缩小这张"的直觉。以前钉在左上角，整块内容会往左上跑。
+                transformOrigin = TransformOrigin(focusX, focusY)
             }
             .then(
                 if (actions.onColumns == null) Modifier
                 else Modifier.pinchZoom(
-                    // 锚点固定在左上角，两指中心只影响手感、不影响布局，这里不再记它。
-                    onZoom = { acc, _ ->
+                    onZoom = { acc, fx, fy ->
                         // 手势开始：记下当前列数与"本档内的缩放"
                         if (gestureCols <= 0) {
                             gestureCols = columnsNow.value
@@ -312,6 +374,9 @@ fun PhotoGrid(
                             lastAcc = 1f
                             steppedThisGesture = false
                         }
+                        // 缩放原点跟着两指中点走（只写状态，读在图层块里，不会每帧重组）
+                        if (focusX != fx) focusX = fx
+                        if (focusY != fy) focusY = fy
                         // 用增量而不是累计值：换档时会把基准重置，累计值就不再有意义
                         val dz = if (lastAcc > 0f) acc / lastAcc else 1f
                         lastAcc = acc
@@ -334,14 +399,14 @@ fun PhotoGrid(
                                     gestureCols = denser
                                     gs = 1f
                                     steppedThisGesture = true
-                                    columnsCb.value?.invoke(denser)
+                                    stepTo(denser, fx, fy)
                                 } else if (sparser != cur &&
                                     gs * curCell >= cellWidthPx(sparser, gridWidth, gapPx)
                                 ) {
                                     gestureCols = sparser
                                     gs = 1f
                                     steppedThisGesture = true
-                                    columnsCb.value?.invoke(sparser)
+                                    stepTo(sparser, fx, fy)
                                 }
                             }
                         }
@@ -393,8 +458,9 @@ fun PhotoGrid(
                 is GridEntry.Header -> GroupHeader(
                     e.groupKey, e.count, pinchScale,
                     animateEnter = modeWatch.justChanged,
-                    // 换列时表头跟着"挪位"，而不是瞬移；高度/透明度由标题自己播（见 GroupHeader）
-                    Modifier.animateItem(
+                    // 换列时表头跟着"挪位"，而不是瞬移；高度/透明度由标题自己播（见 GroupHeader）。
+                    // 换档那一下（tierFading）不做位移：整块在淡入，位移只会露出残缺行。
+                    if (tierFading) Modifier else Modifier.animateItem(
                         fadeInSpec = null,
                         fadeOutSpec = null,
                         placementSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
@@ -407,7 +473,7 @@ fun PhotoGrid(
                     // 只做位移过渡：fade 在 LazyGrid 回收/重排时会反复触发，
                     // 16 列那种小格子里就是"疯狂闪"。16 列干脆不做动画 ——
                     // 格子太小，位移动画既看不出来，还会让几百个 item 同时跑动画。
-                    val cellMod = if (columns >= TINY_COLUMNS) Modifier
+                    val cellMod = if (columns >= TINY_COLUMNS || tierFading) Modifier
                     else Modifier.animateItem(
                         fadeInSpec = null,
                         fadeOutSpec = null,
@@ -472,7 +538,7 @@ fun PhotoGrid(
  * 这样"捏一次 = 动一档"，不会一按快就把 5 列直接甩到 16 列。
  */
 private fun Modifier.pinchZoom(
-    onZoom: (acc: Float, focusX: Float) -> Unit,
+    onZoom: (acc: Float, focusX: Float, focusY: Float) -> Unit,
     onEnd: (acc: Float) -> Unit
 ): Modifier = pointerInput(Unit) {
     var acc = 1f
@@ -487,7 +553,8 @@ private fun Modifier.pinchZoom(
                 if (z.isFinite() && z > 0f) acc = (acc * z).coerceIn(0.2f, 5f)
                 val c = event.calculateCentroid(useCurrent = true)
                 val fx = if (size.width > 0) (c.x / size.width).coerceIn(0f, 1f) else 0.5f
-                onZoom(acc, fx)
+                val fy = if (size.height > 0) (c.y / size.height).coerceIn(0f, 1f) else 0.5f
+                onZoom(acc, fx, fy)
                 event.changes.forEach { it.consume() }
             }
         } while (event.changes.any { it.pressed })

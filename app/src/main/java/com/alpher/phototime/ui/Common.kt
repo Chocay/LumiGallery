@@ -313,7 +313,9 @@ fun TimeEditorDialog(
             Column(
                 Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 20.dp)
+                    // 左右 16dp（原 20dp）：全部让给输入框 —— 时间串
+                    // "2019-04-04 16:07" 在 15sp 下有时会顶到框边、末尾一两位看不到
+                    .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 20.dp)
             ) {
                 // ---- 标题 + 右上角关闭 ----
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -506,7 +508,7 @@ private fun TimeEntryRow(
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 Modifier
@@ -519,7 +521,8 @@ private fun TimeEntryRow(
                         color = if (isError) colors.error else colors.outline.copy(alpha = 0.5f),
                         shape = shape
                     )
-                    .padding(horizontal = 12.dp),
+                    // 框内左右各 10dp（原 12dp）：四边各让 2dp 给文字
+                    .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
                 BasicTextField(
@@ -563,7 +566,8 @@ private fun TimeEntryRow(
                         if (actionActive) colors.primary.copy(alpha = 0.10f) else Color.Transparent
                     )
                     .clickable(onClick = onAction)
-                    .padding(horizontal = 10.dp),
+                    // 快捷按钮的左右留白收窄 2dp：它比输入框"次要"，宽度先让给时间
+                    .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -604,7 +608,8 @@ private fun DialogButton(
     ) {
         Text(
             text,
-            fontSize = AppText.Body,
+            // 「取消 / 确定」是这次对话的主操作，用强调档（18sp）而不是正文档
+            fontSize = AppText.Emphasis,
             fontWeight = FontWeight.SemiBold,
             color = if (filled) colors.onPrimary else colors.onSurface
         )

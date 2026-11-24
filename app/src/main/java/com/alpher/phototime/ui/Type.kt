@@ -10,9 +10,9 @@ import androidx.compose.ui.unit.sp
  *
  * | 档位 | 字号 | 用在哪 |
  * | --- | --- | --- |
- * | [Title] | 18sp | 页面标题、对话框标题 |
- * | [Emphasis] | 18sp | 需要压过正文的标题：分组标题、主按钮 |
- * | [Body] | 14sp | 正文、参数值、按钮文字（主力） |
+ * | [Title] | 20sp | 页面标题（顶栏）、对话框标题 |
+ * | [Emphasis] | 18sp | 需要压过正文的标题：分组标题、对话框里的主按钮 |
+ * | [Body] | 15sp | 正文、参数值、普通按钮文字（主力） |
  * | [Label] | 12sp | 辅助说明、提示、单位 |
  * | [Caption] | 10sp | 角标、极小信息 |
  *
@@ -20,23 +20,23 @@ import androidx.compose.ui.unit.sp
  * 一会儿 13 一会儿 15，视觉上就会忽大忽小。
  */
 object AppText {
-    val Title = 18.sp
+    val Title = 20.sp
     val Emphasis = 18.sp
-    val Body = 14.sp
+    val Body = 15.sp
     val Label = 12.sp
     val Caption = 10.sp
 }
 
 /** Material 组件（对话框、按钮、输入框）走的默认排版，与 [AppText] 对齐 */
 val AppTypography = Typography(
-    headlineSmall = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-    titleLarge = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-    titleMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
-    titleSmall = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
-    bodyLarge = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
-    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+    headlineSmall = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
+    titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
+    titleMedium = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium),
+    titleSmall = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium),
+    bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 21.sp),
+    bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 21.sp),
     bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 17.sp),
-    labelLarge = TextStyle(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium),
+    labelLarge = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
     labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 17.sp),
     labelSmall = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
 )

@@ -44,6 +44,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +65,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -232,6 +236,30 @@ fun MapStage(
     // 不抛异常、不打日志到用户可见的地方，只是永远不出图。不主动计时就只剩一块白屏。
     var loaded by remember { mutableStateOf(false) }
     var suspectKey by remember { mutableStateOf(false) }
+
+    /**
+     * 地图淡入用的遮罩。
+     *
+     * 高德这块是 `SurfaceView`（独立合成层），**没法给它加透明度动画** ——
+     * 它出图的那一刻就是从灰白底里"啪"一下冒出来。
+     * 办法是在它上面盖一层页面底色，等它出第一帧（或等够时间）再把这层淡掉，
+     * 观感就变成"地图从底色里浮出来"。
+     */
+    var covered by remember { mutableStateOf(true) }
+    val coverAlpha = remember { Animatable(1f) }
+    LaunchedEffect(settled) {
+        if (!settled) return@LaunchedEffect
+        // 等第一帧：`loaded` 由 onMapLoaded 回调置位；复用实例早就出过图（loadedOnce），
+        // 只需等 surface 重建后的头一两帧。最多等 1.2s，等不到也先露出来。
+        var waited = 0L
+        while (waited < 1_200L) {
+            if (loaded || (MapCore.loadedOnce && waited >= 120L)) break
+            delay(60L)
+            waited += 60L
+        }
+        coverAlpha.animateTo(0f, tween(260, easing = LinearEasing))
+        covered = false
+    }
     var hintHidden by remember { mutableStateOf(false) }
     // 上次进这个页面之后没有正常退出 —— 说明创建/渲染 MapView 时把进程搞挂了。
     // 只可能来自原生崩溃（Java 层我们全都 try/catch 了），所以这一版**不再自动重试**：
@@ -343,8 +371,10 @@ fun MapStage(
         lifecycle?.addObserver(observer)
         onDispose {
             lifecycle?.removeObserver(observer)
+            // 只暂停，**不摘下来**：转场期间新页可能已经把同一个 MapView 挂过去了，
+            // 这里再 detach 会把新页那张正在滑的地图当场摘掉（白屏）。
+            // 真正要摘的时候是在下一次 `obtain` 里做的，顺序天然正确。
             MapCore.pause()
-            MapCore.detach()
             step(prefs, "released")
             // 能走到 onDispose 说明进程还活着（原生崩溃时不会有任何回调），
             // 于是清掉「可能崩了」的标记，下次正常进入自动加载地图。
@@ -499,9 +529,9 @@ fun MapStage(
                             }
                         },
                         onRelease = {
-                            // 只暂停 + 摘下，不销毁：销毁重建正是第二次打开必崩的成因
+                            // 只暂停，不销毁、也不摘：销毁重建正是"第二次打开必崩"的成因；
+                            // 而摘下来会误伤转场里已经接管它的新页面（见上面 onDispose 的说明）。
                             MapCore.pause()
-                            MapCore.detach()
                         },
                         update = { view ->
                             // 地图已经被释放/换掉之后，任何 AMap 调用都会落进原生层
@@ -935,6 +965,18 @@ fun MapStage(
                                 if (sat) AMap.MAP_TYPE_SATELLITE else AMap.MAP_TYPE_NORMAL
                         }
                     )
+                    // ---- 淡入遮罩 ----
+                    // SurfaceView 没法做透明度动画，出图那一瞬间会"啪"地闪出来。
+                    // 盖一层页面底色，等首帧到了再淡掉，观感就是地图从底色里浮出来。
+                    if (covered) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                // alpha 在绘制期读，淡出过程不重组这一页
+                                .graphicsLayer { alpha = coverAlpha.value }
+                                .background(MaterialTheme.colorScheme.background)
+                        )
+                    }
                     if (suspectKey && !hintHidden) {
                         KeyMismatchHint(
                             onHide = { hintHidden = true },

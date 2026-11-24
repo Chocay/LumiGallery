@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -195,15 +196,37 @@ fun PhotoGrid(
     var tierFading by remember { mutableStateOf(false) }
     val fade = remember { Animatable(1f) }
     var fadeReady by remember { mutableStateOf(false) }
+
+    /** 换档瞬间的"旧布局底片"（见 [FrozenSpec]），淡入完成后丢掉 */
+    var frozen by remember { mutableStateOf<FrozenSpec?>(null) }
+    var prevColumns by remember { mutableStateOf(columns) }
+    var prevGroups by remember { mutableStateOf(groups) }
+
     LaunchedEffect(columns) {
         if (!fadeReady) {
             fadeReady = true
             return@LaunchedEffect
         }
+        // 旧布局留在下面当底片（用**换档前**的列数、分组、滚动位置），
+        // 新布局在上面从透明淡到不透明 —— 这才是真正的两层交叉淡化，
+        // 而不是"旧的一下消失、新的淡进来"（后者开头那一帧有明显的位置跳）
+        frozen = FrozenSpec(
+            columns = prevColumns,
+            groups = prevGroups,
+            index = state.firstVisibleItemIndex,
+            offset = state.firstVisibleItemScrollOffset
+        )
         tierFading = true
-        fade.snapTo(0.25f)
-        fade.animateTo(1f, tween(220, easing = LinearEasing))
+        fade.snapTo(0f)
+        fade.animateTo(1f, tween(200, easing = LinearEasing))
         tierFading = false
+        frozen = null
+    }
+    // 记下"这一次"的取值，供下一次换档当底片用。
+    // 放在另一个 effect 里：换列时上面那个要先读到旧值。
+    LaunchedEffect(columns, groups) {
+        prevColumns = columns
+        prevGroups = groups
     }
     var gridWidth by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -348,6 +371,14 @@ fun PhotoGrid(
             state.scrollToItem(dest)
         }
     }
+
+    Box(Modifier.fillMaxSize()) {
+        // 底片在下，新布局在上（新布局的 alpha 从 0 涨到 1，旧的就被盖住了）
+        frozen?.let { spec ->
+            key(spec.columns, spec.groups) {
+                FrozenGrid(spec, gridWidth, gapPx, bottomInset)
+            }
+        }
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
@@ -520,6 +551,90 @@ fun PhotoGrid(
                         onLongClick = { if (selectionMode) actions.onToggle(e.item) else actions.onEnterSelection(e.item) },
                         onToggle = { actions.onToggle(e.item) }
                     )
+                }
+            }
+        }
+    }
+    }
+}
+
+/**
+ * 换档瞬间的「旧布局底片」。
+ *
+ * 规格书里是两套列表叠着做 progress 驱动的 cross-fade。这个 app 的档位是
+ * **一次手势只走一档**的离散切换，所以不需要连续 progress —— 只需要：
+ * 换档那一刻把旧列数、旧分组、旧滚动位置记下来画在下面，新布局在上面淡入。
+ * 结果是一样的两层交叉淡化，但少一整层常驻的列表（也就少一倍的图片请求和内存）。
+ */
+private class FrozenSpec(
+    val columns: Int,
+    val groups: PhotoGroups,
+    val index: Int,
+    val offset: Int
+)
+
+/**
+ * 旧布局的底片。
+ *
+ * 只画"看起来一样"的三样东西：分组标题、正方形缩略图、同样的间距。
+ * 不接点击、不播动画、不预取、不做角标 —— 它只存在 200ms，
+ * 而且一直被上层半透明盖着，多做任何事都是浪费。
+ */
+@Composable
+private fun FrozenGrid(
+    spec: FrozenSpec,
+    gridWidth: Int,
+    gapPx: Int,
+    bottomInset: Dp
+) {
+    val cellPx = cellWidthPx(spec.columns, gridWidth, gapPx).toInt().coerceAtLeast(1)
+    val thumbPx = ImageLoader.bucketFor(cellPx)
+    // 用自己的 state 停在"换档前那一刻"的滚动位置
+    val st = remember(spec) { LazyGridState(spec.index, spec.offset) }
+    val gap = gapFor(spec.columns)
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(spec.columns),
+        state = st,
+        userScrollEnabled = false,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 12.dp + bottomInset),
+        horizontalArrangement = Arrangement.spacedBy(gap),
+        verticalArrangement = Arrangement.spacedBy(gap)
+    ) {
+        spec.groups.items.forEach { (key, list) ->
+            if (key.isNotEmpty()) {
+                item(key = "h:$key", contentType = "h") {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(HEADER_HEIGHT),
+                        contentAlignment = Alignment.BottomStart
+                    ) {
+                        Text(
+                            groupTitle(key),
+                            fontSize = AppText.Emphasis,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.padding(start = 10.dp, bottom = 6.dp)
+                        )
+                    }
+                }
+            }
+            items(list, key = { "c:${it.path}" }, contentType = { "c" }) { p ->
+                val bmp = rememberImage(p.path, thumbPx)
+                Box(
+                    Modifier
+                        .aspectRatio(1f)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
         }

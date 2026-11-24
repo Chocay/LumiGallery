@@ -1119,13 +1119,16 @@ private fun GaugeCard(params: ShootingParams, modifier: Modifier = Modifier) {
                             cell.prefix,
                             fontSize = AppText.Label,
                             fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.alignByBaseline()
                         )
                     }
                     Text(
                         cell.value,
                         fontSize = AppText.Emphasis,
-                        fontWeight = FontWeight.Medium,
+                        // 数值是本页最该先读到的东西：加粗 + 正常前景色（不是灰的）
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.alignByBaseline()
@@ -1135,6 +1138,7 @@ private fun GaugeCard(params: ShootingParams, modifier: Modifier = Modifier) {
                             cell.suffix,
                             fontSize = AppText.Label,
                             fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.alignByBaseline()
                         )
                     }
@@ -1403,6 +1407,7 @@ private fun CellContent(
             value,
             fontSize = AppText.Body,
             fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = onValueLayout
@@ -1424,6 +1429,7 @@ private fun GeoCell(label: String, value: String, modifier: Modifier = Modifier)
             value,
             fontSize = AppText.Body,
             fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

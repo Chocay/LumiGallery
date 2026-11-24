@@ -271,7 +271,7 @@ fun GpsPreviewScreen(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     "这一组没有内容",
-                    fontSize = AppText.Label,
+                    fontSize = AppText.Body,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -319,7 +319,7 @@ private fun PreviewRow(
         Modifier
             .fillMaxWidth()
             .clickable { onOpen(item) }
-            .padding(horizontal = 14.dp, vertical = 9.dp)
+            .padding(horizontal = 14.dp, vertical = 11.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // 文件名左边放这张照片的缩略图，一眼就能认出是哪张；
@@ -327,8 +327,8 @@ private fun PreviewRow(
             val thumb = rememberImage(item.path, ImageLoader.THUMB_PX)
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(AppRadius.icon))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
@@ -344,7 +344,8 @@ private fun PreviewRow(
             Spacer(Modifier.width(10.dp))
             Text(
                 item.name,
-                fontSize = AppText.Label,
+                // 文件名是这一行的主信息，用正文档；之前压到 12sp 太小
+                fontSize = AppText.Body,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -353,7 +354,7 @@ private fun PreviewRow(
             )
             Text(
                 pillText,
-                fontSize = AppText.Caption,
+                fontSize = AppText.Label,
                 color = pillColor,
                 modifier = Modifier
                     .background(pillColor.copy(alpha = 0.10f), RoundedCornerShape(4.dp))
@@ -363,25 +364,26 @@ private fun PreviewRow(
                 Spacer(Modifier.width(6.dp))
                 Text(
                     "±${GpsCluster.describeDistance(acc)}",
-                    fontSize = AppText.Caption,
+                    fontSize = AppText.Label,
                     fontFamily = FontFamily.Monospace,
                     color = if (willWrite) MaterialTheme.colorScheme.onSurfaceVariant
                     else Color(0xFF8A909C)
                 )
             }
         }
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(5.dp))
         Row {
             Text(
                 item.exifTime?.format(PREVIEW_FMT) ?: "无时间",
-                fontSize = AppText.Caption,
+                // 时间 → 坐标是这一行真正要核对的内容，跟正文同一档
+                fontSize = AppText.Body,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Text("  →  ", fontSize = AppText.Caption, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("  →  ", fontSize = AppText.Body, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 fix.geo?.let { Geo.format(it) } ?: "保持没有坐标",
-                fontSize = AppText.Caption,
+                fontSize = AppText.Body,
                 fontFamily = FontFamily.Monospace,
                 color = if (willWrite) MaterialTheme.colorScheme.onSurface else Color(0xFF8A909C),
                 maxLines = 1,
@@ -389,11 +391,11 @@ private fun PreviewRow(
             )
         }
         fix.detail?.let { d ->
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(3.dp))
             Text(
                 d,
-                fontSize = AppText.Caption,
-                lineHeight = 14.sp,
+                fontSize = AppText.Label,
+                lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -412,7 +414,7 @@ private fun PreviewRow(
             ) {
                 Text(
                     "位置选点 ›",
-                    fontSize = AppText.Caption,
+                    fontSize = AppText.Label,
                     color = MaterialTheme.colorScheme.primary
                 )
             }

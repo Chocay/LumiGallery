@@ -375,6 +375,22 @@ fun MapStage(
             delay(60L)
             waited += 60L
         }
+        // 搬家进来的（上一页刚交还地图）：渲染线程记着的还是上一页的视口 ——
+        // 上一页底栏更高、地图更矮，底部空出来的那条正好等于那个底栏的高度，
+        // 拖动也不会补上。等 View 真的挂上窗口后，让渲染线程按新表面重来一遍，
+        // 这一下由遮罩盖着，用户看不到中间那一帧。
+        if (effectiveSettleMs > 0L) {
+            var waited2 = 0L
+            while (waited2 < 500L) {
+                val mv = MapCore.current
+                if (mv != null && mv.isAttachedToWindow) break
+                delay(32L)
+                waited2 += 32L
+            }
+            MapCore.restart()
+            // 给渲染线程一两帧重建的时间；这段仍在遮罩下面，不会被看见
+            delay(80L)
+        }
         coverAlpha.animateTo(0f, tween(260, easing = LinearEasing))
         covered = false
         // 出图这一刻再校一次视口：上面的定时校正可能早于 `onMapLoaded` 就跑了

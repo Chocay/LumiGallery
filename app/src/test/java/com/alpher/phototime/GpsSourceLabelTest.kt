@@ -32,26 +32,26 @@ class GpsSourceLabelTest {
 
     @Test
     fun 三种推断来源各自有文案() {
-        assertEquals("推断 · 停留簇共享", labelOf("INFERRED_STAY"))
-        assertEquals("推断 · 移动段插值", labelOf("INFERRED_INTERP"))
-        assertEquals("推断 · 单侧外推", labelOf("INFERRED_EDGE"))
+        assertEquals("停留簇共享", labelOf("INFERRED_STAY"))
+        assertEquals("移动段插值", labelOf("INFERRED_INTERP"))
+        assertEquals("单侧外推", labelOf("INFERRED_EDGE"))
     }
 
     @Test
     fun 前面带三个NUL仍然能认出来() {
         // 这就是「补过但显示 0」的现场：肉眼看着一样，实际前面有 \0\0\0
-        assertEquals("推断 · 停留簇共享", labelOf("\u0000\u0000\u0000INFERRED_STAY"))
+        assertEquals("停留簇共享", labelOf("\u0000\u0000\u0000INFERRED_STAY"))
     }
 
     @Test
     fun 前面带ASCII字符集声明仍然能认出来() {
-        assertEquals("推断 · 移动段插值", labelOf("ASCII\u0000\u0000\u0000INFERRED_INTERP"))
-        assertEquals("推断 · 单侧外推", labelOf("ASCII\u0000\u0000\u0000INFERRED_EDGE"))
+        assertEquals("移动段插值", labelOf("ASCII\u0000\u0000\u0000INFERRED_INTERP"))
+        assertEquals("单侧外推", labelOf("ASCII\u0000\u0000\u0000INFERRED_EDGE"))
     }
 
     @Test
     fun 大小写不敏感() {
-        assertEquals("推断 · 停留簇共享", labelOf("inferred_stay"))
+        assertEquals("停留簇共享", labelOf("inferred_stay"))
     }
 
     @Test
@@ -61,21 +61,21 @@ class GpsSourceLabelTest {
 
     @Test
     fun 低置信的两种来源不能和普通插值混为一谈() {
-        assertEquals("推断 · 移动段插值（低置信）", labelOf("INFERRED_INTERP_LOW"))
-        assertEquals("推断 · 单侧外推（低置信）", labelOf("INFERRED_EDGE_LOW"))
+        assertEquals("移动段插值（低置信）", labelOf("INFERRED_INTERP_LOW"))
+        assertEquals("单侧外推（低置信）", labelOf("INFERRED_EDGE_LOW"))
         // 前缀相同的普通档不能被 LOW 抢走
-        assertEquals("推断 · 移动段插值", labelOf("INFERRED_INTERP"))
-        assertEquals("推断 · 单侧外推", labelOf("INFERRED_EDGE"))
+        assertEquals("移动段插值", labelOf("INFERRED_INTERP"))
+        assertEquals("单侧外推", labelOf("INFERRED_EDGE"))
     }
 
     @Test
     fun 标记里带误差后缀时仍能认出推断并读出误差() {
         val p = ShootingParams(gpsSource = "ASCII\u0000\u0000\u0000INFERRED_INTERP;ACC=600")
-        assertEquals("推断 · 移动段插值", p.gpsSourceLabel)
+        assertEquals("移动段插值", p.gpsSourceLabel)
         assertEquals(600.0, p.gpsAccuracyMeters!!, 0.001)
 
         val low = ShootingParams(gpsSource = "INFERRED_INTERP_LOW;ACC=9000")
-        assertEquals("推断 · 移动段插值（低置信）", low.gpsSourceLabel)
+        assertEquals("移动段插值（低置信）", low.gpsSourceLabel)
         assertEquals(9000.0, low.gpsAccuracyMeters!!, 0.001)
     }
 
@@ -89,14 +89,14 @@ class GpsSourceLabelTest {
 
     @Test
     fun 手动设置的两种来源各有文案() {
-        assertEquals("手动 · 地图选点", labelOf("MANUAL_PICK"))
-        assertEquals("手动 · 输入坐标", labelOf("MANUAL_INPUT"))
+        assertEquals("手动选点", labelOf("MANUAL_PICK"))
+        assertEquals("输入坐标", labelOf("MANUAL_INPUT"))
         assertEquals("手动设置", labelOf("MANUAL_OTHER"))
     }
 
     @Test
     fun 手动标记带前缀也能认出来() {
-        assertEquals("手动 · 地图选点", labelOf("ASCII\u0000\u0000\u0000MANUAL_PICK"))
+        assertEquals("手动选点", labelOf("ASCII\u0000\u0000\u0000MANUAL_PICK"))
     }
 
     @Test

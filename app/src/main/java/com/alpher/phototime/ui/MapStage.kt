@@ -3,12 +3,12 @@ package com.alpher.phototime.ui
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.util.Log
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -57,11 +57,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -93,7 +90,6 @@ import com.amap.api.maps.model.PolylineOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.security.MessageDigest
 import java.util.IdentityHashMap
 
 /** 要在地图上打的一个点。坐标一律是 EXIF 原值（WGS-84），换算在内部做 */
@@ -198,7 +194,6 @@ fun MapStage(
 ) {
     val ctx = LocalContext.current
     val activity = remember(ctx) { ctx.findActivity() }
-    val clipboard = LocalClipboardManager.current
     val prefs = remember(ctx) { ctx.getSharedPreferences("map_stage", Context.MODE_PRIVATE) }
     /** 旧的单点选点模式（已由 [picking] 取代，仅内部保留） */
     val pickingMode = onPick != null
@@ -217,8 +212,8 @@ fun MapStage(
     // 先给降级面板，用户想再试一次才创建。否则会陷入「点一次崩一次」。
     var crashedBefore by remember { mutableStateOf(prefs.getBoolean(KEY_INFLIGHT, false)) }
     var forceRetry by remember { mutableStateOf(false) }
-    // 上次走到哪一步断了。原生崩溃留不下堆栈，只能靠这个「进度条」定位死在哪个调用上
-    val lastStep = remember { prefs.getString(KEY_STEP, null) }
+    // 每次进页面都会往 KEY_STEP 里写进度（step()），那是排查用的记录，
+    // 界面上不再显示（曾经摆在崩溃面板上，对用户只是噪音）
     // 选点模式下已经取下的点
     var picked by remember { mutableStateOf<GeoPoint?>(null) }
     var markerObj by remember { mutableStateOf<Marker?>(null) }
@@ -253,7 +248,6 @@ fun MapStage(
     val markerPx = with(LocalDensity.current) { MARKER_DP.dp.roundToPx() }
     val stopMarkerPx = with(LocalDensity.current) { STOP_MARKER_DP.dp.roundToPx() }
 
-    val sha1 = remember(ctx) { signingSha1(ctx) }
     // 在 composable 作用域里读出来，update 回调才会跟着重组触发
     val sat = satellite
     val pickPoint = picked
@@ -365,7 +359,7 @@ fun MapStage(
                     )
                     // 顶栏只放"这一页是干什么的"：帧数、参考张数、拍摄时间都移到下面
                     val sub = when {
-                        pickingMode -> "点一下地图取点"
+                        pickingMode -> "点击地图取点"
                         dots != null -> "一处一个标记 · 点标记看时段"
                         else -> null
                     }
@@ -401,12 +395,10 @@ fun MapStage(
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                !MapConfig.keyReady -> KeyHelp(sha1 = sha1)
+                !MapConfig.keyReady -> KeyHelp()
 
                 // 上次在这页崩过：不再自动创建 MapView
                 crashedBefore && !forceRetry -> CrashPane(
-                    sha1 = sha1,
-                    lastStep = lastStep,
                     onRetry = {
                         prefs.edit().putBoolean(KEY_INFLIGHT, false).apply()
                         crashedBefore = false
@@ -451,8 +443,10 @@ fun MapStage(
                             // 并且是从**组合期**往上抛的 —— 不接住就是直接闪退。
                             val mv = runCatching { MapCore.obtain(c, activity) }
                                 .getOrElse { e ->
-                                    failure = "地图组件创建失败：" +
-                                        (e.message ?: e.javaClass.simpleName)
+                                    // 异常原文只进 logcat：界面上摆一串类名和消息，
+                                    // 对用户没有任何可操作性
+                                    Log.w(TAG, "map create failed", e)
+                                    failure = "地图加载失败，请稍后重试"
                                     null
                                 }
                             if (mv == null) {
@@ -879,7 +873,10 @@ fun MapStage(
                                             if (pickingMode) markerObj = m
                                         }
                                     }
-                                }.onFailure { failure = it.message ?: "地图初始化失败" }
+                                }.onFailure {
+                                    Log.w(TAG, "map setup failed", it)
+                                    failure = "地图加载失败，请稍后重试"
+                                }
                                 drawnKey = print
                                 prepared = true
                             }
@@ -889,9 +886,6 @@ fun MapStage(
                     )
                     if (suspectKey && !hintHidden) {
                         KeyMismatchHint(
-                            pkg = ctx.packageName,
-                            sha1 = sha1,
-                            onCopy = { clipboard.setText(AnnotatedString(sha1 ?: "")) },
                             onHide = { hintHidden = true },
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -948,7 +942,7 @@ fun MapStage(
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Text(
-                        if (pickPoint == null) "在地图上点一下，选出这张照片的拍摄位置"
+                        if (pickPoint == null) "在地图上点击，选出此照片的拍摄位置"
                         else Geo.dms(pickPoint),
                         fontSize = AppText.Label
                     )
@@ -1027,9 +1021,9 @@ fun MapStage(
                             // 它们是"这次算出来什么"，不是"我在看哪一张"
                             Text(
                                 mainTime,
-                                // 原来 18sp + SemiBold，比顶栏标题还抢眼；时间在这栏是"信息"不是"标题"
+                                // 正文档 + 加粗：18sp 比顶栏标题还抢眼，Medium 又太轻
                                 fontSize = AppText.Body,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
@@ -1121,19 +1115,23 @@ fun MapStage(
                             }
                         }
                         Column(Modifier.weight(1f)) {
-                            // 时间是主信息，经纬度放它下面当次要信息
+                            // 时间是主信息，经纬度放它下面当次要信息：
+                            // 两者都按正常字号（Body）排，只靠粗细和颜色分层，
+                            // 不要再让时间用 18sp（比标题还大）、经纬度用 10sp（小而难认）
                             p.subtitle?.let {
                                 Text(
                                     it,
-                                    fontSize = AppText.Emphasis,
+                                    fontSize = AppText.Body,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                             }
+                            // 经纬度比正文小一档（Label 12）：它是辅助信息，
+                            // 和上面的时间差一档就够，用来分层而不是靠颜色
                             Text(
                                 Geo.dms(p.wgs),
-                                fontSize = AppText.Caption,
+                                fontSize = AppText.Label,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -1152,12 +1150,13 @@ fun MapStage(
  *
  * 为什么不在 Java 层兜住：原生崩溃（JNI 里 SIGSEGV）根本不经过 Java 的异常机制，
  * 只能靠「上一次有没有正常收尾」这个外部标记来识别。有这个面板，
- * 至少不会变成「点一次闪退一次」的死循环，而且还能把 SHA1 顺手抄走。
+ * 至少不会变成「点一次闪退一次」的死循环。
+ *
+ * 面板上**不摆包名、SHA1、上次停在哪一步**：那些是排查用的内部信息，
+ * 对用户只是噪音（要看签名指纹，Android Studio 的 Gradle 面板里就有）。
  */
 @Composable
 private fun CrashPane(
-    sha1: String?,
-    lastStep: String?,
     onRetry: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -1167,30 +1166,17 @@ private fun CrashPane(
             .verticalScroll(rememberScrollState())
             .padding(22.dp)
     ) {
-        Text("内置地图上次没打开成功", fontSize = AppText.Emphasis, fontWeight = FontWeight.SemiBold)
+        Text("内置地图上次没有正常打开", fontSize = AppText.Emphasis, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))
         Text(
-            "上一次进入这里时应用被系统结束了，多半是地图 SDK 在初始化的瞬间出的问题。" +
-                "为免反复闪退，这次先不自动加载。",
+            "为避免反复闪退，本次未自动加载地图。",
             fontSize = AppText.Label,
             lineHeight = 18.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "可以先在详情页用「其他地图」打开（那不经过 SDK）。想再试一次就点下面的按钮。" +
-                "原生崩溃不会留下堆栈，所以下面记了「上次停在」哪一步 —— 把这一行发给我就能定位。",
-            fontSize = AppText.Label,
-            lineHeight = 18.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(14.dp))
-        KeyValue("包名", "com.alpher.phototime")
-        KeyValue("SHA1", sha1 ?: "读取失败")
-        KeyValue("上次停在", stepLabel(lastStep))
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onRetry) { Text("仍然加载地图", fontSize = AppText.Body) }
+            Button(onClick = onRetry) { Text("仍然加载", fontSize = AppText.Body) }
             TextButton(onClick = onClose) { Text("先不用", fontSize = AppText.Body) }
         }
     }
@@ -1201,10 +1187,10 @@ private fun CrashPane(
 private fun ConsentDialog(onAgree: () -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
-        title = { Text("内置地图由高德提供", fontSize = AppText.Title) },
+        title = { Text("内置地图需要联网", fontSize = AppText.Title) },
         text = {
             Text(
-                "加载地图需要联网并将经纬度发送至高德服务器，不会发送其他无关信息。",
+                "地图由高德提供。加载时需要联网，并向高德服务器请求当前视野的地图数据。",
                 fontSize = AppText.Body,
                 lineHeight = 20.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1219,82 +1205,41 @@ private fun ConsentDialog(onAgree: () -> Unit, onCancel: () -> Unit) {
     )
 }
 
-/** 没配 key 时的指引：把申请时要填的三样东西直接摆出来，省得去翻设置 */
+/**
+ * 没配 key 时的兜底页。
+ *
+ * 原来这里摆着包名、SHA1 和「去 local.properties 加一行 amap.key」的操作指引 ——
+ * 那是给开发者看的，装到手机上只会让用户莫名其妙。这里只留一句「暂不可用」，
+ * 排查信息改用 Android Studio 看。
+ */
 @Composable
-private fun KeyHelp(sha1: String?) {
+private fun KeyHelp() {
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(22.dp)
     ) {
-        Text("内置地图还没启用", fontSize = AppText.Emphasis, fontWeight = FontWeight.SemiBold)
+        Text("内置地图暂不可用", fontSize = AppText.Emphasis, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))
         Text(
-            "高德要求每个应用单独申请 key，并绑定包名和签名指纹。外部地图跳转不受影响，现在就能用。",
+            "地图服务未配置，请更新到最新版本后再试。",
             fontSize = AppText.Label,
             lineHeight = 18.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(14.dp))
-
-        Text("申请时要填的两项", fontSize = AppText.Label, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.height(4.dp))
-        KeyValue("包名", "com.alpher.phototime")
-        KeyValue("SHA1", sha1 ?: "读取失败")
-
-        Spacer(Modifier.height(14.dp))
-        Text("拿到 key 之后", fontSize = AppText.Label, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "在工程根目录的 local.properties 里加一行：\n" +
-                "amap.key=你的key\n" +
-                "然后重新 ./gradlew assembleDebug。改这一处就够，其它代码不用动。",
-            fontSize = AppText.Label,
-            lineHeight = 17.sp,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-/** 底部图例里的一个色点 + 说明 */
-@Composable
-private fun KeyValue(label: String, value: String) {
-    Row(Modifier.padding(vertical = 3.dp)) {
-        Text(
-            label,
-            fontSize = AppText.Label,
-            modifier = Modifier.padding(end = 8.dp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            value,
-            fontSize = AppText.Label,
-            fontFamily = FontFamily.Monospace,
-            modifier = Modifier
-                .background(
-                    MaterialTheme.colorScheme.surfaceVariant,
-                    RoundedCornerShape(4.dp)
-                )
-                .padding(horizontal = 5.dp, vertical = 2.dp)
         )
     }
 }
 
 /**
- * key 已配但地图不出图时的兜底提示。
+ * 地图迟迟不出图时的兜底提示。
  *
- * 这个分支存在的唯一理由：高德认证失败**没有任何用户可见的错误**，
- * 表现为「地图区域一片背景色」。而这恰好是最容易犯的错 ——
- * 申请 key 时填的是发布版 SHA1，装的却是 debug 包（或反过来）。
- * 把包名和当前指纹直接摆出来，用户看一眼就知道该改哪边。
+ * 这个分支存在的唯一理由：地图认证失败 / 网络不通时**没有任何用户可见的错误**，
+ * 表现为「地图区域一片背景色」。以前这里摆着包名和签名指纹（给开发者核对 key 用），
+ * 现在只留一句能看懂的说明 —— 排查用的东西不该出现在用户界面里。
  */
 @Composable
 private fun KeyMismatchHint(
-    pkg: String,
-    sha1: String?,
-    onCopy: () -> Unit,
     onHide: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1306,44 +1251,32 @@ private fun KeyMismatchHint(
         shadowElevation = 4.dp
     ) {
         Column(Modifier.padding(12.dp)) {
-            Text("地图没出图", fontSize = AppText.Body, fontWeight = FontWeight.SemiBold)
+            Text("地图加载失败", fontSize = AppText.Body, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
             Text(
-                "超过 9 秒还没有图。高德对 key 不匹配不报错，只是空白：先去开放平台核对" +
-                    "这个 key 登记的包名和 SHA1 是否与下面一致 —— 也可能是当前网络不通。",
+                "地图服务暂时不可用，可能是网络问题。可稍后重试，或先关闭地图。",
                 fontSize = AppText.Label,
                 lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(8.dp))
-            KeyValue("包名", pkg)
-            KeyValue("当前 SHA1", sha1 ?: "读取失败")
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onCopy) { Text("复制 SHA1", fontSize = AppText.Label) }
                 TextButton(onClick = onHide) { Text("知道了", fontSize = AppText.Label) }
             }
         }
     }
 }
 
-/** 「上一次地图页没正常收尾」的标记；见 CrashPane 上面的说明 */
+private const val TAG = "MapStage"
+
+/** 上次进地图页之后没有正常收尾 —— 说明创建/渲染 MapView 时进程挂过 */
 private const val KEY_INFLIGHT = "map_inflight"
 
-/** 上一次死在哪一步。原生崩溃带不出堆栈，这个进度就是唯一线索 */
+/** 上一次死在哪一步。原生崩溃带不出堆栈，这个进度就是唯一线索（只写日志/诊断，不上界面） */
 private const val KEY_STEP = "map_step"
 
 private fun step(prefs: SharedPreferences, s: String) {
     prefs.edit().putString(KEY_STEP, s).apply()
-}
-
-/** 把内部代号翻成人话，直接显示在崩溃面板上 */
-private fun stepLabel(s: String?): String = when (s) {
-    "create:begin" -> "创建地图组件的那一刻（典型原生崩溃）"
-    "create:ok" -> "组件建好了、还没出图"
-    "loaded" -> "图已经出来了，之后才断的"
-    "released" -> "地图页已正常关闭（标记是旧的）"
-    null -> "没有记录"
-    else -> s
 }
 
 /** 选点模式没有参照点时落在哪里：北京，至少不会落到海里 */
@@ -1405,18 +1338,6 @@ internal object MapCameraMemo {
         zoom = 0f
     }
 }
-
-/** 当前签名的 SHA1 —— 申请高德 key 时必填，直接显示省得用户去敲 keytool */
-private fun signingSha1(ctx: Context): String? = runCatching {
-    val info = ctx.packageManager.getPackageInfo(
-        ctx.packageName,
-        PackageManager.GET_SIGNING_CERTIFICATES
-    )
-    val cert = info.signingInfo?.apkContentsSigners?.firstOrNull() ?: return@runCatching null
-    MessageDigest.getInstance("SHA-1")
-        .digest(cert.toByteArray())
-        .joinToString(":") { String.format("%02X", it) }
-}.getOrNull()
 
 /** 从 Compose 拿到的 Context 通常是 ContextWrapper，得一层层剥到 Activity 才能挂 lifecycle */
 private fun Context.findActivity(): ComponentActivity? {
@@ -1508,7 +1429,7 @@ private fun emptyEvidence(name: String?): GpsEvidence.Evidence = GpsEvidence.Evi
     subtitle = "没有可参考的照片",
     sourceLabel = "手动",
     stateLabel = "手动选点",
-    reason = "在地图上点一下，或拖动坐标针调整位置",
+    reason = "在地图上点击，或拖动坐标针调整位置",
     refs = emptyList(),
     corridor = null,
     inferred = null,

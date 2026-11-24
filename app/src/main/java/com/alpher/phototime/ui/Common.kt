@@ -393,6 +393,24 @@ fun TimeEditorDialog(
                             err = null
                         }
                     )
+                    // 改 mtime 不是"改照片的拍摄时间"：很多软件（含小米相册）按修改时间
+                    // 分组排序，用户得知道这一栏影响的是"相册里的位置"
+                    Spacer(Modifier.height(8.dp))
+                    Row {
+                        Icon(
+                            Icons.Outlined.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            modifier = Modifier.padding(top = 1.dp).size(15.dp)
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            "部分软件以修改时间作为相册时间线",
+                            fontSize = AppText.Label,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = AppText.Emphasis
+                        )
+                    }
                 }
 
                 // ---- 格式提醒（红字） / 推断来源（ⓘ + 灰字），二者只出现一个 ----

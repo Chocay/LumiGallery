@@ -182,7 +182,7 @@ fun GpsSheet(
             .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 24.dp)
     ) {
         Text(
-            "用带坐标的照片当锚点，按拍摄时间推出其余照片的位置。",
+            "以带经纬度的照片当锚点，根据拍摄时间推断出其余照片的位置。",
             fontSize = AppText.Label,
             lineHeight = 18.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -208,7 +208,7 @@ fun GpsSheet(
         Spacer(Modifier.height(2.dp))
         Text(
             if (scope == GpsScope.ALL) "锚点更多，但跨相册的两张可能不在同一趟行程里"
-            else "跨相册不会互相干扰，空档更多",
+            else "跨相册不会互相干扰，但是空档可能更多",
             fontSize = AppText.Caption,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -332,7 +332,7 @@ fun GpsSheet(
         if (plan.segments.isEmpty()) {
             Spacer(Modifier.height(4.dp))
             Text(
-                "一张带坐标的照片都没有，没法推断",
+                "缺少带坐标的照片，无法推断",
                 fontSize = AppText.Label,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -101,7 +101,15 @@ object Applier {
                         Mp4Time.write(f.absolutePath, t.shot!!).getOrThrow()
                         if (wantGps) warns.add("视频不支持写 GPS 位置，只改了时间")
                     } else {
-                        ExifOps.write(f.absolutePath, t.shot!!, if (wantGps) gps else null).getOrThrow()
+                        // 先把「原始数据」记进文件（只记第一次），以后能一键恢复。
+                        // 不能在这里直接写：交给 ExifOps 和本次修改共用一次 saveAttributes()
+                        val keep = PtBackup.prepare(f.absolutePath)
+                        ExifOps.write(
+                            f.absolutePath,
+                            t.shot!!,
+                            if (wantGps) gps else null,
+                            keep
+                        ).getOrThrow()
                     }
                     // 回读文件里真正的值：Mp4Time/ExifOps 内部已校验，这里拿到的就是实况
                     shotRead = if (item.isVideo) Mp4Time.read(f.absolutePath)
@@ -111,7 +119,7 @@ object Applier {
                 // ---- 2) 修改时间 → 文件 mtime ----
                 if (step.targetMtime != null) {
                     val r = FileTimeSetter.set(f, step.targetMtime.toEpochMillis())
-                    if (!r.ok) warns.add("文件修改时间改不动，相册排序可能不变")
+                    if (!r.ok) warns.add("文件修改时间未能修改")
                 } else if (step.restoreMtime) {
                     // 用户没要求改修改时间，但刚才写 EXIF 把它踩了，恢复原值
                     val r = FileTimeSetter.set(f, originalMtime)
@@ -133,11 +141,13 @@ object Applier {
                 val ro = MediaRefresh.refresh(appCtx, item.path, takenMillis, modifiedMillis, item.isVideo)
                 takenOk = ro.takenOk
                 modOk = ro.modifiedOk
+                // 媒体库两列没刷上不弹提示：文件里的时间是准的，系统扫描会自己追上，
+                // 用户看到"相册可能延迟"也只能干等。失败留在 logcat 里查（MediaRefresh 已记）。
                 if (!ro.takenOk && takenMillis != null) {
-                    warns.add("媒体库的拍摄时间没刷新成功，相册里继续显示旧时间")
+                    android.util.Log.w("Applier", "media DATE_TAKEN not applied: ${item.path}")
                 }
                 if (!ro.modifiedOk && modifiedMillis != null) {
-                    warns.add("媒体库的修改时间没刷新成功，相册排序可能不变")
+                    android.util.Log.w("Applier", "media DATE_MODIFIED not applied: ${item.path}")
                 }
             } catch (t2: Throwable) {
                 error = t2.message ?: t2.javaClass.simpleName

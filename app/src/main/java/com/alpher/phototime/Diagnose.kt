@@ -67,7 +67,7 @@ object Diagnose {
         appendLine("—— 媒体库 ——")
         val st = runCatching { MediaRefresh.storedOf(ctx, item.path, item.isVideo) }.getOrNull()
         if (st == null) {
-            appendLine("媒体库里没有这一行（相册要等系统扫描才会看到它）")
+            appendLine("媒体库里没有此行")
         } else {
             appendLine("DATE_TAKEN（相册的「拍摄时间」）：${st.dateTaken?.let { fmt(it) } ?: "空"}  [${st.dateTaken ?: "-"}]")
             appendLine("DATE_MODIFIED（相册排序用）：${st.dateModified?.let { fmt(it * 1000L) } ?: "空"}  [${st.dateModified ?: "-"}]")

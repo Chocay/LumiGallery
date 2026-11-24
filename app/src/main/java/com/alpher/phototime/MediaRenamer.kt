@@ -76,6 +76,10 @@ object MediaRenamer {
                 return Result(item.path, item.path)   // 本来就叫这个，不必动
             }
 
+            // 这里**不**写备份：改名本身不碰 EXIF，为了记一个名字单独重写整个文件不值得
+            // （ExifInterface 保存时是把整份文件重写一遍，见 PtBackup 的注释）。
+            // 代价是「只改过名、没改过时间/位置」的照片没有备份，改不回去；
+            // 改过时间或位置的，那份备份里已经带着当时的文件名，仍然能恢复原名。
             val moved = try {
                 move(ctx, f, target, item.isVideo)
             } catch (t: Throwable) {

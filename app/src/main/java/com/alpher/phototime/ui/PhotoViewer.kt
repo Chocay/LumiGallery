@@ -80,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -87,6 +88,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -105,14 +108,16 @@ import com.alpher.phototime.GeoCoder
 import com.alpher.phototime.GeoPoint
 import com.alpher.phototime.ImageLoader
 import com.alpher.phototime.ParamsFormat
+import com.alpher.phototime.PtBackup
 import com.alpher.phototime.PhotoItem
 import com.alpher.phototime.PhotoRotation
 import com.alpher.phototime.ShootingParams
-import com.alpher.phototime.TargetTimes
 import com.alpher.phototime.rememberImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -150,8 +155,8 @@ private val SHEET_HANDLE_HEIGHT = 20.dp
 fun PhotoViewer(
     items: List<PhotoItem>,
     initialIndex: Int,
-    targetOf: (PhotoItem) -> TargetTimes,
-    onClose: () -> Unit,
+    /** 关闭时把**当前这一张**交回去：退出动画要知道照片该缩回哪一格 */
+    onClose: (PhotoItem) -> Unit,
     onEditTime: (PhotoItem, TimePart) -> Unit,
     onDelete: (PhotoItem) -> Unit,
     onDiagnose: (PhotoItem) -> Unit,
@@ -160,6 +165,24 @@ fun PhotoViewer(
     onPageChanged: (Int) -> Unit,
     onSetLocation: (PhotoItem) -> Unit,
     onClearLocation: (PhotoItem) -> Unit,
+    /** 「恢复原始数据」：按文件里的备份（EXIF UserComment）把名字/时间/位置改回去 */
+    onRestoreBackup: (PhotoItem) -> Unit,
+    /**
+     * 备份状态的版本号。
+     *
+     * 恢复成功后备份会被删掉，可路径没变 —— 菜单里的「恢复原始数据」得跟着消失。
+     * 用一个自增的号当重读的触发点，比拿 exifTime/坐标拼 key 稳。
+     */
+    backupEpoch: Int,
+    /**
+     * 正在由 hero 覆盖层代替显示的那一张（它的照片要先藏起来）。
+     *
+     * 不藏的话，外面那层 hero 在飞、里面这张已经整屏铺好，会看到两份叠在一起。
+     * 只有当前页会传，翻页后清空。
+     */
+    hiddenPath: String? = null,
+    /** 当前页照片实际显示区域的屏幕矩形（含方向），交给上层做 hero 动画 */
+    onPhotoRect: (path: String, rect: Rect?, rotation: Int) -> Unit = { _, _, _ -> },
     onMessage: (String) -> Unit,
     applying: Boolean
 ) {
@@ -169,7 +192,6 @@ fun PhotoViewer(
     var zoomed by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     val current = items.getOrNull(pagerState.currentPage) ?: items[start]
-    val target = targetOf(current)
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
@@ -177,6 +199,14 @@ fun PhotoViewer(
     val pendingRotation = remember { mutableStateMapOf<String, Int>() }
     val savedRotation = PhotoRotation.of(ctx, current.path)
     val shownRotation = pendingRotation[current.path] ?: savedRotation
+
+    // 当前这张有没有「原始数据」备份：有才在菜单里给「恢复原始数据」。
+    // 每次翻页重读（读的是 EXIF 的一个 tag，代价可以忽略），这样刚改完的那张
+    // 不用重启 app 也能立刻出现这个入口。
+    var hasBackup by remember(current.path) { mutableStateOf(false) }
+    LaunchedEffect(current.path, backupEpoch) {
+        hasBackup = withContext(Dispatchers.IO) { PtBackup.read(current.path) != null }
+    }
 
     // 「地点」：坐标逆地理编码成地名。翻页 / 换坐标都重算；GeoCoder 内部按坐标缓存。
     var place by remember { mutableStateOf(true to null as String?) }
@@ -201,7 +231,7 @@ fun PhotoViewer(
         onPageChanged(pagerState.currentPage)
     }
 
-    androidx.activity.compose.BackHandler { onClose() }
+    androidx.activity.compose.BackHandler { onClose(current) }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -292,7 +322,7 @@ fun PhotoViewer(
                 AppTopBar(
                     modifier = Modifier.statusBarsPadding(),
                     navigationIcon = {
-                        IconButton(onClick = onClose) {
+                        IconButton(onClick = { onClose(current) }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                         }
                     },
@@ -349,11 +379,11 @@ fun PhotoViewer(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("更多打开方式") },
+                                    text = { Text("打开方式") },
                                     onClick = {
                                         menuOpen = false
                                         val r = FileOpen.open(ctx, current.path)
-                                        if (!r.ok) onMessage(r.message ?: "打不开这个文件")
+                                        if (!r.ok) onMessage(r.message ?: "无法打开此文件")
                                     }
                                 )
                                 if (current.params.gpsSourceLabel != null) {
@@ -362,6 +392,15 @@ fun PhotoViewer(
                                         onClick = {
                                             menuOpen = false
                                             onClearLocation(current)
+                                        }
+                                    )
+                                }
+                                if (hasBackup) {
+                                    DropdownMenuItem(
+                                        text = { Text("恢复原始数据") },
+                                        onClick = {
+                                            menuOpen = false
+                                            onRestoreBackup(current)
                                         }
                                     )
                                 }
@@ -409,6 +448,9 @@ fun PhotoViewer(
                             /** 灯箱不会有比这更矮的"有效高度"：抽屉往上收时照片不再缩小 */
                             floorHeightPx = floorPx,
                             onRotationSettled = { deg -> pendingRotation[pageItem.path] = deg },
+                            // hero 正在飞的时候，当前这一页自己的照片先别画
+                            hidden = page == pagerState.currentPage && hiddenPath == pageItem.path,
+                            onRect = { r, rot -> onPhotoRect(pageItem.path, r, rot) },
                             // 只有当前页的放大状态才算数：滑走的页面上报的 false 不能解锁翻页
                             onZoomChanged = { z ->
                                 if (pagerState.currentPage == page) zoomed = z
@@ -488,7 +530,6 @@ fun PhotoViewer(
                         }
                         TimeCard(
                             item = current,
-                            target = target,
                             onEditShot = { onEditTime(current, TimePart.SHOT) },
                             onEditModify = { onEditTime(current, TimePart.MODIFY) }
                         )
@@ -568,6 +609,10 @@ fun PhotoViewer(
 @Composable
 private fun PhotoPage(
     path: String,
+    /** true = 这一张正由 hero 覆盖层代画，自己不要画（避免两份照片叠在一起） */
+    hidden: Boolean = false,
+    /** 把照片**实际显示区域**的屏幕矩形（和它当前的方向）交出去；还没量出几何时给 null */
+    onRect: (Rect?, Int) -> Unit = { _, _ -> },
     /** 进页面时的方向（已保存的，或本次浏览中改过的） */
     initialRotation: Int,
     /**
@@ -585,6 +630,8 @@ private fun PhotoPage(
     val bw = bmp?.width ?: 0
     val bh = bmp?.height ?: 0
     var box by remember { mutableStateOf(IntSize.Zero) }
+    /** 灯箱（这张 Image 的布局框）在根坐标里的位置 */
+    var imgBounds by remember { mutableStateOf(Rect.Zero) }
 
     /**
      * 参与几何计算的灯箱：高度抬到下限。
@@ -628,6 +675,37 @@ private fun PhotoPage(
     var rotRaw by remember(path) { mutableFloatStateOf(0f) }
     var zoomRaw by remember(path) { mutableFloatStateOf(1f) }
     val scope = rememberCoroutineScope()
+
+    /**
+     * 把"照片现在占着屏幕哪块地方"报上去。
+     *
+     * 布局框是整块灯箱（照片是 `ContentScale.Fit` 画在里面的），所以不能直接取
+     * `boundsInRoot` —— 得按当前倍率、方向、平移自己算一遍。手势和动画期间跳过：
+     * 那些中间态不会被用来做进退场动画，而且每帧回写一次状态纯属浪费。
+     */
+    LaunchedEffect(path, total, rotation, offset, imgBounds, bw, bh, gesturing, animating, zoomLevel) {
+        if (gesturing || animating) return@LaunchedEffect
+        // 放大态不参与：照片此时超出灯箱（被裁掉了），hero 只画"整张照片"，
+        // 拿一个被裁过的矩形去飞，起点那一眼会是错的 —— 那种情况老老实实淡出就行。
+        if (zoomLevel > 1f + FILL_EPS || bw <= 0 || bh <= 0 ||
+            imgBounds.width <= 0f || baseW <= 0f
+        ) {
+            onRect(null, 0)
+            return@LaunchedEffect
+        }
+        val w = baseW * total
+        val h = baseH * total
+        val quarter = PhotoRotation.snap(rotation) % 180 != 0
+        val dw = if (quarter) h else w
+        val dh = if (quarter) w else h
+        // 灯箱被抽屉压矮时照片是"原地被覆盖"的：绘制期往下补了 (floor − 实际高)/2，
+        // 这里要算同一份偏移，否则退场时照片会从偏上的位置起飞。
+        val pad = (floorHeightPx - imgBounds.height).coerceAtLeast(0f) / 2f
+        val cx = imgBounds.center.x + offset.x
+        val cy = imgBounds.center.y + offset.y + pad
+        onRect(Rect(cx - dw / 2f, cy - dh / 2f, cx + dw / 2f, cy + dh / 2f), PhotoRotation.snap(rotation))
+    }
+
 
     /**
      * 贴合灯箱所需的倍率 —— **contain**：让照片完整放下，从而**至少一组对边**顶住灯箱。
@@ -755,7 +833,8 @@ private fun PhotoPage(
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (bmp == null) {
-            CircularProgressIndicator(
+            // hero 正在代画这一张：别再叠一个转圈在它后面
+            if (!hidden) CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
                 strokeWidth = 2.dp,
                 modifier = Modifier.size(22.dp)
@@ -768,6 +847,8 @@ private fun PhotoPage(
                 alignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
+                    // 灯箱在屏幕上的位置：hero 动画要拿它 + 照片尺寸算出"照片显示区域"
+                    .onGloballyPositioned { imgBounds = it.boundsInRoot() }
                     .onSizeChanged { box = it }
                     // 双击分流：贴着灯箱 → 放大两倍；已经在放大态（不管几倍）→ 收回贴合
                     .pointerInput(path) {
@@ -974,8 +1055,11 @@ private fun PhotoPage(
                             translationY = offset.y + (floorHeightPx - h).coerceAtLeast(0) / 2f
                         }
                     }
-                    // 只负责旋转
-                    .graphicsLayer { rotationZ = rotation }
+                    // 只负责旋转；hero 飞行期间这一层整体不画
+                    .graphicsLayer {
+                        rotationZ = rotation
+                        alpha = if (hidden) 0f else 1f
+                    }
             )
         }
     }
@@ -1130,7 +1214,6 @@ private fun GaugeCard(params: ShootingParams, modifier: Modifier = Modifier) {
 @Composable
 private fun TimeCard(
     item: PhotoItem,
-    target: TargetTimes,
     onEditShot: () -> Unit,
     onEditModify: () -> Unit
 ) {
@@ -1138,8 +1221,8 @@ private fun TimeCard(
         modifier = Modifier.fillMaxWidth().padding(top = SHEET_GAP),
         horizontalArrangement = Arrangement.spacedBy(SHEET_GAP)
     ) {
-        TimeTile("拍摄时间", item.exifTime, target.shot, Modifier.weight(1f), onEditShot)
-        TimeTile("修改时间", item.mediaModify, target.modify, Modifier.weight(1f), onEditModify)
+        TimeTile("拍摄时间", item.exifTime, Modifier.weight(1f), onEditShot)
+        TimeTile("修改时间", item.mediaModify, Modifier.weight(1f), onEditModify)
     }
     // 「这个格式改不了拍摄时间」不放这儿：它只在**改拍摄时间**这一步才有意义，
     // 平时挂在抽屉里是噪音，还会把两张并排的时间卡顶出一段空白。
@@ -1149,18 +1232,18 @@ private fun TimeCard(
 /**
  * 一张时间小卡：左上名称、右上尖角，下面「日期 + 时刻」。
  *
- * 有待写入的新值时，再补一行「→ MM-dd HH:mm」（主色）—— 卡片只有半屏宽，
- * 完整时间串放不下，省掉年份仍然看得懂。
+ * 卡里只显示**文件里现在的时间**，不显示「将要写成什么」——
+ * 那个值在 AUTO 模式下就是推断出来的时间，蓝字挂在旁边既像"已经改了"，
+ * 又会在恢复原始数据后继续显示（计划还在、推断值也还在），非常误导。
+ * 要改时间就点开对话框，那里有当前值和要写的新值。
  */
 @Composable
 private fun TimeTile(
     label: String,
     old: LocalDateTime?,
-    target: LocalDateTime?,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val changed = target != null && target != old
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         modifier = modifier
@@ -1216,16 +1299,6 @@ private fun TimeTile(
                 )
             }
         }
-        // 原本就没有时间的，不显示"→ 新时间"：那行是给"改时间"做对照用的，没有原文无从对照
-        if (changed && old != null) {
-            Spacer(Modifier.height(2.dp))
-            Text(
-                "→ ${target!!.format(SHORT_TIME_FMT)}",
-                fontSize = AppText.Caption,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1
-            )
-        }
     }
 }
 
@@ -1280,17 +1353,18 @@ private fun LocationCard(
             }
             if (known) {
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    GeoCell("经纬度", coord, Modifier.weight(1f))
+                // 三格一行：经纬度（占大头）/ 海拔 / 来源。
+                // 来源以前单独一行、10sp 灰字，和其他两格既不同行也不同字号；
+                // 现在统一成「12sp 标签 + 14sp SemiBold 值」，只差列宽。
+                // 给经纬度更大的权重：它最长，先让它排得下，来源太长时自己省略。
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    GeoCell("经纬度", coord, Modifier.weight(1.6f))
                     // 海拔缺失/为 0 时统一显示英文连字符，跟参数表里其它缺值一致
                     GeoCell(
                         "海拔",
                         ParamsFormat.altitudeDisplay(p.altitude)?.takeIf { it != "—" } ?: "-"
                     )
-                }
-                p.gpsSourceLabel?.let {
-                    Spacer(Modifier.height(6.dp))
-                    Text(it, fontSize = AppText.Caption, color = muted)
+                    p.gpsSourceLabel?.let { GeoCell("来源", it, Modifier.weight(1f)) }
                 }
             }
         }
@@ -1506,7 +1580,6 @@ private fun paramGridRows(p: ShootingParams): List<Pair<String, String>> {
 
 private val DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 private val CLOCK_FMT = DateTimeFormatter.ofPattern("HH:mm")
-private val SHORT_TIME_FMT = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
 /**
  * 这张照片在某个角度下，"完整放进 w×h 的框"需要的比例系数。

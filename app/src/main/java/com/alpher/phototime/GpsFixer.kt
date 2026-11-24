@@ -1,6 +1,7 @@
 package com.alpher.phototime
 
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -43,8 +44,6 @@ object GpsFixer {
     ) {
         val ok: Int get() = results.count { it.ok }
         val fail: Int get() = results.count { !it.ok }
-        /** 文件写成了但媒体库没刷新过来的张数 */
-        val mediaStale: Int get() = results.count { it.ok && it.warning != null }
         val failedNames: List<String>
             get() = results.filter { !it.ok }.map { "${it.name}: ${it.error}" }
     }
@@ -76,8 +75,10 @@ object GpsFixer {
                     // 误差跟着标记一起写进 GPSProcessingMethod：事后能做到「这张偏了 600 米」
                     val marker = fix.source.tag +
                         (fix.accuracyMeters?.let { ";ACC=" + it.roundToInt() } ?: "")
+                    // 原始数据先记进文件（只记第一次），位置写坏了还能一键恢复
+                    val keep = PtBackup.prepare(item.path)
                     val mtimeOk = MtimeKeeper.keep(java.io.File(item.path)) {
-                        ExifOps.writeGps(item.path, geo, marker).getOrThrow()
+                        ExifOps.writeGps(item.path, geo, marker, keep).getOrThrow()
                     }
                     written = marker
                     if (!mtimeOk) warning = appendWarning(warning, "文件修改时间没能保住")
@@ -85,9 +86,9 @@ object GpsFixer {
                     val mediaOk = runCatching {
                         MediaRefresh.updateGps(appCtx, item.path, geo, video = false)
                     }.getOrDefault(false)
-                    if (!mediaOk) {
-                        warning = appendWarning(warning, "坐标已写入文件，但媒体库没刷新，系统相册可能还看不到")
-                    }
+                    // 媒体库没刷上只记日志：文件里是对的，系统相册晚一点也会自己扫到，
+                    // 不值得为此弹一条"相册可能延迟" —— 用户对这种提示既看不懂也做不了什么
+                    if (!mediaOk) Log.w("GpsFixer", "media gps refresh failed: ${item.path}")
                 } catch (t: Throwable) {
                     error = t.message ?: t.javaClass.simpleName
                 }
@@ -142,16 +143,15 @@ object GpsFixer {
         var error: String? = null
         var warning: String? = null
         try {
+            val keep = PtBackup.prepare(path)
             val mtimeOk = MtimeKeeper.keep(java.io.File(path)) {
-                ExifOps.writeGps(path, geo, marker).getOrThrow()
+                ExifOps.writeGps(path, geo, marker, keep).getOrThrow()
             }
             if (!mtimeOk) warning = appendWarning(warning, "文件修改时间没能保住")
             val mediaOk = runCatching {
                 MediaRefresh.updateGps(ctx.applicationContext, path, geo, video = false)
             }.getOrDefault(false)
-            if (!mediaOk) {
-                warning = appendWarning(warning, "坐标已写入文件，但媒体库没刷新，系统相册可能还看不到")
-            }
+            if (!mediaOk) Log.w("GpsFixer", "media gps refresh failed: $path")
         } catch (t: Throwable) {
             error = t.message ?: t.javaClass.simpleName
         }
@@ -174,16 +174,16 @@ object GpsFixer {
             var error: String? = null
             var warning: String? = null
             try {
+                // 清位置同样要先备份：原图本来就没有坐标的话，备份里也记着「没有」
+                val keep = PtBackup.prepare(path)
                 val mtimeOk = MtimeKeeper.keep(java.io.File(path)) {
-                    ExifOps.clearGps(path).getOrThrow()
+                    ExifOps.clearGps(path, keep).getOrThrow()
                 }
                 if (!mtimeOk) warning = appendWarning(warning, "文件修改时间没能保住")
                 val mediaOk = runCatching {
                     MediaRefresh.clearGps(ctx.applicationContext, path)
                 }.getOrDefault(false)
-                if (!mediaOk) {
-                    warning = appendWarning(warning, "文件里的位置已清掉，但媒体库没刷新，系统相册可能还显示旧位置")
-                }
+                if (!mediaOk) Log.w("GpsFixer", "media gps clear failed: $path")
             } catch (t: Throwable) {
                 error = t.message ?: t.javaClass.simpleName
             }

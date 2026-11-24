@@ -57,17 +57,19 @@ data class ShootingParams(
     val gpsSourceLabel: String?
         get() {
             val m = markerOf(gpsSource) ?: return null
+            // 精简到「一眼能读」的程度：不再挂"推断 · "这类前缀 ——
+            // 卡片上这一格本来就有「来源」这个标签，前缀只是重复。
             return when {
-                m.contains("INFERRED_STAY") -> "推断 · 停留簇共享"
+                m.contains("INFERRED_STAY") -> "停留簇共享"
                 // 低置信的必须先判，否则会被上面的 INTERP / EDGE 前缀吃掉
-                m.contains("INFERRED_INTERP_LOW") -> "推断 · 移动段插值（低置信）"
-                m.contains("INFERRED_INTERP") -> "推断 · 移动段插值"
-                m.contains("INFERRED_EDGE_LOW") -> "推断 · 单侧外推（低置信）"
-                m.contains("INFERRED_EDGE") -> "推断 · 单侧外推"
+                m.contains("INFERRED_INTERP_LOW") -> "移动段插值（低置信）"
+                m.contains("INFERRED_INTERP") -> "移动段插值"
+                m.contains("INFERRED_EDGE_LOW") -> "单侧外推（低置信）"
+                m.contains("INFERRED_EDGE") -> "单侧外推"
                 m.contains("INFERRED") -> "推断"
                 // 手动设的也算「不是原图坐标」，所以「非原图位置」筛选能一并捞出来
-                m.contains("MANUAL_PICK") -> "手动 · 地图选点"
-                m.contains("MANUAL_INPUT") -> "手动 · 输入坐标"
+                m.contains("MANUAL_PICK") -> "手动选点"
+                m.contains("MANUAL_INPUT") -> "输入坐标"
                 m.contains("MANUAL") -> "手动设置"
                 else -> null
             }

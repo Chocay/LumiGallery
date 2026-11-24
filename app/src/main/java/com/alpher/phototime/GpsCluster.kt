@@ -261,7 +261,7 @@ object GpsCluster {
         // 把「无时间」的补进结果，并保持与输入同序
         val fixes = samples.map { s ->
             if (s.key in untimedKeys) {
-                Fix(s.key, null, Source.NONE, -1, "没有拍摄时间，放不到时间轴上")
+                Fix(s.key, null, Source.NONE, -1, "没有拍摄时间，无法放到时间轴")
             } else {
                 result.byKey[s.key] ?: Fix(s.key, null, Source.NONE, -1, "未参与聚类")
             }
@@ -518,7 +518,7 @@ object GpsCluster {
                 else -> {
                     resetBurst()
                     none++
-                    fixes.add(Fix(s.key, null, Source.NONE, -1, "整段行程里没有任何坐标，不推断"))
+                    fixes.add(Fix(s.key, null, Source.NONE, -1, "整段行程里没有任何坐标，无法推断"))
                 }
             }
         }

@@ -124,7 +124,16 @@ object ExifOps {
      *
      * @return Result.failure 表示没写进去（异常或回读不一致）
      */
-    fun write(path: String, dt: LocalDateTime, gps: Pair<Double, Double>?): Result<Unit> {
+    /**
+     * @param backup 非 null 时把这段串写进 `UserComment`（见 [PtBackup]）。
+     *               和本次修改**共用一次 saveAttributes()**，不额外多写一遍文件。
+     */
+    fun write(
+        path: String,
+        dt: LocalDateTime,
+        gps: Pair<Double, Double>?,
+        backup: String? = null
+    ): Result<Unit> {
         return runCatching {
             val e = ExifInterface(path)
             val s = dt.format(EXIF_FMT)
@@ -141,6 +150,7 @@ object ExifOps {
                 e.setLatLong(gps.first, gps.second)
                 e.setAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD, "GPS")
             }
+            if (backup != null) e.setAttribute(ExifInterface.TAG_USER_COMMENT, backup)
 
             e.saveAttributes()
 
@@ -152,6 +162,86 @@ object ExifOps {
                 )
             }
         }
+    }
+
+    /**
+     * 按 tag 逐个写拍摄时间 —— 恢复 v2/v3 备份用。
+     *
+     * 和 [write] 的差别：那个把三个字段写成同一个值（用户设时间时的语义），
+     * 这个保留三个字段各自的差异；传 null 的 tag 直接删掉，因为原图本来就没有。
+     *
+     * @param offsets 备份里记下的原始时区串（`+08:00`），顺序同三个 tag。
+     *                整组为 null = 这份备份没记（v2 及更早），按手机当前时区重算；
+     *                给了整组但某个元素为 null，表示原图那个 tag 本来就没有偏移，删掉。
+     */
+    fun writeTimes(
+        path: String,
+        original: LocalDateTime?,
+        digitized: LocalDateTime?,
+        dateTime: LocalDateTime?,
+        offsets: Triple<String?, String?, String?>? = null
+    ): Result<Unit> = runCatching {
+        val e = ExifInterface(path)
+        val useStored = offsets != null
+        fun put(tag: String, offsetTag: String, dt: LocalDateTime?, stored: String?) {
+            if (dt == null) {
+                e.setAttribute(tag, null)
+                e.setAttribute(offsetTag, null)
+                return
+            }
+            e.setAttribute(tag, dt.format(EXIF_FMT))
+            val off = if (useStored) stored else offsetString(dt)
+            e.setAttribute(offsetTag, off)
+        }
+        put(
+            ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
+            original, offsets?.first
+        )
+        put(
+            ExifInterface.TAG_DATETIME_DIGITIZED, ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
+            digitized, offsets?.second
+        )
+        put(
+            ExifInterface.TAG_DATETIME, ExifInterface.TAG_OFFSET_TIME,
+            dateTime, offsets?.third
+        )
+        e.saveAttributes()
+
+        // 回读三个字段：saveAttributes() 成功 ≠ 真的落盘
+        val wants = listOf(
+            ExifInterface.TAG_DATETIME_ORIGINAL to original,
+            ExifInterface.TAG_DATETIME_DIGITIZED to digitized,
+            ExifInterface.TAG_DATETIME to dateTime
+        )
+        val bad = wants.firstOrNull { (tag, want) ->
+            readRaw(path, tag) != want?.format(EXIF_FMT)
+        }
+        if (bad != null) {
+            throw java.io.IOException(
+                "时间没写回去：${bad.first} 期望 ${bad.second ?: "空"}，实际 ${readRaw(path, bad.first) ?: "空"}"
+            )
+        }
+    }
+
+    /**
+     * 把三个时间字段（以及时区偏移）清空 —— 恢复备份时用。
+     *
+     * 原图本来就没有拍摄时间（截图、录音、下载图）时，用户填过之后要能回到「没有」，
+     * 而不是留在写进去的那个值上。清完同样回读确认。
+     */
+    fun clearTimes(path: String): Result<Unit> = runCatching {
+        val e = ExifInterface(path)
+        listOf(
+            ExifInterface.TAG_DATETIME_ORIGINAL,
+            ExifInterface.TAG_DATETIME_DIGITIZED,
+            ExifInterface.TAG_DATETIME,
+            ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
+            ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
+            ExifInterface.TAG_OFFSET_TIME
+        ).forEach { e.setAttribute(it, null) }
+        e.saveAttributes()
+        val got = readRaw(path, ExifInterface.TAG_DATETIME_ORIGINAL)
+        if (got != null) throw java.io.IOException("拍摄时间没清掉：回读仍是 $got")
     }
 
     /** 只读某个 tag 的原始字符串；读不到返回 null（不抛异常） */
@@ -172,11 +262,27 @@ object ExifOps {
      *
      * @param marker 来源标记，见 [GpsCluster.Source.tag]
      */
-    fun writeGps(path: String, geo: GeoPoint, marker: String): Result<Unit> = runCatching {
+    /**
+     * @param altitude 原图的相机海拔。只有「恢复备份」会传 —— 推断出来的坐标没有海拔，
+     *                 普通补位置不能凭空造一个。不传就不碰这个字段。
+     */
+    fun writeGps(
+        path: String,
+        geo: GeoPoint,
+        marker: String,
+        backup: String? = null,
+        altitude: Double? = null,
+        /** 恢复完原始数据后把备份本身删掉，和这次写入共用一次 saveAttributes() */
+        dropBackup: Boolean = false
+    ): Result<Unit> = runCatching {
         val e = ExifInterface(path)
         e.setLatLong(geo.lat, geo.lon)
         e.setAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD, marker)
         e.setAttribute(ExifInterface.TAG_GPS_MAP_DATUM, "WGS-84")
+        // setAltitude 会连 ALTITUDE_REF（海平面以上/以下）一起写，别只写数值
+        if (altitude != null && !altitude.isNaN()) e.setAltitude(altitude)
+        if (backup != null) e.setAttribute(ExifInterface.TAG_USER_COMMENT, backup)
+        if (dropBackup) e.setAttribute(ExifInterface.TAG_USER_COMMENT, null)
         e.saveAttributes()
 
         // 回读：`saveAttributes()` 不抛异常 ≠ 真的落了盘（HEIC、只读 APP 段都会静默失败）
@@ -207,7 +313,11 @@ object ExifOps {
      *
      * 和 [writeGps] 一样要回读 —— `saveAttributes()` 不抛异常 ≠ 真的删掉了。
      */
-    fun clearGps(path: String): Result<Unit> = runCatching {
+    fun clearGps(
+        path: String,
+        backup: String? = null,
+        dropBackup: Boolean = false
+    ): Result<Unit> = runCatching {
         val e = ExifInterface(path)
         listOf(
             ExifInterface.TAG_GPS_LATITUDE,
@@ -222,6 +332,8 @@ object ExifOps {
             ExifInterface.TAG_GPS_TIMESTAMP,
             ExifInterface.TAG_GPS_VERSION_ID
         ).forEach { e.setAttribute(it, null) }
+        if (backup != null) e.setAttribute(ExifInterface.TAG_USER_COMMENT, backup)
+        if (dropBackup) e.setAttribute(ExifInterface.TAG_USER_COMMENT, null)
         e.saveAttributes()
 
         val got = runCatching { ExifInterface(path).latLong }.getOrNull()
@@ -255,6 +367,9 @@ object ExifOps {
             false
         }
     }
+
+    /** 给 [PtBackup] 用：一份 EXIF 只开一次，别为了取时间再解析一遍整个 APP1 */
+    internal fun parseExifDate(raw: String?): LocalDateTime? = parse(raw)
 
     private fun parse(raw: String?): LocalDateTime? {
         val t = raw?.trim().orEmpty()

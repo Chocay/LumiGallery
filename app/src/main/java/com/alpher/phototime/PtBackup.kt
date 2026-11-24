@@ -1,0 +1,256 @@
+package com.alpher.phototime
+
+import androidx.exifinterface.media.ExifInterface
+import java.io.File
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Base64
+
+/**
+ * 改文件之前，把「原始数据」记进文件**自己**的 EXIF 里，供随时恢复。
+ *
+ * ## 为什么写在文件里，而不是数据库 / 旁挂文件
+ *
+ * 本应用会改文件名、拍摄时间、修改时间、经纬度。一旦改了，靠路径或文件名就再也
+ * 找不回「原来是什么」—— 数据库记的键（路径）本身也会被改掉。写进文件内部则跟着
+ * 文件走：改名、移动目录、拷到别的机器，备份都还在。
+ *
+ * ## 存在哪个字段
+ *
+ * `UserComment`（EXIF 的 `UserComment` tag，语义本来就是「给用户自己用的备注」）。
+ * 内容是 `PTF1:` + Base64(UTF-8 文本)：
+ * - 这个 tag 规范里有 8 字节字符集前缀（ASCII / UNICODE 两种写法），各家实现不一致，
+ *   直接塞中文很容易变成乱码；Base64 之后全是 ASCII，绕开这个坑。
+ * - 前缀 `PTF1:` 用来认领，别的软件写的 UserComment 我们一律不碰。
+ *
+ * ## 文本格式
+ *
+ * 刻意不用 JSON：`org.json` 在 JVM 单测里是空实现（扔 "not mocked"），
+ * 而这份格式必须能被单测锁住 —— 写坏了，用户就再也读不回来。
+ * 现在是每行一个 `key=value`，值做 URL 编码（文件名里可能有空格、`=`、中文）。
+ *
+ * ## 只记第一次，且只在「本来就要重写文件」的时候记
+ *
+ * 已经有备份就不覆盖：用户改了时间、又改了位置、又改了名，恢复时要回到
+ * **最早那一份**，而不是回到上一次修改前的状态。
+ *
+ * 写入时机只有一个：在**修改拍摄时间 / 修改位置**的那一次 `saveAttributes()` 里顺带写进去，
+ * 所以备份不产生任何额外的文件重写。
+ *
+ * 这也意味着**改名不会单独生成备份** —— ExifInterface 保存时要把整份文件重写一遍，
+ * 为了记一个名字付这个代价不值得。文件名的记录是「顺带」的：只要这张改过时间或位置，
+ * 备份里就带着当时（最早一次修改时）的文件名，恢复时能改回去；只改过名的则不行。
+ */
+object PtBackup {
+
+    /** 认领前缀；改格式就改这里的版本号（PTF2:），老版本读到新串会当成没有备份 */
+    private const val PREFIX = "PTF1:"
+
+    /**
+     * 当前格式版本。
+     *
+     * v1：只记「兜底链取到的那一个拍摄时间」，恢复时把它写进三个字段。
+     * v2：三个时间字段**分开记**（Original / Digitized / DateTime），恢复时逐个写回、
+     *     原来没有的就留空 —— 原图三者不一致（少数相机、修图软件）也能精确还原。
+     * v3：再把三个**时区偏移**（`OffsetTime*`）也记下来。以前恢复时按手机当前时区重算，
+     *     在异地拍的照片改完再还原，偏移会从 +09:00 变成 +08:00。
+     *
+     * 各版本都能读：用户照片里可能还留着旧版写的备份，不能因为升级就读不出来。
+     */
+    private const val VERSION = "3"
+
+    private val LEGACY_VERSIONS = setOf("1", "2")
+
+    private val FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+    /**
+     * 一份原始数据。
+     *
+     * @param shot 原始的 EXIF 拍摄时间；null = 原图本来就没有
+     * @param mtime 原始的 mtime（epoch ms）—— 相册时间线按它排序
+     * @param gpsMarker 原始 `GPSProcessingMethod`：`GPS` 是相机写的，`INFERRED_*` 是本应用写的
+     */
+    data class Data(
+        val name: String,
+        /** 兜底链取到的那个时间（界面显示的就是它）；v1 备份只有这一个 */
+        val shot: LocalDateTime?,
+        val mtime: Long,
+        val lat: Double?,
+        val lon: Double?,
+        val altitude: Double?,
+        val gpsMarker: String?,
+        val savedAt: Long,
+        /** 三个时间字段各自的原值；[perTagTimes] 为 false 时忽略（v1 备份） */
+        val shotOriginal: LocalDateTime? = null,
+        val shotDigitized: LocalDateTime? = null,
+        val shotDateTime: LocalDateTime? = null,
+        /** true = v2 格式，恢复时按 tag 逐个写；false = v1，统一写进三个字段 */
+        val perTagTimes: Boolean = false,
+        /** 三个字段各自的原始时区串（`+08:00`）；null = 原图这个 tag 没有偏移 */
+        val offsetOriginal: String? = null,
+        val offsetDigitized: String? = null,
+        val offsetDateTime: String? = null,
+        /** true = v3 格式，恢复时按记下的偏移写；false = 按手机当前时区重算 */
+        val offsetsStored: Boolean = false
+    ) {
+        val hasGps: Boolean get() = lat != null && lon != null
+    }
+
+    // ------------------------------------------------------------------ 编解码
+
+    fun encode(d: Data): String {
+        val sb = StringBuilder()
+        sb.append("v=").append(VERSION).append('\n')
+        sb.append("fmt=").append(VERSION).append('\n')   // 显式标出格式代次
+        sb.append("name=").append(esc(d.name)).append('\n')
+        d.shot?.let { sb.append("shot=").append(esc(it.format(FMT))).append('\n') }
+        d.shotOriginal?.let { sb.append("shotOrig=").append(esc(it.format(FMT))).append('\n') }
+        d.shotDigitized?.let { sb.append("shotDigi=").append(esc(it.format(FMT))).append('\n') }
+        d.shotDateTime?.let { sb.append("shotFull=").append(esc(it.format(FMT))).append('\n') }
+        // 时区串里有 + 和 :，必须走 esc（+ 不转义的话 URLDecoder 会当成空格）
+        d.offsetOriginal?.let { sb.append("offOrig=").append(esc(it)).append('\n') }
+        d.offsetDigitized?.let { sb.append("offDigi=").append(esc(it)).append('\n') }
+        d.offsetDateTime?.let { sb.append("offFull=").append(esc(it)).append('\n') }
+        sb.append("mtime=").append(d.mtime).append('\n')
+        d.lat?.let { sb.append("lat=").append(it).append('\n') }
+        d.lon?.let { sb.append("lon=").append(it).append('\n') }
+        d.altitude?.let { sb.append("alt=").append(it).append('\n') }
+        d.gpsMarker?.let { sb.append("gps=").append(esc(it)).append('\n') }
+        sb.append("saved=").append(d.savedAt)
+        val body = Base64.getEncoder().encodeToString(sb.toString().toByteArray(Charsets.UTF_8))
+        return PREFIX + body
+    }
+
+    fun decode(raw: String?): Data? {
+        if (raw == null) return null
+        val s = raw.trim()
+        // ExifInterface 有时会在前面带 "ASCII\0\0\0" / "UNICODE\0" 之类的字符集前缀，
+        // 也可能带引号，所以按「从 PTF1: 开始」来截
+        val at = s.indexOf(PREFIX)
+        if (at < 0) return null
+        val body = s.substring(at + PREFIX.length).trim().trim('"')
+        val text = runCatching {
+            String(Base64.getDecoder().decode(body), Charsets.UTF_8)
+        }.getOrNull() ?: return null
+
+        val map = HashMap<String, String>(12)
+        text.lineSequence().forEach { line ->
+            val i = line.indexOf('=')
+            if (i <= 0) return@forEach
+            map[line.substring(0, i)] = line.substring(i + 1)
+        }
+        val name = map["name"]?.let { unesc(it) }?.takeIf { it.isNotBlank() } ?: return null
+        // 版本不认识就当没有备份：宁可让用户看不见这个入口，也不要解出错的数据
+        val ver = map["v"] ?: return null
+        if (ver != VERSION && ver !in LEGACY_VERSIONS) return null
+        fun time(key: String): LocalDateTime? = map[key]?.let { unesc(it) }
+            ?.let { runCatching { LocalDateTime.parse(it, FMT) }.getOrNull() }
+        fun off(key: String): String? = map[key]?.let { unesc(it) }?.takeIf { it.isNotBlank() }
+        // fmt 缺省 = v1（那时还没有按 tag 分开存）
+        val fmtVer = map["fmt"]?.toIntOrNull() ?: 1
+        val perTag = fmtVer >= 2
+        val withOffsets = fmtVer >= 3
+        return Data(
+            name = name,
+            shot = time("shot"),
+            mtime = map["mtime"]?.toLongOrNull() ?: 0L,
+            lat = map["lat"]?.toDoubleOrNull(),
+            lon = map["lon"]?.toDoubleOrNull(),
+            altitude = map["alt"]?.toDoubleOrNull(),
+            gpsMarker = map["gps"]?.let { unesc(it) }?.takeIf { it.isNotBlank() },
+            savedAt = map["saved"]?.toLongOrNull() ?: 0L,
+            shotOriginal = if (perTag) time("shotOrig") else null,
+            shotDigitized = if (perTag) time("shotDigi") else null,
+            shotDateTime = if (perTag) time("shotFull") else null,
+            perTagTimes = perTag,
+            offsetOriginal = if (withOffsets) off("offOrig") else null,
+            offsetDigitized = if (withOffsets) off("offDigi") else null,
+            offsetDateTime = if (withOffsets) off("offFull") else null,
+            offsetsStored = withOffsets
+        )
+    }
+
+    /** URL 编码：文件名里可能有空格、`=`、`&`、中文，全部转义后再进 `key=value` */
+    private fun esc(v: String): String = URLEncoder.encode(v, "UTF-8")
+
+    private fun unesc(v: String): String = runCatching { URLDecoder.decode(v, "UTF-8") }.getOrDefault(v)
+
+    // ------------------------------------------------------------------ 读写
+
+    /** 读文件里的备份；没有 / 不是我们写的 → null */
+    fun read(path: String): Data? = decode(ExifOps.readRaw(path, ExifInterface.TAG_USER_COMMENT))
+
+    /**
+     * 生成「该写进 UserComment 的串」，**不实际写盘**。
+     *
+     * 返回值直接交给 [ExifOps.write] / [ExifOps.writeGps] 之类，让它们和本次修改
+     * 共用一次 `saveAttributes()` —— 备份不该让文件被多写一遍。
+     *
+     * 以下情况返回 null：
+     * - 已经有备份（只记最早的）
+     * - 是视频（没有 EXIF，写不进去）
+     * - 这个格式不支持写 EXIF（HEIC/MKV 之类，写了也是静默失败）
+     */
+    fun prepare(path: String): String? {
+        val f = File(path)
+        if (!f.isFile) return null
+        if (MediaExt.isVideo(f.extension)) return null
+        if (!MediaExt.writable(f.extension)) return null
+        // 只开一次 EXIF：既要判断有没有备份，也要把当前值取出来。
+        // 逐个字段各开一次 ExifInterface 会把这步骤的耗时乘四 ——
+        // 批量改几百张时那是实打实的时间。
+        val e = runCatching { ExifInterface(path) }.getOrNull() ?: return null
+        val raw = runCatching { e.getAttribute(ExifInterface.TAG_USER_COMMENT) }.getOrNull()
+        if (decode(raw) != null) return null
+        val ll = runCatching { e.latLong }.getOrNull()
+        val valid = ll != null && ll.size >= 2 && GeoPoint(ll[0], ll[1]).isValid
+        return encode(
+            Data(
+                name = f.name,
+                // 三个时间字段分开取：有的相机/修图软件只写 DateTime 或 DateTimeDigitized，
+                // 分开记才能原样还原（合并成一个会在恢复时把三者写成同一个值）
+                shotOriginal = ExifOps.parseExifDate(
+                    runCatching { e.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) }.getOrNull()
+                ),
+                shotDigitized = ExifOps.parseExifDate(
+                    runCatching { e.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED) }.getOrNull()
+                ),
+                shotDateTime = ExifOps.parseExifDate(
+                    runCatching { e.getAttribute(ExifInterface.TAG_DATETIME) }.getOrNull()
+                ),
+                // 与界面显示一致的那一个（兜底链）
+                shot = ExifOps.parseExifDate(
+                    runCatching {
+                        e.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                            ?: e.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
+                            ?: e.getAttribute(ExifInterface.TAG_DATETIME)
+                    }.getOrNull()
+                ),
+                perTagTimes = true,
+                // 时区串也各存各的：原图可能是异地时区（+09:00），
+                // 不存的话恢复时只能按手机当前时区重算，改完再还原就对不上了
+                offsetOriginal = runCatching {
+                    e.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
+                }.getOrNull(),
+                offsetDigitized = runCatching {
+                    e.getAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED)
+                }.getOrNull(),
+                offsetDateTime = runCatching {
+                    e.getAttribute(ExifInterface.TAG_OFFSET_TIME)
+                }.getOrNull(),
+                offsetsStored = true,
+                mtime = f.lastModified(),
+                lat = if (valid) ll!![0] else null,
+                lon = if (valid) ll!![1] else null,
+                altitude = runCatching { e.getAltitude(Double.NaN) }.getOrNull()
+                    ?.takeIf { !it.isNaN() },
+                gpsMarker = runCatching {
+                    e.getAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD)
+                }.getOrNull(),
+                savedAt = System.currentTimeMillis()
+            )
+        )
+    }
+}

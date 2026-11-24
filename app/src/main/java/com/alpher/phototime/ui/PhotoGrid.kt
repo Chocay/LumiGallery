@@ -37,6 +37,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -92,6 +94,47 @@ private val CELL_TAG_PAD_V = 0.dp
 private val CELL_TAG_COLOR = Color.White.copy(alpha = 0.75f)
 
 /**
+ * 网格的分组数据：一段「表头 + 这一组的照片」。
+ *
+ * 为什么不用 `List<Pair<String, List<PhotoItem>>>`：
+ * `List` 在 Compose 眼里是**不稳定**类型，只要它是参数，整块网格就永远跳不过重组；
+ * 包成一个 `@Immutable` 的具名类型之后，它是稳定的。
+ * 语义上也更清楚:"空 key = 这一组不画表头"这个约定有了落脚点。
+ */
+@Immutable
+class PhotoGroups(val items: List<Pair<String, List<PhotoItem>>>) {
+    val isEmpty: Boolean get() = items.isEmpty()
+}
+
+/**
+ * 勾选集合的包装（同样是稳定类型）。
+ *
+ * 由 AppScreen 用 `remember(selection)` 生成:选中项没变时实例不变，
+ * 变了一定是新实例，网格该刷新的时候不会漏。
+ */
+@Immutable
+class SelectedPaths(val paths: Set<String>) {
+    operator fun contains(path: String): Boolean = path in paths
+}
+
+/**
+ * 网格的对外回调。
+ *
+ * **用可变字段而不是构造参数**：AppScreen 每次重组都往里写最新的一份，
+ * 但实例始终是同一个 —— 对 Compose 来说它是稳定的，网格不会因为回调"换了个 lambda"
+ * 就整块重组（以前内联 lambda 每次都换实例，这一条就把跳过重组彻底堵死了）。
+ * 读值发生在点击那一刻，所以拿到的永远是最新的闭包，不会有"点到旧列表"的问题。
+ */
+@Stable
+class PhotoGridActions {
+    var onOpen: (PhotoItem) -> Unit = {}
+    var onToggle: (PhotoItem) -> Unit = {}
+    var onEnterSelection: (PhotoItem) -> Unit = {}
+    /** 双指缩放换列数：传「该用多少列」；null = 不接这个手势 */
+    var onColumns: ((Int) -> Unit)? = null
+}
+
+/**
  * 相册网格：按月份分组，一行 N 张。
  *
  * [state] 必须由外面（AppScreen）持有：点进详情页时整个网格会离开组合，
@@ -99,15 +142,14 @@ private val CELL_TAG_COLOR = Color.White.copy(alpha = 0.75f)
  */
 @Composable
 fun PhotoGrid(
-    groups: List<Pair<String, List<PhotoItem>>>,
+    groups: PhotoGroups,
     columns: Int,
     selectionMode: Boolean,
     /** 勾选中的路径。单独传一份集合，而不是往每张照片里塞 `selected` 字段 —— 见 AppScreen 的说明 */
-    selectedPaths: Set<String>,
+    selectedPaths: SelectedPaths,
     state: LazyGridState,
-    onOpen: (PhotoItem) -> Unit,
-    onToggle: (PhotoItem) -> Unit,
-    onEnterSelection: (PhotoItem) -> Unit,
+    /** 回调集合：实例恒定，网格不会因为它被重组（以前内联 lambda 每次都换实例） */
+    actions: PhotoGridActions,
     modifier: Modifier = Modifier,
     /**
      * 底部额外留白：手势条高度 + 浮在网格上的底栏高度。
@@ -116,17 +158,11 @@ fun PhotoGrid(
      * 看起来像导航栏没沉浸），但最后一行得能滚到浮层上面去，
      * 所以只靠 contentPadding 让位，而不是把整个视口缩小。
      */
-    bottomInset: Dp = 0.dp,
-    /**
-     * 双指缩放换列数：传「该用多少列」。
-     *
-     * 传 null = 不接这个手势（别的调用方不用改）。
-     */
-    onColumns: ((Int) -> Unit)? = null
+    bottomInset: Dp = 0.dp
 ) {
     // 手势回调/参数都会随重组换新实例，而 pointerInput 只注册一次 ——
     // 这里用 rememberUpdatedState 接住，闭包里读到的才是最当前的值
-    val columnsCb = rememberUpdatedState(onColumns)
+    val columnsCb = rememberUpdatedState(actions.onColumns)
     val columnsNow = rememberUpdatedState(columns)
 
     // 手势期间的连续缩放。列数由「起始列数 + 累计倍数」换算，所以不需要中间基准。
@@ -155,7 +191,7 @@ fun PhotoGrid(
     // 分组标题常显：换档已经足够平滑，再淡出淡入反而像在闪
     // 分组表头 → 该组第一张照片路径。合并分组时要用它把"旧标题"插回原位。
     val headerMap = remember(groups) {
-        groups.filter { it.first.isNotEmpty() }
+        groups.items.filter { it.first.isNotEmpty() }
             .associate { it.first to (it.second.firstOrNull()?.path ?: "") }
     }
     var prevHeaders by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -192,7 +228,7 @@ fun PhotoGrid(
 
     val entries = remember(groups, collapsingHeaders) {
         buildList {
-            groups.forEach { (key, list) ->
+            groups.items.forEach { (key, list) ->
                 if (key.isNotEmpty()) add(GridEntry.Header(key, list.size))
                 list.forEach { p ->
                     collapsingHeaders.forEach { (gk, anchorPath) ->
@@ -264,7 +300,7 @@ fun PhotoGrid(
                 transformOrigin = TransformOrigin(0f, 0f)
             }
             .then(
-                if (onColumns == null) Modifier
+                if (actions.onColumns == null) Modifier
                 else Modifier.pinchZoom(
                     // 锚点固定在左上角，两指中心只影响手感、不影响布局，这里不再记它。
                     onZoom = { acc, _ ->
@@ -370,9 +406,9 @@ fun PhotoGrid(
                         // 8 列、16 列时格子小，标上去只会糊成一片
                         showTags = columns < MAX_COLUMNS,
                         selected = e.item.path in selectedPaths,
-                        onClick = { if (selectionMode) onToggle(e.item) else onOpen(e.item) },
-                        onLongClick = { if (selectionMode) onToggle(e.item) else onEnterSelection(e.item) },
-                        onToggle = { onToggle(e.item) }
+                        onClick = { if (selectionMode) actions.onToggle(e.item) else actions.onOpen(e.item) },
+                        onLongClick = { if (selectionMode) actions.onToggle(e.item) else actions.onEnterSelection(e.item) },
+                        onToggle = { actions.onToggle(e.item) }
                     )
                 }
             }

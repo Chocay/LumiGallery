@@ -615,6 +615,20 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      */
     var selection by remember { mutableStateOf<Set<String>>(emptySet()) }
 
+    /**
+     * 传给网格的勾选集合（稳定类型的包装）。
+     *
+     * `selection` 每次都是新 Set 实例（`selection + path` 那套），所以这里
+     * `remember(selection)` 命中时是**同一个包装**、不命中时是新包装 —— 网格既不会漏刷新，
+     * 也不会因为参数不稳定而整块重组。
+     */
+    val selectedSet = remember(selection) { SelectedPaths(selection) }
+
+    /**
+     * 网格的回调集合。实例只建一次，字段在每次重组时刷新（见网格调用点的说明）。
+     */
+    val gridActions = remember { PhotoGridActions() }
+
     // ---- 系统回收站 ----
     var trashEntries by remember { mutableStateOf<List<TrashBin.Entry>>(emptyList()) }
     var trashLoading by remember { mutableStateOf(false) }
@@ -2875,34 +2889,38 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                 onRefresh = { pullAlbum = true; refreshAlbum() },
                                                                 modifier = Modifier.fillMaxSize()
                                                             ) {
+                                                                // 每次重组把回调刷新到最新（实例不变，网格因此能在重组时被跳过）。
+                                                                // 这几个回调都读了 `ordered` / `selection` 这类当次现算的值，
+                                                                // 所以必须**每帧刷新**，不能 `remember` 冻结 —— 冻结后会点到旧列表。
+                                                                gridActions.onOpen = { item ->
+                                                                    val idx = ordered.indexOfFirst { it.path == item.path }
+                                                                    if (idx >= 0) {
+                                                                        // 浏览集合在这一刻**定死**：拍下当前这一批的路径。
+                                                                        // 之前传 null 表示"跟着 ordered 实时走"，可是相册还在流式加载时
+                                                                        // ordered 会不断变长、顺序也会重排 —— 于是详情页里的"当前张"
+                                                                        // 被后面的新照片顶走，看起来像自己在翻页，总张数还一直涨。
+                                                                        // 用路径快照：张数固定、当前张固定，照片内容仍按路径取最新值。
+                                                                        viewerPaths = ordered.map { it.path }
+                                                                        viewerIndex = idx
+                                                                        go(AppRoute.VIEWER)
+                                                                    }
+                                                                }
+                                                                gridActions.onToggle = { item ->
+                                                                    toggle(item.path, item.path !in selection)
+                                                                }
+                                                                gridActions.onEnterSelection = { item -> enterSelection(item) }
+                                                                gridActions.onColumns = { n -> columns = normalizeColumns(n) }
+
                                                                 PhotoGrid(
-                                                                    groups = groups,
+                                                                    groups = remember(groups) { PhotoGroups(groups) },
                                                                     columns = columns,
                                                                     selectionMode = selectionMode,
-                                                                    selectedPaths = selection,
+                                                                    selectedPaths = selectedSet,
                                                                     state = gridState,
-                                                                    onOpen = { item ->
-                                                                        val idx = ordered.indexOfFirst { it.path == item.path }
-                                                                        if (idx >= 0) {
-                                                                            // 浏览集合在这一刻**定死**：拍下当前这一批的路径。
-                                                                            // 之前传 null 表示"跟着 ordered 实时走"，可是相册还在流式加载时
-                                                                            // ordered 会不断变长、顺序也会重排 —— 于是详情页里的"当前张"
-                                                                            // 被后面的新照片顶走，看起来像自己在翻页，总张数还一直涨。
-                                                                            // 用路径快照：张数固定、当前张固定，照片内容仍按路径取最新值。
-                                                                            viewerPaths = ordered.map { it.path }
-                                                                            viewerIndex = idx
-                                                                            go(AppRoute.VIEWER)
-                                                                        }
-                                                                    },
-                                                                    onToggle = { toggle(it.path, it.path !in selection) },
-                                                                    onEnterSelection = { enterSelection(it) },
+                                                                    actions = gridActions,
                                                                     // 手势条 + 浮层底栏：最后一行能滚到它们上面，
                                                                     // 而网格本身仍然铺到屏幕最底下（照片从底栏下面穿过去）
                                                                     bottomInset = navBottom + BAR_SPACE,
-                                                                    // 双指缩放换列数：列数设置从设置页挪到了手指上
-                                                                    onColumns = { n ->
-                                                                        columns = normalizeColumns(n)
-                                                                    },
                                                                 )
                                                             }
                                                         }

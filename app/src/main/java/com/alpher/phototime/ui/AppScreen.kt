@@ -9,16 +9,11 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.Image
@@ -90,6 +85,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +99,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.SolidColor
@@ -114,6 +111,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -234,33 +232,15 @@ private val PageExitEase = CubicBezierEasing(
 private const val NAV_MS = 420
 
 /**
- * 整页转场的内容变换 —— **所有"整页切换"共用这一份**：
- * 路由切换（详情 / 地图 / 设置…）和「相册列表 ⇄ 相册网格」都调它。
+ * 换页时"后面那一页被推走多远"（占屏宽比例）。
  *
- * 前进：新页从右侧整屏推进来，旧页同时整屏推出去（往左）；
- * 返回：完全相反，新页从左侧推进来，旧页整屏往右移出去。
- *
- * **进入的那一页起点必须在屏幕外**，不能做"旧页只让 1/4、新页盖在它上面"那种丝带效果：
- * `AnimatedContent` 的绘制顺序并不保证（目标页正常排在末尾，可重复切页时它会在
- * 原位置替换、顺序会翻过来），一旦顺序反了，就会出现"A 反过来压在 B 上面"。
- * 起点在屏幕外就不依赖任何层级假设 —— 两页各自滑各自的，谁在上面都对。
- *
- * 两页用同一条（自逆）曲线、同一个时长，接缝逐帧严丝合缝（B 左边缘 ≡ A 右边缘）。
- * 关掉 SizeTransform：两页都是 fillMaxSize，没有尺寸要动，
- * 而它会按"旧页测出来的尺寸"把新页裁在框里 —— 第一帧就成了缺一块。
+ * iOS 的 push/pop 就是这个量级：上层页走满一屏，下面那页只被推走大约三成并压暗。
+ * 让得太少（1/8）看不出两层在错开，像一整块在平移；太多又会抢上层的戏。
  */
-private fun pageTransform(forward: Boolean): ContentTransform {
-    val enter: EnterTransition
-    val exit: ExitTransition
-    if (forward) {
-        enter = slideInHorizontally(tween(NAV_MS, easing = PageEnterEase)) { it }
-        exit = slideOutHorizontally(tween(NAV_MS, easing = PageExitEase)) { -it }
-    } else {
-        enter = slideInHorizontally(tween(NAV_MS, easing = PageEnterEase)) { -it }
-        exit = slideOutHorizontally(tween(NAV_MS, easing = PageExitEase)) { it }
-    }
-    return ContentTransform(enter, exit, sizeTransform = null)
-}
+private const val PARALLAX = 0.30f
+
+/** 被推走那一层的压暗强度（纯黑 8%）—— 只压暗，不缩放 */
+private const val DIM_ALPHA = 0.08f
 
 /**
  * 地图页进场后**等多久才建图**（ms）。
@@ -271,20 +251,109 @@ private fun pageTransform(forward: Boolean): ContentTransform {
  */
 private const val MAP_SETTLE_MS = NAV_MS + 40L
 
+/**
+ * 页面栈的转场容器：同时渲染「当前页」和「正在离场的那一页」，用**显式 zIndex** 决定谁在上面。
+ *
+ * 为什么不用 `AnimatedContent`：它的绘制顺序不保证（重复切换后目标页不再排最后），
+ * 而"返回时离场的那页在上面、被揭开的那页在下面"正是 iOS 式 push/pop 的前提。
+ * 顺序一旦翻，就会出现"A 反而压在 B 上面"。这里层级由数据算出来，永远不会翻。
+ *
+ * 几何（p = 时间进度，e = `PageEnterEase(p)`，W = 屏宽，K = [PARALLAX]）：
+ *
+ * ```
+ * 前进   新页（上层）：(1−e)·W → 0        旧页（下层）：0 → −K·W，压暗 0 → DIM
+ * 返回   离场页（上层）：e·W → 屏外        被揭开那页（下层）：−K·W → 0，压暗 DIM → 0
+ * ```
+ *
+ * 曲线自逆，所以四个位移逐帧互为镜像；压暗跟着位移量走，
+ * 观感上永远是"后面那张退后、变暗，前面那张滑上来"。
+ *
+ * 离场页保留到动画结束才销毁（`leaving = null`），所以它能带着自己的内容滑出去 ——
+ * 数据千万别在导航时就清空。
+ *
+ * @param state 当前该显示的那一页（路由，或相册的 key）
+ * @param forward 这次变化是不是"往里走"（决定谁在上面、往哪个方向走）
+ */
+@Composable
+private fun <T> SlideStack(
+    state: T,
+    forward: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable (T) -> Unit
+) {
+    val ctx = LocalContext.current
+    val density = LocalDensity.current
+    /** 离场页的左边缘用屏幕物理 R 角，不然移出去时是一条硬直角 */
+    val cornerShape = remember(density) {
+        with(density) { RoundedCornerShape(screenCornerRadiusPx(ctx).toDp()) }
+    }
+
+    var shown by remember { mutableStateOf(state) }
+    var leaving by remember { mutableStateOf<T?>(null) }
+    var goingForward by remember { mutableStateOf(true) }
+    val p = remember { Animatable(1f) }
+
+    LaunchedEffect(state) {
+        if (state == shown) return@LaunchedEffect
+        // 上一次还没播完就又切了：直接定格结束，避免同时存在三层
+        if (p.value < 1f) p.snapTo(1f)
+        goingForward = forward
+        leaving = shown
+        shown = state
+        p.snapTo(0f)
+        p.animateTo(1f, tween(NAV_MS, easing = LinearEasing))
+        leaving = null
+    }
+
+    Box(modifier.fillMaxSize()) {
+        // 离场页排在列表前面；谁画在上面完全由下面的 zIndex 决定，不靠顺序
+        val layers: List<T> = if (leaving != null) listOf(leaving!!, shown) else listOf(shown)
+        layers.forEach { layerState ->
+            val isLeaving = leaving != null && layerState == leaving
+            // 返回时离场页在上层（它本来就是盖在另一页上的那张）；前进时反过来
+            val z = if (isLeaving) (if (goingForward) 0f else 1f) else (if (goingForward) 1f else 0f)
+            key(layerState) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .zIndex(z)
+                        // 位移只在绘制阶段算：每帧只更新图层，不重组整页内容
+                        .graphicsLayer {
+                            val w = size.width.toFloat()
+                            val e = PageEnterEase.transform(p.value)
+                            translationX = when {
+                                isLeaving && goingForward -> -PARALLAX * w * e   // 旧页往左让出
+                                isLeaving -> e * w                               // 返回：这页往右移出
+                                goingForward -> (1f - e) * w                     // 新页从右边推进来
+                                else -> -PARALLAX * w * (1f - e)                 // 返回：被揭开那页归位
+                            }
+                        }
+                        // 圆角必须放在位移**里面**：这样弧线跟着页面一起走；
+                        // 放在外面的话裁剪框钉在屏幕上，移出去的边还是直角。
+                        .then(if (isLeaving) Modifier.clip(cornerShape) else Modifier)
+                        .drawWithContent {
+                            val e = PageEnterEase.transform(p.value)
+                            val dim = when {
+                                isLeaving && goingForward -> DIM_ALPHA * e
+                                !isLeaving && !goingForward -> DIM_ALPHA * (1f - e)
+                                else -> 0f
+                            }
+                            drawContent()
+                            if (dim > 0f) drawRect(Color.Black.copy(alpha = dim))
+                        }
+                        // 整屏一起动的关键：每一页自己带一层铺满窗口（含状态栏、导航栏后面）的底色。
+                        // 少了这一层，滑动时露出来的就是窗口底色 —— 像"只有内容在动、状态栏没动"。
+                        .background(MaterialTheme.colorScheme.background)
+                ) { content(layerState) }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     val ctx = LocalContext.current
-    val density = LocalDensity.current
-    /**
-     * 屏幕四角的物理圆角形状。
-     *
-     * 返回动画里离场的那一页要用它：B 往右移出去时，左边露出的那条边得和屏幕 R 角同弧度，
-     * 不然会从屏幕圆角里顶出一块直角。
-     */
-    val screenCornerShape = remember(density) {
-        with(density) { RoundedCornerShape(screenCornerRadiusPx(ctx).toDp()) }
-    }
     val scope = rememberCoroutineScope()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
@@ -474,7 +543,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     /**
      * 相册切换用的 key：`""` = 相册列表，其余 = 那本相册的路径。
      *
-     * 相册列表 ⇄ 相册网格现在也是**整页切换**（同一个 [pageTransform]，同一个 AnimatedContent），
+     * 相册列表 ⇄ 相册网格现在也是**整页切换**（同一个 [SlideStack]，同一套几何），
      * 所以这里只需要一个能标识"哪一页"的值。
      */
     val albumKey = currentAlbum?.path ?: ""
@@ -1929,31 +1998,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // 现在是「谁在栈顶谁显示」，返回由栈决定，不再有 viewerFromPreview 这类标记。
     // 栈顶是谁就渲染谁。分支之间互不遮挡，也不再有「顺序即优先级」。
     // 系统返回由上面的 BackHandler 统一处理（栈深 > 1 才拦截）。
-    // ---- 页面切换 ----
-    Box(Modifier.fillMaxSize()) {
-        AnimatedContent(
-            targetState = currentRoute,
-            // 位移和曲线集中在 [pageTransform] 里：相册列表 ⇄ 相册网格用的是同一个函数，
-            // 两条路径不可能再各自漂移。压暗不在这里做，挂在每一页自己身上（见下面）。
-            transitionSpec = { pageTransform(navForward) },
-            label = "page",
-            modifier = Modifier.fillMaxSize()
-        ) { route ->
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    // ---- 离场页的左上 / 左下角跟着屏幕的 R 角 ----
-                    // 返回时 B 往右移出去，它的左边缘会横在屏幕中间。
-                    // 不圆角的话那条边是直角，看着就像一张"纸"被硬拽出去；
-                    // 半径直接问系统要（API 31+），和物理屏幕对得上。
-                    .then(
-                        if (!navForward && route != currentRoute) Modifier.clip(screenCornerShape)
-                        else Modifier
-                    )
-                    // 整屏一起动的关键：每一页自己带一层铺满窗口（含状态栏、导航栏后面）的底色。
-                    // 少了这一层，滑动时露出来的就是窗口底色 —— 看起来像"只有内容在动、状态栏那块没动"。
-                    .background(MaterialTheme.colorScheme.background)
-            ) {
+    // ---- 页面切换（iOS 式 push/pop）----
+    // 容器自己摆两层：位移 = f(进度)、层级由"谁在上"决定，不再依赖任何组件的绘制顺序。
+    // 传进来的就是「任意 route 画一页」，所以离场那一页能带着自己的内容完整滑出去。
+    SlideStack(state = currentRoute, forward = navForward) { route ->
                 when (route) {
 
                     AppRoute.MAP_PIN -> {
@@ -2283,20 +2331,15 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             if (selectionMode) exitSelection() else backToAlbums()
                         }
 
-                        // ---- 相册列表 ⇄ 相册网格：和路由切换**同一套**整页转场 ----
+                        // ---- 相册列表 ⇄ 相册网格：和路由切换**同一套**转场容器 ----
                         // 以前这是页内一个 22% 的位移，顶栏压根不参与（"顶栏没有动画"就是这么来的）。
-                        // 现在列表和网格各自是完整一页（各带自己的顶栏），用同一个 [pageTransform]，
-                        // 所以时长、曲线、位移、压暗全部和别的页面一致。
+                        // 现在列表和网格各自是完整一页（各带自己的顶栏），走同一个 [SlideStack]，
+                        // 所以时长、曲线、视差、层级、R 角全部和别的页面一致。
                         //
                         // 下面那几百行照旧写 album / albumPhotos / ordered / groups / gridState，
                         // 靠这里**同名的局部变量**把它们换成"这一页自己的那一份" ——
                         // 离场的那一帧必须用旧相册的数据，否则切走的一瞬间网格就被清空、闪一下空白。
-                        AnimatedContent(
-                            targetState = albumKey,
-                            transitionSpec = { pageTransform(navForward) },
-                            label = "album",
-                            modifier = Modifier.fillMaxSize()
-                        ) { key ->
+                        SlideStack(state = albumKey, forward = navForward) { key ->
                             val album = if (key.isEmpty()) null
                             else (currentAlbum?.takeIf { it.path == key } ?: albumMemo[key])
                             val albumPhotos = when {
@@ -2319,16 +2362,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 if (album == null) LazyGridState()
                                 else albumGridStates.getOrPut(album.key) { LazyGridState() }
                             }
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    // 离场的那一页（返回时是网格）左边缘同样跟屏幕 R 角
-                                    .then(
-                                        if (!navForward && key != albumKey) Modifier.clip(screenCornerShape)
-                                        else Modifier
-                                    )
-                                    .background(MaterialTheme.colorScheme.background)
-                            ) {
                         Scaffold(
                             containerColor = MaterialTheme.colorScheme.background,
                             // 内容一律画到系统栏后面，系统栏的避让交给各个控件自己：
@@ -2716,13 +2749,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 }
                             }
                         }
-                            }
                         }
                     }
                 }
 
-            }
-        }
     }
 
     // 进度对话框只服务批量操作；单张（progressTotal 被清零）不弹

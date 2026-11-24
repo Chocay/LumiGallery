@@ -99,7 +99,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.SolidColor
@@ -345,14 +344,29 @@ private fun rememberOrder(
  * 离场页保留到动画结束才销毁（`leaving = null`），所以它能带着自己的内容滑出去 ——
  * 数据千万别在导航时就清空。
  *
+ * ## 保活（[keepAlive]）
+ *
+ * 页面被压下去之后默认会被销毁，下次返回要**从头组合**：一万张照片的网格就是
+ * 重新跑一遍 `entries` 重建 + 几十个格子重组合，那一下正好落在返回动画的第一帧上。
+ *
+ * 所以允许某一页在被盖住之后**留着不销毁**（`kept`）：它的组合、布局、显示列表全都还在，
+ * 返回时只是把它从屏幕外滑回来，一帧都不用重新算。
+ *
+ * 保活的那页被停在 `-w`（完全移出屏幕外），不是停在 `-0.3w` —— 这是为了**命中测试**：
+ * 平移是图层变换，指针坐标会跟着变换，停在屏幕外的节点收不到触摸。
+ * 若停在 `-0.3w`，一截还在屏幕里，上层页面没消费的触摸就会漏下去，点一下可能误触网格里的格子。
+ * 而 `-w` 到 `-0.3w` 那一下跳变发生在 `p = 0`：此时离场页还完整盖着全屏，看不见。
+ *
  * @param state 当前该显示的那一页（路由，或相册的 key）
  * @param forward 这次变化是不是"往里走"（决定谁在上面、往哪个方向走）
+ * @param keepAlive 这一页被压到下面之后要不要留着不销毁
  */
 @Composable
 private fun <T> SlideStack(
     state: T,
     forward: Boolean,
     modifier: Modifier = Modifier,
+    keepAlive: (T) -> Boolean = { false },
     content: @Composable (T) -> Unit
 ) {
     val ctx = LocalContext.current
@@ -364,6 +378,8 @@ private fun <T> SlideStack(
 
     var shown by remember { mutableStateOf(state) }
     var leaving by remember { mutableStateOf<T?>(null) }
+    /** 被压在下面但**保留着**的那一页（见类注释里的「保活」） */
+    var kept by remember { mutableStateOf<T?>(null) }
     var goingForward by remember { mutableStateOf(true) }
     val p = remember { Animatable(1f) }
 
@@ -372,30 +388,51 @@ private fun <T> SlideStack(
         // 上一次还没播完就又切了：直接定格结束，避免同时存在三层
         if (p.value < 1f) p.snapTo(1f)
         goingForward = forward
-        leaving = shown
+        // 目标页正好是保活的那一页（这次是返回）：它已经在组合里、也画好了，
+        // 直接把它"提"成当前页，不需要任何重新组合。
+        val reviving = kept != null && kept == state
+        val old = shown
+        leaving = old
         shown = state
+        if (reviving) kept = null
         p.snapTo(0f)
         p.animateTo(1f, tween(NAV_MS, easing = LinearEasing))
         leaving = null
+        // 动画收尾时才决定留谁：刚被压下去的这页允许保活就留它；
+        // 否则（比如从详情页又进了地图）保留原来那张仍然有效的
+        kept = old.takeIf { it != shown && keepAlive(it) }
+            ?: kept?.takeIf { it != shown && keepAlive(it) }
     }
 
     Box(modifier.fillMaxSize()) {
-        // 离场页排在列表前面；谁画在上面完全由下面的 zIndex 决定，不靠顺序
-        val layers: List<T> = if (leaving != null) listOf(leaving!!, shown) else listOf(shown)
+        // 谁画在上面完全由下面的 zIndex 决定，不靠顺序
+        val layers: List<T> = buildList {
+            kept?.takeIf { it != shown && it != leaving }?.let { add(it) }
+            leaving?.let { add(it) }
+            add(shown)
+        }
         layers.forEach { layerState ->
             val isLeaving = leaving != null && layerState == leaving
-            // 返回时离场页在上层（它本来就是盖在另一页上的那张）；前进时反过来
-            val z = if (isLeaving) (if (goingForward) 0f else 1f) else (if (goingForward) 1f else 0f)
+            val isKept = layerState == kept && !isLeaving && layerState != shown
+            // 返回时离场页在上层（它本来就是盖在另一页上的那张）；前进时反过来。
+            // 保活的那页永远在最底下。
+            val z = when {
+                isKept -> -1f
+                isLeaving -> if (goingForward) 0f else 2f
+                else -> 1f
+            }
             key(layerState) {
                 Box(
                     Modifier
                         .fillMaxSize()
                         .zIndex(z)
-                        // 位移只在绘制阶段算：每帧只更新图层，不重组整页内容
+                        // 位移只在绘制阶段算：每帧只更新图层属性，不重组、也不重画整页内容
                         .graphicsLayer {
                             val w = size.width.toFloat()
                             val e = PageEnterEase.transform(p.value)
                             translationX = when {
+                                // 保活的页停在屏幕外：触摸够不到它，也不会浪费 GPU 画它
+                                isKept -> -w
                                 isLeaving && goingForward -> -PARALLAX * w * e   // 旧页往左让出
                                 isLeaving -> e * w                               // 返回：这页往右移出
                                 goingForward -> (1f - e) * w                     // 新页从右边推进来
@@ -406,20 +443,36 @@ private fun <T> SlideStack(
                         // 而且必须放在位移**里面**：这样弧线跟着页面一起走，
                         // 放在外面的话裁剪框钉在屏幕上，移出去的那条边还是直角。
                         .clip(cornerShape)
-                        .drawWithContent {
-                            val e = PageEnterEase.transform(p.value)
-                            val dim = when {
-                                isLeaving && goingForward -> DIM_ALPHA * e
-                                !isLeaving && !goingForward -> DIM_ALPHA * (1f - e)
-                                else -> 0f
-                            }
-                            drawContent()
-                            if (dim > 0f) drawRect(Color.Black.copy(alpha = dim))
-                        }
                         // 整屏一起动的关键：每一页自己带一层铺满窗口（含状态栏、导航栏后面）的底色。
                         // 少了这一层，滑动时露出来的就是窗口底色 —— 像"只有内容在动、状态栏没动"。
                         .background(MaterialTheme.colorScheme.background)
-                ) { content(layerState) }
+                ) {
+                    content(layerState)
+
+                    // 压暗单独做一层，**只在图层的 alpha 上动**。
+                    //
+                    // 以前是 `drawWithContent { drawContent(); drawRect(黑) }`：那个 lambda 里读
+                    // `p.value`，会让整页每一帧都重新绘制一遍（三十来个格子 + 文字 + 圆角裁剪），
+                    // 两页加起来很容易超过 8ms 的帧预算 —— 这就是返回动画"一顿一顿"的另一半原因。
+                    // 换成图层 alpha 之后，内容只录一次显示列表，每帧只改一个图层属性。
+                    //
+                    // 顺序要紧：`graphicsLayer` 必须写在 `background` **前面** ——
+                    // 图层只包住它后面的绘制内容，放反了黑块就不在图层里，alpha 也管不到它。
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .graphicsLayer {
+                                val e = PageEnterEase.transform(p.value)
+                                alpha = when {
+                                    isKept -> DIM_ALPHA
+                                    isLeaving && goingForward -> DIM_ALPHA * e
+                                    !isLeaving && !goingForward -> DIM_ALPHA * (1f - e)
+                                    else -> 0f
+                                }
+                            }
+                            .background(Color.Black)
+                    )
+                }
             }
         }
     }
@@ -2106,7 +2159,15 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // ---- 页面切换（iOS 式 push/pop）----
     // 容器自己摆两层：位移 = f(进度)、层级由"谁在上"决定，不再依赖任何组件的绘制顺序。
     // 传进来的就是「任意 route 画一页」，所以离场那一页能带着自己的内容完整滑出去。
-    SlideStack(state = currentRoute, forward = navForward) { route ->
+    // 相册（含首页的相册列表与网格）**常驻**：它是每次"进出子页面"都要回来的那一页。
+    // 一万张的网格重新组合一次要重建一万条的 entries、再组合几十个格子，
+    // 那一下正好压在返回动画的第一帧上 —— 现在它被压下去时只是停到屏幕外，回来时原地滑回。
+    // 只保活这一页，是因为它没有地图（进程内只有一个 MapView，两页同时要会互相摘走）。
+    SlideStack(
+        state = currentRoute,
+        forward = navForward,
+        keepAlive = { it == AppRoute.GALLERY }
+    ) { route ->
                 when (route) {
 
                     AppRoute.MAP_PIN -> {

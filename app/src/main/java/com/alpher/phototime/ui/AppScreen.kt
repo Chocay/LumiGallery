@@ -181,10 +181,9 @@ private fun defaultRoot(): String = Environment.getExternalStorageDirectory().ab
 private const val NAV_MS = 260
 
 /**
- * 退场时详情页自身淡出的时长。
+ * 进场时网格淡出的时长。
  *
- * 只让 chrome（顶栏、抽屉）退场用：照片那部分已经交给 hero 覆盖层了，
- * 这一层淡得快一点，才不会看到"两份照片"。
+ * 只用来把"被点开的那一格"和它周围的网格柔和地交出去；照片本身由 hero 覆盖层接管。
  */
 private const val HERO_EXIT_MS = 140
 
@@ -1858,34 +1857,34 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             transitionSpec = {
                 val slide = tween<IntOffset>(NAV_MS, easing = FastOutSlowInEasing)
                 // 相册 ⇄ 详情页：这一段整页不做位移，运动全交给照片自己飞。
-                // 进场让详情页淡进来（抽屉、顶栏一起出现，不能硬切）；
-                // 退场让详情页快速淡掉，网格直接到位 —— 网格要是也淡一下，
-                // 那一层"发白再恢复"正是之前看着像"弹一下"的原因。
                 val galleryToViewer =
                     initialState == AppRoute.GALLERY && targetState == AppRoute.VIEWER
                 val viewerToGallery =
                     initialState == AppRoute.VIEWER && targetState == AppRoute.GALLERY
-                // 详情页与其他页（选点 / 地图 / 逐条预览）之间也别横着推：
-                // 这两页内容对不上，滑过去只会显得整块画布在晃，淡入就够了。
-                val softPair = initialState == AppRoute.VIEWER || targetState == AppRoute.VIEWER ||
-                    initialState == AppRoute.PICK || targetState == AppRoute.PICK
-                when {
+                val spec = when {
                     galleryToViewer ->
                         // 详情页和 hero 用同一个时长：照片落位的那一刻，抽屉/顶栏刚好到位
                         fadeIn(tween(HERO_MS)) togetherWith fadeOut(tween(HERO_EXIT_MS))
+                    // 网格直接到位（不淡入：那一层"发白再恢复"就是用户说的"弹"），
+                    // 详情页这一层淡得慢一些 —— 和 hero 同时结束，正好把它退场那几帧
+                    // 还没排好的网格盖住，照片落到格子上的那一刻浮层也刚好消失。
                     viewerToGallery ->
-                        EnterTransition.None togetherWith fadeOut(tween(HERO_EXIT_MS))
-                    softPair ->
-                        fadeIn(tween(NAV_MS)) togetherWith fadeOut(tween(NAV_MS))
-                    // 前进：新页从右边缘整幅压进来，旧页往左让 1/8 屏并变淡
+                        EnterTransition.None togetherWith fadeOut(tween(HERO_MS))
+                    // 前进：新页从右边缘整幅压进来，旧页往左让 1/8 屏。
+                    // **不加淡入淡出**：两页都不透明时，新页一进来就把旧页盖住，看不到重影；
+                    // 一旦叠了 alpha，中间那几帧就是"两张页面各 50% 糊在一起"（地图+详情尤其难看）。
                     navForward ->
-                        (slideInHorizontally(slide) { it } + fadeIn(tween(NAV_MS))) togetherWith
-                            (slideOutHorizontally(slide) { -it / 8 } + fadeOut(tween(NAV_MS)))
+                        slideInHorizontally(slide) { it } togetherWith
+                            slideOutHorizontally(slide) { -it / 8 }
                     // 返回：反过来 —— 旧页整幅往右退出，新页从左侧 1/8 处归位
                     else ->
-                        (slideInHorizontally(slide) { -it / 8 } + fadeIn(tween(NAV_MS))) togetherWith
-                            (slideOutHorizontally(slide) { it } + fadeOut(tween(NAV_MS)))
+                        slideInHorizontally(slide) { -it / 8 } togetherWith
+                            slideOutHorizontally(slide) { it }
                 }
+                // 关掉尺寸补间：两页都是 fillMaxSize，本来就没有尺寸要动，
+                // 而它会按"旧页测出来的尺寸"当容器、把新页**裁**在这个框里 ——
+                // 新页的第一帧就成了"只有左上角一小块、还缺顶栏"，看着就是一次闪跳。
+                spec.using(null)
             },
             label = "page",
             modifier = Modifier.fillMaxSize()

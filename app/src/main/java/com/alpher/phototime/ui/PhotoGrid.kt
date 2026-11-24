@@ -74,6 +74,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import com.alpher.phototime.PhotoItem
 import com.alpher.phototime.PhotoRotation
+import com.alpher.phototime.GroupMode
 import com.alpher.phototime.groupModeOf
 import com.alpher.phototime.formatDuration
 import com.alpher.phototime.rememberImage
@@ -204,21 +205,18 @@ fun PhotoGrid(
     var lastMode by remember { mutableStateOf(groupMode) }
 
     /**
-     * 手指还在捏：这个期间**所有位移动画都关掉**。
+     * 分组粒度**刚变**的那一帧为 true。
      *
-     * 捏合时列数会连续跳档（4 → 5 → 8 → 16），每跳一次就会让可见的几十个格子
-     * 同时开始一段 260ms 的位移动画；下一次跳档又把它们全部打断重来 ——
-     * 结果是"半截动画叠着半截动画"，看着就是一顿乱动、不自然。
-     * 抬手之后才让 `animateItem` 接管最后一次重排，那一段是干净的单次过渡。
+     * 只在这时候出现的标题才播"从 0 长出来"的动画；平时滚动中新进入视口的标题不播 ——
+     * 否则每滚一屏，表头都要"淡入"一次。
      */
-    val pinching = gestureCols > 0
+    val modeWatch = remember { ModeWatch() }
+    modeWatch.observe(groupMode)
 
     // 分组粒度变化（日→月、月→年）时，被合并掉的标题先慢慢收起，再真正消失。
-    // 捏合过程中不做这个动画：每跳一档就有一批标题要收、要出，
-    // 叠在缩放上只会更乱 —— 直接换成新的那一套，停手后再按常规处理。
     LaunchedEffect(groupMode) {
         val gone = prevHeaders.filterKeys { it !in headerMap }
-        if (!pinching && groupMode != lastMode && gone.isNotEmpty()) {
+        if (groupMode != lastMode && gone.isNotEmpty()) {
             collapsingHeaders = gone.toList()
             delay(320)
             collapsingHeaders = emptyList()
@@ -348,6 +346,10 @@ fun PhotoGrid(
                             }
                         }
 
+                        // 换过档之后这一趟就**锁死尺寸**：图片停在目标档位的大小上不再变化，
+                        // 想继续缩放必须抬手、重新捏一次。这样"一次手势 = 一档"看得清楚。
+                        if (steppedThisGesture) gs = 1f
+
                         // 到两头就钉死在自然尺寸：5 列不能再放大，16 列不能再缩小。
                         // 值没变时**不写状态**，免得每帧都触发一次重组（手指在极限上抖动时尤其明显）
                         val clamped = when {
@@ -390,8 +392,9 @@ fun PhotoGrid(
             when (e) {
                 is GridEntry.Header -> GroupHeader(
                     e.groupKey, e.count, pinchScale,
-                    // 换列时表头跟着"挪位"，而不是瞬移；捏合期间不做（见 [pinching]）
-                    if (pinching) Modifier else Modifier.animateItem(
+                    animateEnter = modeWatch.justChanged,
+                    // 换列时表头跟着"挪位"，而不是瞬移；高度/透明度由标题自己播（见 GroupHeader）
+                    Modifier.animateItem(
                         fadeInSpec = null,
                         fadeOutSpec = null,
                         placementSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
@@ -404,8 +407,7 @@ fun PhotoGrid(
                     // 只做位移过渡：fade 在 LazyGrid 回收/重排时会反复触发，
                     // 16 列那种小格子里就是"疯狂闪"。16 列干脆不做动画 ——
                     // 格子太小，位移动画既看不出来，还会让几百个 item 同时跑动画。
-                    // 捏合期间也一律不做：连续跳档时这些动画会互相打断，看着是一顿乱动。
-                    val cellMod = if (columns >= TINY_COLUMNS || pinching) Modifier
+                    val cellMod = if (columns >= TINY_COLUMNS) Modifier
                     else Modifier.animateItem(
                         fadeInSpec = null,
                         fadeOutSpec = null,
@@ -574,6 +576,32 @@ private sealed class GridEntry {
 /** 分组标题被合并掉时的高度 */
 private val HEADER_HEIGHT = 40.dp
 
+/** 旧标题收掉用多久（高度）；透明度稍快一点，先"看不见"再"没位置" */
+private const val COLLAPSE_MS = 240
+
+/** 新标题等多久才开始长出来（让上一步先做完） */
+private const val EXPAND_DELAY_MS = 150L
+
+/** 新标题长出来的时长 */
+private const val EXPAND_MS = 250
+
+/**
+ * 盯住"分组粒度刚变"的那一帧。
+ *
+ * 用普通对象而不是 `mutableStateOf`：这个判断只在组合期读一次，
+ * 不需要触发重组；写成状态反而会因为"读→写"来回抖动。
+ */
+private class ModeWatch {
+    private var last: GroupMode? = null
+    var justChanged: Boolean = false
+        private set
+
+    fun observe(mode: GroupMode) {
+        justChanged = last != null && last != mode
+        last = mode
+    }
+}
+
 /**
  * 正在收起的旧标题：高度 40dp → 0、同时淡出。
  *
@@ -587,12 +615,12 @@ private fun CollapsingHeader(groupKey: String) {
     LaunchedEffect(groupKey) { collapsed = true }
     val height by animateDpAsState(
         targetValue = if (collapsed) 0.dp else HEADER_HEIGHT,
-        animationSpec = tween(durationMillis = 300),
+        animationSpec = tween(durationMillis = COLLAPSE_MS),
         label = "collapsingHeaderHeight"
     )
     val alpha by animateFloatAsState(
         targetValue = if (collapsed) 0f else 1f,
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = tween(durationMillis = COLLAPSE_MS * 3 / 4),
         label = "collapsingHeaderAlpha"
     )
     Box(
@@ -621,40 +649,74 @@ private fun CollapsingHeader(groupKey: String) {
  *  - 列数变化会让分组粒度变化（5 列上下是月/日，16 列是年）。旧表头在换档前先淡出、
  *    换档后淡入，避免硬闪。
  */
+/**
+ * 分组标题。
+ *
+ * 合并 / 分裂时它是"接上去的那一半"：旧标题先收（[CollapsingHeader]），
+ * 新标题隔一小会儿再从 0 高度 + 全透明长到自然高度 ——
+ * 于是组间距是"先收窄、再撑开"，而不是一帧跳过去。
+ *
+ * [animateEnter] 只在分组粒度刚变的那一帧为 true，滚动中新出现的标题直接按到位显示，
+ * 否则每滚一屏都要看一遍标题淡入。
+ */
 @Composable
 private fun GroupHeader(
     key: String,
     count: Int,
     scale: Float,
+    animateEnter: Boolean,
     modifier: Modifier = Modifier
 ) {
     val safe = if (scale <= 0.01f) 1f else scale
-    Row(
-        modifier = modifier
+    var shown by remember { mutableStateOf(!animateEnter) }
+    LaunchedEffect(Unit) {
+        if (animateEnter) {
+            // 等旧标题收得差不多了再长出来，两个动作才分得开
+            delay(EXPAND_DELAY_MS)
+            shown = true
+        }
+    }
+    val enter by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(durationMillis = EXPAND_MS, easing = FastOutSlowInEasing),
+        label = "headerEnter"
+    )
+    Box(
+        Modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = 1f / safe
-                scaleY = 1f / safe
-                // 锚在左侧居中：字变"大"时向右长，不会把左边距顶歪
-                transformOrigin = TransformOrigin(0f, 0.5f)
-            }
-            // 与顶栏「返回箭头」左对齐：箭头图标落在屏幕 16dp 处，
-            // 网格本身有 6dp 内容边距，这里再补 10dp 正好对齐
-            .padding(start = 10.dp, end = 8.dp, top = 14.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            // 高度从 0 长到自然高度：组间距就是这么"撑开"的
+            .height(HEADER_HEIGHT * enter)
+            .clipToBounds(),
+        contentAlignment = Alignment.BottomStart
     ) {
-        Text(
-            groupTitle(key),
-            fontSize = AppText.Emphasis,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            "$count 张",
-            fontSize = AppText.Label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    scaleX = 1f / safe
+                    scaleY = 1f / safe
+                    alpha = enter
+                    // 锚在左侧居中：字变"大"时向右长，不会把左边距顶歪
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                }
+                // 与顶栏「返回箭头」左对齐：箭头图标落在屏幕 16dp 处，
+                // 网格本身有 6dp 内容边距，这里再补 10dp 正好对齐
+                .padding(start = 10.dp, end = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                groupTitle(key),
+                fontSize = AppText.Emphasis,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "$count 张",
+                fontSize = AppText.Label,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

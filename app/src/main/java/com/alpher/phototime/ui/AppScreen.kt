@@ -105,6 +105,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -1924,9 +1926,49 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 }
             }
 
+            /**
+             * 这一页**进场**的时间进度（0 → 1，线性）。
+             *
+             * 返回动画里要用它算"离场页已经让出了多宽"，见下面 [drawWithContent] 的说明。
+             * 进场页从 PreEnter 走到 Visible 正好是我们那条 420ms 的时长，所以它就是时间进度。
+             */
+            val enterP by transition.animateFloat(
+                transitionSpec = { tween(NAV_MS, easing = LinearEasing) },
+                label = "pageEnterProgress"
+            ) { state -> if (state == EnterExitState.PreEnter) 0f else 1f }
+
             Box(
                 Modifier
                     .fillMaxSize()
+                    // ---- 返回动画里"谁压在谁上面" ----
+                    // AnimatedContent 永远把目标页（这里是**被揭开**的那一页 A）排在最后、画在最上面，
+                    // 而正确的层次是离场的 B 在上面：B 才是刚才盖在 A 上面的那一张。
+                    // 这个顺序改不了，于是把 A 裁到"B 已经让出来的那一条"里 ——
+                    // 屏幕左侧那一条露出 A、右边剩下的是 B，和 B 压在 A 上面得到的画面完全一样。
+                    // 不裁的话，返回的第一帧 A 就横在 -1/4 屏的位置盖住整个屏幕的 3/4，
+                    // 看起来就是"B 还剩 1/4 就被抹掉了/直接跳成了 A"。
+                    // 必须放在 .background() **前面**：否则这页自己的底色不在裁剪范围内，
+                    // 裁剪比例为 0 的那一帧仍然会有一整块不透明的页面底盖住 B。
+                    .then(
+                        if (!navForward && route == currentRoute) {
+                            Modifier.drawWithContent {
+                                // 离场页的右移量 = 它已经让出的宽度（占全屏的比例）
+                                val freed = PageExitEase.transform(enterP)
+                                if (freed >= 0.999f) {
+                                    this.drawContent()
+                                } else {
+                                    // 这一页自己整体左移了 PUSH_SHIFT×(1−进度)，所以"让出到屏幕哪个位置"
+                                    // 换算到这一页的局部坐标时要把它加回来，否则中间会空出一条窗口底色。
+                                    val cut = (freed + PUSH_SHIFT * (1f - enterP)) * size.width
+                                    clipRect(right = cut) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
                     // 整屏一起动的关键：每一页自己带一层铺满窗口（含状态栏、导航栏后面）的底色。
                     // 少了这一层，滑动时露出来的就是窗口底色 —— 看起来像"只有内容在动、状态栏那块没动"。
                     .background(MaterialTheme.colorScheme.background)

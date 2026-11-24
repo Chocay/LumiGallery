@@ -80,7 +80,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -89,7 +88,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -155,8 +153,7 @@ private val SHEET_HANDLE_HEIGHT = 20.dp
 fun PhotoViewer(
     items: List<PhotoItem>,
     initialIndex: Int,
-    /** 关闭时把**当前这一张**交回去：退出动画要知道照片该缩回哪一格 */
-    onClose: (PhotoItem) -> Unit,
+    onClose: () -> Unit,
     onEditTime: (PhotoItem, TimePart) -> Unit,
     onDelete: (PhotoItem) -> Unit,
     onDiagnose: (PhotoItem) -> Unit,
@@ -174,15 +171,6 @@ fun PhotoViewer(
      * 用一个自增的号当重读的触发点，比拿 exifTime/坐标拼 key 稳。
      */
     backupEpoch: Int,
-    /**
-     * 正在由 hero 覆盖层代替显示的那一张（它的照片要先藏起来）。
-     *
-     * 不藏的话，外面那层 hero 在飞、里面这张已经整屏铺好，会看到两份叠在一起。
-     * 只有当前页会传，翻页后清空。
-     */
-    hiddenPath: String? = null,
-    /** 当前页照片实际显示区域的屏幕矩形（含方向），交给上层做 hero 动画 */
-    onPhotoRect: (path: String, rect: Rect?, rotation: Int) -> Unit = { _, _, _ -> },
     onMessage: (String) -> Unit,
     applying: Boolean
 ) {
@@ -231,7 +219,7 @@ fun PhotoViewer(
         onPageChanged(pagerState.currentPage)
     }
 
-    androidx.activity.compose.BackHandler { onClose(current) }
+    androidx.activity.compose.BackHandler { onClose() }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -322,7 +310,7 @@ fun PhotoViewer(
                 AppTopBar(
                     modifier = Modifier.statusBarsPadding(),
                     navigationIcon = {
-                        IconButton(onClick = { onClose(current) }) {
+                        IconButton(onClick = onClose) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                         }
                     },
@@ -448,9 +436,6 @@ fun PhotoViewer(
                             /** 灯箱不会有比这更矮的"有效高度"：抽屉往上收时照片不再缩小 */
                             floorHeightPx = floorPx,
                             onRotationSettled = { deg -> pendingRotation[pageItem.path] = deg },
-                            // hero 正在飞的时候，当前这一页自己的照片先别画
-                            hidden = page == pagerState.currentPage && hiddenPath == pageItem.path,
-                            onRect = { r, rot -> onPhotoRect(pageItem.path, r, rot) },
                             // 只有当前页的放大状态才算数：滑走的页面上报的 false 不能解锁翻页
                             onZoomChanged = { z ->
                                 if (pagerState.currentPage == page) zoomed = z
@@ -609,10 +594,6 @@ fun PhotoViewer(
 @Composable
 private fun PhotoPage(
     path: String,
-    /** true = 这一张正由 hero 覆盖层代画，自己不要画（避免两份照片叠在一起） */
-    hidden: Boolean = false,
-    /** 把照片**实际显示区域**的屏幕矩形（和它当前的方向）交出去；还没量出几何时给 null */
-    onRect: (Rect?, Int) -> Unit = { _, _ -> },
     /** 进页面时的方向（已保存的，或本次浏览中改过的） */
     initialRotation: Int,
     /**
@@ -630,8 +611,6 @@ private fun PhotoPage(
     val bw = bmp?.width ?: 0
     val bh = bmp?.height ?: 0
     var box by remember { mutableStateOf(IntSize.Zero) }
-    /** 灯箱（这张 Image 的布局框）在根坐标里的位置 */
-    var imgBounds by remember { mutableStateOf(Rect.Zero) }
 
     /**
      * 参与几何计算的灯箱：高度抬到下限。
@@ -675,37 +654,6 @@ private fun PhotoPage(
     var rotRaw by remember(path) { mutableFloatStateOf(0f) }
     var zoomRaw by remember(path) { mutableFloatStateOf(1f) }
     val scope = rememberCoroutineScope()
-
-    /**
-     * 把"照片现在占着屏幕哪块地方"报上去。
-     *
-     * 布局框是整块灯箱（照片是 `ContentScale.Fit` 画在里面的），所以不能直接取
-     * `boundsInRoot` —— 得按当前倍率、方向、平移自己算一遍。手势和动画期间跳过：
-     * 那些中间态不会被用来做进退场动画，而且每帧回写一次状态纯属浪费。
-     */
-    LaunchedEffect(path, total, rotation, offset, imgBounds, bw, bh, gesturing, animating, zoomLevel) {
-        if (gesturing || animating) return@LaunchedEffect
-        // 放大态不参与：照片此时超出灯箱（被裁掉了），hero 只画"整张照片"，
-        // 拿一个被裁过的矩形去飞，起点那一眼会是错的 —— 那种情况老老实实淡出就行。
-        if (zoomLevel > 1f + FILL_EPS || bw <= 0 || bh <= 0 ||
-            imgBounds.width <= 0f || baseW <= 0f
-        ) {
-            onRect(null, 0)
-            return@LaunchedEffect
-        }
-        val w = baseW * total
-        val h = baseH * total
-        val quarter = PhotoRotation.snap(rotation) % 180 != 0
-        val dw = if (quarter) h else w
-        val dh = if (quarter) w else h
-        // 灯箱被抽屉压矮时照片是"原地被覆盖"的：绘制期往下补了 (floor − 实际高)/2，
-        // 这里要算同一份偏移，否则退场时照片会从偏上的位置起飞。
-        val pad = (floorHeightPx - imgBounds.height).coerceAtLeast(0f) / 2f
-        val cx = imgBounds.center.x + offset.x
-        val cy = imgBounds.center.y + offset.y + pad
-        onRect(Rect(cx - dw / 2f, cy - dh / 2f, cx + dw / 2f, cy + dh / 2f), PhotoRotation.snap(rotation))
-    }
-
 
     /**
      * 贴合灯箱所需的倍率 —— **contain**：让照片完整放下，从而**至少一组对边**顶住灯箱。
@@ -833,8 +781,7 @@ private fun PhotoPage(
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (bmp == null) {
-            // hero 正在代画这一张：别再叠一个转圈在它后面
-            if (!hidden) CircularProgressIndicator(
+            CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
                 strokeWidth = 2.dp,
                 modifier = Modifier.size(22.dp)
@@ -847,8 +794,6 @@ private fun PhotoPage(
                 alignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
-                    // 灯箱在屏幕上的位置：hero 动画要拿它 + 照片尺寸算出"照片显示区域"
-                    .onGloballyPositioned { imgBounds = it.boundsInRoot() }
                     .onSizeChanged { box = it }
                     // 双击分流：贴着灯箱 → 放大两倍；已经在放大态（不管几倍）→ 收回贴合
                     .pointerInput(path) {
@@ -1055,11 +1000,8 @@ private fun PhotoPage(
                             translationY = offset.y + (floorHeightPx - h).coerceAtLeast(0) / 2f
                         }
                     }
-                    // 只负责旋转；hero 飞行期间这一层整体不画
-                    .graphicsLayer {
-                        rotationZ = rotation
-                        alpha = if (hidden) 0f else 1f
-                    }
+                    // 只负责旋转
+                    .graphicsLayer { rotationZ = rotation }
             )
         }
     }

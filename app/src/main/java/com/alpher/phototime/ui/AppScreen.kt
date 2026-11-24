@@ -7,12 +7,9 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -103,7 +100,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -138,7 +134,6 @@ import com.alpher.phototime.ParamsFormat
 import com.alpher.phototime.PhotoCache
 import com.alpher.phototime.PhotoFilter
 import com.alpher.phototime.PhotoItem
-import com.alpher.phototime.PhotoRotation
 import com.alpher.phototime.PhotoScanner
 import com.alpher.phototime.PhotoSync
 import com.alpher.phototime.RenameTemplate
@@ -179,13 +174,6 @@ private fun defaultRoot(): String = Environment.getExternalStorageDirectory().ab
  * 260ms 是页面级转场的常规量级：短到不拖沓，又足够看清"从哪来、往哪去"。
  */
 private const val NAV_MS = 260
-
-/**
- * 进场时网格淡出的时长。
- *
- * 只用来把"被点开的那一格"和它周围的网格柔和地交出去；照片本身由 hero 覆盖层接管。
- */
-private const val HERO_EXIT_MS = 140
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -376,20 +364,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var gpsPlan by remember { mutableStateOf<GpsCluster.Plan?>(null) }
     /** 恢复原始数据后自增：详情页靠它重读「有没有备份」，把菜单项撤掉 */
     var backupEpoch by remember { mutableStateOf(0) }
-
-    // ---- 照片 hero：缩略图 ⇄ 整屏照片 ----
-    /** 正在飞的那一次（null = 没有）。由 [PhotoHero] 画在最上层 */
-    var heroRun by remember { mutableStateOf<HeroRun?>(null) }
-    /** 正在飞的那一张：详情页里它自己的照片要先藏起来，由 hero 代画 */
-    var heroPath by remember { mutableStateOf<String?>(null) }
-    /**
-     * 详情页报上来的"照片占着屏幕哪块地方"。
-     *
-     * 只是进退场那一瞬间的输入：进场时把 hero 的目标补上，退场时当起点。
-     * 放在这一层是因为 HeroRun 的生命周期跨过两个页面 —— 页面自己会随切换销毁。
-     */
-    val photoRects = remember { mutableStateMapOf<String, Rect>() }
-    val photoRots = remember { mutableStateMapOf<String, Int>() }
 
     /**
      * 相册 ⇄ 相册列表的入场动画进度（0 = 到位，±1 = 在侧边）。
@@ -1850,40 +1824,23 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // 栈顶是谁就渲染谁。分支之间互不遮挡，也不再有「顺序即优先级」。
     // 系统返回由上面的 BackHandler 统一处理（栈深 > 1 才拦截）。
     // ---- 页面切换 ----
-    // 整块页面 + 最上层的照片 hero 覆盖层（见 PhotoHero）。
     Box(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = currentRoute,
             transitionSpec = {
+                // 只有最普通的一种：前进时新页从右边缘整幅推入、旧页往左让 1/8 屏；
+                // 返回时反过来。**不做淡入淡出** —— 两页都不透明时新页整幅盖住旧页，
+                // 一旦叠 alpha，中间几帧就是两张页面各 50% 糊在一起。
                 val slide = tween<IntOffset>(NAV_MS, easing = FastOutSlowInEasing)
-                // 相册 ⇄ 详情页：这一段整页不做位移，运动全交给照片自己飞。
-                val galleryToViewer =
-                    initialState == AppRoute.GALLERY && targetState == AppRoute.VIEWER
-                val viewerToGallery =
-                    initialState == AppRoute.VIEWER && targetState == AppRoute.GALLERY
-                val spec = when {
-                    galleryToViewer ->
-                        // 详情页和 hero 用同一个时长：照片落位的那一刻，抽屉/顶栏刚好到位
-                        fadeIn(tween(HERO_MS)) togetherWith fadeOut(tween(HERO_EXIT_MS))
-                    // 网格直接到位（不淡入：那一层"发白再恢复"就是用户说的"弹"），
-                    // 详情页这一层淡得慢一些 —— 和 hero 同时结束，正好把它退场那几帧
-                    // 还没排好的网格盖住，照片落到格子上的那一刻浮层也刚好消失。
-                    viewerToGallery ->
-                        EnterTransition.None togetherWith fadeOut(tween(HERO_MS))
-                    // 前进：新页从右边缘整幅压进来，旧页往左让 1/8 屏。
-                    // **不加淡入淡出**：两页都不透明时，新页一进来就把旧页盖住，看不到重影；
-                    // 一旦叠了 alpha，中间那几帧就是"两张页面各 50% 糊在一起"（地图+详情尤其难看）。
-                    navForward ->
-                        slideInHorizontally(slide) { it } togetherWith
-                            slideOutHorizontally(slide) { -it / 8 }
-                    // 返回：反过来 —— 旧页整幅往右退出，新页从左侧 1/8 处归位
-                    else ->
-                        slideInHorizontally(slide) { -it / 8 } togetherWith
-                            slideOutHorizontally(slide) { it }
+                val spec = if (navForward) {
+                    slideInHorizontally(slide) { it } togetherWith
+                        slideOutHorizontally(slide) { -it / 8 }
+                } else {
+                    slideInHorizontally(slide) { -it / 8 } togetherWith
+                        slideOutHorizontally(slide) { it }
                 }
-                // 关掉尺寸补间：两页都是 fillMaxSize，本来就没有尺寸要动，
-                // 而它会按"旧页测出来的尺寸"当容器、把新页**裁**在这个框里 ——
-                // 新页的第一帧就成了"只有左上角一小块、还缺顶栏"，看着就是一次闪跳。
+                // 关掉尺寸补间：两页都是 fillMaxSize，没有尺寸要动，
+                // 而它会按"旧页测出来的尺寸"把新页裁在框里 —— 第一帧就成了缺一块。
                 spec.using(null)
             },
             label = "page",
@@ -2067,20 +2024,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     } else PhotoViewer(
                         items = viewerItems,
                         initialIndex = index,
-                        onClose = { item ->
+                        onClose = {
                             // 退出动画期间这一页仍在组合里，它的返回键回调还可能被按到：
                             // 栈顶已经不是它了就忽略，否则一次返回会退掉两层。
                             if (backStack.last() == AppRoute.VIEWER) {
-                                // 照片从哪起飞、落回哪一格：两端都有才做 hero，
-                                // 缺一个（比如从地图/预览点进来的）就只淡出。
-                                val from = photoRects[item.path]
-                                val to = HeroRects.thumbs[item.path]
-                                if (!item.isVideo && from != null && to != null) {
-                                    heroPath = item.path
-                                    heroRun = HeroRun(
-                                        item.path, from, to, photoRots[item.path] ?: 0
-                                    )
-                                }
                                 viewerIndex = null
                                 viewerPaths = null
                                 back()
@@ -2101,24 +2048,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         onClearLocation = { item -> clearLocPending = item },
                         onRestoreBackup = { item -> restoreBackup(item) },
                         backupEpoch = backupEpoch,
-                        // hero 飞行期间，详情页自己那张照片先别画（由覆盖层代画）
-                        hiddenPath = heroPath,
-                        onPhotoRect = { path, rect, rot ->
-                            // 一直记着（不只是 hero 期间）：用户可能在里面放大、拖动、翻页，
-                            // 退场时要的是**那一刻**的位置，不是刚进来时的
-                            if (rect == null) {
-                                photoRects.remove(path)
-                            } else {
-                                photoRects[path] = rect
-                                photoRots[path] = rot
-                                // 刚量好几何：把"从格子长出来"的目标补上，hero 从这一刻开始动
-                                heroRun = heroRun?.let { run ->
-                                    if (run.path == path && run.to == run.from) {
-                                        run.copy(to = rect)
-                                    } else run
-                                }
-                            }
-                        },
                         onMessage = { message = it },
                         applying = applying
                     )
@@ -2581,18 +2510,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                 selectedPaths = selection,
                                                                 state = gridState,
                                                                 onOpen = { item ->
-                                                                    // 起飞点 = 刚点的那一格。详情页量好几何后会
-                                                                    // 把终点补上（见下面 PhotoViewer 的 onPhotoRect）
-                                                                    val cell = HeroRects.thumbs[item.path]
-                                                                    if (cell != null && !item.isVideo) {
-                                                                        heroPath = item.path
-                                                                        heroRun = HeroRun(
-                                                                            item.path,
-                                                                            cell,
-                                                                            cell,
-                                                                            PhotoRotation.of(ctx, item.path)
-                                                                        )
-                                                                    }
                                                                     val idx = ordered.indexOfFirst { it.path == item.path }
                                                                     if (idx >= 0) {
                                                                         // 浏览集合在这一刻**定死**：拍下当前这一批的路径。
@@ -2647,13 +2564,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     }
                 }
             }
-        }
-
-        // hero 覆盖层：画在所有页面之上，不拦截触摸。
-        // 进场时它从缩略图那一格长到照片在灯箱里的位置，退场时缩回那一格。
-        PhotoHero(heroRun) {
-            heroRun = null
-            heroPath = null
         }
     }
 

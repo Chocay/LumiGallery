@@ -57,8 +57,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -283,18 +281,12 @@ fun PhotoGrid(
                     // 只做位移过渡：fade 在 LazyGrid 回收/重排时会反复触发，
                     // 16 列那种小格子里就是"疯狂闪"。16 列干脆不做动画 ——
                     // 格子太小，位移动画既看不出来，还会让几百个 item 同时跑动画。
-                    val cellMod = (if (columns >= TINY_COLUMNS) Modifier
+                    val cellMod = if (columns >= TINY_COLUMNS) Modifier
                     else Modifier.animateItem(
                         fadeInSpec = null,
                         fadeOutSpec = null,
                         placementSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
-                    ))
-                        // 把这一格的屏幕矩形记下来：点开详情页时照片要"从这一格长出去"，
-                        // 返回时"缩回这一格"，两端都靠它定位（见 PhotoHero）。
-                        // 同一张路径重复布局不会触发重组 —— 值相等时 SnapshotStateMap 不通知。
-                        .onGloballyPositioned { coords ->
-                            HeroRects.thumbs[e.item.path] = coords.boundsInRoot()
-                        }
+                    )
                     PhotoCell(
                         item = e.item,
                         modifier = cellMod,

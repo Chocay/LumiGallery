@@ -862,6 +862,14 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         else -> photos.filter { it.dirPath == album.path }
     }
 
+    /**
+     * 上面那份的别名。
+     *
+     * 相册页里用同名局部变量 `albumPhotos` 做了遮蔽（为了离场那一帧取旧相册的数据），
+     * 而"当前相册"这一页本身想直接复用外面这份 —— 起个不同的名字才引用得到。
+     */
+    val outerAlbumPhotos: List<PhotoItem> = albumPhotos
+
     // ---------------------------------------------------------------- 位置补全
 
     /**
@@ -2457,21 +2465,28 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         SlideStack(state = albumKey, forward = navForward) { key ->
                             val album = if (key.isEmpty()) null
                             else (currentAlbum?.takeIf { it.path == key } ?: albumMemo[key])
+                            // 当前相册这一页直接复用外面那份：
+                            // ① `albumPhotos` 不必再 filter 一遍一万张；
+                            // ② `order` 不必再重算 —— 这一条是"从详情页返回很卡"的主因。
+                            //    详情页压在栈上时这一页的组合被销毁了，回来时 `rememberOrder`
+                            //    的缓存也跟着没了，一万张要重跑 20–30ms 的排序分组，
+                            //    正好落在返回动画的第一帧上。外面那份从头到尾都活着（AppScreen 没被销毁）。
                             val albumPhotos = when {
                                 album == null -> emptyList()
+                                key == albumKey -> outerAlbumPhotos
                                 album.isAll -> photos
                                 else -> photos.filter { it.dirPath == album.path }
                             }
                             val localKeys = remember(keyword) { Keyword.parse(keyword) }
                             val localGroupMode =
                                 if (sortKey.byMonth) groupModeOf(columns) else GroupMode.NONE
-                            // 和外面同一套缓存：离场那一页也会跟着重组，不能每次全量重算
-                            val order = rememberOrder(
+                            // 离场那一页（切相册时的旧相册）才真的需要自己算一份
+                            val pageOrder = if (key == albumKey) order else rememberOrder(
                                 albumPhotos, localKeys, filter, sortKey, newestFirst, localGroupMode
                             )
-                            val keywordBase = order.keywordBase
-                            val ordered = order.ordered
-                            val groups = order.groups
+                            val keywordBase = pageOrder.keywordBase
+                            val ordered = pageOrder.ordered
+                            val groups = pageOrder.groups
                             val gridState = remember(album?.key) {
                                 if (album == null) LazyGridState()
                                 else albumGridStates.getOrPut(album.key) { LazyGridState() }

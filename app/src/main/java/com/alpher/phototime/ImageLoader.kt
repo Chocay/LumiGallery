@@ -28,19 +28,21 @@ import java.security.MessageDigest
  * 手机竖拍的照片在文件里常是横的 + 一个 Orientation=6，BitmapFactory 解出来是躺着的，
  * 得自己读 EXIF 再转；ImageDecoder 直接给正立的图。
  *
- * ## 分级：档位是"短边"像素，对齐到格子的边长
+ * ## 分级：档位是"短边"像素，落盘/入内存的都是**正方形**
  *
- * 格子是**正方形**（`aspectRatio(1f)` + `ContentScale.Crop`）：一张 4:3 的照片
- * 塞进方格，是让它的**短边**去填满格子边长的（长边两侧被裁掉）。所以决定清晰度的
- * 是短边，不是长边 —— 档位按**短边**对齐，任何比例的图在格子里都是 1:1 左右，
- * 不会被放大发虚。
+ * 格子是正方形（`aspectRatio(1f)` + `ContentScale.Crop`），所以：
  *
- * | 列数 | 格子(px) | 档位(短边) | 4:3 实际位图 | 单张内存 |
+ * 1. 决定清晰度的是**短边** —— 按短边对齐，任何比例的图在格子里都不被放大；
+ * 2. 显示时 `Crop` 只取**中间那块正方形**，两侧本来就要被裁掉。既然永远用不到，
+ *    解码完就直接中心裁方再进缓存：内存省下那两条边（4:3 省 23%，16:9 省 44%），
+ *    磁盘上的 WebP 也小一圈。画面**一点变化都没有** —— 裁的就是 `Crop` 会裁的那块。
+ *
+ * | 列数 | 格子(px) | 档位(短边) | 位图 | 单张内存 |
  * |---|---|---|---|---|
- * | 4 | ~298 | 320 | 427×320 | ~534KB |
- * | 5 | ~237 | 256 | 341×256 | ~341KB |
- * | 8 | ~148 | 160 | 213×160 | ~133KB |
- * | 16 | ~73 | 96 | 128×96 | ~48KB |
+ * | 4 | ~298 | 320 | 320×320 | ~400KB |
+ * | 5 | ~237 | 256 | 256×256 | ~256KB |
+ * | 8 | ~148 | 160 | 160×160 | ~100KB |
+ * | 16 | ~73 | 96 | 96×96 | ~36KB |
  *
  * 全景图（1:8 那种）按短边对齐会把长边撑成好几千，所以长边另设 2.5×档位 的上限，
  * 宁可让它糊一点也不能一张缩略图吃掉 10MB。
@@ -48,7 +50,7 @@ import java.security.MessageDigest
  * 内存里每档是独立的 key（`路径@档位`）；磁盘上优先用**更大那一档**缩下来
  * （几毫秒），而不是重新解一张一千万像素的原图（几十毫秒）。
  *
- * 详情页的预览图（[PREVIEW_PX]）不走这套：那里按**长边**对齐，
+ * 详情页的预览图（[PREVIEW_PX]）不走这套：那里按**长边**对齐、也不裁方，
  * 因为大图是整张铺满看，长边才是屏幕的约束。
  */
 object ImageLoader {
@@ -61,7 +63,8 @@ object ImageLoader {
      * 退回网格时整屏重新解码，看着就是"返回后缩略图重新加载"。
      *
      * 本机 `dalvik.vm.heapsize = 512m` → 85MB：
-     * 4 列（320 短边，~534KB/张）能放 **160 张 ≈ 8 屏**；16 列能放一千七百多张。
+     * 4 列（320 档，正方形 320×320 ≈ 400KB/张）能放 **210 张 ≈ 10 屏**；
+     * 16 列（96 档）能放两千三百多张。
      */
     private val thumbCacheKb: Int = poolKb(divisor = 6, minMb = 48, maxMb = 128)
 
@@ -69,7 +72,7 @@ object ImageLoader {
      * **相册封面**的内存额度：堆的 1/20，16–32MB。
      *
      * 封面格子比网格大得多（1200px 屏、两列 → 一格约 555px），必须按 640 档取图才不糊，
-     * 单张 4:3 就要 1.5–2MB。给它单独一小池：相册列表一屏只显示四五个封面，
+     * 正方形 640×640 一张 1.6MB。给它单独一小池：相册列表一屏只显示四五个封面，
      * 25MB 够放十几张，返回列表时不用重新解原图。
      */
     private val coverCacheKb: Int = poolKb(divisor = 20, minMb = 16, maxMb = 32)
@@ -247,9 +250,9 @@ object ImageLoader {
     /** 磁盘文件名：把"哪张图、哪一档、哪个版本"一起摘要掉 */
     private fun diskFile(path: String, src: File, bucket: Int): File? {
         val dir = diskDir ?: return null
-        // `v2|`：档位含义从"长边"改成"短边"了，同样数字对应的文件不一样，
-        // 不加这个盐会把旧文件当成新档位直接用（图会糊一档）
-        val raw = "v2|$path@$bucket|${src.lastModified()}|${src.length()}"
+        // `v3|`：缩略图改成"短边对齐 + 中心裁方"了，同样数字对应的文件内容不一样，
+        // 不加这个盐会把旧文件当成新档位直接用（观感就是糊一档 + 比例不对）
+        val raw = "v3|$path@$bucket|${src.lastModified()}|${src.length()}"
         val name = runCatching {
             MessageDigest.getInstance("SHA-1").digest(raw.toByteArray())
                 .joinToString("") { "%02x".format(it) }
@@ -285,33 +288,53 @@ object ImageLoader {
      *
      * `byShort` = false（详情页预览）：按**长边**对齐，因为大图是整张铺满看的。
      */
-    private fun decodeImage(f: File, targetPx: Int, byShort: Boolean): Bitmap? = runCatching {
-        val source = ImageDecoder.createSource(f)
-        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-            // SOFTWARE 解码：硬件位图不能用于自定义绘制，部分 ROM 上还会直接抛异常
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            decoder.isMutableRequired = false
-            val w = info.size.width
-            val h = info.size.height
-            val longest = maxOf(w, h)
-            val shortest = minOf(w, h)
-            if (w <= 0 || h <= 0) return@decodeBitmap
+    private fun decodeImage(f: File, targetPx: Int, byShort: Boolean): Bitmap? {
+        val bmp = runCatching {
+            val source = ImageDecoder.createSource(f)
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                // SOFTWARE 解码：硬件位图不能用于自定义绘制，部分 ROM 上还会直接抛异常
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.isMutableRequired = false
+                val w = info.size.width
+                val h = info.size.height
+                val longest = maxOf(w, h)
+                val shortest = minOf(w, h)
+                if (w <= 0 || h <= 0) return@decodeBitmap
 
-            var scale = when {
-                byShort -> targetPx.toFloat() / shortest
-                else -> targetPx.toFloat() / longest
+                var scale = when {
+                    byShort -> targetPx.toFloat() / shortest
+                    else -> targetPx.toFloat() / longest
+                }
+                // 短边对齐时长边会跟着变长，给它一个上限（全景图专用）
+                if (byShort && longest * scale > targetPx * 2.5f) {
+                    scale = targetPx * 2.5f / longest
+                }
+                if (scale >= 1f) return@decodeBitmap      // 原图本来就小，不放大
+                decoder.setTargetSize(
+                    (w * scale).toInt().coerceAtLeast(1),
+                    (h * scale).toInt().coerceAtLeast(1)
+                )
             }
-            // 短边对齐时长边会跟着变长，给它一个上限（全景图专用）
-            if (byShort && longest * scale > targetPx * 2.5f) {
-                scale = targetPx * 2.5f / longest
-            }
-            if (scale >= 1f) return@decodeBitmap      // 原图本来就小，不放大
-            decoder.setTargetSize(
-                (w * scale).toInt().coerceAtLeast(1),
-                (h * scale).toInt().coerceAtLeast(1)
-            )
-        }
-    }.getOrNull()
+        }.getOrNull() ?: return null
+        // 缩略图裁成正方形：和 `ContentScale.Crop` 会显示的那块完全一致，只是内存更小
+        return if (byShort) squareCenter(bmp) else bmp
+    }
+
+    /**
+     * 中心裁成正方形。
+     *
+     * 格子是方的、显示时用 `Crop`，两侧本来就要被裁掉 —— 裁在解码这一步而不是绘制这一步，
+     * 省下的是**缓存**里的内存（4:3 省 23%，16:9 省 44%），画面完全相同。
+     */
+    private fun squareCenter(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w == h) return src
+        val s = minOf(w, h)
+        return runCatching {
+            Bitmap.createBitmap(src, (w - s) / 2, (h - s) / 2, s, s)
+        }.getOrDefault(src)
+    }
 
     /**
      * 从视频里抽一帧当封面。
@@ -347,7 +370,9 @@ object ImageLoader {
                 mmr.getFrameAtTime(atUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: mmr.frameAtTime
             }
-            frame?.let { rotate(it, rotation) }
+            val upright = frame?.let { rotate(it, rotation) }
+            // 和图片同一套：缩略图裁成正方形（旋转 90° 后中心那块不变，顺序无所谓）
+            if (upright != null && byShort) squareCenter(upright) else upright
         } finally {
             runCatching { mmr.release() }
         }

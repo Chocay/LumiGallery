@@ -13,7 +13,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -431,14 +430,30 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      * 表现就是网格突然淡一下、还从侧面滑进来。
      *
      * 只管入场：离开相册的那一刻 `albumPhotos` 就被清空了（它从 currentAlbum 现算），
-     * 硬留离场帧只会是一个空列表，比不做动画更难看。
+     * 硬留离场帧只会是一个空列表，比不做动画更难看 —— 所以这一步做不成"两页对推"，
+     * 只能让**整屏**（顶栏 + 内容一起）从侧边滑进来，用一点点淡入盖住内容瞬间换掉的那一帧。
+     * 时长和曲线跟路由转场完全一致，观感才对得上。
      */
     val albumKey = currentAlbum?.path ?: ""
     val albumShift = remember(albumKey) {
         Animatable(if (navForward) 1f else -1f)
     }
     LaunchedEffect(albumKey) {
-        albumShift.animateTo(0f, tween(NAV_MS, easing = FastOutSlowInEasing))
+        // 和路由转场同一条曲线、同一个时长：以前用 FastOutSlowInEasing，
+        // 和别的页面不是一套手感
+        albumShift.animateTo(0f, tween(NAV_MS, easing = PageEnterEase))
+    }
+
+    /**
+     * 相册页整屏（**含顶栏**）的入场位移 + 淡入。
+     *
+     * 顶栏和内容必须挂同一个 modifier：只动内容的话，顶栏会定在原地看着下面滑 ——
+     * 用户原话"甚至界面的顶栏没有动画"。位移量取 [PUSH_SHIFT]，和路由转场里
+     * "旧页让出 1/4 屏"是同一个数；alpha 从 0.65 回到 1，用来盖住内容瞬间换掉的那一帧。
+     */
+    val albumSlide = Modifier.graphicsLayer {
+        translationX = albumShift.value * size.width * PUSH_SHIFT
+        alpha = 1f - kotlin.math.abs(albumShift.value) * 0.35f
     }
     var gpsWorking by remember { mutableStateOf(false) }
     var locMenuOpen by remember { mutableStateOf(false) }
@@ -2314,7 +2329,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 AppTopBar(
                                     modifier = Modifier
                                         .background(MaterialTheme.colorScheme.background)
-                                        .statusBarsPadding(),
+                                        .statusBarsPadding()
+                                        // 顶栏跟着内容一起动（和下面那个 Column 共用同一个 modifier）
+                                        .then(albumSlide),
                                     // 首页（无相册、非多选）没有返回/叉图标，标题直接贴左，不留空图标位；
                                     // 多选态是叉、相册内是返回箭头，这两种要保留 48dp 图标位
                                     navIconSpace = selectionMode || album != null,
@@ -2546,10 +2563,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                     Column(
                                         Modifier
                                             .fillMaxSize()
-                                            .graphicsLayer {
-                                                translationX = albumShift.value * size.width * 0.22f
-                                                alpha = 1f - kotlin.math.abs(albumShift.value) * 0.35f
-                                            }
+                                            // 和顶栏同一个 modifier：整屏（顶栏 + 列表/网格）一起滑
+                                            .then(albumSlide)
                                     ) {
                                     when {
                                             !hasAccess -> PermissionCard(onRequestAccess)

@@ -171,6 +171,8 @@ fun PhotoGrid(
     var gestureCols by remember { mutableIntStateOf(0) }
     var gestureScale by remember { mutableFloatStateOf(1f) }
     var lastAcc by remember { mutableFloatStateOf(1f) }
+    /** 这一趟捏合是否已经换过档了（一次手势最多一档，抬手才清零） */
+    var steppedThisGesture by remember { mutableStateOf(false) }
     var gridWidth by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val cellGap = gapFor(columns)
@@ -309,48 +311,58 @@ fun PhotoGrid(
                             gestureCols = columnsNow.value
                             gestureScale = 1f
                             lastAcc = 1f
+                            steppedThisGesture = false
                         }
                         // 用增量而不是累计值：换档时会把基准重置，累计值就不再有意义
                         val dz = if (lastAcc > 0f) acc / lastAcc else 1f
                         lastAcc = acc
-                        gestureScale = (gestureScale * dz).coerceIn(0.15f, 6f)
+                        var gs = (gestureScale * dz).coerceIn(0.6f, 1.6f)
 
-                        var cur = gestureCols
-                        // 变密：缩到"正好等于下一档的自然尺寸"才换 —— 换档那一刻
-                        // 视觉尺寸完全不变，只有布局重排，不会有一帧放大/缩小
-                        // 换档条件：这一行**刚好多放得下一张同尺寸照片**就换 ——
-                        // 不再等缩到"整屏都放得下下一档"才换（那样右侧会先空一大片）
-                        while (cur < TINY_COLUMNS &&
-                            gestureScale * cellWidthPx(cur, gridWidth, gapPx) * (cur + 1) <= gridWidth.toFloat()
-                        ) {
-                            cur = denserOf(cur)
-                            gestureScale = 1f
-                            columnsCb.value?.invoke(cur)
+                        // **一次手势只换一档**：换过之后这一趟剩下的距离只做视觉缩放。
+                        // 以前是按累计倍数连续换（5→8→16 一把到底），手指一快就直接跨两档，
+                        // 用户根本看不清中间那一档长什么样，也容易误跳。
+                        if (!steppedThisGesture) {
+                            val cur = gestureCols
+                            val denser = denserOf(cur)
+                            val sparser = sparserOf(cur)
+                            // 变密：缩到"这一行刚好多挤得下一张"才换 —— 换档那一刻
+                            // 视觉尺寸不变，只有布局重排，不会有一帧放大/缩小
+                            if (denser != cur &&
+                                gs * cellWidthPx(cur, gridWidth, gapPx) * (cur + 1) <= gridWidth.toFloat()
+                            ) {
+                                gestureCols = denser
+                                gs = 1f
+                                steppedThisGesture = true
+                                columnsCb.value?.invoke(denser)
+                            } else if (sparser != cur &&
+                                gs * cellWidthPx(cur, gridWidth, gapPx) >=
+                                cellWidthPx(sparser, gridWidth, gapPx)
+                            ) {
+                                // 变疏：放大到等于上一档的自然尺寸才换
+                                gestureCols = sparser
+                                gs = 1f
+                                steppedThisGesture = true
+                                columnsCb.value?.invoke(sparser)
+                            }
                         }
-                        // 变疏：同理，放大到等于上一档的自然尺寸才换
-                        while (cur > MIN_COLUMNS &&
-                            gestureScale * cellWidthPx(cur, gridWidth, gapPx) >= cellWidthPx(sparserOf(cur), gridWidth, gapPx)
-                        ) {
-                            cur = sparserOf(cur)
-                            gestureScale = 1f
-                            columnsCb.value?.invoke(cur)
-                        }
-                        gestureCols = cur
-                        // 到两头就钉死在自然尺寸：4 列不能再放大，16 列不能再缩小。
+
+                        // 到两头就钉死在自然尺寸：5 列不能再放大，16 列不能再缩小。
                         // 值没变时**不写状态**，免得每帧都触发一次重组（手指在极限上抖动时尤其明显）
                         val clamped = when {
-                            cur <= MIN_COLUMNS -> gestureScale.coerceAtMost(1f)
-                            cur >= TINY_COLUMNS -> gestureScale.coerceAtLeast(1f)
-                            else -> gestureScale
+                            gestureCols <= MIN_COLUMNS -> gs.coerceAtMost(1f)
+                            gestureCols >= TINY_COLUMNS -> gs.coerceAtLeast(1f)
+                            else -> gs
                         }
                         gestureScale = clamped
                         if (pinchScale != clamped) pinchScale = clamped
                     },
                 onEnd = { _ ->
-                    // 列数在手势过程中已经换好了，抬手把残余缩放收回 1
+                    // 列数在手势过程中已经换好了，抬手把残余缩放收回 1；
+                    // 同时清掉"这一趟换过档"的标记，下一次捏合才能再换一档
                     gestureCols = 0
                     gestureScale = 1f
                     lastAcc = 1f
+                    steppedThisGesture = false
                     scope.launch {
                         Animatable(pinchScale).animateTo(
                             targetValue = 1f,
@@ -402,11 +414,21 @@ fun PhotoGrid(
                         thumbPx = thumbPx,
                         modifier = cellMod,
                         selectionMode = selectionMode,
-                        // 只有按日分组（4/5 列，格子够大）才显示角标与播放三角；
+                        // 只有按日分组（5 列，格子够大）才显示角标与播放三角；
                         // 8 列、16 列时格子小，标上去只会糊成一片
                         showTags = columns < MAX_COLUMNS,
                         selected = e.item.path in selectedPaths,
-                        onClick = { if (selectionMode) actions.onToggle(e.item) else actions.onOpen(e.item) },
+                        // 16 列时**不进详情页**，而是退一档到 8 列：
+                        // 那个大小下点中的是哪张本来就说不准，而且一进详情页就要解 1600px 大图，
+                        // 手指还在连点时最容易卡。退一档之后再看清、再点，两下就到。
+                        onClick = {
+                            when {
+                                selectionMode -> actions.onToggle(e.item)
+                                columns >= TINY_COLUMNS ->
+                                    actions.onColumns?.invoke(sparserOf(columns))
+                                else -> actions.onOpen(e.item)
+                            }
+                        },
                         onLongClick = { if (selectionMode) actions.onToggle(e.item) else actions.onEnterSelection(e.item) },
                         onToggle = { actions.onToggle(e.item) }
                     )
@@ -423,8 +445,9 @@ fun PhotoGrid(
  * 事件在 Initial 阶段消费 —— 否则 LazyGrid 的滚动会先吃掉第二根手指，
  * 捏合就变成「一边滚一边缩」。
  *
- * 不再边捏边换列：那样一格一格地跳，手感是"咔哒"。现在 [onZoom] 每帧回传累计倍数，
- * 由调用方直接缩画布；抬手时 [onEnd] 拿到最终倍数，换算成目标列数再换布局。
+ * [onZoom] 每帧回传累计倍数：画布跟着手指连续缩放，**一次手势最多换一档**
+ * （换过之后剩下的距离只做视觉缩放），抬手时 [onEnd] 把残余缩放收回 1。
+ * 这样"捏一次 = 动一档"，不会一按快就把 5 列直接甩到 16 列。
  */
 private fun Modifier.pinchZoom(
     onZoom: (acc: Float, focusX: Float) -> Unit,
@@ -460,8 +483,13 @@ private fun gapFor(columns: Int) = when {
     else -> 2.dp
 }
 
-/** 列数只有这四档：4（大图）→ 5 → 8 → 16（按年分组的小图） */
-internal const val MIN_COLUMNS = 4
+/**
+ * 列数只有这三档：5 → 8 → 16。
+ *
+ * 去掉了原来的 4 列：它和 5 列只差一格宽度，肉眼几乎分不出，
+ * 却多出一整套档位要照顾（分组、角标、换档判定、缓存档位），收益不值这个复杂度。
+ */
+internal const val MIN_COLUMNS = 5
 internal const val MAX_COLUMNS = 8
 internal const val TINY_COLUMNS = 16
 
@@ -472,7 +500,7 @@ internal const val TINY_COLUMNS = 16
  * 按线性区间算会得到 15 → 再被夹回 16，于是卡在 16 列出不来（这个 bug 出现过）。
  * 有了阶梯表，16 的下一档就是 8。
  */
-internal val COLUMN_LADDER = intArrayOf(4, 5, 8, TINY_COLUMNS)
+internal val COLUMN_LADDER = intArrayOf(MIN_COLUMNS, MAX_COLUMNS, TINY_COLUMNS)
 
 /** 下一档"更密"（列更多）；已在最密就返回自己 */
 internal fun denserOf(columns: Int): Int =

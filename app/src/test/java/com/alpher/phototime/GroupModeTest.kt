@@ -28,7 +28,6 @@ class GroupModeTest {
 
     @Test
     fun columns_decide_group_granularity() {
-        assertEquals(GroupMode.DAY, groupModeOf(4))
         assertEquals(GroupMode.DAY, groupModeOf(5))
         assertEquals(GroupMode.MONTH, groupModeOf(8))
         assertEquals(GroupMode.YEAR, groupModeOf(16))
@@ -49,7 +48,10 @@ class GroupModeTest {
 
     @Test
     fun columns_ladder_has_no_gap_between_8_and_16() {
+        // 三档：5 / 8 / 16
         assertEquals(MIN_COLUMNS, normalizeColumns(1))
+        // 旧的 4 列设置（或别处传来的 4）吸附到 5
+        assertEquals(MIN_COLUMNS, normalizeColumns(4))
         assertEquals(8, normalizeColumns(8))
         // 9 离 8 更近：吸附到 8，而不是被当成"超出即 16"
         assertEquals(8, normalizeColumns(9))
@@ -59,16 +61,14 @@ class GroupModeTest {
 
     @Test
     fun step_helpers_walk_the_ladder_one_at_a_time() {
-        // 相邻档位：4→5→8→16，一步只走一格
-        assertEquals(5, com.alpher.phototime.ui.denserOf(4))
+        // 相邻档位：5→8→16，一步只走一格
         assertEquals(8, com.alpher.phototime.ui.denserOf(5))
         assertEquals(16, com.alpher.phototime.ui.denserOf(8))
         // 到头就返回自己（不会跨档或越界）
         assertEquals(16, com.alpher.phototime.ui.denserOf(16))
         assertEquals(8, com.alpher.phototime.ui.sparserOf(16))
         assertEquals(5, com.alpher.phototime.ui.sparserOf(8))
-        assertEquals(4, com.alpher.phototime.ui.sparserOf(5))
-        assertEquals(4, com.alpher.phototime.ui.sparserOf(4))
+        assertEquals(5, com.alpher.phototime.ui.sparserOf(5))
     }
 
     @Test
@@ -76,7 +76,7 @@ class GroupModeTest {
         // 16 的上一档必须是 8：以前按线性区间算会得到 15 再被夹回 16，卡死出不来
         val idx = com.alpher.phototime.ui.COLUMN_LADDER.indexOf(TINY_COLUMNS)
         assertEquals(8, com.alpher.phototime.ui.COLUMN_LADDER[idx - 1])
-        // 阶梯只保留四档
-        assertEquals(listOf(4, 5, 8, 16), com.alpher.phototime.ui.COLUMN_LADDER.toList())
+        // 阶梯只保留三档（4 列已去掉）
+        assertEquals(listOf(5, 8, 16), com.alpher.phototime.ui.COLUMN_LADDER.toList())
     }
 }

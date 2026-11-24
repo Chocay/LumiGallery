@@ -231,16 +231,39 @@ fun MapStage(
     val pickingMode = onPick != null
 
     var consented by remember { mutableStateOf(prefs.getBoolean("amap_consent", false)) }
+
+    /** 这一页对那份 MapView 的使用权凭据（见 MapCore.claim 的说明） */
+    val ownerToken = remember { Any() }
+
+    /**
+     * 实际的建图延迟。
+     *
+     * 除了调用方传的 [settleMs]，另有一条硬规则：**如果另一张地图页还拿着这份 MapView**
+     * （典型路径：位置选点 → 拍摄位置），就等那一页销毁之后再挂。
+     *
+     * 不这样的话，新页会在转场的第一帧把它摘过来挂上 —— 那一刻整页正被 `graphicsLayer`
+     * 平移着，`SurfaceView` 会按这个"被平移过的坐标"去建 surface，
+     * 动画结束后没人再通知它重量一次，底部就留一条纯黑的带子。
+     * 这条规则只在进入时判一次（`remember` 只算一次），之后的普通进入依旧是 0。
+     */
+    val effectiveSettleMs = remember(settleMs) {
+        when {
+            settleMs > 0L -> settleMs
+            MapCore.hasOwner -> 380L
+            else -> 0L
+        }
+    }
+
     /**
      * 这一页停稳了没有 —— 没停稳就不建图（理由见 [settleMs] 参数）。
      *
      * 只在这一页**第一次**进入时延迟：之后的每次重组（切卫星图、藏参考、拖动滑块）
      * 都已经是 true 了，不会再被延迟一次。
      */
-    var settled by remember { mutableStateOf(settleMs <= 0L) }
-    LaunchedEffect(settleMs) {
+    var settled by remember { mutableStateOf(effectiveSettleMs <= 0L) }
+    LaunchedEffect(effectiveSettleMs) {
         if (settled) return@LaunchedEffect
-        delay(settleMs)
+        delay(effectiveSettleMs)
         settled = true
     }
     var satellite by remember { mutableStateOf(false) }
@@ -320,6 +343,9 @@ fun MapStage(
         }
         coverAlpha.animateTo(0f, tween(260, easing = LinearEasing))
         covered = false
+        // 出图这一刻再校一次视口：上面的定时校正可能早于 `onMapLoaded` 就跑了
+        //（网络慢、瓦片迟迟不到时就是这样），那次等于白校，黑边照样留着
+        nudgeViewport()
     }
 
     /**
@@ -450,10 +476,10 @@ fun MapStage(
         lifecycle?.addObserver(observer)
         onDispose {
             lifecycle?.removeObserver(observer)
-            // 只暂停，**不摘下来**：转场期间新页可能已经把同一个 MapView 挂过去了，
-            // 这里再 detach 会把新页那张正在滑的地图当场摘掉（白屏）。
-            // 真正要摘的时候是在下一次 `obtain` 里做的，顺序天然正确。
-            MapCore.pause()
+            // 只有**还是主人**时才暂停/摘下来。转场里新页可能已经接管了这份 MapView，
+            // 这时候无条件 pause 会把新页刚唤醒的地图按停 —— 地图不再重绘，
+            // 那条没被 surface 覆盖的黑带就永远留在那儿（"位置选点 → 拍摄位置"那个 bug）。
+            MapCore.releaseIfOwner(ownerToken)
             step(prefs, "released")
             // 能走到 onDispose 说明进程还活着（原生崩溃时不会有任何回调），
             // 于是清掉「可能崩了」的标记，下次正常进入自动加载地图。
@@ -602,6 +628,8 @@ fun MapStage(
                             if (mv == null) {
                                 FrameLayout(c)
                             } else {
+                                // 认领使用权：之后上一页被销毁时就不会再把它 pause 掉
+                                MapCore.claim(ownerToken, activity)
                                 // onResume 只能在**挂回窗口之后**调：之前调不会重建 GL 表面，
                                 // 从详情页返回时就是一张空白地图（路网、marker 全没有）。
                                 // 也不能放在 update 里 —— update 可能早于 attach，提前把
@@ -620,9 +648,9 @@ fun MapStage(
                             }
                         },
                         onRelease = {
-                            // 只暂停，不销毁、也不摘：销毁重建正是"第二次打开必崩"的成因；
-                            // 而摘下来会误伤转场里已经接管它的新页面（见上面 onDispose 的说明）。
-                            MapCore.pause()
+                            // 只暂停，不销毁：销毁重建正是"第二次打开必崩"的成因。
+                            // 而且只有**还是主人**时才暂停 —— 转场里新页可能已经接管了它。
+                            MapCore.releaseIfOwner(ownerToken)
                         },
                         update = { view ->
                             // 地图已经被释放/换掉之后，任何 AMap 调用都会落进原生层

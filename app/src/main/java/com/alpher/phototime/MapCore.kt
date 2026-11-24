@@ -76,6 +76,42 @@ object MapCore {
     fun isCurrent(v: View?): Boolean = v != null && v === mapView
 
     /**
+     * 现在有没有**活着的页面**在用它。
+     *
+     * 地图页 → 地图页（位置选点 → 拍摄位置）时，上一页在转场结束前还没销毁，
+     * 新页如果这时就 `obtain` 过来，surface 会在"整页被平移"的那一帧建出来，
+     * 底部就留一条黑边。有了这个标记，新页可以等上一页放手之后再挂。
+     */
+    val hasOwner: Boolean
+        get() = owner != null
+
+    /** 使用权凭据：谁最后 `claim`，谁就是主人 */
+    private var owner: Any? = null
+
+    /**
+     * 认领这一份 MapView。
+     *
+     * 页面一挂上就认领，之后**别的页面被销毁时不会再把它的渲染暂停掉** ——
+     * 之前"位置选点 → 拍摄位置"会黑一块，就是因为上一页在 `onDispose` 里
+     * 无条件 `pause()`，把新页刚唤醒的地图又按停了：地图不再重绘，
+     * 那条没被 surface 覆盖的带子就一直是黑的，直到重新进页面。
+     */
+    fun claim(token: Any, activity: Activity?) {
+        owner = token
+        host = activity
+        // 上一页可能刚 pause 过，这里补一次唤醒（重复调用是幂等的）
+        resume()
+    }
+
+    /** 只有还是主人时才释放：已经被新页面接管的，什么都不做 */
+    fun releaseIfOwner(token: Any) {
+        if (owner !== token) return
+        owner = null
+        pause()
+        detach()
+    }
+
+    /**
      * 取出唯一实例，没有就创建。
      *
      * 注意顺序：`updatePrivacyShow` / `updatePrivacyAgree` 必须在**创建之前**，
@@ -95,7 +131,6 @@ object MapCore {
             host = activity
             return existing
         }
-
         var built: MapView? = null
         val err = runCatching {
             MapsInitializer.updatePrivacyShow(ctx, true, true)

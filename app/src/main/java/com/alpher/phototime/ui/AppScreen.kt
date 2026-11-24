@@ -185,30 +185,34 @@ private const val PUSH_SHIFT = 0.25f
 private const val DIM_ALPHA = 0.08f
 
 /**
- * 返回时被关掉的那一页，**最后一小段**才淡到多透明。
+ * 新页进场曲线的四个控制点：**起步稍快、越接近左边界越慢**。
  *
- * 不能整段都淡：那样看着像"还没滑出去就被抹掉了"（用户原话：还有 1/4 就慢慢移除）。
- * 所以前 3/4 时间完全不透明、老老实实往右滑，最后 1/4 才稍微弱化一点点。
+ * 取值（x=时间进度，y=位置进度）大致是 25% → 52%、50% → 85%、75% → 97%：
+ * 前段就走掉大半 + 长尾巴收住，但起点斜率只有 1.7 倍均速（更早的版本是 14 倍），
+ * 看着像被推过来，而不是"啪"地弹进来。
  */
-private const val EXIT_ALPHA = 0.85f
+private const val ENTER_X1 = 0.24f
+private const val ENTER_Y1 = 0.40f
+private const val ENTER_X2 = 0.30f
+private const val ENTER_Y2 = 1.00f
+
+private val PageEnterEase = CubicBezierEasing(ENTER_X1, ENTER_Y1, ENTER_X2, ENTER_Y2)
 
 /**
- * 新页进场曲线：**起步稍快、越接近左边界越慢**。
+ * 返回时离场用的曲线 —— **进场曲线的严格时间反演**，不是另调一条。
  *
- * 曲线取值（x=时间进度，y=位置进度）大致是 25% → 52%、50% → 85%、75% → 97%。
- * 也就是"前段就走掉大半 + 长尾巴收住"，但把最猛的那一下磨平了：
- * 起点斜率只有 1.7 倍均速（上一版是 14 倍），看着像被推过来，而不是"啪"地弹进来。
- */
-private val PageEnterEase = CubicBezierEasing(0.24f, 0.40f, 0.30f, 1.00f)
-
-/**
- * 返回时新页退出曲线：**起步慢、中段还慢、后段才加速**（和进场正好相反的脾气）。
+ * 三次贝塞尔的时间反演（t → 1−t）等价于把控制点做 180° 中心对称：
+ * `(x1,y1,x2,y2) → (1−x2, 1−y2, 1−x1, 1−y1)`。
+ * 这样 B→A 的第 t 帧位置 = 1 − （A→B 第 1−t 帧位置），两条曲线在数学上就是互逆的，
+ * 再也不可能出现"前进和返回手感不是一套"的问题。
  *
- * 曲线取值大致是 25% → 10%、50% → 32%、75% → 64%，之后一路加速抽走。
- * 关键是别在收尾处爆速：上一版最后一成时间要走四成路，看着像"忽"一下被抽掉；
- * 现在末段速度约 4 倍均速，加速感明确但收得住。
+ * 反演的直观结果：起步极慢、过了 1/4 处仍然很慢（跑到 3%），后段才一路加速抽走 ——
+ * 正好是进场那条"长尾巴"倒着播。
  */
-private val PageExitEase = CubicBezierEasing(0.40f, 0.05f, 0.75f, 0.65f)
+private val PageExitEase = CubicBezierEasing(
+    1f - ENTER_X2, 1f - ENTER_Y2,
+    1f - ENTER_X1, 1f - ENTER_Y1
+)
 
 /**
  * 页面切换动画时长（ms）。
@@ -217,6 +221,15 @@ private val PageExitEase = CubicBezierEasing(0.40f, 0.05f, 0.75f, 0.65f)
  * 快的那一段被摊到更长时间里，整体更像系统级转场而不是"闪一下"。
  */
 private const val NAV_MS = 420
+
+/**
+ * 地图页进场后**等多久才建图**（ms）。
+ *
+ * 比转场时长再晚一点：要等上一页彻底销毁，它才会把那个进程唯一的 MapView 放开。
+ * 转场期间地图那块只留页面底色，滑动就不会被建图/画线画点的 JNI 调用拽住 ——
+ * 详见 MapStage 的 `settleMs`。
+ */
+private const val MAP_SETTLE_MS = NAV_MS + 40L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1872,8 +1885,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             targetState = currentRoute,
             transitionSpec = {
                 // 前进：新页从右边缘进来（起步略快、最后极慢），旧页**匀速**让 1/4 屏；
-                // 返回：被关掉的那页向右移出（起步慢、中段还慢、后段加速），被揭开的那页从 -1/4 匀速归位。
-                // 压暗与"退出时轻微透明"不在这里做 —— 它们挂在每一页自己身上（见下面）。
+                // 返回：被关掉的那页向右移出，被揭开的那页从 -1/4 匀速归位。
+                // 两条曲线互为时间反演（见 PageExitEase），位移也都是对称的，
+                // 所以返回就是前进的倒放。压暗不在这里做，挂在每一页自己身上（见下面）。
                 val spec = if (navForward) {
                     slideInHorizontally(tween(NAV_MS, easing = PageEnterEase)) { it } togetherWith
                         slideOutHorizontally(tween(NAV_MS, easing = LinearEasing)) {
@@ -1892,11 +1906,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             label = "page",
             modifier = Modifier.fillMaxSize()
         ) { route ->
-            // ---- 每一页自己的"压暗 / 退出时轻微透明" ----
+            // ---- 每一页自己的压暗 ----
             // 由 AnimatedContent 的 EnterExitState 驱动：
             //  - 前进：正在退出的那一页（PostExit）从 0 压暗到 DIM_ALPHA；
-            //  - 返回：被揭开的那一页（PreEnter → Visible）从 DIM_ALPHA 回到 0，
-            //          被关掉的那一页在最后淡到 EXIT_ALPHA（"弱化"就是这一下）。
+            //  - 返回：被揭开的那一页（PreEnter → Visible）从 DIM_ALPHA 回到 0。
+            // 只有"被推到后面去的那一页"会变暗，两个方向完全对称 ——
+            // 以前返回时额外给离场页做了透明渐隐，那个渐隐只在一个方向存在，
+            // 就是"返回不像前进的逆过程"的真正来源，已经整块删掉。
             val dark by transition.animateFloat(
                 transitionSpec = { tween(NAV_MS, easing = LinearEasing) },
                 label = "pageDim"
@@ -1907,21 +1923,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     else -> 0f
                 }
             }
-            val pageAlpha by transition.animateFloat(
-                // 前 3/4 时间一直是 1（完全实心），最后 1/4 才轻微弱化 ——
-                // "滑出去"必须是滑出去，不能提前变淡，否则看着像被抹掉
-                transitionSpec = {
-                    keyframes {
-                        durationMillis = NAV_MS
-                        1f at 0
-                        1f at (NAV_MS * 3 / 4)
-                        EXIT_ALPHA at NAV_MS
-                    }
-                },
-                label = "pageAlpha"
-            ) { state ->
-                if (!navForward && state == EnterExitState.PostExit) EXIT_ALPHA else 1f
-            }
 
             Box(
                 Modifier
@@ -1929,12 +1930,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     // 整屏一起动的关键：每一页自己带一层铺满窗口（含状态栏、导航栏后面）的底色。
                     // 少了这一层，滑动时露出来的就是窗口底色 —— 看起来像"只有内容在动、状态栏那块没动"。
                     .background(MaterialTheme.colorScheme.background)
-                    .graphicsLayer { alpha = pageAlpha }
             ) {
                 when (route) {
 
                     AppRoute.MAP_PIN -> {
                         MapStage(
+                            settleMs = MAP_SETTLE_MS,
                             pin = mapPin,
                             onClose = { back() }
                         )
@@ -1945,6 +1946,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         // 这里**不清 gpsDots**：清了之后退出动画里这一页会变成空白
                         // （MapStage 拿不到落点就只剩一张空地图）。下次点进来 openGpsDots() 会重算。
                         MapStage(
+                            settleMs = MAP_SETTLE_MS,
                             pin = null,
                             onClose = { back() },
                             dots = gpsDots
@@ -1956,6 +1958,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         // 详情页压在这一页上面，返回时线还在（栈自己记得），不用手工恢复。
                         val t = trailTrack
                         if (t != null) MapStage(
+                            settleMs = MAP_SETTLE_MS,
                             pin = null,
                             onClose = {
                                 // trailTrack 先留着：清了之后退出动画里这一页就只剩背景。
@@ -1988,6 +1991,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             // 会把它下面那一页也退掉。
                             LaunchedEffect(Unit) { if (backStack.last() == AppRoute.PICK) back() }
                         } else MapStage(
+                            settleMs = MAP_SETTLE_MS,
                             pin = null,
                             onClose = {
                                 positionTarget = null

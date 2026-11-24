@@ -190,7 +190,21 @@ fun MapStage(
      * 非 null 即进入「选择位置」模式：点地图 / 拖针都能改位置，
      * 底部给「重置 / 确认」。这一页同时显示推断依据，看完直接定位置。
      */
-    picking: PickState? = null
+    picking: PickState? = null,
+    /**
+     * 进入这一页后，**等多久才真正建图**（ms）。
+     *
+     * 建图这件事很贵：首次要加载 so、起 GL 线程；复用时也要把老的 View 从上一个父容器
+     * 摘下来再挂到新的 Page 上，然后 `map.clear()` + 几百次跨 JNI 的
+     * `addPolyline` / `addMarker` / `BitmapDescriptorFactory.fromBitmap` ——
+     * 一条几百段的足迹就是几百次 JNI。这些全落在 Compose 的首帧上，
+     * 而首帧正好是页面转场动画的第一帧，表现就是**进场动画一跳一跳**。
+     *
+     * 所以：转场期间这一块只铺页面底色，等这一页停稳（上层页面也已经销毁、不再抢
+     * 那个进程唯一的 MapView）再建图。代价是地图晚出现约半秒 —— 反正它本来也要
+     * 等瓦片加载，这一下看上去就是"地图在加载"，比整段动画哆嗦要自然。
+     */
+    settleMs: Long = 0L
 ) {
     val ctx = LocalContext.current
     val activity = remember(ctx) { ctx.findActivity() }
@@ -199,6 +213,18 @@ fun MapStage(
     val pickingMode = onPick != null
 
     var consented by remember { mutableStateOf(prefs.getBoolean("amap_consent", false)) }
+    /**
+     * 这一页停稳了没有 —— 没停稳就不建图（理由见 [settleMs] 参数）。
+     *
+     * 只在这一页**第一次**进入时延迟：之后的每次重组（切卫星图、藏参考、拖动滑块）
+     * 都已经是 true 了，不会再被延迟一次。
+     */
+    var settled by remember { mutableStateOf(settleMs <= 0L) }
+    LaunchedEffect(settleMs) {
+        if (settled) return@LaunchedEffect
+        delay(settleMs)
+        settled = true
+    }
     var satellite by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
     var prepared by remember { mutableStateOf(false) }
@@ -430,6 +456,9 @@ fun MapStage(
                         onCancel = onClose
                     )
                 }
+
+                // 还没停稳：只留一块页面底色。建图和画线画点都推到停稳之后（见 settleMs）
+                !settled -> Box(Modifier.fillMaxSize())
 
                 else -> Box(Modifier.fillMaxSize()) {
                     AndroidView(

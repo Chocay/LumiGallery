@@ -7,8 +7,11 @@ import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.util.LruCache
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
@@ -25,26 +28,28 @@ import java.security.MessageDigest
  * 手机竖拍的照片在文件里常是横的 + 一个 Orientation=6，BitmapFactory 解出来是躺着的，
  * 得自己读 EXIF 再转；ImageDecoder 直接给正立的图。
  *
- * ## 三级缓存
+ * ## 分级：同一张照片按"格子多大"取不同档位
  *
- * 1. **内存**（[cache]，按像素占用量算）：命中就零延迟、一帧都不用等；
- * 2. **磁盘**（`cacheDir/thumbs`，只给缩略图那一档）：存的是**已经缩到 360px 的小图**，
- *    命中时解码一个几 KB 的文件，几毫秒就好；没它就得重新解一张 1200 万像素的原图，
- *    三十毫秒起步 —— 一万张照片来回滚的时候，这就是"卡"和"顺"的区别；
- * 3. 原图（`ImageDecoder` 直接按目标尺寸解，不会真的把 12MP 读进内存）。
+ * 4 列一格约 300px、16 列一格只有 70 多 px。一律按 320px 解码的话，16 列时
+ * 一屏一百多个格子白白多占二三十 MB，内存缓存能装的张数掉一个量级，
+ * 快速下滑时不断重新解码 —— 越滑越慢。所以按档位取图（[THUMB_BUCKETS]）：
  *
- * 磁盘文件名 = SHA-1(路径 + 目标尺寸 + mtime + 文件大小)：照片被改过/替换过，
- * mtime 或大小一变，旧缩略图自然不会再被命中，不用专门做失效逻辑。
+ * | 列数 | 格子(px) | 档位 | 单张内存 | 96MB 能装 |
+ * |---|---|---|---|---|
+ * | 4–5 | ~300 | 320 | ~410KB | ~240 张 |
+ * | 8 | ~150 | 192 | ~147KB | ~670 张 |
+ * | 16 | ~75 | 128 | ~65KB | ~1500 张 |
+ *
+ * 内存里每档是独立的 key（`路径@档位`）；磁盘上优先用**更大那一档**缩下来
+ * （几毫秒），而不是重新解一张一千万像素的原图（几十毫秒）。
  */
 object ImageLoader {
 
     /**
      * 内存缓存容量：堆的 1/8，下限 32MB、上限 96MB。
      *
-     * 定这个数的依据：320px 缩略图一张约 `320×240×4 ≈ 300KB`，
-     * 所以 96MB ≈ 320 张 ≈ 十几屏（4 列一屏可见 20 张左右）。
-     * 再多意义不大 —— 一万张本来就不可能全放下，靠磁盘那级兜底；
-     * 再少就会在"往回滚"时频繁重新解码。
+     * 96MB 在 4 列（320 档，单张约 410KB）能装 240 张 ≈ 十屏；
+     * 在 16 列（128 档）能装一千五百张 —— 足够"快速往下滑也不掉队"。
      */
     private val maxCacheKb: Int = run {
         val heapMb = Runtime.getRuntime().maxMemory() / 1024 / 1024
@@ -56,32 +61,33 @@ object ImageLoader {
             (value.width.toLong() * value.height * 4 / 1024).toInt().coerceAtLeast(1)
     }
 
-    /**
-     * 网格缩略图的目标像素（长边）。
-     *
-     * 4 列时格子约 300px，取 320 足够 `Crop` 用；比 360 每张少占约 20% 内存，
-     * 相当于同样的缓存能多放四分之一的图。
-     */
+    /** 允许的缩略图档位（长边像素），从大到小 */
+    val THUMB_BUCKETS = intArrayOf(320, 256, 192, 128)
+
+    /** 最大档：相册封面、地图标记、详情页底栏缩略图这些地方直接用它 */
     const val THUMB_PX = 320
 
     /** 详情页预览的目标像素（长边） */
     const val PREVIEW_PX = 1600
+
+    /** 按格子尺寸挑一档：不小于 `cellPx × 1.1` 的最小档；超出最大档就取最大档 */
+    fun bucketFor(cellPx: Int): Int {
+        val want = (cellPx * 1.1f).toInt()   // 留 10% 余量：Crop 时宽高不一定相等
+        return THUMB_BUCKETS.lastOrNull { it >= want } ?: THUMB_PX
+    }
 
     /**
      * 同时解码的上限。
      *
      * `Dispatchers.IO` 默认 64 个线程，一次快速滑动能同时塞进去几十个解码任务，
      * 每个都在解原图 —— CPU 和内存带宽互相抢，反而更卡。
-     * 限量之后队列会自然排队，已经滑出屏幕的那些还会被取消，实际工作量小得多。
      */
     private val decodeSlots = Semaphore(4)
 
     @Volatile
     private var diskDir: File? = null
 
-    /**
-     * 准备磁盘缓存目录。启动时调一次即可，重复调用无副作用。
-     */
+    /** 准备磁盘缓存目录。启动时调一次即可，重复调用无副作用。 */
     fun init(ctx: Context) {
         if (diskDir != null) return
         val dir = File(ctx.applicationContext.cacheDir, "thumbs")
@@ -97,42 +103,70 @@ object ImageLoader {
         val key = keyOf(path, targetPx)
         cache.get(key)?.let { return@withContext it }
 
-        val f = File(path)
-        if (!f.exists() || !f.canRead()) return@withContext null
+        val src = File(path)
+        if (!src.exists() || !src.canRead()) return@withContext null
 
-        // 只有缩略图这一档走磁盘缓存：详情页那张 1600px 存下来动辄两三百 KB，
-        // 写盘的时间和收益不成比例
+        // 只有缩略图这一档走磁盘：详情页那张 1600px 存下来动辄两三百 KB，不值
         val useDisk = targetPx <= THUMB_PX && diskDir != null
-        val disk = if (useDisk) diskFile(key, f, targetPx) else null
-        if (disk != null && disk.exists()) {
-            decodeFile(disk)?.let {
-                cache.put(key, it)
-                return@withContext it
+        if (useDisk) {
+            // 1) 同档位
+            val exact = diskFile(path, src, targetPx)
+            if (exact != null && exact.exists()) {
+                val bmp = decodeFileBitmap(exact)
+                if (bmp != null) {
+                    val image = bmp.asImageBitmap()
+                    cache.put(key, image)
+                    return@withContext image
+                }
+                runCatching { exact.delete() }      // 写坏的半截文件
             }
-            // 坏文件（写到一半被杀进程）：删掉，走下面重新解
-            runCatching { disk.delete() }
+            // 2) 有更大的一档就缩下来 —— 几毫秒，远快于重新解原图
+            for (bigger in THUMB_BUCKETS) {
+                if (bigger <= targetPx) continue
+                val f = diskFile(path, src, bigger) ?: continue
+                if (!f.exists()) continue
+                val bmp = decodeFileBitmap(f) ?: continue
+                val image = scaleDown(bmp, targetPx).asImageBitmap()
+                cache.put(key, image)
+                return@withContext image
+            }
         }
 
+        // 3) 从原图解（顺带写一份磁盘缓存）
         val bmp = decodeSlots.withPermit {
-            if (MediaExt.isVideo(f.extension.lowercase())) {
-                decodeVideo(f, targetPx)
+            if (MediaExt.isVideo(src.extension.lowercase())) {
+                decodeVideo(src, targetPx)
             } else {
-                decodeImage(f, targetPx)
+                decodeImage(src, targetPx)
             }
         } ?: return@withContext null
 
         val image = bmp.asImageBitmap()
         cache.put(key, image)
-        if (disk != null) writeDisk(disk, bmp)
+        if (useDisk) diskFile(path, src, targetPx)?.let { writeDisk(it, bmp) }
         image
     }
 
     private fun keyOf(path: String, targetPx: Int) = "$path@$targetPx"
 
-    /** 磁盘文件名：把"哪张图、多大、哪个版本"一起摘要掉 */
-    private fun diskFile(key: String, src: File, targetPx: Int): File? {
+    private fun scaleDown(src: Bitmap, px: Int): Bitmap {
+        val longest = maxOf(src.width, src.height)
+        if (longest <= px) return src
+        val s = px.toFloat() / longest
+        return runCatching {
+            Bitmap.createScaledBitmap(
+                src,
+                (src.width * s).toInt().coerceAtLeast(1),
+                (src.height * s).toInt().coerceAtLeast(1),
+                true
+            )
+        }.getOrDefault(src)
+    }
+
+    /** 磁盘文件名：把"哪张图、哪一档、哪个版本"一起摘要掉 */
+    private fun diskFile(path: String, src: File, bucket: Int): File? {
         val dir = diskDir ?: return null
-        val raw = "$key|${src.lastModified()}|${src.length()}|$targetPx"
+        val raw = "$path@$bucket|${src.lastModified()}|${src.length()}"
         val name = runCatching {
             MessageDigest.getInstance("SHA-1").digest(raw.toByteArray())
                 .joinToString("") { "%02x".format(it) }
@@ -153,10 +187,10 @@ object ImageLoader {
         }
     }
 
-    private fun decodeFile(f: File): ImageBitmap? = runCatching {
+    private fun decodeFileBitmap(f: File): Bitmap? = runCatching {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(f)) { decoder, _, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        }.asImageBitmap()
+        }
     }.getOrNull()
 
     private fun decodeImage(f: File, targetPx: Int): Bitmap? = runCatching {
@@ -234,10 +268,7 @@ object ImageLoader {
     /**
      * 只清掉某几张的缓存（删除照片后用）。
      *
-     * LruCache 没有按前缀删除的接口，只能遍历快照按 key 前缀匹配。
-     * 直接 [clear] 会让整屏缩略图重新解码，视觉上闪一下，还白烧 CPU。
-     * 磁盘那份不用管：文件名带着 mtime/大小，照片没了也命中不到，
-     * 由 [pruneDisk] 按数量淘汰。
+     * 磁盘那份不用管：文件名带着 mtime/大小，照片没了也命中不到，由 [pruneDisk] 淘汰。
      */
     fun forget(paths: Collection<String>) {
         if (paths.isEmpty()) return
@@ -250,8 +281,7 @@ object ImageLoader {
     /**
      * 磁盘缓存按数量淘汰。
      *
-     * 只做"超过上限就删最旧的一半"，不做精确的字节统计 —— 缩略图每个几 KB，
-     * 一万张也就几十 MB，按数量控住足够了。
+     * 缩略图每个几 KB 到几十 KB，一万张也就一两百 MB，按数量控住足够了。
      */
     private fun pruneDisk(limit: Int = 8_000) {
         val dir = diskDir ?: return
@@ -268,16 +298,20 @@ object ImageLoader {
 /**
  * 在 Compose 里取一张图；离开组合自动取消，切换照片自动重取。
  *
- * **先同步查内存**：以前一律从 null 起步，于是每次重组（返回列表、滚动回来）
- * 都要先空一帧再补上 —— 缓存里明明有，看着却像"整屏重新加载"。
+ * 两个细节都是为了"不闪"：
+ * 1. **先同步查内存**再交给协程 —— 以前一律从 null 起步，缓存里明明有，
+ *    返回列表时整屏也要先空一帧；
+ * 2. 换档位（4 列 ⇄ 16 列）时**先留着旧的那张**，新的到了再替换，
+ *    否则换列的一瞬间整屏缩略图会全白一下。
  */
 @Composable
 fun rememberImage(path: String, targetPx: Int): ImageBitmap? {
-    val hit = androidx.compose.runtime.remember(path, targetPx) {
-        ImageLoader.peek(path, targetPx)
+    // 只按 path，不按 targetPx：换档位时这份 state 要保住，旧图接着用
+    var shown by remember(path) { mutableStateOf(ImageLoader.peek(path, targetPx)) }
+    LaunchedEffect(path, targetPx) {
+        if (shown == null) shown = ImageLoader.peek(path, targetPx)
+        val next = ImageLoader.load(path, targetPx)
+        if (next != null) shown = next
     }
-    val state = produceState<ImageBitmap?>(initialValue = hit, path, targetPx) {
-        if (value == null) value = ImageLoader.load(path, targetPx)
-    }
-    return state.value
+    return shown
 }

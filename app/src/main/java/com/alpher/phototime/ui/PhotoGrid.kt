@@ -136,6 +136,18 @@ fun PhotoGrid(
     val scope = rememberCoroutineScope()
     val cellGap = gapFor(columns)
     val gapPx = with(LocalDensity.current) { cellGap.roundToPx() }
+    /**
+     * 当前列数下每个格子多少像素 → 该取哪一档缩略图。
+     *
+     * 4 列一格约 300px，16 列只有 70 多 px；按档位取图，16 列时单张内存小 6 倍，
+     * 同样容量的缓存能装下十几倍的张数 —— 快速往下滑才不会一路重新解码。
+     */
+    val thumbPx = remember(gridWidth, columns, gapPx) {
+        val cell = if (gridWidth > 0)
+            ((gridWidth - gapPx * (columns - 1)) / columns).coerceAtLeast(1)
+        else ImageLoader.THUMB_PX
+        ImageLoader.bucketFor(cell)
+    }
 
     // 分组标题常显：换档已经足够平滑，再淡出淡入反而像在闪
     // 分组表头 → 该组第一张照片路径。合并分组时要用它把"旧标题"插回原位。
@@ -289,6 +301,7 @@ fun PhotoGrid(
                     )
                     PhotoCell(
                         item = e.item,
+                        thumbPx = thumbPx,
                         modifier = cellMod,
                         selectionMode = selectionMode,
                         // 只有按日分组（4/5 列，格子够大）才显示角标与播放三角；
@@ -521,6 +534,8 @@ private fun groupTitle(key: String): String {
 @Composable
 private fun PhotoCell(
     item: PhotoItem,
+    /** 这一档的缩略图像素（由列数决定，见 [thumbPx]） */
+    thumbPx: Int,
     modifier: Modifier = Modifier,
     selectionMode: Boolean,
     /** 格子太小（16 列）时不画右上角标签 */
@@ -530,7 +545,7 @@ private fun PhotoCell(
     onLongClick: () -> Unit,
     onToggle: () -> Unit
 ) {
-    val bmp = rememberImage(item.path, ImageLoader.THUMB_PX)
+    val bmp = rememberImage(item.path, thumbPx)
     // 详情页里转正过的照片，网格也要跟着正 —— 否则列表里还是躺着的
     val ctx = LocalContext.current
     val rotation = remember(item.path) { PhotoRotation.of(ctx, item.path) }

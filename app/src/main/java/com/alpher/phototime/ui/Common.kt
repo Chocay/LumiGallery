@@ -476,6 +476,9 @@ fun TimeEditorDialog(
 /** 输入框与右侧 plain 按钮的统一高度：两件东西并排，高度不一致一眼就看出来 */
 private val FIELD_HEIGHT = 44.dp
 
+/** 对话框底部按钮高度：比 [FIELD_HEIGHT] 高一点，主操作要有主操作的样子 */
+private val DIALOG_BTN_HEIGHT = 52.dp
+
 /**
  * 一行输入：白底大圆角输入框 + 右侧 plain 文本按钮。
  *
@@ -587,7 +590,8 @@ private fun DialogButton(
     val colors = MaterialTheme.colorScheme
     Box(
         modifier
-            .height(44.dp)
+            // 比输入框稍高一档：这两个是对话的主操作，太矮会显得"跟输入框一个分量"
+            .height(DIALOG_BTN_HEIGHT)
             .clip(shape)
             .background(if (filled) colors.primary else colors.surface)
             .border(

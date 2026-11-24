@@ -3554,7 +3554,7 @@ private fun ChecklistIcon(allSelected: Boolean, tint: Color) {
 }
 
 /** 浮层底栏的内容高度：常态和多选态用同一个值，进多选时不会突然长高 */
-private val BAR_HEIGHT = 56.dp
+private val BAR_HEIGHT = 64.dp
 
 /** 底栏本体 + 它离手势条那条缝：网格底部要让出的总高度 */
 private val BAR_SPACE = BAR_HEIGHT + 8.dp

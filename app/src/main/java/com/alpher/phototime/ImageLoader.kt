@@ -15,6 +15,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -160,16 +163,64 @@ object ImageLoader {
      */
     private val decodeSlots = Semaphore(4)
 
+    /** 预取的并发额度，和可见格子的解码分开，免得抢主屏的算力 */
+    private val prefetchSlots = Semaphore(2)
+
+    /**
+     * 磁盘缓存目录名。
+     *
+     * 带版本号：档位语义一变（长边 → 短边 → 短边+裁方），旧文件的关键字就对不上了。
+     * 换目录名 + 启动时删旧目录，比在文件名里加盐更干净 —— 旧文件不会白占名额。
+     */
+    private const val DISK_DIR = "thumbs3"
+
+    /** 旧版目录（启动时清掉） */
+    private val LEGACY_DIRS = listOf("thumbs", "thumbs2")
+
     @Volatile
     private var diskDir: File? = null
 
     /** 准备磁盘缓存目录。启动时调一次即可，重复调用无副作用。 */
     fun init(ctx: Context) {
         if (diskDir != null) return
-        val dir = File(ctx.applicationContext.cacheDir, "thumbs")
+        val base = ctx.applicationContext.cacheDir
+        // 档位语义改过两次（长边 → 短边 → 短边+裁方），旧目录里的文件已经对不上，
+        // 直接整目录删掉：留着既白占空间，还会把 8000 个文件的名额吃掉、把新文件挤出去。
+        for (old in LEGACY_DIRS) runCatching { File(base, old).deleteRecursively() }
+        val dir = File(base, DISK_DIR)
         runCatching { dir.mkdirs() }
         diskDir = dir
         pruneDisk()
+    }
+
+    /**
+     * 预取：把一串路径按目标档位先解好，让用户滑到那里时图已经在缓存里。
+     *
+     * 这是"缩略图跟得上手指"的关键 —— 只靠按需加载的话，格子进入组合才开始解码，
+     * 一屏三十个格子就是三十次解码排队，永远慢一拍，看到的就是灰白占位。
+     *
+     * 并发固定 2：再多会和可见格子的解码抢 CPU/IO，反而让"当前这一屏"变慢。
+     * 已经在内存里的直接跳过（`pool.get` 命中率很高，正常滚动时几乎全是命中）。
+     */
+    suspend fun prefetch(paths: List<String>, targetPx: Int) {
+        if (paths.isEmpty()) return
+        val pool = poolFor(targetPx)
+        val pending = paths.filter { pool.get(keyOf(it, targetPx)) == null }
+        if (pending.isEmpty()) return
+        coroutineScope {
+            repeat(2) { worker ->
+                launch(Dispatchers.IO) {
+                    var i = worker
+                    while (i < pending.size) {
+                        ensureActive()   // 可见范围一变，collectLatest 会取消这里
+                        prefetchSlots.withPermit {
+                            runCatching { load(pending[i], targetPx) }
+                        }
+                        i += 2
+                    }
+                }
+            }
+        }
     }
 
     /** 同步取内存里的那一张；没有就返回 null。给 UI 首帧用 */

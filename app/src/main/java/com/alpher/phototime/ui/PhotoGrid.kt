@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.Image
 import com.alpher.phototime.ImageLoader
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.alpher.phototime.PhotoItem
 import com.alpher.phototime.PhotoRotation
 import com.alpher.phototime.groupModeOf
@@ -161,10 +164,22 @@ fun PhotoGrid(
     val groupMode = groupModeOf(columns)
     var lastMode by remember { mutableStateOf(groupMode) }
 
-    // 分组粒度变化（日→月、月→年）时，被合并掉的标题先慢慢收起，再真正消失
+    /**
+     * 手指还在捏：这个期间**所有位移动画都关掉**。
+     *
+     * 捏合时列数会连续跳档（4 → 5 → 8 → 16），每跳一次就会让可见的几十个格子
+     * 同时开始一段 260ms 的位移动画；下一次跳档又把它们全部打断重来 ——
+     * 结果是"半截动画叠着半截动画"，看着就是一顿乱动、不自然。
+     * 抬手之后才让 `animateItem` 接管最后一次重排，那一段是干净的单次过渡。
+     */
+    val pinching = gestureCols > 0
+
+    // 分组粒度变化（日→月、月→年）时，被合并掉的标题先慢慢收起，再真正消失。
+    // 捏合过程中不做这个动画：每跳一档就有一批标题要收、要出，
+    // 叠在缩放上只会更乱 —— 直接换成新的那一套，停手后再按常规处理。
     LaunchedEffect(groupMode) {
         val gone = prevHeaders.filterKeys { it !in headerMap }
-        if (groupMode != lastMode && gone.isNotEmpty()) {
+        if (!pinching && groupMode != lastMode && gone.isNotEmpty()) {
             collapsingHeaders = gone.toList()
             delay(320)
             collapsingHeaders = emptyList()
@@ -187,6 +202,52 @@ fun PhotoGrid(
                 }
             }
         }
+    }
+
+    /**
+     * 预取：跟着可见范围，把**前方一两屏**的缩略图先解出来。
+     *
+     * 只靠按需加载的话，格子进入组合才开始解码，一屏三十个格子就是三十次解码排队，
+     * 手指一快就永远慢一拍 —— 看到的就是"大量灰白占位、图慢慢冒出来"。
+     * 系统相册看起来像提前加载好的，一半是靠系统级缩略图、另一半就是靠这种预取。
+     *
+     * 细节：
+     *  - 用 `snapshotFlow` 只盯可见区间，`collectLatest` 让新的区间取消旧的预取，
+     *    所以手指掉头时不会继续按老方向白算；
+     *  - `entriesNow` 用 `rememberUpdatedState` 接住，避免把 1 万条的列表当 remember key
+     *    （那会每次重组做一次 O(n) 的结构比较）；
+     *  - 档位变了（换列数）也要重跑：同一张照片在新档位是另一条缓存。
+     */
+    val entriesNow by rememberUpdatedState(entries)
+    LaunchedEffect(state, thumbPx) {
+        if (entriesNow.isEmpty()) return@LaunchedEffect
+        snapshotFlow {
+            val info = state.layoutInfo
+            val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            first to last
+        }
+            .distinctUntilChanged()
+            .collectLatest { (first, last) ->
+                val list = entriesNow
+                if (list.isEmpty()) return@collectLatest
+                // 前方多备一些（约 1.5 屏），手指掉头时后面也留一小段
+                val ahead = columns * 6
+                val behind = columns * 2
+                val from = (last + 1).coerceAtLeast(0)
+                val to = (last + ahead).coerceAtMost(list.lastIndex)
+                val backFrom = (first - behind).coerceAtLeast(0)
+                val paths = ArrayList<String>(ahead + behind)
+                for (i in from..to) {
+                    val e = list[i]
+                    if (e is GridEntry.Cell) paths.add(e.item.path)
+                }
+                for (i in backFrom until first) {
+                    val e = list[i]
+                    if (e is GridEntry.Cell) paths.add(e.item.path)
+                }
+                if (paths.isNotEmpty()) ImageLoader.prefetch(paths, thumbPx)
+            }
     }
 
     LazyVerticalGrid(
@@ -279,8 +340,8 @@ fun PhotoGrid(
             when (e) {
                 is GridEntry.Header -> GroupHeader(
                     e.groupKey, e.count, pinchScale,
-                    // 换列时表头跟着"挪位"，而不是瞬移
-                    Modifier.animateItem(
+                    // 换列时表头跟着"挪位"，而不是瞬移；捏合期间不做（见 [pinching]）
+                    if (pinching) Modifier else Modifier.animateItem(
                         fadeInSpec = null,
                         fadeOutSpec = null,
                         placementSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
@@ -293,7 +354,8 @@ fun PhotoGrid(
                     // 只做位移过渡：fade 在 LazyGrid 回收/重排时会反复触发，
                     // 16 列那种小格子里就是"疯狂闪"。16 列干脆不做动画 ——
                     // 格子太小，位移动画既看不出来，还会让几百个 item 同时跑动画。
-                    val cellMod = if (columns >= TINY_COLUMNS) Modifier
+                    // 捏合期间也一律不做：连续跳档时这些动画会互相打断，看着是一顿乱动。
+                    val cellMod = if (columns >= TINY_COLUMNS || pinching) Modifier
                     else Modifier.animateItem(
                         fadeInSpec = null,
                         fadeOutSpec = null,

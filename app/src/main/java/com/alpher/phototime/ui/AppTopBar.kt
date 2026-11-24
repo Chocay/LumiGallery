@@ -73,5 +73,5 @@ fun AppTopBar(
     }
 }
 
-/** 所有页面顶栏统一的内容高度（不含状态栏） */
-val TOP_BAR_HEIGHT = 56.dp
+/** 所有页面顶栏统一的内容高度（不含状态栏）。52dp 是这套规范里 app bar 的标准高度 */
+val TOP_BAR_HEIGHT = 52.dp

@@ -2661,9 +2661,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                     DropdownMenu(
                                                         expanded = locMenuOpen,
                                                         onDismissRequest = { locMenuOpen = false },
-                                                        shape = RoundedCornerShape(14.dp),
-                                                        containerColor = MaterialTheme.colorScheme.background,
-                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                                        shape = RoundedCornerShape(AppRadius.menu),
+                                                        containerColor = MaterialTheme.colorScheme.surface,
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                                                     ) {
                                                         DropdownMenuItem(
                                                             text = { Text("查看地图足迹", fontSize = AppText.Body) },
@@ -2734,9 +2734,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                     DropdownMenu(
                                                         expanded = sortMenuOpen,
                                                         onDismissRequest = { sortMenuOpen = false },
-                                                        shape = RoundedCornerShape(14.dp),
-                                                        containerColor = MaterialTheme.colorScheme.background,
-                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                                        shape = RoundedCornerShape(AppRadius.menu),
+                                                        containerColor = MaterialTheme.colorScheme.surface,
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                                                     ) {
                                                         SortKey.entries.forEach { k ->
                                                             val active = k == sortKey
@@ -3442,8 +3442,8 @@ private fun KeywordBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            RoundedCornerShape(18.dp)
+                            MaterialTheme.colorScheme.surfaceVariant,
+                            RoundedCornerShape(AppRadius.ctrl)
                         )
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -3498,16 +3498,15 @@ private fun FilterBar(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         PhotoFilter.entries.forEach { f ->
-            FilterChip(
+            AppChip(
                 selected = filter == f,
-                onClick = { onFilter(f) },
-                label = {
-                    Text(
-                        "${f.label} ${counts[f] ?: 0}",
-                        fontSize = AppText.Label
-                    )
-                }
-            )
+                onClick = { onFilter(f) }
+            ) {
+                Text(
+                    "${f.label} ${counts[f] ?: 0}",
+                    fontSize = AppText.Label
+                )
+            }
         }
     }
 }
@@ -3599,11 +3598,11 @@ private fun GalleryBottomBar(
             .padding(horizontal = 12.dp)
             .navigationBarsPadding()
             .padding(bottom = 8.dp),
-        shape = RoundedCornerShape(18.dp),
-        // 近实色的页面底色：照片从底下穿过时不会花，也不会像纯白那样刺眼
-        color = MaterialTheme.colorScheme.background.copy(alpha = 0.97f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        shadowElevation = 8.dp
+        shape = RoundedCornerShape(AppRadius.card),
+        // 浮在照片上的底栏：用白卡（不是半透明页面灰），照片从底下穿过时边界仍然干净
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shadowElevation = 2.dp
     ) {
         Row(
             modifier = Modifier
@@ -3790,14 +3789,12 @@ private fun SettingsScreen(
                 SectionCard(title = "权限") {
                     Text("需要「所有文件访问」权限才能修改文件中的时间与位置", fontSize = AppText.Label)
                     Spacer(Modifier.height(8.dp))
-                    Button(onClick = onRequestAccess) { Text("去授权") }
+                    AppButton("去授权", onClick = onRequestAccess)
                 }
             }
 
             SectionCard(title = "回收站") {
-                Button(onClick = onOpenTrash, modifier = Modifier.fillMaxWidth()) {
-                    Text("打开回收站", fontSize = AppText.Body)
-                }
+                AppButton("打开回收站", onClick = onOpenTrash, fillWidth = true)
             }
 
             SectionCard(title = "自动规则") {
@@ -4029,16 +4026,20 @@ private fun TrashScreen(
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
+                        AppButton(
+                            text = "恢复 ${chosen.count { it.canRestore }}",
                             onClick = { onRestore(chosen.filter { it.canRestore }) },
                             enabled = chosen.any { it.canRestore } && !working,
+                            style = AppButtonStyle.Secondary,
                             modifier = Modifier.weight(1f)
-                        ) { Text("恢复 ${chosen.count { it.canRestore }}", fontSize = AppText.Body) }
-                        Button(
+                        )
+                        AppButton(
+                            text = "删除 ${chosen.size}",
                             onClick = { onPurge(chosen) },
                             enabled = chosen.isNotEmpty() && !working,
+                            style = AppButtonStyle.Danger,
                             modifier = Modifier.weight(1f)
-                        ) { Text("删除 ${chosen.size}", fontSize = AppText.Body) }
+                        )
                     }
                 }
             }
@@ -4206,7 +4207,7 @@ private fun PermissionCard(onRequest: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(16.dp))
-        Button(onClick = onRequest) { Text("去授权") }
+        AppButton("去授权", onClick = onRequest)
     }
 }
 

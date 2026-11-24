@@ -73,14 +73,14 @@ fun AlbumList(
 private fun AlbumCard(album: AlbumEntry, onClick: () -> Unit) {
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(AppRadius.card))
             .clickable(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(AppRadius.card))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
             val cover = album.coverPath
@@ -181,7 +181,7 @@ fun AlbumEmptyState(title: String, detail: String, action: String?, onAction: ()
         )
         if (action != null) {
             Spacer(Modifier.height(16.dp))
-            androidx.compose.material3.Button(onClick = onAction) { Text(action) }
+            AppButton(action, onClick = onAction)
         }
     }
 }

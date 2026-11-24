@@ -121,7 +121,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /** 抽屉里卡片的圆角 */
-private val SHEET_CARD_CORNER = 14.dp
+private val SHEET_CARD_CORNER = AppRadius.card
 
 /** tooltip 与手指/格子之间留的距离：贴着弹会被按压的手指挡住 */
 private val TIP_GAP = 26.dp
@@ -320,7 +320,7 @@ fun PhotoViewer(
                         Text(
                             current.name,
                             fontSize = AppText.Body,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -339,9 +339,9 @@ fun PhotoViewer(
                             DropdownMenu(
                                 expanded = menuOpen,
                                 onDismissRequest = { menuOpen = false },
-                                shape = RoundedCornerShape(14.dp),
-                                containerColor = MaterialTheme.colorScheme.background,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                shape = RoundedCornerShape(AppRadius.menu),
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                             ) {
                                 // 方向调整收进菜单：设计稿的抽屉里不带这一栏，但它不能不办事
                                 if (shownRotation != savedRotation) {
@@ -411,7 +411,7 @@ fun PhotoViewer(
                     }
                 )
                 HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    color = MaterialTheme.colorScheme.outline
                 )
             }
 
@@ -456,11 +456,11 @@ fun PhotoViewer(
                     .height(with(density) { sheetPx.toDp() }),
                 color = pageBg,
                 // 设计稿：齐平顶栏、上面一条发丝线 + 一层柔和的投影，不再是圆角卡片
-                shadowElevation = 12.dp
+                shadowElevation = 8.dp
             ) {
                 Column(Modifier.fillMaxSize()) {
                     HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        color = MaterialTheme.colorScheme.outline
                     )
                     // 拖拽把手：整条都是拖动区
                     Box(
@@ -1344,7 +1344,7 @@ private fun ParamCell(
         positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(TIP_GAP),
         tooltip = {
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(AppRadius.toast),
                 color = MaterialTheme.colorScheme.inverseSurface,
                 contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                 shadowElevation = 6.dp

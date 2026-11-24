@@ -250,18 +250,17 @@ fun GpsPreviewScreen(
         ) {
             PreviewSection.entries.forEach { s ->
                 val n = rows.count { (_, f) -> s.matches(f, writeLow) }
-                FilterChip(
+                AppChip(
                     selected = section == s,
-                    onClick = { onSection(s) },
-                    label = {
-                        Text(
-                            "${s.label} $n",
-                            fontSize = AppText.Label,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                )
+                    onClick = { onSection(s) }
+                ) {
+                    Text(
+                        "${s.label} $n",
+                        fontSize = AppText.Label,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
 

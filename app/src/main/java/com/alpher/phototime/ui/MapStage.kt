@@ -99,7 +99,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.IdentityHashMap
-import kotlin.math.abs
 
 /** 要在地图上打的一个点。坐标一律是 EXIF 原值（WGS-84），换算在内部做 */
 data class MapPin(
@@ -236,24 +235,8 @@ fun MapStage(
     /** 这一页对那份 MapView 的使用权凭据（见 MapCore.claim 的说明） */
     val ownerToken = remember { Any() }
 
-    /**
-     * 实际的建图延迟。
-     *
-     * 除了调用方传的 [settleMs]，另有一条硬规则：**如果另一张地图页还拿着这份 MapView**
-     * （典型路径：位置选点 → 拍摄位置），就等那一页销毁之后再挂。
-     *
-     * 不这样的话，新页会在转场的第一帧把它摘过来挂上 —— 那一刻整页正被 `graphicsLayer`
-     * 平移着，`SurfaceView` 会按这个"被平移过的坐标"去建 surface，
-     * 动画结束后没人再通知它重量一次，底部就留一条纯黑的带子。
-     * 这条规则只在进入时判一次（`remember` 只算一次），之后的普通进入依旧是 0。
-     */
-    val effectiveSettleMs = remember(settleMs) {
-        when {
-            settleMs > 0L -> settleMs
-            MapCore.hasOwner -> 380L
-            else -> 0L
-        }
-    }
+    /** 实际的建图延迟：直接用调用方给的值，不再因为「上一页还拿着实例」额外等半秒 */
+    val effectiveSettleMs = remember(settleMs) { settleMs }
 
     /**
      * 这一页停稳了没有 —— 没停稳就不建图（理由见 [settleMs] 参数）。
@@ -283,15 +266,6 @@ fun MapStage(
      * 办法是在它上面盖一层页面底色，等它出第一帧（或等够时间）再把这层淡掉，
      * 观感就变成"地图从底色里浮出来"。
      */
-    /**
-     * 等多久才做视口校正（ms）。
-     *
-     * 转场时长（320ms）之后再多给一帧：那时整页的 `graphicsLayer` 位移已经归零。
-     * 写死常量而不是引用 AppScreen 的 NAV_MS —— 那个是 private，
-     * 这里只要"比转场长"就够，多等一帧没有副作用。
-     */
-    val settleMsForViewport = 384L
-
     /** 图层（线、点）可以画了没有 —— 见 [overlayMs] */
     var overlayReady by remember { mutableStateOf(overlayMs <= 0L) }
     LaunchedEffect(overlayMs) {
@@ -303,65 +277,7 @@ fun MapStage(
     var grewOnce by remember { mutableStateOf(false) }
     var growJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
-    /** 地图区域上一次的尺寸：用来判断"真的变了"，避免 onSizeChanged 自己触发自己 */
-    var lastMapSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
 
-
-    /** 正在跑的视口自检循环：同一时刻只留一条，新的会取消旧的 */
-    var viewportJob by remember { mutableStateOf<Job?>(null) }
-
-    /**
-     * 让地图表面按**真实视口**对齐，并且持续校对到对齐为止。
-     *
-     * 现象：底部有时留一条纯黑的带子。它**不是瓦片没加载完**（那会是地图底色），
-     * 而是 `SurfaceView` 的 buffer 没覆盖满 View：底栏高度变化、转场平移期间建 surface、
-     * pause→resume 重建表面，都会让"洞"比"surface"大一条，露出的那块就是没有内容的黑。
-     *
-     * 为什么不能像以前那样只打一枪（delay 64ms 后 requestLayout 一次）：
-     * surface 的尺寸重分配发生在 GL 线程，低端机或瓦片请求正忙时那一下会打空，
-     * 之后没有任何东西再通知它 —— 黑条就一直留着；拖动也不会消（拖动不改 surface 尺寸），
-     * 只有重进页面（表面重建）才好，正是之前看到的现象。
-     *
-     * 所以改成**自检循环**：每 64ms 比一次 MapView 的实际宽高与容器尺寸，
-     * 差超过 1px 就 requestLayout；不管对不对都补一次同镜头的 moveCamera 逼它重绘。
-     * 尺寸对齐后再多画一帧就收工；页面一旦失去使用权立刻停（见 [MapCore.isOwner]），
-     * 否则离场页会在新页上继续 moveCamera，把镜头拽回旧位置。
-     */
-    fun verifyViewport(size: androidx.compose.ui.unit.IntSize, attempts: Int = 24) {
-        if (size == androidx.compose.ui.unit.IntSize.Zero) return
-        viewportJob?.cancel()
-        viewportJob = scope.launch {
-            var lastOff = true
-            for (i in 0 until attempts) {
-                if (!MapCore.isOwner(ownerToken)) return@launch
-                val mv = MapCore.current ?: return@launch
-                if (!MapCore.isCurrent(mv)) return@launch
-                // 已经摘下窗口：尺寸校了也没用，等 attach 之后的那一轮
-                if (!mv.isAttachedToWindow) {
-                    delay(64)
-                    continue
-                }
-                val off = mv.width == 0 || abs(mv.width - size.width) > 1 ||
-                    abs(mv.height - size.height) > 1
-                lastOff = off
-                runCatching {
-                    // 尺寸不对才需要唤醒 GL：pause 状态下 requestLayout 不产出新 buffer。
-                    // 尺寸本来就对时不动渲染状态，免得后台页被反复叫醒
-                    if (off) {
-                        MapCore.resume()
-                        mv.requestLayout()
-                    }
-                    val m = mv.map ?: return@runCatching
-                    // 同一个镜头重设一次：幂等，但会逼 SDK 按新视口重算并补瓦片
-                    m.cameraPosition?.let { m.moveCamera(CameraUpdateFactory.newCameraPosition(it)) }
-                }
-                // 尺寸已经对齐，且对齐之后画过一帧 —— 收工
-                if (!off && i > 0) return@launch
-                delay(64)
-            }
-            if (lastOff) Log.w(TAG, "map viewport still mismatched after $attempts retries")
-        }
-    }
 
     var covered by remember { mutableStateOf(true) }
     val coverAlpha = remember { Animatable(1f) }
@@ -375,43 +291,8 @@ fun MapStage(
             delay(60L)
             waited += 60L
         }
-        // 搬家进来的（上一页刚交还地图）：渲染线程记着的还是上一页的视口 ——
-        // 上一页底栏更高、地图更矮，底部空出来的那条正好等于那个底栏的高度，
-        // 拖动也不会补上。等 View 真的挂上窗口后，让渲染线程按新表面重来一遍，
-        // 这一下由遮罩盖着，用户看不到中间那一帧。
-        if (effectiveSettleMs > 0L) {
-            var waited2 = 0L
-            while (waited2 < 500L) {
-                val mv = MapCore.current
-                if (mv != null && mv.isAttachedToWindow) break
-                delay(32L)
-                waited2 += 32L
-            }
-            MapCore.restart()
-            // 给渲染线程一两帧重建的时间；这段仍在遮罩下面，不会被看见
-            delay(80L)
-        }
         coverAlpha.animateTo(0f, tween(260, easing = LinearEasing))
         covered = false
-        // 出图这一刻再校一次视口：上面的定时校正可能早于 `onMapLoaded` 就跑了
-        //（网络慢、瓦片迟迟不到时就是这样），那次等于白校，黑边照样留着
-        verifyViewport(lastMapSize)
-    }
-
-    /**
-     * 转场彻底结束之后再做视口校正。
-     *
-     * 不能跟着遮罩一起做：遮罩可能在转场还没结束时就揭开（地图实例是复用的，
-     * 只等 120ms），那一帧整页还在 `graphicsLayer` 平移里，
-     * 此时让系统去量 surface 会量出一个错位的矩形，而且之后平移归零时
-     * 没有任何东西再触发一次 —— 底部那条黑边就一直留着（拖动地图也不会消）。
-     * 只有重新进页面（surface 重建）才会好，这正是之前看到的现象。
-     */
-    LaunchedEffect(settled) {
-        if (!settled) return@LaunchedEffect
-        delay(settleMsForViewport)
-        // 自检循环自己会在对齐后收工，不必再手排第二次
-        verifyViewport(lastMapSize)
     }
 
     var hintHidden by remember { mutableStateOf(false) }
@@ -607,16 +488,6 @@ fun MapStage(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                // 地图区域尺寸一变（底栏高度变化、旋转、分屏），surface 也得重量一次，
-                // 否则又会出现底部那条没渲染的黑边
-                .onSizeChanged { sz ->
-                    if (sz == lastMapSize) return@onSizeChanged
-                    val had = lastMapSize != androidx.compose.ui.unit.IntSize.Zero
-                    lastMapSize = sz
-                    // 底栏状态切换（选点栏 / 证据栏 / 足迹条）会改变地图高度，
-                    // 这是黑块最主要的触发点：直接进自检循环，让它自己对到齐为止
-                    if (had) verifyViewport(sz)
-                }
         ) {
             when {
                 !MapConfig.keyReady -> KeyHelp()
@@ -679,11 +550,21 @@ fun MapStage(
                             if (mv == null) {
                                 FrameLayout(c)
                             } else {
-                                // 认领使用权：之后上一页被销毁时就不会再把它 pause 掉。
-                                // 挂回窗口时的 onResume 由 MapCore 统一注册（attachWatcher）：
-                                // 这里 View 还没进窗口，此时 resume 只会把状态提前占掉，
-                                // 等真正 attach 时那次 onResume 就变成空操作了。
+                                // 认领使用权：之后上一页被销毁时就不会再把它 pause 掉
                                 MapCore.claim(ownerToken, activity)
+                                // onResume 只能在**挂回窗口之后**调：之前调不会重建 GL 表面，
+                                // 从详情页返回时就是一张空白地图（路网、marker 全没有）。
+                                // 也不能放在 update 里 —— update 可能早于 attach，提前把
+                                // resumed 置 true，attach 时就不再 resume 了，一样白屏。
+                                mv.addOnAttachStateChangeListener(
+                                    object : android.view.View.OnAttachStateChangeListener {
+                                        override fun onViewAttachedToWindow(v: android.view.View) {
+                                            MapCore.resume()
+                                        }
+
+                                        override fun onViewDetachedFromWindow(v: android.view.View) = Unit
+                                    }
+                                )
                                 step(prefs, "create:ok")
                                 mv
                             }
@@ -1197,7 +1078,7 @@ fun MapStage(
             // 足迹页：只说规模和起止时间。GPX 导出降到这一页里 ——
             // 它原来是菜单里的一级动作，名字还叫「在地图上看足迹」，名不副实。
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 // 左右布局：左边规模/起止时间，右边导出。竖着堆会把这一条底栏撑得很高，
@@ -1229,7 +1110,7 @@ fun MapStage(
             }
         } else if (pickingMode) {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -1243,17 +1124,18 @@ fun MapStage(
                         fontSize = AppText.Label
                     )
                     Spacer(Modifier.height(8.dp))
-                    Button(
+                    AppButton(
+                        text = "用这个位置",
                         onClick = { pickPoint?.let { onPick?.invoke(it) } },
                         enabled = pickPoint != null,
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("用这个位置", fontSize = AppText.Emphasis) }
+                        fillWidth = true
+                    )
                 }
             }
         } else if (!dots.isNullOrEmpty()) {
             // 多落点模式：底部只说规模，不摆某一个点的坐标（那属于单点页面）
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -1278,7 +1160,7 @@ fun MapStage(
             val ev = evidence ?: emptyEvidence(picking?.name)
             // 逐张核对：底部把「这一张」的凭据写清楚，颜色才对得上
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -1366,15 +1248,18 @@ fun MapStage(
                     if (picking != null) {
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
+                            AppButton(
+                                text = "重置",
                                 onClick = picking.onReset,
+                                style = AppButtonStyle.Secondary,
                                 modifier = Modifier.weight(1f)
-                            ) { Text("重置", fontSize = AppText.Body) }
-                            Button(
+                            )
+                            AppButton(
+                                text = "确认",
                                 onClick = picking.onConfirm,
                                 enabled = picking.current != null,
                                 modifier = Modifier.weight(1f)
-                            ) { Text("确认", fontSize = AppText.Body) }
+                            )
                         }
                     }
                 }
@@ -1382,7 +1267,7 @@ fun MapStage(
         } else {
             pin?.let { p ->
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     // 和位置选点底栏一致的布局：左边目标照片缩略图 + 时间/坐标，右边「外部地图」。
@@ -1472,8 +1357,8 @@ private fun CrashPane(
         )
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onRetry) { Text("仍然加载", fontSize = AppText.Body) }
-            TextButton(onClick = onClose) { Text("先不用", fontSize = AppText.Body) }
+            AppButton("仍然加载", onClick = onRetry)
+            AppButton("先不用", onClick = onClose, style = AppButtonStyle.Secondary)
         }
     }
 }

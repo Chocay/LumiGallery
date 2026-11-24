@@ -26,6 +26,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.Icons
@@ -111,14 +113,49 @@ fun SectionCard(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        shape = RoundedCornerShape(14.dp)
+        shape = RoundedCornerShape(AppRadius.card)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = AppText.Emphasis)
             Spacer(Modifier.height(10.dp))
             content()
         }
     }
+}
+
+/**
+ * 筛选标签：32dp 高、8dp 圆角、1px 描边。
+ *
+ * 未选中是白底灰字，选中是**淡主色底 + 主色字 + 淡主色边**（不是实心蓝）——
+ * 一排里同时有好几个选中项时，实心块会把整条压得喘不过气。
+ */
+@Composable
+fun AppChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    label: @Composable () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(AppRadius.icon),
+        label = label,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = colors.surface,
+            labelColor = colors.onSurfaceVariant,
+            selectedContainerColor = colors.primaryContainer,
+            selectedLabelColor = colors.primary
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = colors.outline,
+            selectedBorderColor = colors.primary.copy(alpha = 0.32f)
+        )
+    )
 }
 
 @Composable
@@ -167,21 +204,23 @@ fun TinyTag(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVari
  */
 @Composable
 fun MiniAction(text: String, active: Boolean = false, onClick: () -> Unit) {
-    val primary = MaterialTheme.colorScheme.primary
-    OutlinedButton(
-        onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-            containerColor = if (active) primary.copy(alpha = 0.12f) else Color.Transparent,
-            contentColor = if (active) primary else MaterialTheme.colorScheme.onSurfaceVariant
-        ),
-        border = BorderStroke(
-            1.dp,
-            if (active) primary else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = Modifier.height(36.dp)
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(AppRadius.icon)
+    Box(
+        Modifier
+            .height(AppSize.iconButton)
+            .clip(shape)
+            .background(if (active) colors.primaryContainer else Color.Transparent)
+            .border(1.dp, if (active) colors.primary.copy(alpha = 0.32f) else colors.outline, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Text(text, fontSize = AppText.Label)
+        Text(
+            text,
+            fontSize = AppText.Label,
+            color = if (active) colors.primary else colors.onSurfaceVariant
+        )
     }
 }
 
@@ -249,13 +288,11 @@ fun ParamRow(
  * 批量对话框只有一个输入框，填死一个值只能把一批改成同一时刻，这不是用户要的。
  */
 /**
- * 全 app 统一的对话框外观 —— **和「设置拍摄时间」那个对话框是同一套**。
+ * 全 app 统一的确认对话框。
  *
- * 之前各处的确认框都是 Material 的 `AlertDialog`：圆角 28dp、底色 `surfaceContainerHigh`、
- * 标题灰、按钮是文字按钮。摆在自定义的时间对话框旁边，一眼就是两套设计。
- *
- * 现在统一成：24dp 圆角 + 页面底色 + 16/18 内边距 + 等宽按钮行（间距 12dp）。
- * 参数刻意和 Material 的 `AlertDialog` 同名同形，调用处只需换函数名。
+ * 外观和规范里的 `.dialog` 一致：**纯白底 + 16dp 圆角**，标题 17sp、正文 15sp、
+ * 底部一行等宽按钮（42dp 高、12dp 圆角）。和「设置拍摄时间」那个面板的区别只在底色：
+ * 面板用页面灰（chrome），确认框用白 —— 白卡才像"盖在页面上的东西"。
  */
 @Composable
 fun AppAlertDialog(
@@ -267,21 +304,21 @@ fun AppAlertDialog(
 ) {
     Dialog(onDismissRequest = onDismissRequest) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.background,
+            shape = RoundedCornerShape(AppRadius.sheet),
+            color = MaterialTheme.colorScheme.surface,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 16.dp)
+                Modifier.padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 16.dp)
             ) {
                 if (title != null) {
                     title()
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                 }
                 if (text != null) text()
                 Spacer(Modifier.height(18.dp))
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (dismissButton != null) {
@@ -356,7 +393,7 @@ fun TimeEditorDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(AppRadius.sheet),
             color = MaterialTheme.colorScheme.background,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -528,8 +565,8 @@ fun TimeEditorDialog(
 /** 输入框与右侧 plain 按钮的统一高度：两件东西并排，高度不一致一眼就看出来 */
 private val FIELD_HEIGHT = 44.dp
 
-/** 对话框底部按钮高度：比 [FIELD_HEIGHT] 高一点，主操作要有主操作的样子 */
-private val DIALOG_BTN_HEIGHT = 52.dp
+/** 对话框底部按钮高度：和规范里的按钮同高（42dp），不再比输入框更高 */
+private val DIALOG_BTN_HEIGHT = AppSize.button
 
 /**
  * 一行输入：白底大圆角输入框 + 右侧 plain 文本按钮。
@@ -549,7 +586,7 @@ private fun TimeEntryRow(
     actionActive: Boolean,
     onAction: () -> Unit
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(AppRadius.ctrl)
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth()) {
         if (label != null) {
@@ -568,7 +605,7 @@ private fun TimeEntryRow(
                     .background(colors.surface)
                     .border(
                         width = 1.dp,
-                        color = if (isError) colors.error else colors.outline.copy(alpha = 0.5f),
+                        color = if (isError) colors.error else colors.outline,
                         shape = shape
                     )
                     // 框内左右各 10dp（原 12dp）：四边各让 2dp 给文字
@@ -631,6 +668,67 @@ private fun TimeEntryRow(
     }
 }
 
+/** 按钮的三种语义：主操作实心主色、次操作白底描边、破坏性操作浅红底 */
+enum class AppButtonStyle { Primary, Secondary, Danger }
+
+/**
+ * 全 app 的标准按钮：42dp 高、12dp 圆角、15sp 常规字重。
+ *
+ * 不用 Material 的 `Button`：它默认是**全圆胶囊**（`ButtonDefaults.shape`），
+ * 和这套「12dp 方角」规范不一致；而且每个调用点都得再传一遍 `shape`，迟早漏一个。
+ *
+ * 主次只靠颜色分：主色实心 / 白底描边 / 浅红底，字重一律不加粗（见 Type.kt 的 labelLarge）。
+ */
+@Composable
+fun AppButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    style: AppButtonStyle = AppButtonStyle.Primary,
+    fillWidth: Boolean = false
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(AppRadius.ctrl)
+    val bg = when {
+        !enabled -> colors.outlineVariant
+        style == AppButtonStyle.Primary -> colors.primary
+        style == AppButtonStyle.Danger -> colors.errorContainer
+        else -> colors.surface
+    }
+    val fg = when {
+        !enabled -> colors.onSurfaceVariant.copy(alpha = 0.45f)
+        style == AppButtonStyle.Primary -> colors.onPrimary
+        style == AppButtonStyle.Danger -> colors.error
+        else -> colors.onSurface
+    }
+    val stroke = when {
+        !enabled -> Color.Transparent
+        style == AppButtonStyle.Primary -> colors.primary
+        style == AppButtonStyle.Danger -> colors.error.copy(alpha = 0.28f)
+        else -> colors.outline
+    }
+    Box(
+        modifier
+            .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+            .height(AppSize.button)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, stroke, shape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text,
+            fontSize = AppText.Body,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
 /** 对话框底部的等宽按钮：默认白底描边，[filled] = 主色实心 */
 @Composable
 private fun DialogButton(
@@ -639,17 +737,16 @@ private fun DialogButton(
     filled: Boolean = false,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(AppRadius.ctrl)
     val colors = MaterialTheme.colorScheme
     Box(
         modifier
-            // 比输入框稍高一档：这两个是对话的主操作，太矮会显得"跟输入框一个分量"
             .height(DIALOG_BTN_HEIGHT)
             .clip(shape)
             .background(if (filled) colors.primary else colors.surface)
             .border(
                 width = 1.dp,
-                color = if (filled) colors.primary else colors.outline.copy(alpha = 0.45f),
+                color = if (filled) colors.primary else colors.outline.copy(alpha = 0.9f),
                 shape = shape
             )
             .clickable(onClick = onClick),
@@ -684,7 +781,7 @@ fun EmptyState(title: String, detail: String, action: String?, onAction: (() -> 
         )
         if (action != null && onAction != null) {
             Spacer(Modifier.height(6.dp))
-            OutlinedButton(onClick = onAction) { Text(action) }
+            AppButton(action, onClick = onAction, style = AppButtonStyle.Secondary)
         }
     }
 }

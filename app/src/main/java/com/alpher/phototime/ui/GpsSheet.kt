@@ -192,18 +192,16 @@ fun GpsSheet(
         Text("推断时参照哪些照片", fontSize = AppText.Body, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(2.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(
+            AppChip(
                 selected = scope == GpsScope.ALBUM,
-                onClick = { onScope(GpsScope.ALBUM) },
-                label = { Text("当前相册 $albumCount", fontSize = AppText.Label) }
-            )
-            FilterChip(
+                onClick = { onScope(GpsScope.ALBUM) }
+            ) { Text("当前相册 $albumCount", fontSize = AppText.Label) }
+            AppChip(
                 selected = scope == GpsScope.ALL,
                 onClick = { onScope(GpsScope.ALL) },
                 // 不按「一样多」禁用：还没加载过别的相册时点它，
                 // 上层会先把相册读进来再重算，数字随后自己变大
-                label = { Text("全部相册 $allCount", fontSize = AppText.Label) }
-            )
+            ) { Text("全部相册 $allCount", fontSize = AppText.Label) }
         }
         Spacer(Modifier.height(2.dp))
         Text(
@@ -409,34 +407,27 @@ fun GpsSheet(
         // ---------------------------------------------------------------- 落点分布
         // 「逐条预览 · 逐张核对」那个整宽按钮去掉了：上面「前几项会变成这样」右边的
         // 「逐条预览 ›」就是同一个入口，再摆一个大按钮只是把真正要按的「写入」往下推
-        OutlinedButton(
+        AppButton(
+            text = if (dotCount > 0) "看落点分布（$dotCount 处）" else "没有可预览的落点",
             onClick = onDots,
             enabled = dotCount > 0 && !working,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                if (dotCount > 0) "看落点分布（$dotCount 处）" else "没有可预览的落点",
-                fontSize = AppText.Body
-            )
-        }
+            style = AppButtonStyle.Secondary,
+            fillWidth = true
+        )
 
         Spacer(Modifier.height(16.dp))
 
         // ---------------------------------------------------------------- 执行
-        Button(
+        AppButton(
+            text = when {
+                working -> "正在写入…"
+                toWrite == 0 -> "没有可补全的照片"
+                else -> "写入 $toWrite 张"
+            },
             onClick = onApply,
             enabled = toWrite > 0 && !working,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                when {
-                    working -> "正在写入…"
-                    toWrite == 0 -> "没有可补全的照片"
-                    else -> "写入 $toWrite 张"
-                },
-                fontSize = AppText.Emphasis
-            )
-        }
+            fillWidth = true
+        )
     }
 }
 

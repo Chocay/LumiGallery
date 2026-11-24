@@ -75,50 +75,21 @@ object MapCore {
     /** 用来判断某个 View 是不是当前这个实例 —— 释放之后不能再碰 AMap */
     fun isCurrent(v: View?): Boolean = v != null && v === mapView
 
-    /**
-     * 现在有没有**活着的页面**在用它。
-     *
-     * 地图页 → 地图页（位置选点 → 拍摄位置）时，上一页在转场结束前还没销毁，
-     * 新页如果这时就 `obtain` 过来，surface 会在"整页被平移"的那一帧建出来，
-     * 底部就留一条黑边。有了这个标记，新页可以等上一页放手之后再挂。
-     */
-    val hasOwner: Boolean
-        get() = owner != null
-
     /** 使用权凭据：谁最后 `claim`，谁就是主人 */
     private var owner: Any? = null
-
-    /**
-     * 挂回窗口时补一次 `onResume`。
-     *
-     * 只在实例上注册一次：以前是每个页面在 `AndroidView.factory` 里各加一个匿名监听，
-     * 页面来回进出会不断累积（View 一直活着，监听不会自己消失），新加的还绑住了那一帧的组合状态。
-     */
-    private val attachWatcher = object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) {
-            // 挂回窗口这一刻才调：之前调不会重建 GL 表面，却会把 resumed 提前置 true
-            resume()
-        }
-
-        override fun onViewDetachedFromWindow(v: View) = Unit
-    }
 
     /**
      * 认领这一份 MapView。
      *
      * 页面一挂上就认领，之后**别的页面被销毁时不会再把它的渲染暂停掉** ——
-     * 之前"位置选点 → 拍摄位置"会黑一块，就是因为上一页在 `onDispose` 里
-     * 无条件 `pause()`，把新页刚唤醒的地图又按停了：地图不再重绘，
-     * 那条没被 surface 覆盖的带子就一直是黑的，直到重新进页面。
-     *
-     * 只用「已经 attach」时才唤醒：factory 里调用时 View 还没进窗口，
-     * 这时 `onResume()` 不重建表面，却会把 `resumed` 置成 true，
-     * 等真正 attach 时那次 onResume 就成了空操作 —— 表面重建了、视口还是旧的那套。
+     * 否则上一页在 `onDispose` 里无条件 `pause()`，会把新页刚唤醒的地图又按停：
+     * 地图不再重绘，直到重新进页面才恢复。
      */
     fun claim(token: Any, activity: Activity?) {
         owner = token
         host = activity
-        if (mapView?.isAttachedToWindow == true) resume()
+        // 上一页可能刚 pause 过，这里补一次唤醒（重复调用是幂等的）
+        resume()
     }
 
     /** 只有还是主人时才释放：已经被新页面接管的，什么都不做 */
@@ -128,14 +99,6 @@ object MapCore {
         pause()
         detach()
     }
-
-    /**
-     * 这个凭据现在是不是主人。
-     *
-     * 用于「视口自检」这类**会持续几百毫秒**的后台动作：一旦页面离场、使用权交给下一页，
-     * 旧页的循环必须立刻停 —— 否则它会在新页上继续 `moveCamera`，把镜头拽回旧位置。
-     */
-    fun isOwner(token: Any): Boolean = owner === token
 
     /**
      * 取出唯一实例，没有就创建。
@@ -151,14 +114,8 @@ object MapCore {
         // 而重建一个实例又要重新加载 so、重新建 GL 线程，得不偿失。
         // 宿主 Activity 被重建时 Context 确实旧了，但同一个 app、同一套主题，实际无碍。
         if (existing != null) {
-            // 从上一个父容器摘干净，否则 Compose 重新挂载时会
+            // 先从上一个父容器摘干净，否则 Compose 重新挂载时会
             // 因为 "already has a parent" 抛 IllegalStateException
-            //
-            // 摘之前先 pause：地图页 → 地图页（选点 ⇄ 拍摄位置）会把同一个 View
-            // 搬到另一个窗口，SurfaceView 的 surface 随之销毁重建。若 `resumed` 还是 true，
-            // 新窗口 attach 时那次 `resume()` 直接返回，SDK 不会按新表面重设视口 ——
-            // 底部那条没被 buffer 覆盖的带子就一直黑着。先停一次，让 attach 后的 onResume 真跑。
-            pause()
             detach(existing)
             host = activity
             return existing
@@ -185,8 +142,6 @@ object MapCore {
         resumed = false
         loadedOnce = false
         detach(mv)
-        // 挂回窗口时补 onResume：只在这里注册一次，页面进出不再各加一遍
-        mv.addOnAttachStateChangeListener(attachWatcher)
         return mv
     }
 
@@ -202,21 +157,6 @@ object MapCore {
         if (!resumed) return
         runCatching { v.onPause() }
         resumed = false
-    }
-
-    /**
-     * 让渲染线程按**当前 surface 尺寸**重来一遍。
-     *
-     * 地图页之间搬家时（位置选点 ⇄ 拍摄位置），SurfaceView 的表面会以新尺寸重建，
-     * 但 GL 线程如果一直在跑，它记着的仍是**上一页**的视口 —— 上一页底栏更高、地图更矮，
-     * 所以底部空出来的那条正好等于"上一个页面底栏的高度"，而且怎么拖都不会补上。
-     *
-     * `onPause` + `onResume` 会让渲染线程停一次、再按新表面重新设视口。
-     * 代价是短暂一帧空白，所以调用方要保证这时遮罩还盖着。
-     */
-    fun restart() {
-        pause()
-        resume()
     }
 
     /** 从窗口上摘下来，但不销毁 —— 下次进来还能接着用 */

@@ -226,10 +226,11 @@ private val PageExitEase = CubicBezierEasing(
 /**
  * 页面切换动画时长（ms）。
  *
- * 420ms：比常规 300ms 级再放宽一档，配合上面两条缓动曲线，
- * 快的那一段被摊到更长时间里，整体更像系统级转场而不是"闪一下"。
+ * 320ms：iOS push/pop 是 350ms 量级，Android 系统转场 300ms 上下。
+ * 之前给到 420ms 在真机上明显"拖沓"——两层错开的位移一旦变慢，
+ * 观感就从"推过去"变成"慢慢挪"。
  */
-private const val NAV_MS = 420
+private const val NAV_MS = 320
 
 /**
  * 换页时"后面那一页被推走多远"（占屏宽比例）。
@@ -239,8 +240,13 @@ private const val NAV_MS = 420
  */
 private const val PARALLAX = 0.30f
 
-/** 被推走那一层的压暗强度（纯黑 8%）—— 只压暗，不缩放 */
-private const val DIM_ALPHA = 0.08f
+/**
+ * 被推走那一层的压暗强度（纯黑 16%）。
+ *
+ * 8% 在真机上几乎看不出来，两层"错开"的层次感就没了；
+ * iOS 下层页的变暗幅度也在这个量级。
+ */
+private const val DIM_ALPHA = 0.16f
 
 /**
  * 地图页进场后**等多久才建图**（ms）。
@@ -328,9 +334,10 @@ private fun <T> SlideStack(
                                 else -> -PARALLAX * w * (1f - e)                 // 返回：被揭开那页归位
                             }
                         }
-                        // 圆角必须放在位移**里面**：这样弧线跟着页面一起走；
-                        // 放在外面的话裁剪框钉在屏幕上，移出去的边还是直角。
-                        .then(if (isLeaving) Modifier.clip(cornerShape) else Modifier)
+                        // 每一页**始终**是圆角（不管在动还是停着），弧度和屏幕物理 R 角一致；
+                        // 而且必须放在位移**里面**：这样弧线跟着页面一起走，
+                        // 放在外面的话裁剪框钉在屏幕上，移出去的那条边还是直角。
+                        .clip(cornerShape)
                         .drawWithContent {
                             val e = PageEnterEase.transform(p.value)
                             val dim = when {
@@ -2169,6 +2176,19 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     AppRoute.VIEWER -> {
                         // 详情页自己去翻的那一页。返回只做一件事：出栈 ——
                         // 从网格进来就回网格，从逐条预览进来就回预览，从位置选点进来就回地图。
+                        //
+                        // 浏览状态（viewerIndex / viewerPaths）**不能在返回时就清**：
+                        // 离场动画期间这一页还在组合里、要完整地滑出去，
+                        // 一清它就会变成空壳（用户看到的就是"详情页内容全没了"）。
+                        // 改成等这一页真正离开组合、且栈里已经没有 VIEWER 时再清。
+                        DisposableEffect(Unit) {
+                            onDispose {
+                                if (AppRoute.VIEWER !in backStack) {
+                                    viewerIndex = null
+                                    viewerPaths = null
+                                }
+                            }
+                        }
                         val index = viewerIndex
                         if (index == null || viewerItems.isEmpty()) {
                             // 照片被删、相册重扫、或者浏览集合里的那张已经不在列表里：这里会是空的。
@@ -2187,11 +2207,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             onClose = {
                                 // 退出动画期间这一页仍在组合里，它的返回键回调还可能被按到：
                                 // 栈顶已经不是它了就忽略，否则一次返回会退掉两层。
-                                if (backStack.last() == AppRoute.VIEWER) {
-                                    viewerIndex = null
-                                    viewerPaths = null
-                                    back()
-                                }
+                                // 注意**只出栈、不清状态** —— 清了离场那一帧就空了（见上面的 DisposableEffect）
+                                if (backStack.last() == AppRoute.VIEWER) back()
                             },
                             onEditTime = { item, field -> editing = item to field },
                             onDelete = { item -> deletePending = listOf(item) },

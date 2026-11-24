@@ -1,9 +1,12 @@
 package com.alpher.phototime.ui
 
 import android.widget.VideoView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +36,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -44,17 +49,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,13 +88,16 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.alpher.phototime.FileOpen
@@ -93,23 +111,33 @@ import com.alpher.phototime.ShootingParams
 import com.alpher.phototime.TargetTimes
 import com.alpher.phototime.rememberImage
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-/** 抽屉顶部圆角 */
-private val SHEET_CORNER = 22.dp
+/** 抽屉里卡片的圆角 */
+private val SHEET_CARD_CORNER = 14.dp
 
-/** 抽屉最多拉到多高：再多就把图压没了 */
-private const val SHEET_MAX_FRACTION = 0.94f
+/** tooltip 与手指/格子之间留的距离：贴着弹会被按压的手指挡住 */
+private val TIP_GAP = 26.dp
+
+/** 抽屉内容的左右留白 */
+private val SHEET_PAD = 12.dp
+
+/** 卡与卡之间的间距 */
+private val SHEET_GAP = 10.dp
+
+/** 把手到第一张卡片的间距（设计稿里仪表卡贴得更近） */
+private val SHEET_GAP_TIGHT = 4.dp
 
 /**
- * 抽屉最低档的**保底**高度：把手 + 按钮行。
+ * 把手条的高度。
  *
- * 不能用"实测头部高度"直接当下限 —— 头部是在抽屉内部测量的，抽屉越矮、它能分到的高度越小，
- * 测出来就越小，下限跟着变小，下一帧又能拖得更矮……最后会一路收成 0（抽屉整个消失）。
- * 所以取"实测值"与这个常量的**较大者**，并且给头部加 heightIn，保证它永远完整可见。
+ * 整条都是拖动区，所以不需要原来那种"把手 + 按钮行"的 64dp 头部了 ——
+ * 按钮挪到了顶栏的「⋯」菜单里，最低档露出来的只有仪表卡。
  */
-private val SHEET_HEADER_MIN = 64.dp
+private val SHEET_HANDLE_HEIGHT = 20.dp
 
 /**
  * 详情页：上半张图（左右滑动切换、双指放大），下半是参数与时间。
@@ -124,7 +152,7 @@ fun PhotoViewer(
     initialIndex: Int,
     targetOf: (PhotoItem) -> TargetTimes,
     onClose: () -> Unit,
-    onEditTime: (PhotoItem) -> Unit,
+    onEditTime: (PhotoItem, TimePart) -> Unit,
     onDelete: (PhotoItem) -> Unit,
     onDiagnose: (PhotoItem) -> Unit,
     onShowMap: (PhotoItem) -> Unit,
@@ -139,12 +167,13 @@ fun PhotoViewer(
     val start = initialIndex.coerceIn(0, items.lastIndex)
     val pagerState = rememberPagerState(initialPage = start) { items.size }
     var zoomed by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
     val current = items.getOrNull(pagerState.currentPage) ?: items[start]
     val target = targetOf(current)
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
-    // 本次浏览里手动转过的角度：**只在内存里**，不点「保存方向」就随组合一起丢掉。
+    // 本次浏览里手动转过的角度：**只在内存里**，不点「保存旋转」就随组合一起丢掉。
     val pendingRotation = remember { mutableStateMapOf<String, Int>() }
     val savedRotation = PhotoRotation.of(ctx, current.path)
     val shownRotation = pendingRotation[current.path] ?: savedRotation
@@ -181,22 +210,27 @@ fun PhotoViewer(
     ) {
         // 灯箱底色：浅色白、深色黑。抽屉外面垫同一色，圆角两侧才不会露出另一种底色。
         val lightbox = if (isSystemInDarkTheme()) Color.Black else Color.White
+        // 抽屉与顶栏都用页面背景（和其他页面同一套配色），卡片用 surface：
+        // 本项目的 ColorScheme 没有定义 surfaceContainer* 那几档，
+        // 取它们会落到 Material 默认的紫灰底色上 —— 那正是"详情页颜色和别的页不一样"的原因。
+        val pageBg = MaterialTheme.colorScheme.background
         val density = LocalDensity.current
         val fullPx = with(density) { maxHeight.toPx() }
         val widthPx = with(density) { maxWidth.toPx() }
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val navBottomPx = with(density) { navBottom.toPx() }
         val topBarPx = with(density) { TOP_BAR_HEIGHT.toPx() } +
             WindowInsets.statusBars.getTop(density)
 
-        // 抽屉最低 = 只露出可拖拽的头部（把手 + 按钮行）
-        var headerPx by remember { mutableStateOf(0) }
-        val headerMinPx = with(density) { SHEET_HEADER_MIN.toPx() }
-        val minPx = maxOf(headerPx.toFloat(), headerMinPx)
-        // 抽屉最高：既不超过屏高固定比例，也得给照片区留 30% 屏高
-        val maxPx = minOf(fullPx * SHEET_MAX_FRACTION, fullPx - topBarPx - fullPx * 0.30f)
-            .coerceAtLeast(minPx)
-
-        // 默认高度：留给照片区的正好是 3:2 满宽那么高（屏宽 × 2/3）
+        // 最低档（peek）：把手 + 仪表卡 + 底部安全区 —— 只露出光圈/快门那一栏，
+        // 下面那张卡片正好整张退出可见区。
+        var gaugePx by remember { mutableStateOf(0) }
+        val handlePx = with(density) { SHEET_HANDLE_HEIGHT.toPx() }
+        val gaugeGapPx = with(density) { SHEET_GAP_TIGHT.toPx() }
+        val minPx = handlePx + gaugeGapPx + gaugePx + navBottomPx
+        // 最高档（full）：抽屉顶边正好贴住顶栏底边 —— "和顶栏刚好闭合"，灯箱被压到 0 高。
+        val maxPx = (fullPx - topBarPx).coerceAtLeast(minPx + 1f)
+        // 中档（默认）：照片区留成 3:2 满宽那么高
         val photoBoxH = widthPx * 2f / 3f
         val defaultPx = (fullPx - topBarPx - photoBoxH).coerceIn(minPx, maxPx)
         var sheetPx by remember(defaultPx) { mutableFloatStateOf(defaultPx) }
@@ -205,7 +239,7 @@ fun PhotoViewer(
         }
         val scope = rememberCoroutineScope()
 
-        /** 松手后吸到最近档位（最小 / 默认 / 最大） */
+        /** 松手后吸到最近档位（最低 / 中 / 最高） */
         fun snapSheet() {
             val anchors = floatArrayOf(minPx, defaultPx, maxPx)
             val goal = anchors.minByOrNull { kotlin.math.abs(it - sheetPx) } ?: sheetPx
@@ -245,39 +279,110 @@ fun PhotoViewer(
             }
         }
 
+        // 照片的**尺寸地板** = 中档时灯箱的高度。
+        // 抽屉往上收（灯箱变矮）时照片保持这个大小：需求是"往上拖拽闭合时图片不跟着缩小"；
+        // 只有从中档往下拖到最低档（灯箱变高）才让照片跟着放大。
+        val floorPx = (fullPx - topBarPx - defaultPx).toInt().coerceAtLeast(1)
+        val atPeek = sheetPx <= minPx + 2f
+
         Column(Modifier.fillMaxSize()) {
             // ---- 顶栏 ----
-            AppTopBar(
-                modifier = Modifier.statusBarsPadding(),
-                navigationIcon = {
-                    IconButton(onClick = onClose) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                title = {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+            // 顶栏直接铺在页面背景上，和相册页 / 主界面完全一致
+            Box(Modifier.fillMaxWidth()) {
+                AppTopBar(
+                    modifier = Modifier.statusBarsPadding(),
+                    navigationIcon = {
+                        IconButton(onClick = onClose) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    title = {
+                        // 正常字号 + 正常文字色，与相册页标题一致；页码那一条不再显示
                         Text(
                             current.name,
-                            fontSize = AppText.Label,
+                            fontSize = AppText.Body,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp)
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            "${pagerState.currentPage + 1} / ${items.size}",
-                            fontSize = AppText.Label,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(end = 10.dp)
-                        )
+                    },
+                    actions = {
+                        if (applying) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.padding(end = 6.dp).size(16.dp)
+                            )
+                        }
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "更多")
+                            }
+                            DropdownMenu(
+                                expanded = menuOpen,
+                                onDismissRequest = { menuOpen = false }
+                            ) {
+                                // 方向调整收进菜单：设计稿的抽屉里不带这一栏，但它不能不办事
+                                if (shownRotation != savedRotation) {
+                                    DropdownMenuItem(
+                                        text = { Text("保存旋转（${shownRotation}°）") },
+                                        onClick = {
+                                            PhotoRotation.set(ctx, current.path, shownRotation)
+                                            pendingRotation.remove(current.path)
+                                            menuOpen = false
+                                            onMessage("已保存当前方向")
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("还原方向") },
+                                        onClick = {
+                                            pendingRotation[current.path] = savedRotation
+                                            menuOpen = false
+                                        }
+                                    )
+                                    HorizontalDivider()
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("诊断信息") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onDiagnose(current)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("更多打开方式") },
+                                    onClick = {
+                                        menuOpen = false
+                                        val r = FileOpen.open(ctx, current.path)
+                                        if (!r.ok) onMessage(r.message ?: "打不开这个文件")
+                                    }
+                                )
+                                if (current.params.gpsSourceLabel != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("清除位置") },
+                                        onClick = {
+                                            menuOpen = false
+                                            onClearLocation(current)
+                                        }
+                                    )
+                                }
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = {
+                                        Text("删除", color = MaterialTheme.colorScheme.error)
+                                    },
+                                    onClick = {
+                                        menuOpen = false
+                                        onDelete(current)
+                                    }
+                                )
+                            }
+                        }
                     }
-                }
-            )
+                )
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                )
+            }
 
             // ---- 图 / 视频 ----
             Box(
@@ -301,6 +406,8 @@ fun PhotoViewer(
                             path = pageItem.path,
                             initialRotation = pendingRotation[pageItem.path]
                                 ?: PhotoRotation.of(ctx, pageItem.path),
+                            /** 灯箱不会有比这更矮的"有效高度"：抽屉往上收时照片不再缩小 */
+                            floorHeightPx = floorPx,
                             onRotationSettled = { deg -> pendingRotation[pageItem.path] = deg },
                             // 只有当前页的放大状态才算数：滑走的页面上报的 false 不能解锁翻页
                             onZoomChanged = { z ->
@@ -312,191 +419,97 @@ fun PhotoViewer(
             }
 
             // ---- 抽屉 ----
-            // 外面垫一层灯箱色：面板自己有圆角，两侧露出来的必须是灯箱，圆角才看得出来
-            Box(Modifier.fillMaxWidth().background(lightbox)) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(with(density) { sheetPx.toDp() }),
-                    shape = RoundedCornerShape(topStart = SHEET_CORNER, topEnd = SHEET_CORNER),
-                    color = MaterialTheme.colorScheme.background,
-                    shadowElevation = 14.dp
-                ) {
-                    Column(Modifier.fillMaxSize()) {
-                        // 可拖拽的头部：把手 + 操作行
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = SHEET_HEADER_MIN)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(with(density) { sheetPx.toDp() }),
+                color = pageBg,
+                // 设计稿：齐平顶栏、上面一条发丝线 + 一层柔和的投影，不再是圆角卡片
+                shadowElevation = 12.dp
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    )
+                    // 拖拽把手：整条都是拖动区
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(SHEET_HANDLE_HEIGHT)
+                            .draggable(
+                                orientation = Orientation.Vertical,
+                                state = dragState,
+                                onDragStopped = { snapSheet() }
+                            ),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Box(
+                            Modifier
                                 .padding(top = 6.dp)
-                                .onSizeChanged { headerPx = it.height }
+                                .size(width = 36.dp, height = 4.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.30f)
+                                )
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            // 最低档只露出仪表卡：关掉滚动，免得把卡片滚出可见区。
+                            // 两个手势节点都常驻、只切 `enabled` —— 按档位换 Modifier 会在拖动中途
+                            // 换掉节点，剩下的手指位移被新挂上的滚动节点吃掉，仪表卡就被滚走了。
+                            .verticalScroll(paramScroll, enabled = !atPeek)
+                            .nestedScroll(sheetScroll)
+                            // 最低档时整块都能往上拖：20dp 的把手当唯一抓手太难按中
+                            .draggable(
+                                orientation = Orientation.Vertical,
+                                state = dragState,
+                                enabled = atPeek,
+                                onDragStopped = { snapSheet() }
+                            )
+                            .padding(horizontal = SHEET_PAD)
+                    ) {
+                        // 仪表卡整块也能拖抽屉：把手只有 20dp，手指很难稳稳压在上面，
+                        // 而这一栏本来就是"抽屉的把手"的延伸，在它上面上下拖最顺手。
+                        Box(
+                            modifier = Modifier
+                                .padding(top = SHEET_GAP_TIGHT)
+                                .onSizeChanged { gaugePx = it.height }
                                 .draggable(
                                     orientation = Orientation.Vertical,
                                     state = dragState,
                                     onDragStopped = { snapSheet() }
                                 )
                         ) {
-                            Box(
-                                Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    Modifier
-                                        .width(36.dp)
-                                        .height(4.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                        )
-                                )
-                            }
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                MiniAction(text = "设置时间", active = true) { onEditTime(current) }
-                                if (applying) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        "写入中…",
-                                        fontSize = AppText.Caption,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Spacer(Modifier.weight(1f))
-                                LinkText("诊断") { onDiagnose(current) }
-                                LinkText("删除", color = MaterialTheme.colorScheme.error) {
-                                    onDelete(current)
-                                }
-                            }
+                            GaugeCard(params = current.params)
                         }
-
-                        HorizontalDivider()
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                                .verticalScroll(paramScroll)
-                                .nestedScroll(sheetScroll)
-                                .padding(horizontal = 16.dp)
-                                .padding(top = 10.dp)
-                        ) {
-                            // ---- 时间 ----
-                            SectionTitle("时间")
-                            Row(Modifier.fillMaxWidth()) {
-                                Column(Modifier.weight(1f)) {
-                                    TimeLine("拍摄", current.exifTime, target.shot)
-                                }
+                        TimeCard(
+                            item = current,
+                            target = target,
+                            onEditShot = { onEditTime(current, TimePart.SHOT) },
+                            onEditModify = { onEditTime(current, TimePart.MODIFY) }
+                        )
+                        LocationCard(
+                            item = current,
+                            place = place,
+                            onShowMap = { onShowMap(current) },
+                            onSetLocation = { onSetLocation(current) }
+                        )
+                        GridCard(
+                            rows = paramGridRows(current.params),
+                            modifier = Modifier.padding(top = SHEET_GAP)
+                        )
+                        FileCard(
+                            item = current,
+                            onCopyPath = {
+                                clipboard.setText(AnnotatedString(current.path))
+                                onMessage("已复制此路径")
                             }
-                            Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                                Column(Modifier.weight(1f)) {
-                                    TimeLine("修改", current.mediaModify, target.modify)
-                                }
-                            }
-                            if (!current.writable) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    "这个格式改不了文件内部的拍摄时间，只能改修改时间",
-                                    fontSize = AppText.Caption,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            // ---- 方向调整（视频没有）----
-                            if (!current.isVideo) {
-                                Spacer(Modifier.height(12.dp))
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        "方向调整",
-                                        fontSize = AppText.Body,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (shownRotation != savedRotation) {
-                                        LinkText("还原", color = MaterialTheme.colorScheme.onSurfaceVariant) {
-                                            pendingRotation[current.path] = savedRotation
-                                        }
-                                        LinkText("保存方向") {
-                                            PhotoRotation.set(ctx, current.path, shownRotation)
-                                            pendingRotation.remove(current.path)
-                                        }
-                                    }
-                                }
-                                Text(
-                                    if (shownRotation == 0) "旋转图片以调整方向"
-                                    else "已旋转 ${shownRotation}°",
-                                    fontSize = AppText.Label,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            // ---- 位置 ----
-                            Spacer(Modifier.height(12.dp))
-                            SectionTitle("位置信息")
-                            val gps = current.params
-                            val coord = gps.gpsLabel
-                            if (coord != null) {
-                                ParamRow(
-                                    label = "坐标",
-                                    value = coord,
-                                    onClick = { onShowMap(current) }
-                                )
-                                if (place.first) {
-                                    ParamRow("地点", "查询中…")
-                                } else {
-                                    place.second?.let { ParamRow("地点", it) }
-                                }
-                                gps.altitude?.let { ParamRow("海拔", it) }
-                                gps.gpsSourceLabel?.let { ParamRow("位置来源", it) }
-                                gps.gpsAccuracyMeters?.let {
-                                    ParamRow("位置误差", "±${String.format("%.0f", it)} 米")
-                                }
-                                // 只给"不是原图坐标"的入口：原图坐标不该被本 app 抹掉
-                                if (gps.gpsSourceLabel != null) {
-                                    Spacer(Modifier.height(4.dp))
-                                    LinkText("清除位置", color = MaterialTheme.colorScheme.error) {
-                                        onClearLocation(current)
-                                    }
-                                }
-                            } else {
-                                ParamRow(
-                                    label = "坐标",
-                                    value = "没有坐标",
-                                    actionLabel = "设置位置",
-                                    onAction = { onSetLocation(current) }
-                                )
-                            }
-
-                            // ---- 拍摄参数（位置已单独提到上面，这里跳过重复那一组）----
-                            current.params.groups().forEach { group ->
-                                if (group.title == ShootingParams.GROUP_LOCATION) return@forEach
-                                if (group.rows.isEmpty()) return@forEach
-                                Spacer(Modifier.height(12.dp))
-                                SectionTitle(group.title)
-                                group.rows.forEach { (k, v) -> ParamRow(label = k, value = v) }
-                            }
-
-                            // ---- 文件 ----
-                            Spacer(Modifier.height(12.dp))
-                            SectionTitle("文件")
-                            ParamRow("路径", current.path)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                LinkText("复制路径") {
-                                    clipboard.setText(AnnotatedString(current.path))
-                                    onMessage("已复制路径")
-                                }
-                                LinkText("更多打开方式") {
-                                    val r = FileOpen.open(ctx, current.path)
-                                    if (!r.ok) onMessage(r.message ?: "打不开这个文件")
-                                }
-                            }
-
-                            Spacer(Modifier.height(26.dp + navBottom))
-                        }
+                        )
+                        Spacer(Modifier.height(26.dp + navBottom))
                     }
                 }
             }
@@ -521,229 +534,226 @@ fun PhotoViewer(
  * 于是拖抽屉时 `box` 变 → k 变 → 尺寸在同一帧就跟着变，没有"晚一帧"的抖动；
  * 而放大之后 k 被冻结，拖抽屉只改变露出范围，不会把照片重新缩一遍。
  */
+/**
+ * 一页照片：显示 + 双指缩放/旋转 + 拖动 + 双击放大。
+ *
+ * **只做变换，不参与布局。**
+ *
+ * 之前那版把"旋转后的尺寸"算进布局（`requiredSize` + `FillBounds`），于是
+ *  - 旋转角一变就要重新测量、重新摆放，动画每一帧都在改布局；
+ *  - 一旦被父约束或其它写入干扰，就不是"动不起来"就是"被拉变形"。
+ *
+ * 现在固定成：`Image(fillMaxSize, ContentScale.Fit)` —— 布局永远是整块灯箱，
+ * 缩放 / 平移 / 旋转全部交给两层 `graphicsLayer`。动画只改 `scale`、`offset`、`rotation`
+ * 三个绘制期的量，没有布局参与，所以一定看得见，也不会变形。
+ *
+ * 旋转后"重新撑满"靠 [fitNow] 这个额外倍率：Fit 已经按未旋转的位图放好了，
+ * 再乘上 `containRotated(角度) / containRotated(0)` 就等于"按旋转后的包围盒重新贴合"。
+ */
+/**
+ * 一页照片：显示 + 双指缩放/旋转 + 拖动 + 双击放大。
+ *
+ * **只做变换，不参与布局**：`Image(fillMaxSize, ContentScale.Fit)` 永远铺满灯箱这一格，
+ * 缩放 / 平移 / 旋转全部交给两层 `graphicsLayer`，所以既不会变形，动画也必然生效。
+ *
+ * 倍率模型（关键）：屏幕上有一个绘制倍率 [total]，以及**用户意图** [zoomLevel]（相对"贴合灯箱"的倍数）。
+ *  - 未放大（`zoomLevel = 1`）：`total` 恒等于 [fillFor]，也就是"边缘始终吸附在灯箱上"；
+ *    灯箱变大（拖抽屉）→ fill 变大 → 照片同步变大。
+ *  - 放大（`zoomLevel > 1`）：`total = max(当前值, fill × 倍数)` —— 灯箱变大时照片跟着长，
+ *    灯箱变小时**保持不缩**（只是溢出得更多），而且**倍数不会被磨平**。
+ *  - 任何情况下 `total >= fill`，所以照片永远不会缩到露出灯箱底色。
+ *  - 倍数只由"双击 / 捏合"改写，拖抽屉改不动它 —— 所以任何时候都缩得回去，
+ *    这也是双击"贴住就放大、放大就还原"这套语义能成立的前提。
+ */
 @Composable
 private fun PhotoPage(
     path: String,
+    /** 进页面时的方向（已保存的，或本次浏览中改过的） */
     initialRotation: Int,
+    /**
+     * 灯箱有效高度的下限（px）。
+     *
+     * 抽屉往上收时灯箱会变矮，但照片不该跟着缩小 —— 那样看着像"被抽屉挤小了"。
+     * 所以算倍率时把高度抬到中档时的灯箱高度，多出来的部分交给 `clipToBounds` 裁掉。
+     */
+    floorHeightPx: Int,
+    /** 手势结束后把角度交给上层暂存 —— 是否落盘由「保存方向」决定 */
     onRotationSettled: (Int) -> Unit,
     onZoomChanged: (Boolean) -> Unit
 ) {
     val bmp = rememberImage(path, ImageLoader.PREVIEW_PX)
-    val density = LocalDensity.current
+    val bw = bmp?.width ?: 0
+    val bh = bmp?.height ?: 0
     var box by remember { mutableStateOf(IntSize.Zero) }
 
-    var scale by remember(path) { mutableFloatStateOf(1f) }
+    /**
+     * 参与几何计算的灯箱：高度抬到下限。
+     *
+     * 抽屉往上收时真实灯箱会越来越矮，但照片不跟着缩小（需求），
+     * 所以倍率、可拖范围都按"至少 [floorHeightPx] 高"来算，多出来的画面被裁掉。
+     */
+    val geoBox = IntSize(box.width, maxOf(box.height, floorHeightPx))
+
+    /** Fit 之后的基准尺寸（未旋转、未额外缩放） */
+    val c0 = containRotated(bw, bh, 0f, geoBox.width, geoBox.height)
+    val baseW = bw * c0
+    val baseH = bh * c0
+
+    var total by remember(path) { mutableFloatStateOf(1f) }
+    /**
+     * 放大倍数，**相对"贴合灯箱"**：1 = 正好贴住，>1 = 放大。
+     *
+     * 这是"用户到底放大了多少"唯一的记录。灯箱尺寸（拖抽屉）只改变 [fillFor]，绝不改它。
+     *
+     * 以前这里是布尔 `userZoom`：灯箱长大到反超照片时 `total` 被顶成 `fill`，标记同时被清掉，
+     * 那点"放大过"的信息就丢了 —— 照片从此卡在贴合值上，双击只会更放大、捏合也收不回来。
+     * 换成倍数后，抽屉怎么拖，倍数都还在，缩回去永远有路。
+     */
+    var zoomLevel by remember(path) { mutableFloatStateOf(1f) }
     var offset by remember(path) { mutableStateOf(Offset.Zero) }
-    /** 画面当前角度：手势中每帧变，吸附动画期间也是它 */
     var rotation by remember(path) { mutableFloatStateOf(initialRotation.toFloat()) }
-    /** 停稳的角度：决定"基准尺寸"用哪个角度算 */
     var settleAngle by remember(path) { mutableFloatStateOf(initialRotation.toFloat()) }
 
     var gesturing by remember(path) { mutableStateOf(false) }
-    var rotating by remember(path) { mutableStateOf(false) }
-    /** 放大状态下的基准比例：>0 时优先用它，拖抽屉不再改变照片大小 */
-    var frozenK by remember(path) { mutableFloatStateOf(0f) }
+    var animating by remember(path) { mutableStateOf(false) }
     var zoomJob by remember(path) { mutableStateOf<Job?>(null) }
-
+    /** 双击动画的序号：旧的被掐掉时，它的 finally 不许再按旧目标写一遍 */
+    var zoomSeq by remember(path) { mutableIntStateOf(0) }
+    /** 旋转吸附动画：新一轮手势 / 双击开始时要先把它掐掉，否则它会在旁边继续改角度和倍率 */
+    var snapJob by remember(path) { mutableStateOf<Job?>(null) }
     var startRot by remember(path) { mutableFloatStateOf(0f) }
-    var startScale by remember(path) { mutableFloatStateOf(1f) }
+    var startTotal by remember(path) { mutableFloatStateOf(1f) }
+    var startFill by remember(path) { mutableFloatStateOf(1f) }
+    var startLevel by remember(path) { mutableFloatStateOf(1f) }
     var rotRaw by remember(path) { mutableFloatStateOf(0f) }
     var zoomRaw by remember(path) { mutableFloatStateOf(1f) }
     val scope = rememberCoroutineScope()
 
-    val bw = bmp?.width ?: 0
-    val bh = bmp?.height ?: 0
-    // 吸附动画期间跟着**实时角度**算：尺寸随旋转连续收放，落定那一刻正好等于终值，
-    // 所以"转正"和"重新撑满"是同一段动作，不会先转完再跳尺寸。
-    val baseK = containRotated(
-        bw, bh,
-        if (rotating) rotation else settleAngle,
-        box.width, box.height
-    )
-    val k = if (scale > 1.01f && frozenK > 0f) frozenK else baseK
-    val contentW = bw * k * scale
-    val contentH = bh * k * scale
-    val wDp = with(density) { (bw * k).toDp() }
-    val hDp = with(density) { (bh * k).toDp() }
-
-    // 照片区尺寸 / 缩放变化后把平移夹回合法范围（照片的边最多贴住灯箱的边）
-    LaunchedEffect(box, contentW, contentH, rotation) {
-        offset = clampPan(offset, contentW, contentH, rotation, box)
+    /**
+     * 贴合灯箱所需的倍率 —— **contain**：让照片完整放下，从而**至少一组对边**顶住灯箱。
+     *
+     * 照片比例是固定的，灯箱宽度也不变、只有高度随抽屉变化，所以"铺满"指的是
+     * "上下边顶住"或"左右边顶住"，而不是把画面裁掉去填满。这样：
+     *  - 高度受限的（竖图 / 抽屉收到底时的横图）：拖抽屉会让照片同步变大变小；
+     *  - 宽度受限的：左右已经顶住，抽屉再怎么动照片也不用变。
+     */
+    /**
+     * 任意一块画布尺寸下，"贴住灯箱"所需的倍率。
+     *
+     * 之所以带上尺寸参数：绘制期要用**这一帧的真实画布**算，不能用 `box`（`onSizeChanged` 写，
+     * 比布局晚一帧）。见 `graphicsLayer` 里的说明。
+     */
+    fun fillIn(b: IntSize, deg: Float): Float {
+        val h = maxOf(b.height, floorHeightPx)
+        if (b.width <= 0 || h <= 0 || bw <= 0 || bh <= 0) return 1f
+        val c = containRotated(bw, bh, 0f, b.width, h)
+        if (c <= 0f) return 1f
+        return containRotated(bw, bh, deg, b.width, h) / c
     }
 
-    // 上层改角度（保存 / 还原）时这里的预览跟着对齐；动画途中不插手，否则会截成"闪"
+    fun fillFor(deg: Float): Float = fillIn(box, deg)
+
+    /**
+     * 旋转动画中途的倍率：**按当前角度**取贴合值。
+     *
+     * 不能对起止值线性插值：45° 时包围盒最大，插值会让照片在那几帧"鼓出来"，看着像被拉伸。
+     * 按角度实时求贴合值，每一帧都正好贴住灯箱。
+     */
+    fun fillAt(deg: Float, _p: Float): Float = fillFor(deg)
+
+    fun clampOff(o: Offset, deg: Float): Offset =
+        clampPan(o, baseW * total, baseH * total, deg, geoBox)
+
+    /**
+     * 现在是不是**正好贴住灯箱**（还没放大）。
+     *
+     * 只看 [zoomLevel] 而不是 `total > fill`：贴住灯箱时 total 一定等于 fill，
+     * 但 total 和 fill 都是会随灯箱、角度变的量，比较它们会被"灯箱刚好长大"这类
+     * 中间状态带偏；倍数 1 才是"用户没有放大"这件事本身。
+     */
+    fun isAtFill(): Boolean = zoomLevel <= 1f + FILL_EPS
+
+    /** 把当前 total / fill 换算成倍数，贴近合值时统一收敛成 1，避免留下 1.0001 这种尾巴 */
+    fun levelOf(t: Float, deg: Float): Float = zoomLevelOf(t, fillFor(deg))
+
+    // 灯箱尺寸变了（拖抽屉）/ 角度停稳变化：
+    //  - 目标大小 = 贴合值 × 倍数：倍数 1 就是始终吸附；放大态则跟着灯箱一起长
+    //  - **绝不缩小**：灯箱变小时保持当前大小（"放大后拖抽屉先不缩"），
+    //    只有灯箱反超时才被撑大 —— 用 max() 实现，但参照物是"倍数 × 贴合"而不是裸的贴合值，
+    //    否则一被反超倍数就被磨平，之后再也缩不回去。
+    LaunchedEffect(box, bw, bh, settleAngle) {
+        if (gesturing || animating) return@LaunchedEffect
+        val fill = fillFor(settleAngle)
+        total = followBox(total, fill, zoomLevel)
+        zoomLevel = levelOf(total, settleAngle)
+        offset = clampPan(offset, baseW * total, baseH * total, rotation, geoBox)
+    }
+
+    // 上层改角度（保存 / 还原）时同步预览；手势与动画期间绝不插手
     LaunchedEffect(initialRotation) {
-        if (!gesturing && !rotating && PhotoRotation.snap(rotation) != initialRotation) {
+        if (!gesturing && !animating && PhotoRotation.snap(rotation) != initialRotation) {
             rotation = initialRotation.toFloat()
             settleAngle = initialRotation.toFloat()
+            zoomLevel = 1f
+            total = fillFor(initialRotation.toFloat())
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            // 照片区多大既决定摆放，也决定尺寸计算，所以从这里量
-            .onSizeChanged { box = it }
-            // 手势必须在图形变换**之外**：pointerInput 收到的是它所在那一层的坐标系，
-            // 挂在旋转层里面时右拖会变成"沿旋转后的轴"移动。
-            .pointerInput(path) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    do {
-                        val event = awaitPointerEvent()
-                        val pressed = event.changes.count { it.pressed }
-                        if (pressed >= 2) {
-                            if (!gesturing) {
-                                // 手势开始：记住起点，之后全部用"相对量"，不累积漂移
-                                gesturing = true
-                                zoomJob?.cancel()
-                                startRot = rotation
-                                startScale = scale
-                                rotRaw = 0f
-                                zoomRaw = 1f
-                                // 未放大时把基准冻在当前值：捏合过程中抽屉若被拖动也不抖
-                                if (scale <= 1.01f) frozenK = baseK
-                            }
-                            val dz = event.calculateZoom()
-                            if (dz.isFinite() && dz > 0f) {
-                                zoomRaw = (zoomRaw * dz).coerceIn(0.1f, 10f)
-                            }
-                            // 缩放死区：两指落下的手距抖动 1~2% 不算"要缩放"
-                            val effectiveZoom = when {
-                                zoomRaw > 1f + ZOOM_DEAD_ZONE -> zoomRaw - ZOOM_DEAD_ZONE
-                                zoomRaw < 1f - ZOOM_DEAD_ZONE -> zoomRaw + ZOOM_DEAD_ZONE
-                                else -> 1f
-                            }
-                            val dr = event.calculateRotation()
-                            if (dr.isFinite()) rotRaw += dr
-                            // 旋转死区：两指不等距绕圈会带来几度抖动
-                            val rotDelta = when {
-                                kotlin.math.abs(rotRaw) <= ROT_DEAD_ZONE -> 0f
-                                else -> rotRaw - kotlin.math.sign(rotRaw) * ROT_DEAD_ZONE
-                            }
-                            // 两个动作各有死区，可以同时生效：边转边张开就是边转边变大
-                            if (rotDelta != 0f) rotation = startRot + rotDelta
-                            if (effectiveZoom != 1f) {
-                                scale = (startScale * effectiveZoom).coerceIn(1f, 6f)
-                            }
-                            if (scale > 1.01f) offset += event.calculatePan()
-                            event.changes.forEach { it.consume() }
-                            onZoomChanged(scale > 1.01f)
-                        } else if (scale > 1.01f) {
-                            offset += event.calculatePan()
-                            event.changes.forEach { it.consume() }
-                        }
-                        offset = clampPan(
-                            offset, bw * k * scale, bh * k * scale, rotation, box
-                        )
-                        if (scale <= 1.01f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        }
-                    } while (event.changes.any { it.pressed })
-
-                    // ---- 收手势 ----
-                    // 吸附目标取"不归一化的最近直角"：359° 应该转到 360°（走 1°），
-                    // 归一化成 0° 会倒着转一整圈。
-                    val goal = nearestRightAngle(rotation)
-                    val snapped = PhotoRotation.normalize(goal.toInt())
-                    onRotationSettled(snapped)
-
-                    // 纯旋转时两指间距必然有 5~15% 的假缩放，抹掉它，
-                    // 否则 scale > 1.01 会把单指横滑吃掉（左右翻页失效）
-                    if (isIncidentalZoom(startScale, scale, kotlin.math.abs(goal - startRot))) {
-                        scale = startScale
-                        offset = Offset.Zero
-                        frozenK = 0f
+    /** 双击缩放：一条进度动画同时驱动 total 与 offset，保证有过渡 */
+    fun animateZoomTo(target: Float, anchor: Offset?) {
+        val fromTotal = total
+        val fromOffset = offset
+        val ratio = if (fromTotal > 0f) target / fromTotal else 1f
+        // 让锚点下的那块画面在屏幕上不动：
+        //   屏幕点 s = c + t + k·R·(p − c)  ⇒  t' = (1 − k'/k)·(s − c) + (k'/k)·t
+        // 旋转是绕中心做的，所以式子里不出现角度项；`t` 这一项也不能省 ——
+        // 从"已经拖过一段"的放大态继续放大时，省掉它会让画面朝中心滑一下。
+        val goal = if (anchor != null) {
+            clampPan(
+                Offset(
+                    (anchor.x - geoBox.width / 2f) * (1f - ratio) + fromOffset.x * ratio,
+                    (anchor.y - geoBox.height / 2f) * (1f - ratio) + fromOffset.y * ratio
+                ),
+                baseW * target, baseH * target, rotation, geoBox
+            )
+        } else {
+            Offset.Zero
+        }
+        // 上一轮双击动画作废：它的 finally 绝不能跳着写一遍旧终值（双击连点会看到"闪一下"）
+        val seq = ++zoomSeq
+        zoomJob?.cancel()
+        snapJob?.cancel()
+        snapJob = null
+        animating = true
+        onZoomChanged(levelOf(target, rotation) > 1f + FILL_EPS)
+        zoomJob = scope.launch {
+            var done = false
+            try {
+                Animatable(0f).animateTo(1f, tween(ZOOM_MS, easing = FastOutSlowInEasing)) {
+                    total = fromTotal + (target - fromTotal) * value
+                    offset = Offset(
+                        fromOffset.x + (goal.x - fromOffset.x) * value,
+                        fromOffset.y + (goal.y - fromOffset.y) * value
+                    )
+                }
+                done = true
+            } finally {
+                // 只有"还是这一轮"的动画才收尾；被新一轮顶掉的，就让它停在当前画面等新手势
+                if (zoomSeq == seq) {
+                    if (done) {
+                        total = target
+                        offset = goal
+                        // 双击是唯一会改写"倍数"的地方：放大 → 2 倍，还原 → 1 倍
+                        zoomLevel = levelOf(target, rotation)
                     }
-
-                    if (scale > 1.01f) {
-                        // 手动放大过：旋转**不改变显示大小**，冻住当前基准
-                        frozenK = baseK
-                    } else {
-                        // 未放大：让尺寸随旋转角连续收放（k 由 rotation 推导）
-                        frozenK = 0f
-                        scale = 1f
-                        offset = Offset.Zero
-                    }
-
-                    settleAngle = goal
-                    gesturing = false
-                    rotating = true
-                    scope.launch {
-                        animate(rotation, goal, animationSpec = settleSpring()) { v, _ -> rotation = v }
-                        // 落定后再归一化，避免角度无限累加；360 与 0 视觉上完全一样
-                        rotation = snapped.toFloat()
-                        rotating = false
-                    }
-                    onZoomChanged(scale > 1.01f)
+                    animating = false
+                    zoomJob = null
                 }
             }
-            // 双击：放大到 2.5 倍看细节，再双击还原
-            .pointerInput(path) {
-                detectTapGestures(
-                    onDoubleTap = { pos ->
-                        val zoomIn = scale <= 1.05f
-                        zoomJob?.cancel()
-                        val fromScale = scale
-                        val fromOffset = offset
-                        if (zoomIn) {
-                            // 以双击点为锚：这一点在屏幕上保持不动
-                            val kNow = k
-                            frozenK = kNow
-                            val after = bw * kNow * DOUBLE_TAP_ZOOM
-                            val afterH = bh * kNow * DOUBLE_TAP_ZOOM
-                            val f = 1f - DOUBLE_TAP_ZOOM / fromScale
-                            val goal = clampPan(
-                                Offset(
-                                    (pos.x - box.width / 2f) * f,
-                                    (pos.y - box.height / 2f) * f
-                                ),
-                                after, afterH, rotation, box
-                            )
-                            onZoomChanged(true)
-                            zoomJob = scope.launch {
-                                launch {
-                                    animate(fromScale, DOUBLE_TAP_ZOOM, animationSpec = settleSpring()) { v, _ ->
-                                        scale = v
-                                    }
-                                }
-                                launch {
-                                    animate(fromOffset.x, goal.x, animationSpec = settleSpring()) { v, _ ->
-                                        offset = Offset(v, offset.y)
-                                    }
-                                }
-                                animate(fromOffset.y, goal.y, animationSpec = settleSpring()) { v, _ ->
-                                    offset = Offset(offset.x, v)
-                                }
-                            }
-                        } else {
-                            // 还原：缩回 1 倍并居中，结束后解除冻结，尺寸重新跟随灯箱
-                            onZoomChanged(false)
-                            zoomJob = scope.launch {
-                                launch {
-                                    animate(fromScale, 1f, animationSpec = settleSpring()) { v, _ ->
-                                        scale = v
-                                    }
-                                }
-                                launch {
-                                    animate(fromOffset.x, 0f, animationSpec = settleSpring()) { v, _ ->
-                                        offset = Offset(v, offset.y)
-                                    }
-                                }
-                                animate(fromOffset.y, 0f, animationSpec = settleSpring()) { v, _ ->
-                                    offset = Offset(offset.x, v)
-                                }
-                                scale = 1f
-                                offset = Offset.Zero
-                                frozenK = 0f
-                            }
-                        }
-                    }
-                )
-            },
-        contentAlignment = Alignment.Center
-    ) {
+        }
+    }
+
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (bmp == null) {
             CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
@@ -754,53 +764,749 @@ private fun PhotoPage(
             Image(
                 bitmap = bmp,
                 contentDescription = null,
-                // 布局尺寸已经严格等于位图比例，这里**只负责铺满**，不再二次缩放
-                contentScale = ContentScale.FillBounds,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.Center,
                 modifier = Modifier
-                    .size(wDp, hDp)
-                    // 外层：缩放 + 平移（屏幕坐标）
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
+                    .fillMaxSize()
+                    .onSizeChanged { box = it }
+                    // 双击分流：贴着灯箱 → 放大两倍；已经在放大态（不管几倍）→ 收回贴合
+                    .pointerInput(path) {
+                        detectTapGestures(
+                            onDoubleTap = { pos ->
+                                val fill = fillFor(rotation)
+                                if (isAtFill()) animateZoomTo(fill * DOUBLE_TAP_ZOOM, pos)
+                                else animateZoomTo(fill, null)
+                            }
+                        )
                     }
-                    // 内层：只负责旋转
+                    // 手势在所有图形变换**之外**：pointerInput 拿到的是所在层的坐标系，
+                    // 挂在旋转层里面时右拖会沿"旋转后的轴"走。
+                    .pointerInput(path) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressed = event.changes.count { it.pressed }
+                                if (pressed >= 2) {
+                                    if (!gesturing) {
+                                        gesturing = true
+                                        zoomJob?.cancel()
+                                        // 上一个吸附动画还在跑就先收干净：它会在旁边继续写
+                                        // rotation / total，和新手势抢同一个状态 —— 这就是
+                                        // "有时候突然放大、中间没有过渡"的来源。
+                                        snapJob?.cancel()
+                                        snapJob = null
+                                        animating = false
+                                        startRot = rotation
+                                        startTotal = total
+                                        startFill = fillFor(settleAngle)
+                                        startLevel = zoomLevel
+                                        rotRaw = 0f
+                                        zoomRaw = 1f
+                                    }
+                                    val dz = event.calculateZoom()
+                                    if (dz.isFinite() && dz > 0f) {
+                                        zoomRaw = (zoomRaw * dz).coerceIn(0.1f, 10f)
+                                    }
+                                    // 死区：两指落屏的抖动 1~2% 不算缩放，超出的部分才生效
+                                    val eff = when {
+                                        zoomRaw > 1f + ZOOM_DEAD_ZONE -> zoomRaw - ZOOM_DEAD_ZONE
+                                        zoomRaw < 1f - ZOOM_DEAD_ZONE -> zoomRaw + ZOOM_DEAD_ZONE
+                                        else -> 1f
+                                    }
+                                    val dr = event.calculateRotation()
+                                    if (dr.isFinite()) rotRaw += dr
+                                    val rotDelta = when {
+                                        kotlin.math.abs(rotRaw) <= ROT_DEAD_ZONE -> 0f
+                                        else -> rotRaw - kotlin.math.sign(rotRaw) * ROT_DEAD_ZONE
+                                    }
+                                    // 两个动作各有死区，可以同时生效
+                                    if (rotDelta != 0f) rotation = startRot + rotDelta
+                                    if (eff != 1f) {
+                                        // 不能被缩到比"贴合灯箱"更小，否则会露出底色
+                                        total = (startTotal * eff).coerceIn(startFill, startFill * MAX_ZOOM)
+                                        // 必须同步记录倍数：收手势时靠它判断"要不要按角度重新贴合"，
+                                        // 漏了这一步 → 松手后被当成没放大 → 倍率被打回贴合值，
+                                        // 表现就是"捏合完全缩放不了"。
+                                        zoomLevel = levelOf(total, settleAngle)
+                                    }
+                                    if (total > startFill + 0.01f) offset += event.calculatePan()
+                                    event.changes.forEach { it.consume() }
+                                    onZoomChanged(zoomLevel > 1f + FILL_EPS)
+                                } else if (total > fillFor(settleAngle) * (1f + FILL_EPS)) {
+                                    // 放大后单指拖动。**只有真的动了才消费事件** ——
+                                    // 否则一次轻点也会被吃掉，双击（放大/还原）就永远收不到。
+                                    val pan = event.calculatePan()
+                                    if (pan.getDistance() > 0.5f) {
+                                        offset += pan
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                                offset = clampOff(offset, rotation)
+                            } while (event.changes.any { it.pressed })
+
+                            // ---- 收手势：只有**真的发生过多指手势**才做吸附 ----
+                            // 单击（双击的前半/后半也是单击）同样会走到这里。以前无条件跑一遍：
+                            // 一方面 `onRotationSettled` 会白跑，更重要的是后面那段
+                            // "没放大就把 total 拉回贴合值" 会把双击刚做的放大立刻还原 ——
+                            // 表现就是"放大一下马上又弹回原大小"。
+                            if (!gesturing) return@awaitEachGesture
+                            gesturing = false
+
+                            val goal = nearestRightAngle(rotation)
+                            val snapped = PhotoRotation.normalize(goal.toInt())
+                            onRotationSettled(snapped)
+
+                            // 纯旋转时两指间距必然变几 %，那点缩放是抖出来的，抹掉 ——
+                            // 否则 total 偏大，会让单指横滑被当成"平移照片"吃掉。
+                            // 平移也一并回到手势开始时的位置：不能直接写 0，那是"瞬间跳到居中"。
+                            if (isIncidentalZoom(startTotal, total, kotlin.math.abs(goal - startRot))) {
+                                total = startTotal
+                                zoomLevel = startLevel
+                                // 只按"还原后的大小"重新夹一下，不能直接写 0 ——
+                                // 写 0 就是瞬间跳到居中，正是"取消旋转时图片闪到中心"那一帧。
+                                offset = clampPan(
+                                    offset, baseW * total, baseH * total, rotation, geoBox
+                                )
+                            }
+
+                            val fromRot = rotation
+                            val fromTotal = total
+                            val fromOffset = offset
+                            val goalFill = fillFor(goal)
+                            // 判断"是不是用户放大过"看的是**倍数**，不是 `total > goalFill`：
+                            // 照片从 90° 转回 0° 时 total 还停在 90° 的贴合值（比如 1.33），
+                            // goalFill 却回到 1，一比较就误判成"放大态"，于是不做缩放 —— 转完就溢出灯箱。
+                            val level = zoomLevel
+                            val zoomed = level > 1f + FILL_EPS
+                            // 收尾目标：没放大 → 贴合值；放大 → **保持当前大小**（"放大后旋转不缩放"），
+                            // 只在旋转把贴合值顶上去时才被撑大（否则会露出底色）。
+                            // 倍数随后按新角度重算，仍然 > 1，所以双击/捏合依旧缩得回去。
+                            val endTotal = if (zoomed) maxOf(fromTotal, goalFill) else goalFill
+                            // 平移也要跟着动画走。旋转/缩放一变，可拖范围（clampPan 的上限）
+                            // 就变了：如果只在动画最后夹一次，照片会在收尾那一帧"闪"到新边界上 ——
+                            // 放大后中心偏离时最明显，那是一下子被拉回居中的位置。
+                            val endOffset = clampPan(
+                                fromOffset, baseW * endTotal, baseH * endTotal, goal, geoBox
+                            )
+                            settleAngle = goal
+                            animating = true
+                            snapJob = scope.launch {
+                                var done = false
+                                try {
+                                    Animatable(0f).animateTo(
+                                        1f,
+                                        tween(SNAP_MS, easing = FastOutSlowInEasing)
+                                    ) {
+                                        val deg = fromRot + (goal - fromRot) * value
+                                        rotation = deg
+                                        // 走向目标倍率，但**每一帧都不许低于当前角度所需的贴合值**。
+                                        // 混合值（fromTotal 与贴合值之间）在旋转把贴合值顶高时，
+                                        // 中间那几帧会落在贴合值下面 —— 那就是"四周露底色"，
+                                        // 回弹的 260ms 里看着是白框一闪，直到动画结束才重新贴住灯箱。
+                                        val need = fillAt(deg, value)
+                                        total = snapTotal(fromTotal, endTotal, need, value, zoomed)
+                                        // 平移与缩放同一条进度，且每帧按当前角度夹一次，
+                                        // 这样"越转越拖不动"也是连续的，不会等到最后才缩回来。
+                                        offset = clampPan(
+                                            Offset(
+                                                fromOffset.x + (endOffset.x - fromOffset.x) * value,
+                                                fromOffset.y + (endOffset.y - fromOffset.y) * value
+                                            ),
+                                            baseW * total, baseH * total, deg, geoBox
+                                        )
+                                    }
+                                    done = true
+                                } finally {
+                                    // 被新手势掐掉时不写终值：直接跳到终值会看着"闪一下"，
+                                    // 让新手势从当前角度接着来更自然。
+                                    if (done) {
+                                        rotation = snapped.toFloat()
+                                        // 收尾同样不许低于贴合值：endTotal 是用收尾时的 box 算的，
+                                        // 若这一帧 box 已经变了，直接写会露出底色。
+                                        total = maxOf(endTotal, goalFill)
+                                        offset = clampPan(
+                                            endOffset, baseW * total, baseH * total, rotation, geoBox
+                                        )
+                                        zoomLevel = levelOf(total, goal)
+                                    }
+                                    animating = false
+                                    snapJob = null
+                                }
+                            }
+                            onZoomChanged(zoomed)
+                        }
+                    }
+                    // 缩放 + 平移（屏幕坐标系，必须在旋转之外）
+                    .graphicsLayer {
+                        // 全部用**这一帧**的 `size` 现算：`box` 是 onSizeChanged 写的，比布局晚一帧，
+                        // 拿它算旋转过的照片（fill 随灯箱高度变）边缘就会一帧大、一帧小地闪。
+                        val w = size.width.toInt()
+                        val h = size.height.toInt()
+                        if (w > 0 && h > 0 && bw > 0 && bh > 0) {
+                            // 有效画布：高度有下限 —— 抽屉往上收时照片不跟着缩小
+                            val effH = maxOf(h, floorHeightPx)
+                            // ContentScale.Fit 这一帧实际用的比例（照片的布局尺寸由它决定）
+                            val cNode = containRotated(bw, bh, 0f, w, h)
+                            // 有效画布下的贴合比例，倍率都是相对它算的
+                            val cEff = containRotated(bw, bh, 0f, w, effH)
+                            val fillNow = if (cEff > 0f) {
+                                containRotated(bw, bh, rotation, w, effH) / cEff
+                            } else 1f
+                            val t = when {
+                                // 手势 / 动画期间 total 才是"跟手"的那个量
+                                gesturing || animating -> total
+                                // 没放大：贴着灯箱
+                                zoomLevel <= 1f + FILL_EPS -> fillNow
+                                // 放大：不小于灯箱，也不小于已定下的大小（拖抽屉不缩）
+                                else -> maxOf(total, fillNow * zoomLevel)
+                            }
+                            // 最后一道保险：不在任何阶段低于贴合值，再多画 0.1% 盖掉亚像素误差。
+                            // 手势（尤其"旋转+缩放"同时进行）和动画的中间帧都可能算出偏小的倍率，
+                            // 那就会在边缘露出一条底色 —— 看着就是"闪一下"。
+                            val s = maxOf(t, fillNow) * FILL_OVERDRAW *
+                                (if (cNode > 0f) cEff / cNode else 1f)
+                            scaleX = s
+                            scaleY = s
+                            translationX = offset.x
+                            // 灯箱被抽屉压矮时把照片"留在原地"：不清这一项，照片会跟着画布中心
+                            // 一起上移，看着像被抽屉顶着走。
+                            translationY = offset.y + (floorHeightPx - h).coerceAtLeast(0) / 2f
+                        }
+                    }
+                    // 只负责旋转
                     .graphicsLayer { rotationZ = rotation }
             )
         }
     }
 }
 
-/** 参数区的小标题 */
+// ---------------------------------------------------------------------------
+// 抽屉里的卡片
+//
+// 一套观感：页面背景（background）+ 卡片（surface）往上一档，
+// 圆角 14dp、间距 10dp，横向内边距 14dp。所有文字只用 AppText 五档，不写裸 sp。
+// ---------------------------------------------------------------------------
+
+/** 一张信息卡：白底圆角容器。间距由调用方的 Modifier 给，不在这里写死 */
 @Composable
-private fun SectionTitle(text: String) {
-    Text(
-        text,
-        fontSize = AppText.Body,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(bottom = 2.dp)
+private fun InfoCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(SHEET_CARD_CORNER))
+            .background(MaterialTheme.colorScheme.surface),
+        content = content
     )
 }
 
-/** 纯文字链接（带水波纹），用于「诊断 / 删除 / 还原 / 保存方向 / 更多打开方式」 */
+/** 仪表卡里的一格：前缀（f/、ISO）+ 数字 + 后缀（s、mm） */
+private data class GaugeCell(
+    val label: String,
+    val prefix: String = "",
+    val value: String,
+    val suffix: String = ""
+)
+
+/** 35mm 等效焦距这一行的名字，两处都要用，别写两遍字符串 */
+private const val EQUIV_FOCAL = "等效焦距"
+
+/** 仪表卡里显示哪一个焦距：有等效焦距就用它，否则用实际焦距 */
+private fun gaugeFocalKey(p: ShootingParams): String? = when {
+    !p.focal35.isNullOrBlank() -> EQUIV_FOCAL
+    !p.focal.isNullOrBlank() -> "焦距"
+    else -> null
+}
+
+/**
+ * 曝光四要素，「光圈 / 快门 / 感光度 / 焦距」。
+ *
+ * 值都是从 EXIF 格式化好的串（`f/1.6`、`1/100 s`、`300`、`24 mm`），
+ * 这里按"单位小、数字大"的方式拆开摆，扫一眼就能对上号。
+ * 没有曝光信息的（视频、截图）退化成文件本身的三个特征，免得最低档露出空白。
+ */
+private fun gaugeCells(p: ShootingParams): List<GaugeCell> {
+    val list = buildList {
+        p.aperture?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (raw.startsWith("f/")) add(GaugeCell("光圈", "f/", raw.removePrefix("f/")))
+            else add(GaugeCell("光圈", "", raw))
+        }
+        p.shutter?.takeIf { it.isNotBlank() }?.let { raw ->
+            add(GaugeCell("快门", "", raw.removeSuffix(" s").trim(), "s"))
+        }
+        p.iso?.takeIf { it.isNotBlank() }?.let { raw ->
+            // 只显示数字：单位由下面那行「感光度」说明，前面再挂个 ISO 就显得挤
+            val num = raw.trim().let { if (it.startsWith("ISO", true)) it.substring(3).trim() else it }
+            add(GaugeCell("感光度", "", num))
+        }
+        // 有等效焦距就优先它（35mm 等效更接近实际观感），没有才退回实际焦距
+        val focalKey = gaugeFocalKey(p)
+        val focalRaw = if (focalKey == EQUIV_FOCAL) p.focal35 else p.focal
+        focalRaw?.takeIf { it.isNotBlank() }?.let { raw ->
+            add(
+                GaugeCell(
+                    focalKey!!,
+                    "",
+                    raw.removeSuffix("mm").removeSuffix(" mm").trim(),
+                    "mm"
+                )
+            )
+        }
+    }
+    if (list.isNotEmpty()) return list
+    return buildList {
+        add(GaugeCell("图像格式", "", p.format.uppercase().ifBlank { "—" }))
+        add(GaugeCell("文件大小", "", ParamsFormat.formatBytes(p.fileSize)))
+        if (p.width > 0 && p.height > 0) add(GaugeCell("分辨率", "", "${p.width}×${p.height}"))
+    }
+}
+
+/** 光圈 / 快门 / 感光度 / 焦距 —— 抽屉收到最低档时，露出来的就是这一张 */
 @Composable
-private fun LinkText(
-    text: String,
-    color: Color = MaterialTheme.colorScheme.primary,
+private fun GaugeCard(params: ShootingParams, modifier: Modifier = Modifier) {
+    val cells = gaugeCells(params)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(SHEET_CARD_CORNER))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 6.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        cells.forEach { cell ->
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // 基线对齐：小字（f/、s、mm）和大数字坐在同一条基线上，
+                // 用 Bottom 对齐时小字会被自己字体的下缘抬高半行，看着像浮在中间。
+                Row {
+                    if (cell.prefix.isNotEmpty()) {
+                        Text(
+                            cell.prefix,
+                            fontSize = AppText.Label,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.alignByBaseline()
+                        )
+                    }
+                    Text(
+                        cell.value,
+                        fontSize = AppText.Emphasis,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.alignByBaseline()
+                    )
+                    if (cell.suffix.isNotEmpty()) {
+                        Text(
+                            cell.suffix,
+                            fontSize = AppText.Label,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.alignByBaseline()
+                        )
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    cell.label,
+                    fontSize = AppText.Label,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 时间：两张并排的小卡片（拍摄 / 修改）。
+ *
+ * 每张卡是"名称 + 尖角"一行、"日期 + 时刻"一行 —— 比原来横贯整行的两行更紧凑，
+ * 也把两个时间摆在同一水平线上，对照着看时差更直观。点整张卡就是「设置时间」。
+ */
+@Composable
+private fun TimeCard(
+    item: PhotoItem,
+    target: TargetTimes,
+    onEditShot: () -> Unit,
+    onEditModify: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = SHEET_GAP),
+        horizontalArrangement = Arrangement.spacedBy(SHEET_GAP)
+    ) {
+        TimeTile("拍摄时间", item.exifTime, target.shot, Modifier.weight(1f), onEditShot)
+        TimeTile("修改时间", item.mediaModify, target.modify, Modifier.weight(1f), onEditModify)
+    }
+    // 「这个格式改不了拍摄时间」不放这儿：它只在**改拍摄时间**这一步才有意义，
+    // 平时挂在抽屉里是噪音，还会把两张并排的时间卡顶出一段空白。
+    // 现在挪进「设置拍摄时间」对话框，只在真要去改的时候提示一次。
+}
+
+/**
+ * 一张时间小卡：左上名称、右上尖角，下面「日期 + 时刻」。
+ *
+ * 有待写入的新值时，再补一行「→ MM-dd HH:mm」（主色）—— 卡片只有半屏宽，
+ * 完整时间串放不下，省掉年份仍然看得懂。
+ */
+@Composable
+private fun TimeTile(
+    label: String,
+    old: LocalDateTime?,
+    target: LocalDateTime?,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Text(
-        text,
-        fontSize = AppText.Body,
-        fontWeight = FontWeight.SemiBold,
-        color = color,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+    val changed = target != null && target != old
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(SHEET_CARD_CORNER))
+            .background(MaterialTheme.colorScheme.surface)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-    )
+            // 左右留白和参数卡保持同一档（14dp/10dp）：几张小卡排在一起时，
+            // "拍摄时间""拍摄设备"这些标签的左边缘要在同一条竖线上
+            .padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 11.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                label,
+                fontSize = AppText.Label,
+                color = muted,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = muted.copy(alpha = 0.55f),
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        if (old == null) {
+            // 没有时间就一个加粗的破折号，占一行高度、不推动布局；
+            // 写「未知」再加一行「→ 目标时间」会把卡片撑高，两张并排时高度还对不上
+            Text(
+                "-",
+                fontSize = AppText.Body,
+                fontWeight = FontWeight.SemiBold,
+                color = muted
+            )
+        } else {
+            Row(verticalAlignment = Alignment.Bottom) {
+                // 年月日是"哪天"，加粗；时分是细节，常规字重
+                Text(
+                    old.format(DATE_FMT),
+                    fontSize = AppText.Body,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Spacer(Modifier.width(5.dp))
+                // 时分同样加粗（和日期等重），但降一级颜色：日期是"哪天"，时分是补充
+                Text(
+                    old.format(CLOCK_FMT),
+                    fontSize = AppText.Body,
+                    fontWeight = FontWeight.SemiBold,
+                    color = muted,
+                    maxLines = 1
+                )
+            }
+        }
+        // 原本就没有时间的，不显示"→ 新时间"：那行是给"改时间"做对照用的，没有原文无从对照
+        if (changed && old != null) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "→ ${target!!.format(SHORT_TIME_FMT)}",
+                fontSize = AppText.Caption,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1
+            )
+        }
+    }
 }
+
+/** 位置：一行地名（点开地图），下面一行经纬度 / 海拔 */
+@Composable
+private fun LocationCard(
+    item: PhotoItem,
+    place: Pair<Boolean, String?>,
+    onShowMap: () -> Unit,
+    onSetLocation: () -> Unit
+) {
+    val p = item.params
+    val coord = p.gpsLabel
+    val known = coord != null
+    val primary = MaterialTheme.colorScheme.primary
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    InfoCard(Modifier.padding(top = SHEET_GAP)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { if (known) onShowMap() else onSetLocation() }
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.Place,
+                    contentDescription = null,
+                    tint = if (known) primary else muted.copy(alpha = 0.6f),
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (!known) "无位置信息"
+                    else if (place.first) "查询中…"
+                    else place.second ?: "未知地点",
+                    fontSize = AppText.Body,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (known) MaterialTheme.colorScheme.onSurface else muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!known) {
+                    Text("添加位置", fontSize = AppText.Label, color = primary)
+                }
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = muted.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(start = 4.dp).size(16.dp)
+                )
+            }
+            if (known) {
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    GeoCell("经纬度", coord, Modifier.weight(1f))
+                    // 海拔缺失/为 0 时统一显示英文连字符，跟参数表里其它缺值一致
+                    GeoCell(
+                        "海拔",
+                        ParamsFormat.altitudeDisplay(p.altitude)?.takeIf { it != "—" } ?: "-"
+                    )
+                }
+                p.gpsSourceLabel?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, fontSize = AppText.Caption, color = muted)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 一格参数：小标签 + 单行值（超长省略）。
+ *
+ * 长按弹完整内容的开关 [tipOnLongPress] **默认关闭**：只有"确实会被截断、又确实需要看全"
+ * 的格子（目前只有「拍摄设备」）才打开。给每一格都挂 tooltip 是噪音 ——
+ * 大多数值本来就一眼看全，长按弹出跟眼前一样的内容，还多占一层手势。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ParamCell(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    tipOnLongPress: Boolean = false
+) {
+    if (!tipOnLongPress) {
+        CellContent(label, value, modifier)
+        return
+    }
+    var truncated by remember(value) { mutableStateOf(false) }
+    val tip = rememberTooltipState()
+    val scope = rememberCoroutineScope()
+    TooltipBox(
+        // 浮层离手指远一点：贴着格子边缘弹的话，正好被按压的那根手指挡住
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(TIP_GAP),
+        tooltip = {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.inverseSurface,
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                shadowElevation = 6.dp
+            ) {
+                Text(
+                    value,
+                    fontSize = AppText.Body,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        },
+        state = tip,
+        focusable = false,
+        // weight 必须挂在 TooltipBox 这一层：它内部的内容会套进一个 Box，
+        // 挂在里面的 Column 上就成了"非 Row 子项"的 weight，会被直接忽略（两列会塌成内容宽）
+        modifier = modifier
+    ) {
+        CellContent(
+            label = label,
+            value = value,
+            // 整格（名称 + 值）都是长按区域：只压值那一行太细，手指按不准
+            modifier = Modifier.pointerInput(value, truncated) {
+                if (!truncated) return@pointerInput
+                detectTapGestures(
+                    onLongPress = {
+                        scope.launch { tip.show() }
+                        // 长按松手后 tooltip 自己也得退场，否则会一直挂在那儿
+                        scope.launch {
+                            delay(2600)
+                            tip.dismiss()
+                        }
+                    }
+                )
+            }
+        )
+    }
+}
+
+/** 一格的排版本体：上面小标签、下面单行值；[onValueLayout] 用来判断值有没有被截断 */
+@Composable
+private fun CellContent(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    onValueLayout: (TextLayoutResult) -> Unit = {}
+) {
+    Column(modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        Text(
+            label,
+            fontSize = AppText.Label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            value,
+            fontSize = AppText.Body,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = onValueLayout
+        )
+    }
+}
+
+/** 位置卡里的一小声「标签 + 值」 */
+@Composable
+private fun GeoCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(
+            label,
+            fontSize = AppText.Label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            value,
+            fontSize = AppText.Body,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** 两列表格卡：拍摄参数用 */
+@Composable
+private fun GridCard(
+    rows: List<Pair<String, String>>,
+    modifier: Modifier = Modifier
+) {
+    if (rows.isEmpty()) return
+    InfoCard(modifier) {
+        Column(Modifier.padding(horizontal = 14.dp).padding(top = 10.dp, bottom = 10.dp)) {
+            ParamGrid(rows, tipKeys = setOf(ShootingParams.ROW_DEVICE))
+        }
+    }
+}
+
+/**
+ * 两列等宽网格。
+ *
+ * 每一行**固定两个槽位**，而不是"有几个塞几个"：格子里的组件（尤其包了 TooltipBox 的那格）
+ * 参与测量时不能反过来影响列宽，否则长名字那格会把右边那格挤掉，看着就像它单独占了一行。
+ */
+@Composable
+private fun ParamGrid(rows: List<Pair<String, String>>, tipKeys: Set<String> = emptySet()) {
+    Column(Modifier.fillMaxWidth()) {
+        rows.chunked(2).forEach { line ->
+            Row(Modifier.fillMaxWidth()) {
+                repeat(2) { i ->
+                    Box(Modifier.weight(1f)) {
+                        line.getOrNull(i)?.let { row ->
+                            ParamCell(
+                                label = row.first,
+                                value = row.second,
+                                tipOnLongPress = row.first in tipKeys
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 文件信息：格式/大小/分辨率/色彩空间 + 存储路径（右侧一个复制） */
+@Composable
+private fun FileCard(item: PhotoItem, onCopyPath: () -> Unit) {
+    val rows = item.params.groups()
+        .firstOrNull { it.title == ShootingParams.GROUP_IMAGE }?.rows
+        .orEmpty()
+    InfoCard(Modifier.padding(top = SHEET_GAP)) {
+        Column(Modifier.padding(horizontal = 14.dp).padding(top = 10.dp)) {
+            ParamGrid(rows)
+        }
+        // 存储路径：不放"复制"按钮，整块长按复制（路径本身很长，按钮挤在右边只会让它更窄）
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .padding(top = 2.dp, bottom = 10.dp)
+                .pointerInput(item.path) {
+                    detectTapGestures(onLongPress = { onCopyPath() })
+                }
+                .padding(vertical = 4.dp)
+        ) {
+            Text(
+                "存储路径",
+                fontSize = AppText.Label,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                item.path,
+                fontSize = AppText.Label,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = AppText.Emphasis
+            )
+        }
+    }
+}
+
+/**
+ * 拍摄参数两列：去掉已经在仪表卡里占过位的曝光四要素。
+ *
+ * 焦距只排除**真正摆进仪表卡的那个**：有等效焦距时仪表卡显示等效焦距，
+ * 实际焦距（焦距）就该留在参数表里；反过来也一样。
+ */
+private fun paramGridRows(p: ShootingParams): List<Pair<String, String>> {
+    val gaugeKeys = mutableSetOf("光圈", "快门", "感光度")
+    gaugeFocalKey(p)?.let { gaugeKeys.add(it) }
+    return p.groups()
+        .firstOrNull { it.title == ShootingParams.GROUP_PARAMS }?.rows
+        .orEmpty()
+        .filterNot { it.first in gaugeKeys }
+}
+
+private val DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+private val CLOCK_FMT = DateTimeFormatter.ofPattern("HH:mm")
+private val SHORT_TIME_FMT = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
 /**
  * 这张照片在某个角度下，"完整放进 w×h 的框"需要的比例系数。
@@ -811,6 +1517,23 @@ private fun LinkText(
  *
  * 取 min 所以永远不会溢出灯箱 —— 这一点是"旋转后不许被抽屉/顶栏压住"的保证。
  */
+/**
+ * 让"旋转 θ 后的照片"**铺满**灯箱所需的倍数（cover：至少盖住整个灯箱）。
+ *
+ * 与 [containRotated] 的区别只在最后一步：那边取 `min`（完整放下，四周可能留白），
+ * 这边取 `max`（铺满，长边方向会裁掉一点）。
+ */
+internal fun coverRotated(bw: Int, bh: Int, rotationDeg: Float, w: Int, h: Int): Float {
+    if (bw <= 0 || bh <= 0 || w <= 0 || h <= 0) return 1f
+    val r = ((rotationDeg % 360f) + 360f) % 360f
+    val rad = Math.toRadians(r.toDouble())
+    val c = kotlin.math.abs(kotlin.math.cos(rad)).toFloat()
+    val s = kotlin.math.abs(kotlin.math.sin(rad)).toFloat()
+    val bwf = bw.toFloat()
+    val bhf = bh.toFloat()
+    return maxOf(w / (bwf * c + bhf * s), h / (bwf * s + bhf * c))
+}
+
 internal fun containRotated(bw: Int, bh: Int, rotationDeg: Float, w: Int, h: Int): Float {
     if (bw <= 0 || bh <= 0 || w <= 0 || h <= 0) return 1f
     val r = ((rotationDeg % 360f) + 360f) % 360f
@@ -846,8 +1569,33 @@ internal fun nearestRightAngle(deg: Float): Float = Math.round(deg / 90f) * 90f
  */
 private const val ZOOM_DEAD_ZONE = 0.02f
 
-/** 双击放大到的倍数 */
+/** 双击放大到的倍数（相对"贴住灯箱"的大小，也就是双击前看到的多大就 ×2.5） */
 private const val DOUBLE_TAP_ZOOM = 2.5f
+
+/** 放大倍数上限（相对贴合值）。再大只是看糊了的像素，还会让拖动变得没法控制 */
+private const val MAX_ZOOM = 6f
+
+/**
+ * 判定"已经贴住灯箱"的相对容差。
+ *
+ * 用相对值而不是 0.01 这样的绝对值：贴合倍率本身在不同角度/灯箱高度下从 0.6 到 2 不等，
+ * 绝对值在大倍率下会宽到把一次轻度放大也当成"没放大"，双击就永远回不到贴合。
+ */
+private const val FILL_EPS = 0.01f
+
+/**
+ * 贴边时的过绘系数（0.1%，在 1080p 上也就 1~2 像素）。
+ *
+ * 贴合倍率是"除一下再乘回去"算出来的，末位误差会让照片比灯箱小 1 个像素 ——
+ * 那一像素在灯箱底色上就是一条会闪的亮/暗线。宁可多画一点点，多出来的被 `clipToBounds` 裁掉。
+ */
+private const val FILL_OVERDRAW = 1.001f
+
+/** 松手后吸附到直角的时长。太短显得硬，太长会觉得"拖泥带水" */
+private const val SNAP_MS = 260
+
+/** 双击放大 / 还原的时长 */
+private const val ZOOM_MS = 240
 
 /** 旋转死区（度）：小于这个角度的抖动不算"要旋转"。6° 是"滤掉抖动"与"跟手"的折中 */
 private const val ROT_DEAD_ZONE = 6f
@@ -901,6 +1649,44 @@ internal fun clampPan(
     val maxX = kotlin.math.max(0f, (bboxW - box.width) / 2f)
     val maxY = kotlin.math.max(0f, (bboxH - box.height) / 2f)
     return Offset(off.x.coerceIn(-maxX, maxX), off.y.coerceIn(-maxY, maxY))
+}
+
+/**
+ * 灯箱尺寸变化后，照片该多大。
+ *
+ * - 倍数 1（没放大）→ 恒等于贴合值：拖抽屉时照片跟着长、跟着缩，边缘始终贴住。
+ * - 倍数 > 1（放大）→ `fill × 倍数` 与当前大小取大者：灯箱变大时照片跟着长，
+ *   灯箱变小时**不缩**（溢出得更多而已）。
+ *
+ * 关键是不能在这里把倍数磨平：老写法 `max(total, fill)` 会在灯箱反超时把 total 顶成 fill，
+ * 于是"用户放大过"这件事丢了，照片卡在贴合值上 —— 双击只会更放大、捏合也收不回来。
+ */
+internal fun followBox(total: Float, fill: Float, level: Float): Float =
+    if (level <= 1f + FILL_EPS) fill else maxOf(total, fill * level)
+
+/**
+ * 把"绘制倍率 / 贴合值"换算成倍数（相对贴合值）。
+ *
+ * 贴近合值的一律收敛成 1：留 1.0001 这种尾巴会让"双击该放大还是该还原"的判断永远摇摆。
+ */
+internal fun zoomLevelOf(total: Float, fill: Float): Float {
+    if (fill <= 0f) return 1f
+    val l = total / fill
+    return if (l <= 1f + FILL_EPS) 1f else l.coerceAtMost(MAX_ZOOM)
+}
+
+/**
+ * 吸附动画某一帧的倍率。
+ *
+ * 起点值 [from] 与终点值 [end] 之间做混合，但**下限是这一帧角度所需的贴合值 [need]**。
+ *
+ * 为什么必须夹：混合值只在两个端点之间，而从"转了一半的角度"回弹时，贴合值是往直角方向
+ * 单调**变大**的（45° 附近最小），于是中间几帧混合值落在贴合值下面 —— 照片四周露出灯箱底色，
+ * 看着就是"回弹之后白框闪一下，直到动画结束才重新贴住"。
+ */
+internal fun snapTotal(from: Float, end: Float, need: Float, p: Float, zoomed: Boolean): Float {
+    val blend = if (zoomed) from + (end - from) * p else from + (need - from) * p
+    return maxOf(blend, need)
 }
 
 /**

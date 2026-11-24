@@ -93,9 +93,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        // 应用真正的出口：只有这里才释放那个单例 MapView。
-        // 旋转、字体大小之类的配置变化也会走 onDestroy，那时不能销毁 —— 页面还要复用它。
-        if (isFinishing) MapCore.destroy()
+        // 退出应用：只把那个单例 MapView 停下并摘下，**不销毁**。
+        // 销毁会走 SDK 的原生 destroySurface 路径，在 Android 16 上会 SIGABRT
+        // （见 MapCore 类注释里的墓碑）。进程结束时系统会把内存一起收走。
+        if (isFinishing) MapCore.sleep()
         super.onDestroy()
     }
 

@@ -11,3 +11,8 @@ build/
 .gradle/
 *.apk
 *.aab
+
+# IDE 与系统杂项
+.idea/
+*.iml
+.DS_Store

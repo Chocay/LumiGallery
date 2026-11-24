@@ -1,6 +1,9 @@
 package com.alpher.phototime
 
 import androidx.exifinterface.media.ExifInterface
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -55,6 +58,20 @@ object ExifOps {
         fun attr(tag: String): String? =
             runCatching { e.getAttribute(tag)?.trim()?.takeIf { it.isNotEmpty() } }.getOrNull()
 
+        /**
+         * 读"规范上是 ASCII"的文本标签（Make / Model / 镜头 / 软件）。
+         *
+         * 不少机型把 UTF-8（甚至 GBK）字节直接写进这些 ASCII 标签，ExifInterface 按 ASCII
+         * 解码时每个非 ASCII 字节都变成 '?' —— 界面上就是"设备名里一串问号"。
+         * 一旦发现 '?'，回读原始字节，按 UTF-8 → GB18030 严格重解一次。
+         */
+        fun textAttr(tag: String): String? {
+            val plain = attr(tag)
+            if (plain == null || '?' !in plain) return plain
+            val raw = runCatching { e.getAttributeBytes(tag) }.getOrNull()
+            return decodeExifText(raw) ?: plain
+        }
+
         fun intAttr(tag: String): Int? =
             runCatching { e.getAttributeInt(tag, Int.MIN_VALUE) }
                 .getOrNull()
@@ -63,10 +80,10 @@ object ExifOps {
         val latLong = runCatching { e.latLong }.getOrNull()
 
         return ShootingParams(
-            make = attr(ExifInterface.TAG_MAKE),
-            model = attr(ExifInterface.TAG_MODEL),
-            lens = attr(ExifInterface.TAG_LENS_MODEL),
-            software = attr(ExifInterface.TAG_SOFTWARE),
+            make = textAttr(ExifInterface.TAG_MAKE),
+            model = textAttr(ExifInterface.TAG_MODEL),
+            lens = textAttr(ExifInterface.TAG_LENS_MODEL),
+            software = textAttr(ExifInterface.TAG_SOFTWARE),
             aperture = ParamsFormat.aperture(attr(ExifInterface.TAG_F_NUMBER)),
             shutter = ParamsFormat.shutter(attr(ExifInterface.TAG_EXPOSURE_TIME)),
             iso = ParamsFormat.iso(
@@ -262,3 +279,30 @@ object ExifOps {
         return String.format("%s%02d:%02d", sign, m / 60, m % 60)
     }
 }
+
+/**
+ * 把 EXIF 文本标签的**原始字节**解码成字符串。
+ *
+ * EXIF 规范里 Make / Model 是 ASCII，但有的机型直接塞 UTF-8 或 GBK 字节。
+ * 先用严格 UTF-8 试（解不出就是非法序列，直接放弃），再用 GB18030 兜一次
+ * —— GB18030 对单字节几乎来者不拒，所以只在结果里出现非 ASCII 字符时才认。
+ * 尾部补的 NUL / 空格（TIFF 对齐填充）一并剥掉。
+ */
+internal fun decodeExifText(raw: ByteArray?): String? {
+    if (raw == null || raw.isEmpty()) return null
+    var end = raw.size
+    while (end > 0 && (raw[end - 1] == 0.toByte() || raw[end - 1] == ' '.code.toByte())) end--
+    if (end == 0) return null
+    val bytes = raw.copyOf(end)
+    decodeStrict(bytes, Charsets.UTF_8)?.let { return it }
+    return decodeStrict(bytes, Charset.forName("GB18030"))?.takeIf { s -> s.any { it.code > 0x7F } }
+}
+
+/** 严格解码：遇到非法/无法映射的字节返回 null，绝不拿 '?' 顶上 */
+private fun decodeStrict(bytes: ByteArray, charset: Charset): String? = runCatching {
+    charset.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+        .decode(ByteBuffer.wrap(bytes))
+        .toString()
+}.getOrNull()?.trim()?.removePrefix("\uFEFF")?.trim()?.takeIf { it.isNotEmpty() }

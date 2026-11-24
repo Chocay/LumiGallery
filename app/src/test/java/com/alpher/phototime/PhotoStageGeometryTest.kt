@@ -4,6 +4,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import com.alpher.phototime.ui.clampPan
 import com.alpher.phototime.ui.containRotated
+import com.alpher.phototime.ui.coverRotated
+import com.alpher.phototime.ui.followBox
+import com.alpher.phototime.ui.snapTotal
+import com.alpher.phototime.ui.zoomLevelOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -81,5 +85,112 @@ class PhotoStageGeometryTest {
                 assertTrue(out.y <= kotlin.math.max(0f, (bboxH - box.height) / 2f) + 0.01f)
             }
         }
+    }
+
+    @Test
+    fun rotated_photo_covers_the_box() {
+        // 旋转后要求"铺满灯箱"：至少一个方向正好等于灯箱，另一个方向只会更大（裁掉一点）
+        val box = IntSize(1080, 800)
+        for ((bw, bh) in listOf(600 to 800, 1200 to 800, 800 to 800)) {
+            for (deg in listOf(90f, 270f)) {
+                val k = coverRotated(bw, bh, deg, box.width, box.height)
+                val rad = Math.toRadians(deg.toDouble())
+                val c = kotlin.math.abs(kotlin.math.cos(rad)).toFloat()
+                val sn = kotlin.math.abs(kotlin.math.sin(rad)).toFloat()
+                val outW = (bw * c + bh * sn) * k
+                val outH = (bw * sn + bh * c) * k
+                // 不会留白：两个方向都不小于灯箱
+                assertTrue("宽 $outW < ${box.width}", outW >= box.width - 0.5f)
+                assertTrue("高 $outH < ${box.height}", outH >= box.height - 0.5f)
+                // 且至少一边正好贴着（没被放大过头）
+                val flush = kotlin.math.abs(outW - box.width) < 0.5f ||
+                    kotlin.math.abs(outH - box.height) < 0.5f
+                assertTrue("旋转 $deg 后没有贴边：$outW x $outH", flush)
+            }
+        }
+    }
+
+    @Test
+    fun cover_is_never_smaller_than_contain() {
+        val box = IntSize(1080, 800)
+        for (deg in listOf(0f, 45f, 90f, 135f, 180f, 270f)) {
+            val contain = containRotated(600, 800, deg, box.width, box.height)
+            val cover = coverRotated(600, 800, deg, box.width, box.height)
+            assertTrue("角度 $deg：cover($cover) < contain($contain)", cover >= contain - 0.0001f)
+        }
+    }
+
+    // ---- 拖抽屉时"放大倍数"必须活着 ----
+
+    @Test
+    fun unzoomed_photo_always_follows_box() {
+        // 倍数 1：灯箱变小 → 照片跟着小；变大 → 跟着大。两边都不能留白。
+        assertEquals(0.8f, followBox(total = 1.2f, fill = 0.8f, level = 1f), 0.0001f)
+        assertEquals(1.5f, followBox(total = 1.2f, fill = 1.5f, level = 1f), 0.0001f)
+    }
+
+    @Test
+    fun zoomed_photo_does_not_shrink_when_box_shrinks() {
+        // 放大后拖抽屉：灯箱变小，照片保持原大小（只是溢出更多）
+        assertEquals(1.8f, followBox(total = 1.8f, fill = 1.2f, level = 1.5f), 0.0001f)
+    }
+
+    @Test
+    fun zoom_level_survives_box_growing_past_photo() {
+        // 老 bug：灯箱长大到反超照片时 total 被顶成 fill，倍数被抹平 → 双击只会更放大、捏合收不回来。
+        // 现在灯箱反超后照片长到 "fill × 倍数"，倍数原样保留。
+        val level = 1.2f
+        val total = followBox(total = 1.2f, fill = 1.6f, level = level)
+        assertEquals(1.6f * level, total, 0.0001f)
+        assertEquals(level, zoomLevelOf(total, fill = 1.6f), 0.0001f)
+        // 也就是说：双击"还原"仍然有 20% 可以缩
+        assertTrue(total > 1.6f * 1.01f)
+    }
+
+    @Test
+    fun level_snaps_to_one_at_fill() {
+        assertEquals(1f, zoomLevelOf(total = 1.0f, fill = 1.0f), 0.0001f)
+        assertEquals(1f, zoomLevelOf(total = 1.005f, fill = 1.0f), 0.0001f)
+        assertEquals(1.5f, zoomLevelOf(total = 1.5f, fill = 1.0f), 0.0001f)
+        // 角度会让贴合值本身变化，倍数按"当前角度"的贴合值算
+        assertEquals(2f, zoomLevelOf(total = 2.6f, fill = 1.3f), 0.001f)
+    }
+
+    @Test
+    fun level_is_capped() {
+        assertEquals(6f, zoomLevelOf(total = 100f, fill = 1f), 0.0001f)
+    }
+
+    // ---- 回弹动画：任何一帧都不许比贴合值小 ----
+
+    @Test
+    fun snap_never_falls_below_fill_at_mid_angle() {
+        // 在 40° 松手回弹到 0°：贴合值从 ~0.7 一路涨回 1，混合值必然落在下面。
+        // 不许低于贴合值，否则那几帧四周会露底色（"回弹后闪一下直到撑满"）。
+        val from = 0.70f      // 40° 时的大小（手势结束时 total）
+        val end = 1.0f        // 0° 的贴合值
+        val deg30 = 0.80f     // 30° 的贴合值
+        val deg15 = 0.93f     // 15° 的贴合值
+        for (p in listOf(0f, 0.1f, 0.3f, 0.5f, 0.7f, 0.9f, 1f)) {
+            val need = when {
+                p < 0.5f -> deg30
+                else -> deg15
+            }
+            val t = snapTotal(from = from, end = end, need = need, p = p, zoomed = false)
+            assertTrue("p=$p 时 $t < 贴合值 $need", t >= need - 0.0001f)
+        }
+    }
+
+    @Test
+    fun snap_keeps_zoomed_size_when_it_is_bigger() {
+        val t = snapTotal(from = 2.5f, end = 2.5f, need = 1.2f, p = 0.5f, zoomed = true)
+        assertEquals(2.5f, t, 0.0001f)
+    }
+
+    @Test
+    fun snap_grows_when_rotation_needs_more_room() {
+        // 放大态但旋转把贴合值顶到比当前还大：必须跟着涨，不能留白
+        val t = snapTotal(from = 1.2f, end = 1.6f, need = 1.55f, p = 0.2f, zoomed = true)
+        assertTrue(t >= 1.55f - 0.0001f)
     }
 }

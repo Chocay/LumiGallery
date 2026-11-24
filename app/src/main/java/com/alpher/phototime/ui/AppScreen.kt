@@ -133,6 +133,7 @@ import com.alpher.phototime.rememberImage
 import com.alpher.phototime.TargetTimes
 import com.alpher.phototime.TimePlan
 import com.alpher.phototime.TimeResolver
+import com.alpher.phototime.TimeSource
 import com.alpher.phototime.TrackPoint
 import com.alpher.phototime.TrailExport
 import com.alpher.phototime.TrailFile
@@ -300,7 +301,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var viewerIndex by remember { mutableStateOf<Int?>(null) }
     /** 内置地图页要打的点；null = 不显示地图 */
     var mapPin by remember { mutableStateOf<MapPin?>(null) }
-    var editing by remember { mutableStateOf<PhotoItem?>(null) }
+    var editing by remember { mutableStateOf<Pair<PhotoItem, TimePart>?>(null) }
     var batchEditing by remember { mutableStateOf(false) }
     var applying by remember { mutableStateOf(false) }
     var progressDone by remember { mutableStateOf(0) }
@@ -591,6 +592,31 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     fun buildGpsPlan(p: GpsCluster.Params): GpsCluster.Plan =
         GpsCluster.plan(gpsSamples(), p)
 
+    /**
+     * 计划被清掉时补算。
+     *
+     * 以前这里什么都不做：计划一旦变成 null（写完一批位置、清过某张的坐标、
+     * 或者从某条分支里被置空），补全面板就永远停在「正在计算…」，
+     * 逐条预览更是整页空白 —— 而且**没有任何东西会把它算回来**。
+     * 进这两个页面时兜一次，保证「看得见的页面一定有数据」。
+     */
+    LaunchedEffect(currentRoute) {
+        if ((currentRoute == AppRoute.GPS || currentRoute == AppRoute.PREVIEW) && gpsPlan == null) {
+            gpsPlan = buildGpsPlan(gpsParams)
+        }
+    }
+
+    /**
+     * 坐标变了（写入 / 清除）之后重算计划。
+     *
+     * 以前是直接置 null：写完整批再退回补全面板，面板就只剩「正在计算…」，
+     * 预览页更是空白。就地重算，面板和预览立刻是新数据。
+     * 面板没开着（`gpsPlan == null`）时不必白算一遍。
+     */
+    fun refreshGpsPlan() {
+        if (gpsPlan != null) gpsPlan = buildGpsPlan(gpsParams)
+    }
+
     // ---------------------------------------------------------------- 回收站
 
     /**
@@ -736,8 +762,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             saveCache()
             // 清零，否则下一次「给单张设位置」会误弹出上次批量的进度框
             progressTotal = 0
-            gpsPlan = null
-            // 批量写完全部退出补全面板：留在面板上没有意义，而且计划已经作废
+            // 写成功的那批现在有坐标了，计划必须重算（而不是置空 ——
+            // 置空会让退回去的补全面板停在「正在计算…」）
+            refreshGpsPlan()
+            // 批量写完全部退出补全面板：留在逐条预览上没有意义
             popTo(AppRoute.GPS)
             // 全成功只 toast；有失败或媒体库没刷新才弹窗说明
             if (out.fail == 0 && out.mediaStale == 0) {
@@ -782,6 +810,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 }
             }
             gpsWorking = false
+            if (r.ok) {
+                // 这张刚有了坐标：预览里它不该再显示「会写入」，面板上的张数也要跟着变
+                refreshGpsPlan()
+            }
             saveCache()
             if (r.ok && r.warning == null) {
                 toast("已写入位置")
@@ -826,8 +858,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         )
                     )
                 }
-                // 补全面板的计划是按「谁有坐标」算的，这张刚变成没坐标，旧计划作废
-                gpsPlan = null
+                // 补全面板的计划是按「谁有坐标」算的，这张刚变成没坐标，旧计划作废后重算
+                refreshGpsPlan()
                 // 手动拖出来的位置也跟着作废：锚点都变了，那个调整不再有意义
                 gpsOverrides.remove(item.path)
             }
@@ -881,8 +913,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         )
                     )
                 }
-                // 补全面板/落点预览都是按「谁有坐标」算的，刚清完旧结果全部作废
-                gpsPlan = null
+                // 补全面板/落点预览都是按「谁有坐标」算的，刚清完旧结果全部作废后重算
+                refreshGpsPlan()
                 gpsDots = null
             }
             gpsWorking = false
@@ -1728,9 +1760,14 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         AppRoute.PICK -> {
             // 「位置选点」：显示推断依据 + 点地图 / 拖针改位置。
             // 关掉回上一页（详情页或逐条预览），点「确认」才写文件。
-            // 目标为 null 只可能出现在「刚确认完、正在出栈」的那一帧，什么都不画即可。
             val target = positionTarget
-            if (target != null) MapStage(
+            if (target == null) {
+                // 「确认 / 关闭」都是先清目标再出栈。可栈里可能还压着**另一层** PICK：
+                // 地图里点参考缩略图 → 详情页 → 再「设置位置」会再压一层，
+                // 返回时就会落到这个没有目标的空壳上。以前这里什么都不画 —— 白屏卡住。
+                // 自动出栈，把空壳一路排掉。
+                LaunchedEffect(Unit) { back() }
+            } else MapStage(
                 pin = null,
                 onClose = {
                     positionTarget = null
@@ -1795,7 +1832,16 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         AppRoute.PREVIEW -> {
             // 逐条预览：从补全面板按进来，返回栈自己会把它送回去
             val previewPlan = gpsPlan
-            if (previewPlan != null) GpsPreviewScreen(
+            if (previewPlan == null) {
+                // 计划正在补算（见上面那个 LaunchedEffect）：别留白屏，给一句提示
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "正在计算…",
+                        fontSize = AppText.Label,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else GpsPreviewScreen(
                 plan = previewPlan,
                 items = ordered,
                 writeLow = gpsParams.writeLowConfidence,
@@ -1829,7 +1875,15 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             // 详情页自己去翻的那一页。返回只做一件事：出栈 ——
             // 从网格进来就回网格，从逐条预览进来就回预览，从位置选点进来就回地图。
             val index = viewerIndex
-            if (index != null && viewerItems.isNotEmpty()) PhotoViewer(
+            if (index == null || viewerItems.isEmpty()) {
+                // 照片被删、相册重扫、或者浏览集合里的那张已经不在列表里：这里会是空的。
+                // 以前留一块白屏且只能靠返回键，现在直接把这一层弹掉。
+                LaunchedEffect(Unit) {
+                    viewerIndex = null
+                    viewerPaths = null
+                    back()
+                }
+            } else PhotoViewer(
                 items = viewerItems,
                 initialIndex = index,
                 targetOf = { targetOf(it) },
@@ -1838,7 +1892,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     viewerPaths = null
                     back()
                 },
-                onEditTime = { editing = it },
+                onEditTime = { item, field -> editing = item to field },
                 onDelete = { item -> deletePending = listOf(item) },
                 onDiagnose = { item ->
                     scope.launch {
@@ -2361,19 +2415,43 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         ProgressDialog(progressTitle, progressDone, progressTotal)
     }
 
-    // ---- 单张设置时间 ----
-    editing?.let { item ->
+    // ---- 单张设置时间：拍摄 / 修改 分别一个对话框 ----
+    editing?.let { (item, field) ->
         val t = targetOf(item)
         TimeEditorDialog(
-            title = "设置时间",
-            subject = item.name,
-            currentShot = item.exifTime?.format(FMT_FULL),
-            currentModify = item.mediaModify?.format(FMT_FULL),
+            title = if (field == TimePart.SHOT) "设置拍摄时间" else "设置修改时间",
+            field = field,
+            // 单张：标题已说明改哪一项，不再重复文件名和"现有拍摄/现有修改"
+            // 「使用推断时间」「跟随拍摄时间」直接填具体值，能看见也能改
+            guessFill = item.guessTime?.format(FMT_FULL),
+            followFill = t.shot?.format(FMT_FULL),
+            // 输入框下面只说"时间是从哪推断出来的"：值本身就在上面的框里，重复一遍是废话。
+            // 文件名来源带上去掉扩展名的文件名，能一眼核对是不是解错了。
+            // 格式改不了拍摄时间时（warning 那一支）不显示这行 —— 那里改了也没用。
+            guessNote = if (field == TimePart.SHOT && item.writable && item.guessTime != null) {
+                val where = when (item.guessSource) {
+                    TimeSource.EXIF -> "照片的 EXIF 信息"
+                    TimeSource.CONTAINER -> "视频头"
+                    TimeSource.FILENAME -> "文件名 ${item.name.substringBeforeLast('.')}"
+                    TimeSource.EPOCH -> "文件名时间戳 ${item.name.substringBeforeLast('.')}"
+                    TimeSource.MTIME -> "文件时间"
+                    else -> item.guessSource.label
+                }
+                "时间推断自$where"
+            } else null,
+            // 这个格式写不了 EXIF：只在真要去改拍摄时间时提示一次
+            warning = if (field != TimePart.MODIFY && !item.writable) {
+                "该文件格式无法修改拍摄时间"
+            } else null,
             initialShot = t.shot?.format(FMT_FULL) ?: "",
             initialModify = t.modify?.format(FMT_FULL) ?: "",
             onDismiss = { editing = null },
             onConfirm = { shot, modify, followShot, useGuess ->
-                patchPlan(item.path, TimeResolver.planOf(shot, modify, followShot, useGuess))
+                // 只改一项时，另一项已有的设置要保留：对话框只返回自己那一项，
+                // 直接透传会把另一个时间的计划清成 null。
+                val nShot = if (field == TimePart.MODIFY) t.shot else shot
+                val nModify = if (field == TimePart.SHOT) t.modify else modify
+                patchPlan(item.path, TimeResolver.planOf(nShot, nModify, followShot, useGuess))
                 editing = null
                 if (shot == null && modify == null && !followShot && !useGuess) {
                     // 两个输入框留空、两个开关都没开 = 没有任何修改请求。

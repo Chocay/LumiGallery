@@ -151,11 +151,34 @@ class ParamsFormatTest {
         assertEquals(1, groups.count { it.rows.any { r -> r.first == "分辨率" } })
         val params = groups.first { it.title == ShootingParams.GROUP_PARAMS }
         assertEquals(
-            listOf("设备" to "Xiaomi 14 Ultra", "光圈" to "f/1.8"),
+            listOf("拍摄设备" to "Xiaomi 14 Ultra", "光圈" to "f/1.8"),
             params.rows
         )
         assertEquals("Xiaomi 14 Ultra", p.cameraLabel)
         assertEquals("4000×3000", p.sizeLabel)
+    }
+
+    @Test
+    fun gps_label_uses_hemisphere_and_four_decimals() {
+        // 详情页要能直接抄给别人看：带半球、4 位小数，不是"29.674100, 106.784600"
+        assertEquals(
+            "29.6741°N, 106.7846°E",
+            ShootingParams(lat = 29.6741, lon = 106.7846).gpsLabel
+        )
+        assertEquals(
+            "33.8688°S, 70.6693°W",
+            ShootingParams(lat = -33.8688, lon = -70.6693).gpsLabel
+        )
+        assertNull(ShootingParams(lat = 29.0).gpsLabel)
+    }
+
+    @Test
+    fun camera_label_does_not_repeat_brand() {
+        // 有的机型 model 里已经带品牌：make=Xiaomi、model=Xiaomi 14，别拼成 "Xiaomi Xiaomi 14"
+        assertEquals("Xiaomi 14", ShootingParams(make = "Xiaomi", model = "Xiaomi 14").cameraLabel)
+        assertEquals("Xiaomi 14 Ultra", ShootingParams(make = "Xiaomi", model = "14 Ultra").cameraLabel)
+        assertEquals("Apple", ShootingParams(model = "Apple").cameraLabel)
+        assertEquals("未知设备", ShootingParams().cameraLabel)
     }
 
     @Test
@@ -198,11 +221,11 @@ class ParamsFormatTest {
         assertEquals(0, groups.count { it.title == "文件" })
         val image = groups.first { it.title == ShootingParams.GROUP_IMAGE }
         assertEquals(
-            listOf("格式" to "HEIC", "大小" to "3.0 MB", "分辨率" to "4000×3000", "时长" to "0:05"),
+            listOf("图像格式" to "HEIC", "文件大小" to "3.0 MB", "分辨率" to "4000×3000", "时长" to "0:05"),
             image.rows
         )
         // 只出现一次，不要在别处再来一份
-        assertEquals(1, groups.sumOf { g -> g.rows.count { it.first == "格式" } })
-        assertEquals(1, groups.sumOf { g -> g.rows.count { it.first == "大小" } })
+        assertEquals(1, groups.sumOf { g -> g.rows.count { it.first == "图像格式" } })
+        assertEquals(1, groups.sumOf { g -> g.rows.count { it.first == "文件大小" } })
     }
 }

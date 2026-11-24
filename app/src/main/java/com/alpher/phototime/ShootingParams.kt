@@ -112,6 +112,8 @@ data class ShootingParams(
          * 导致「位置信息」被当成普通参数组重复渲染。
          */
         const val GROUP_PARAMS = "拍摄参数"
+        /** 参数表里"设备"那一行：详情页靠它决定哪一格值得长按看全名 */
+        const val ROW_DEVICE = "拍摄设备"
         const val GROUP_IMAGE = "图像信息"
         const val GROUP_LOCATION = "位置信息"
 
@@ -137,12 +139,23 @@ data class ShootingParams(
         }
     }
 
-    /** 器材一行的紧凑写法：Xiaomi 14 Ultra */
+    /**
+     * 器材一行的紧凑写法：Xiaomi 14 Ultra。
+     *
+     * 很多机型的 model 本来就带品牌（`make = Xiaomi`、`model = Xiaomi 14`），
+     * 直接拼会变成 "Xiaomi Xiaomi 14"。model 以 make 开头时就只用 model。
+     */
     val cameraLabel: String
-        get() = listOfNotNull(
-            make?.takeIf { it.isNotBlank() },
-            model?.takeIf { it.isNotBlank() }
-        ).distinct().joinToString(" ").ifBlank { "未知设备" }
+        get() {
+            val m = make?.trim().orEmpty()
+            val d = model?.trim().orEmpty()
+            return when {
+                d.isEmpty() -> m.ifEmpty { "未知设备" }
+                m.isEmpty() -> d
+                d.startsWith(m, ignoreCase = true) -> d
+                else -> "$m $d"
+            }
+        }
 
     /** 曝光三要素：f/1.8 · 1/120s · ISO 400 */
     val exposureLabel: String
@@ -152,12 +165,22 @@ data class ShootingParams(
     val sizeLabel: String
         get() = if (width > 0 && height > 0) "$width×$height" else "—"
 
-    /** 坐标显示成 6 位小数，再给出半球，方便直接抄到别处 */
+    /**
+     * 坐标显示成 `29.6741°N, 106.7846°E` 这种形式。
+     *
+     * 带半球、4 位小数（约 10 米精度，够描述"在哪"）：直接抄给别人也不会像
+     * `29.674100, 106.784600` 那样分不清哪一个是纬度、正负号代表什么。
+     */
     val gpsLabel: String?
         get() {
             val a = lat ?: return null
             val b = lon ?: return null
-            return String.format("%.6f, %.6f", a, b)
+            return String.format(
+                java.util.Locale.US,
+                "%.4f°%s, %.4f°%s",
+                kotlin.math.abs(a), if (a >= 0) "N" else "S",
+                kotlin.math.abs(b), if (b >= 0) "E" else "W"
+            )
         }
 
     /**
@@ -167,7 +190,7 @@ data class ShootingParams(
         // 设备（镜头、软件）与曝光参数合并为一组「参数」：设备那一行写在最前面，
         // 不再单独占一组，少一屏标题、少一层滚动。
         val params = buildList {
-            add("设备" to cameraLabel)
+            add(ROW_DEVICE to cameraLabel)
             lens?.let { add("镜头" to it) }
             software?.let { add("软件" to it) }
             aperture?.let { add("光圈" to it) }
@@ -184,8 +207,8 @@ data class ShootingParams(
         // 格式和大小原本单独占一组「文件」，但那一组只有两行，还跟「图像信息」讲的是同一个东西，
         // 屏幕小的时候要多滚一屏。合并进「图像信息」，顺序按「这个文件是什么 → 画多大」来排。
         val image = buildList {
-            add("格式" to format.uppercase().ifBlank { "—" })
-            add("大小" to ParamsFormat.formatBytes(fileSize))
+            add("图像格式" to format.uppercase().ifBlank { "—" })
+            add("文件大小" to ParamsFormat.formatBytes(fileSize))
             // 分辨率读不出来（宽高缺失）就不显示这一行，不要拿占位符填空
             if (width > 0 && height > 0) add("分辨率" to sizeLabel)
             colorSpace?.let { add("色彩空间" to it) }

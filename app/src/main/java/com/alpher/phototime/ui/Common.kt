@@ -2,6 +2,7 @@ package com.alpher.phototime.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,16 +18,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,13 +48,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.alpher.phototime.RenameTemplate
 import com.alpher.phototime.TimeInfer
 import java.time.LocalDateTime
@@ -236,14 +248,30 @@ fun ParamRow(
  * 打开后不填具体值，而是让每张照片的修改时间等于**它自己**的拍摄时间。
  * 批量对话框只有一个输入框，填死一个值只能把一批改成同一时刻，这不是用户要的。
  */
+/** 时间对话框要编辑哪一项：详情页把"拍摄/修改"拆成了两个入口 */
+enum class TimePart { BOTH, SHOT, MODIFY }
+
 @Composable
 fun TimeEditorDialog(
     title: String,
-    subject: String,
+    /** 副标题（批量时是"将应用到 N 项"）；单张不传，整块不渲染 */
+    subject: String = "",
+    /** 只显示某一项时用；批量场景仍是 [TimePart.BOTH] */
+    field: TimePart = TimePart.BOTH,
     hint: String = "",
-    /** 当前值，紧贴文件名下方显示，方便对照着填新值 */
-    currentShot: String? = null,
-    currentModify: String? = null,
+    /**
+     * 点「使用推断时间」时**直接填进输入框**的具体值。
+     *
+     * 单张能算出确切时间，填进去比给个开关直观（能看见、能改）；批量每张的推断值都不同，
+     * 传 null —— 这时退回"逐张推断"的标记模式（禁用输入框 + 按钮高亮）。
+     */
+    guessFill: String? = null,
+    /** 点「跟随拍摄时间」时直接填进修改框的具体值；语义同 [guessFill] */
+    followFill: String? = null,
+    /** 输入框下面那行「时间推断自文件名 …」；为空不显示 */
+    guessNote: String? = null,
+    /** ⓘ 区块里的额外提醒（例如这个格式改不了拍摄时间）；为空只显示通用说明 */
+    warning: String? = null,
     initialShot: String,
     initialModify: String,
     onDismiss: () -> Unit,
@@ -262,10 +290,12 @@ fun TimeEditorDialog(
             val v = TimeInfer.parseFlexible(s) ?: return false to null
             return true to v
         }
-        // 用推断时间时拍摄时间框是禁用的，不参与解析
-        val (ok1, v1) = if (useGuess) true to null else one(shotText)
-        // 跟随模式下修改时间框是禁用的，不参与解析
-        if (followShot) {
+        val showShot = field != TimePart.MODIFY
+        val showModify = field != TimePart.SHOT
+        // 用推断时间 / 不显示这一项时，拍摄时间框不参与解析
+        val (ok1, v1) = if (!showShot || useGuess) true to null else one(shotText)
+        // 跟随模式 / 不显示这一项时，修改时间框不参与解析
+        if (!showModify || followShot) {
             if (!ok1) return null
             return v1 to null
         }
@@ -274,159 +304,287 @@ fun TimeEditorDialog(
         return v1 to v2
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title, fontSize = AppText.Title) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    subject,
-                    fontSize = AppText.Label,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                // 当前值紧贴文件名下方，填新值时能直接对照
-                if (currentShot != null) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.background,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 20.dp)
+            ) {
+                // ---- 标题 + 右上角关闭 ----
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        title,
+                        fontSize = AppText.Emphasis,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "关闭",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+                if (subject.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "现有拍摄：$currentShot",
+                        subject,
                         fontSize = AppText.Label,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (currentModify != null) {
+                Spacer(Modifier.height(14.dp))
+
+                // ---- 输入框 + 快捷按钮 ----
+                if (field != TimePart.MODIFY) {
+                    TimeEntryRow(
+                        label = if (field == TimePart.BOTH) "拍摄时间" else null,
+                        // 能算出确切推断值时按钮就是"填进来"，输入框始终可编辑
+                        value = if (guessFill == null && useGuess) "" else shotText,
+                        onValueChange = { shotText = it; err = null },
+                        enabled = guessFill != null || !useGuess,
+                        isError = err != null && (guessFill != null || !useGuess),
+                        placeholder = if (guessFill == null && useGuess) "使用推断时间" else "请输入时间",
+                        actionLabel = "使用推断时间",
+                        actionActive = if (guessFill != null) shotText == guessFill else useGuess,
+                        onAction = {
+                            if (guessFill != null) {
+                                // 再点一次清空，按钮兼当"撤销"
+                                shotText = if (shotText == guessFill) "" else guessFill
+                            } else {
+                                useGuess = !useGuess
+                                if (useGuess) shotText = ""
+                            }
+                            err = null
+                        }
+                    )
+                }
+                if (field == TimePart.BOTH) Spacer(Modifier.height(10.dp))
+                if (field != TimePart.SHOT) {
+                    TimeEntryRow(
+                        label = if (field == TimePart.BOTH) "修改时间" else null,
+                        value = if (followFill == null && followShot) "" else modifyText,
+                        onValueChange = { modifyText = it; err = null },
+                        enabled = followFill != null || !followShot,
+                        isError = err != null && (followFill != null || !followShot),
+                        placeholder = if (followFill == null && followShot) "跟随拍摄时间" else "请输入时间",
+                        actionLabel = "跟随拍摄时间",
+                        actionActive = if (followFill != null) modifyText == followFill else followShot,
+                        onAction = {
+                            if (followFill != null) {
+                                modifyText = if (modifyText == followFill) "" else followFill
+                            } else {
+                                followShot = !followShot
+                                if (followShot) modifyText = ""
+                            }
+                            err = null
+                        }
+                    )
+                }
+
+                // ---- 格式提醒（红字） / 推断来源（ⓘ + 灰字），二者只出现一个 ----
+                // 格式改不了拍摄时间时，"时间推断自文件时间"只会让人误以为有东西可改，
+                // 所以这一支只留红字提醒。
+                if (!warning.isNullOrBlank()) {
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        "现有修改：$currentModify",
+                        warning,
                         fontSize = AppText.Label,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.error,
+                        lineHeight = AppText.Emphasis
                     )
+                } else if (!guessNote.isNullOrBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Row {
+                        Icon(
+                            Icons.Outlined.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            modifier = Modifier.padding(top = 1.dp).size(15.dp)
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            guessNote,
+                            fontSize = AppText.Label,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = AppText.Emphasis
+                        )
+                    }
                 }
-                Spacer(Modifier.height(10.dp))
 
-                TimeField(
-                    label = "拍摄时间",
-                    sub = "图片 EXIF 信息中的拍摄时间",
-                    value = if (useGuess) "" else shotText,
-                    onChange = { shotText = it; err = null },
-                    isError = err != null && !useGuess,
-                    enabled = !useGuess,
-                    placeholder = if (useGuess) "使用推断时间" else "留空则不修改",
-                    trailing = {
-                        MiniAction(text = "使用推断时间", active = useGuess) {
-                            useGuess = !useGuess
-                            if (useGuess) shotText = ""
-                            err = null
-                        }
-                    }
-                )
-                Spacer(Modifier.height(8.dp))
-                TimeField(
-                    label = "修改时间",
-                    sub = "相册时间线依据的文件 mTime 时间",
-                    value = if (followShot) "" else modifyText,
-                    onChange = { modifyText = it; err = null },
-                    isError = err != null && !followShot,
-                    enabled = !followShot,
-                    placeholder = if (followShot) "跟随拍摄时间" else "留空则不修改",
-                    trailing = {
-                        // 单张与批量、两个按钮行为完全一致：只切换开关，不改输入框
-                        MiniAction(text = "跟随拍摄时间", active = followShot) {
-                            followShot = !followShot
-                            if (followShot) modifyText = ""
-                            err = null
-                        }
-                    }
-                )
-
-                if (err != null || hint.isNotBlank()) {
+                // ---- 错误 / 补充提示 ----
+                val note = err ?: hint.takeIf { it.isNotBlank() }
+                if (note != null) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        err ?: hint,
+                        note,
                         fontSize = AppText.Label,
                         color = if (err != null) MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val r = parseAll()
-                if (r == null) err = "时间格式错误，支持 2019-04-04 / 2019-04-04 16:07"
-                else onConfirm(r.first, r.second, followShot, useGuess)
-            }) { Text("确定") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        }
-    )
-}
 
-@Composable
-private fun TimeField(
-    label: String,
-    sub: String,
-    value: String,
-    onChange: (String) -> Unit,
-    isError: Boolean,
-    enabled: Boolean = true,
-    placeholder: String = "留空则不修改",
-    trailing: (@Composable () -> Unit)? = null
-) {
-    Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, fontSize = AppText.Label, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.width(6.dp))
-            Text(
-                sub,
-                fontSize = AppText.Caption,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(Modifier.height(2.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = value,
-                onValueChange = onChange,
-                placeholder = { Text(placeholder, fontSize = AppText.Body) },
-                singleLine = true,
-                enabled = enabled,
-                isError = isError,
-                textStyle = TextStyle(fontSize = AppText.Body),
-                modifier = Modifier.weight(1f)
-            )
-            if (trailing != null) {
-                Spacer(Modifier.width(4.dp))
-                trailing()
+                // ---- 底部两个等宽按钮 ----
+                Spacer(Modifier.height(18.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    DialogButton("取消", Modifier.weight(1f)) { onDismiss() }
+                    DialogButton("确定", Modifier.weight(1f), filled = true) {
+                        val r = parseAll()
+                        if (r == null) {
+                            err = "时间格式错误，支持 2019-04-04 / 2019-04-04 16:07"
+                        } else {
+                            onConfirm(r.first, r.second, followShot, useGuess)
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-/** 一行「旧值 → 新值」 */
+/** 输入框与右侧 plain 按钮的统一高度：两件东西并排，高度不一致一眼就看出来 */
+private val FIELD_HEIGHT = 44.dp
+
+/**
+ * 一行输入：白底大圆角输入框 + 右侧 plain 文本按钮。
+ *
+ * 没用 `OutlinedTextField` —— 它自带 16dp 起始内边距、下划/描边动画和一整套配色，
+ * 想让它变成设计稿里那个 56dp 高、16dp 圆角、无下划线的白框反而要覆盖一堆参数。
+ */
 @Composable
-fun TimeLine(label: String, old: LocalDateTime?, target: LocalDateTime?, fmt: String = "yy-MM-dd HH:mm") {
-    val changed = target != null && target != old
-    val labelColor = if (label.startsWith("拍")) Color(0xFF1B7F4B) else Color(0xFFB26A00)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = AppText.Caption, color = labelColor, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.width(4.dp))
+private fun TimeEntryRow(
+    label: String?,
+    value: String,
+    onValueChange: (String) -> Unit,
+    enabled: Boolean,
+    isError: Boolean,
+    placeholder: String,
+    actionLabel: String,
+    actionActive: Boolean,
+    onAction: () -> Unit
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth()) {
+        if (label != null) {
+            Text(label, fontSize = AppText.Label, color = colors.onSurfaceVariant)
+            Spacer(Modifier.height(5.dp))
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(FIELD_HEIGHT)
+                    .clip(shape)
+                    .background(colors.surface)
+                    .border(
+                        width = 1.dp,
+                        color = if (isError) colors.error else colors.outline.copy(alpha = 0.5f),
+                        shape = shape
+                    )
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    enabled = enabled,
+                    singleLine = true,
+                    // 时间就是一段文本，用正文档（14sp）加粗即可；18sp 在 48dp 框里太占地方
+                    textStyle = TextStyle(
+                        fontSize = AppText.Body,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface
+                    ),
+                    cursorBrush = SolidColor(colors.primary),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (value.isEmpty()) {
+                                Text(
+                                    placeholder,
+                                    fontSize = AppText.Body,
+                                    color = colors.onSurfaceVariant.copy(alpha = 0.7f),
+                                    maxLines = 1
+                                )
+                            }
+                            inner()
+                        }
+                    }
+                )
+            }
+            // plain 按钮：平时灰字无底色，按下后变主色（浅色底只是提示"这条已经填进去了"），
+            // 不给实心填充 —— 免得和右下角的「确定」抢注意力
+            val buttonShape = RoundedCornerShape(10.dp)
+            Box(
+                Modifier
+                    // 和输入框同高，两件东西才对得齐；文字居中，不靠 padding 撑高度
+                    .height(FIELD_HEIGHT)
+                    .clip(buttonShape)
+                    .background(
+                        if (actionActive) colors.primary.copy(alpha = 0.10f) else Color.Transparent
+                    )
+                    .clickable(onClick = onAction)
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    actionLabel,
+                    fontSize = AppText.Body,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (actionActive) colors.primary else colors.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/** 对话框底部的等宽按钮：默认白底描边，[filled] = 主色实心 */
+@Composable
+private fun DialogButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    filled: Boolean = false,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier
+            .height(44.dp)
+            .clip(shape)
+            .background(if (filled) colors.primary else colors.surface)
+            .border(
+                width = 1.dp,
+                color = if (filled) colors.primary else colors.outline.copy(alpha = 0.45f),
+                shape = shape
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
         Text(
-            text = when {
-                old == null && !changed -> "—  不变"
-                !changed -> "${old!!.format(java.time.format.DateTimeFormatter.ofPattern(fmt))}  不变"
-                old == null -> "— → ${target!!.format(java.time.format.DateTimeFormatter.ofPattern(fmt))}"
-                else -> "${old.format(java.time.format.DateTimeFormatter.ofPattern(fmt))} → " +
-                    target.format(java.time.format.DateTimeFormatter.ofPattern(fmt))
-            },
-            fontSize = AppText.Label,
-            color = if (changed) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            text,
+            fontSize = AppText.Body,
+            fontWeight = FontWeight.SemiBold,
+            color = if (filled) colors.onPrimary else colors.onSurface
         )
     }
 }

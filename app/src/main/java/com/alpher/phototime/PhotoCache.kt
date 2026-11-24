@@ -29,8 +29,11 @@ object PhotoCache {
      * 缓存格式版本。改字段顺序 / 插新列时必须跟着改（现在是 2：计划里加了 shotFollowsGuess）——
      * 否则旧缓存会被按新顺序错位解析，读出「照片变少 / 时间串位」这类诡异结果。
      * 换了头就等于整份缓存作废，下次启动重扫一遍，宁可慢一次也不要读错。
+     *
+     * v3：Make / Model 改成"发现 '?' 就按原始字节重解"（见 `decodeExifText`），
+     * 旧缓存里存着的问号得丢掉重扫才能修好。
      */
-    private const val HEADER = "photoindex2"
+    private const val HEADER = "photoindex3"
 
     /** 一条缓存：条目本身 + 落盘那一刻的文件 mtime（判断外部有没有改过） */
     data class Cached(val item: PhotoItem, val mtimeMs: Long)

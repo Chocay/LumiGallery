@@ -138,7 +138,7 @@ class PhotoCacheTest {
         // 少列的行：解析成默认值，不整份丢
         // 手工拼一行（列不全）：解析成默认值，不整份丢。
         // 注意别塞带反斜杠的绝对路径 —— TSV 里 `\t` 是转义序列，手写没转义会被当成制表符
-        val short = PhotoCache.decode("photoindex2\nx.jpg\t123\t\n")
+        val short = PhotoCache.decode("photoindex3\nx.jpg\t123\t\n")
         assertEquals(1, short.size)
         assertEquals("x.jpg", File(short.single().item.path).name)
     }

@@ -32,9 +32,23 @@ import com.amap.api.maps.MapsInitializer
  * **组件本身不销毁**。这样第二次打开地图时根本没有创建动作，
  * 那个崩溃点在结构上就不存在了。
  *
- * 唯一会销毁的场合是宿主 Activity 换了一个（重建），此时旧实例的 Context 已经作废，
- * 只能按「先 pause、再摘父、最后 destroy」的顺序释放 —— 且此时 View 已经不在窗口上，
- * 是最安全的销毁时机。
+ * ## 为什么连 `onDestroy()` 都不调（2026-11 的真机墓碑）
+ *
+ * 之前"退出应用时"还会 `MapView.onDestroy()`，结果在 Android 16 上偶发原生崩溃：
+ *
+ * ```
+ * Abort message: 'Pointer tag for 0x74339169f0 was truncated'
+ * signal 6 (SIGABRT) in tid GLThread
+ *   #01 free
+ *   #02..#12 libAMapSDK_MAP_v9_8_3.so
+ *      ← 栈上是 GL 线程里的 destroySurface
+ * ```
+ *
+ * 这不是 Java 层能 catch 的东西：SDK 的原生代码把一个带 tag 的指针截断后又拿去 `free()`，
+ * bionic 的 tagged-pointer 检查直接 abort。销毁路径只有这一处会走进去，索性**不销毁**：
+ * 进程内只留这一个实例，页面进出只 pause + detach，退出应用也一样。
+ * 进程结束时系统会把这些内存一起收走，代价只是"常驻期间多留一个 MapView"，
+ * 换来的是这条崩溃路径彻底不存在。
  */
 object MapCore {
 
@@ -71,14 +85,16 @@ object MapCore {
         if (broken) return null
 
         val existing = mapView
-        if (existing != null && (activity == null || host === activity)) {
-            // 复用：先从上一个父容器摘干净，否则 Compose 重新挂载时会
+        // 一律复用，**不再销毁重建**：销毁要走 SDK 的原生销毁路径（见类注释里的墓碑），
+        // 而重建一个实例又要重新加载 so、重新建 GL 线程，得不偿失。
+        // 宿主 Activity 被重建时 Context 确实旧了，但同一个 app、同一套主题，实际无碍。
+        if (existing != null) {
+            // 先从上一个父容器摘干净，否则 Compose 重新挂载时会
             // 因为 "already has a parent" 抛 IllegalStateException
             detach(existing)
+            host = activity
             return existing
         }
-        // 宿主变了（Activity 被重建）：旧实例的 Context 已经作废，只能销毁重建
-        if (existing != null) destroy()
 
         var built: MapView? = null
         val err = runCatching {
@@ -90,8 +106,8 @@ object MapCore {
         }.exceptionOrNull()
 
         if (err != null) {
-            // onCreate 抛了：这个实例是半初始化状态，留着下次复用必崩，就地丢掉
-            built?.let { runCatching { it.onDestroy() } }
+            // onCreate 抛了：这个实例是半初始化状态，留着下次复用必崩，就地丢掉。
+            // 同样不调 onDestroy —— 半初始化的实例走销毁路径更危险。
             broken = true
             throw err
         }
@@ -129,19 +145,13 @@ object MapCore {
     }
 
     /**
-     * 真正释放。只在宿主 Activity 结束（`isFinishing`）或换了宿主时调用。
+     * 页面退出 / 应用退出：停渲染、从窗口摘下。
      *
-     * 顺序有讲究：先 `onPause` 停掉渲染，再摘父容器，最后 `onDestroy`。
-     * 直接对还挂在窗口上的 MapView 调 `onDestroy` 是原生崩溃的经典来源。
+     * **刻意不调用 `MapView.onDestroy()`** —— 理由见类注释里的原生崩溃墓碑，
+     * 那是 SDK 在 Android 16 tagged-pointer 下的 bug，我们只能在调用侧绕开。
      */
-    fun destroy() {
-        val v = mapView ?: return
+    fun sleep() {
         pause()
-        detach(v)
-        runCatching { v.onDestroy() }
-        mapView = null
-        host = null
-        resumed = false
-        loadedOnce = false
+        detach()
     }
 }

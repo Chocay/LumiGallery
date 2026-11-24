@@ -220,12 +220,32 @@ enum class SortKey(
     fun groupOf(p: PhotoItem, mode: GroupMode = GroupMode.MONTH): String {
         if (!byMonth || mode == GroupMode.NONE) return ""
         val t = timeOf(p) ?: return "未知时间"
+        // 不用 `"%04d-%02d-%02d".format(...)`：它内部要建 Formatter、走 Locale，
+        // 单次两三微秒，一万张就是二三十毫秒 —— 而分组键每次重组都会全量重算一遍。
+        // 这里直接拼，量级差十倍。
         return when (mode) {
-            GroupMode.YEAR -> "%04d".format(t.year)
-            GroupMode.MONTH -> "%04d-%02d".format(t.year, t.monthValue)
-            GroupMode.DAY -> "%04d-%02d-%02d".format(t.year, t.monthValue, t.dayOfMonth)
+            GroupMode.YEAR -> pad4(t.year)
+            GroupMode.MONTH -> buildString {
+                append(pad4(t.year)); append('-'); appendPad2(t.monthValue)
+            }
+            GroupMode.DAY -> buildString {
+                append(pad4(t.year)); append('-'); appendPad2(t.monthValue)
+                append('-'); appendPad2(t.dayOfMonth)
+            }
             GroupMode.NONE -> ""
         }
+    }
+
+    private fun pad4(v: Int): String = when {
+        v >= 1000 -> v.toString()
+        v >= 100 -> "0$v"
+        v >= 10 -> "00$v"
+        else -> "000$v"
+    }
+
+    private fun StringBuilder.appendPad2(v: Int) {
+        if (v < 10) append('0')
+        append(v)
     }
 
     private companion object {

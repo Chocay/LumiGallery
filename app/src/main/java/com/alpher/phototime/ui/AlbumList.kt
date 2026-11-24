@@ -85,7 +85,9 @@ private fun AlbumCard(album: AlbumEntry, onClick: () -> Unit) {
         ) {
             val cover = album.coverPath
             if (cover != null) {
-                val bmp = rememberImage(cover, ImageLoader.THUMB_PX)
+                // 封面格子一格约 555px，必须按 640 档取 —— 用网格那个 320 档会放大 1.7 倍，
+                // 一眼就是糊的（封面是相册页的脸面，这里不省）
+                val bmp = rememberImage(cover, ImageLoader.COVER_PX)
                 if (bmp != null) {
                     Image(
                         bitmap = bmp,

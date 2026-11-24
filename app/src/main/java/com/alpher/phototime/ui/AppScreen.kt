@@ -260,6 +260,72 @@ private const val STREAM_LIMIT = 1_200
 private const val DIM_ALPHA = 0.25f
 
 /**
+ * 「关键词 → 筛选 → 排序 → 分组」一次算完的结果，外加筛选条要用的各项计数。
+ *
+ * 打成一个快照是为了让下游只依赖**一份**数据：网格用 [ordered]/[groups]，
+ * 筛选条用 [counts]，关键词条用 [keywordBase]，三处口径永远一致。
+ */
+private class OrderSnapshot(
+    /** 关键词收窄后的全量（筛选条的数字按它算） */
+    val keywordBase: List<PhotoItem>,
+    /** 再按筛选条件过滤、排好序的（网格用） */
+    val ordered: List<PhotoItem>,
+    /** 按表头分好的组（不分组时是一组空 key） */
+    val groups: List<Pair<String, List<PhotoItem>>>,
+    /** 筛选条上各档的数字 */
+    val counts: Map<PhotoFilter, Int>,
+    /** 内容指纹：任何一张被换掉/增删都会变，给下游当 remember 的 key 用 */
+    val print: Int
+)
+
+/**
+ * 算上面那份快照，但**只在内容真的变了的时候才算**。
+ *
+ * 这条链在一万张时大概 20–30ms：一次排序（约 130 万次比较）、一次分组
+ * （每张算一个日期串）、五次计数。而 AppScreen 会因为任何一点状态变化重组 ——
+ * 勾选一张、批量写入的进度跳一格、弹出个提示 —— 每次都重算一遍，
+ * 就是"照片一多就卡"的主因。
+ *
+ * 判断"照片变了"：`photos` 是 SnapshotStateList，元素是不可变的 data class，
+ * 改一张必然是**换掉元素**（`photos[i] = copy(...)`）或增删。所以对元素的
+ * `identityHashCode` 折一遍就够了 —— 一万张约 50µs，比重新排序便宜两个数量级。
+ *
+ * 为什么不用 `derivedStateOf`：它只在登记到依赖时才重算，这条链嵌得深，
+ * 某一环没登记上就会永远停在空表（这个坑之前踩过，表现为"相册显示为空"）。
+ * `remember` + 值指纹没有这个失效模式 —— 指纹变了就一定重算。
+ */
+@Composable
+private fun rememberOrder(
+    photos: List<PhotoItem>,
+    keywordKeys: List<String>,
+    filter: PhotoFilter,
+    sortKey: SortKey,
+    newestFirst: Boolean,
+    groupMode: GroupMode
+): OrderSnapshot {
+    // 顺序敏感、身份敏感：换元素、增删、重排都会变
+    var print = photos.size
+    for (p in photos) print = print * 31 + System.identityHashCode(p)
+    return remember(print, keywordKeys, filter, sortKey, newestFirst, groupMode) {
+        val base = if (keywordKeys.isEmpty()) photos
+        else photos.filter { Keyword.matches(it.name, keywordKeys) }
+        val ordered = base.filter { filter.matches(it) }
+            .sortedWith(sortKey.comparator(newestFirst))
+        val groups = if (groupMode != GroupMode.NONE)
+            ordered.groupBy { sortKey.groupOf(it, groupMode) }.toList()
+        else listOf("" to ordered)
+        val counts = mapOf(
+            PhotoFilter.ALL to base.size,
+            PhotoFilter.NO_EXIF to base.count { it.exifTime == null },
+            PhotoFilter.NO_GPS to base.count { !it.hasGps && !it.isVideo },
+            PhotoFilter.INFERRED_GPS to base.count { it.params.gpsSourceLabel != null },
+            PhotoFilter.INCONSISTENT to base.count { it.timesInconsistent }
+        )
+        OrderSnapshot(base, ordered, groups, counts, print)
+    }
+}
+
+/**
  * 页面栈的转场容器：同时渲染「当前页」和「正在离场的那一页」，用**显式 zIndex** 决定谁在上面。
  *
  * 为什么不用 `AnimatedContent`：它的绘制顺序不保证（重复切换后目标页不再排最后），
@@ -1232,19 +1298,17 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     //
     // 两个维度是**叠加**的：先按关键词收窄，再按筛选分类。筛选条上的数字也用这个基数算，
     // 否则搜了 `mp4` 之后还显示「缺 GPS 3」，点进去却是空的。
+    //
+    // 整条链（收窄 → 过滤 → 排序 → 分组 → 五项计数）放进 [rememberOrder]：
+    // 一万张时它是二十几毫秒的量级，不能跟着每一次重组重算。
     val keywordKeys = remember(keyword) { Keyword.parse(keyword) }
-    val keywordBase: List<PhotoItem> =
-        if (keywordKeys.isEmpty()) albumPhotos
-        else albumPhotos.filter { Keyword.matches(it.name, keywordKeys) }
-    val ordered: List<PhotoItem> = keywordBase
-        .filter { filter.matches(it) }
-        .sortedWith(sortKey.comparator(newestFirst))
     // 按名称/大小排时顺序是跨月的，再插月份表头只会更乱，所以那两项不分组（空 key 不画表头）
     // 分表头的粒度跟列数走：格子小（>=5 列）按月，格子大（<=4 列）按日，16 列按年
     val groupMode = if (sortKey.byMonth) groupModeOf(columns) else GroupMode.NONE
-    val groups: List<Pair<String, List<PhotoItem>>> =
-        if (groupMode != GroupMode.NONE) ordered.groupBy { sortKey.groupOf(it, groupMode) }.toList()
-        else listOf("" to ordered)
+    val order = rememberOrder(albumPhotos, keywordKeys, filter, sortKey, newestFirst, groupMode)
+    val keywordBase: List<PhotoItem> = order.keywordBase
+    val ordered: List<PhotoItem> = order.ordered
+    val groups: List<Pair<String, List<PhotoItem>>> = order.groups
 
     // 排序/筛选/换相册之后回到顶部。
     //
@@ -1264,7 +1328,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      * 之前数全部 photos，于是筛到「缺 GPS」再全选时，底部会显示一个比屏幕上多得多的数字，
      * 而且批量操作会连带改掉被筛掉的照片 —— 看到 3 张、实际动了 20 张。
      */
-    val selectedCount = ordered.count { it.path in selection }
+    val selectedCount = if (selectionMode) ordered.count { it.path in selection } else 0
 
     /** 应用范围：多选模式只作用于勾选的，否则作用于当前相册（含筛选）下的全部 */
     fun scopeItems(): List<PhotoItem> =
@@ -2399,16 +2463,15 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 else -> photos.filter { it.dirPath == album.path }
                             }
                             val localKeys = remember(keyword) { Keyword.parse(keyword) }
-                            val keywordBase = if (localKeys.isEmpty()) albumPhotos
-                            else albumPhotos.filter { Keyword.matches(it.name, localKeys) }
-                            val ordered = keywordBase
-                                .filter { filter.matches(it) }
-                                .sortedWith(sortKey.comparator(newestFirst))
                             val localGroupMode =
                                 if (sortKey.byMonth) groupModeOf(columns) else GroupMode.NONE
-                            val groups = if (localGroupMode != GroupMode.NONE)
-                                ordered.groupBy { sortKey.groupOf(it, localGroupMode) }.toList()
-                            else listOf("" to ordered)
+                            // 和外面同一套缓存：离场那一页也会跟着重组，不能每次全量重算
+                            val order = rememberOrder(
+                                albumPhotos, localKeys, filter, sortKey, newestFirst, localGroupMode
+                            )
+                            val keywordBase = order.keywordBase
+                            val ordered = order.ordered
+                            val groups = order.groups
                             val gridState = remember(album?.key) {
                                 if (album == null) LazyGridState()
                                 else albumGridStates.getOrPut(album.key) { LazyGridState() }
@@ -2720,13 +2783,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                     filter = f
                                                                 }
                                                             },
-                                                            counts = mapOf(
-                                                                PhotoFilter.ALL to keywordBase.size,
-                                                                PhotoFilter.NO_EXIF to keywordBase.count { it.exifTime == null },
-                                                                PhotoFilter.NO_GPS to keywordBase.count { !it.hasGps && !it.isVideo },
-                                                                PhotoFilter.INFERRED_GPS to keywordBase.count { it.params.gpsSourceLabel != null },
-                                                                PhotoFilter.INCONSISTENT to keywordBase.count { it.timesInconsistent }
-                                                            )
+                                                            // 数字来自同一份快照，和网格用的是同一份收窄结果
+                                                            counts = order.counts
                                                         )
                                                         if (ordered.isEmpty()) {
                                                             GridPlaceholder(

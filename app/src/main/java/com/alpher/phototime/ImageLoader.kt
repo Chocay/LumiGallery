@@ -54,28 +54,59 @@ import java.security.MessageDigest
 object ImageLoader {
 
     /**
-     * 内存缓存容量：堆的 1/6，下限 48MB、上限 128MB。
+     * **网格缩略图**的内存额度：堆的 1/6，下限 48MB、上限 128MB。
      *
-     * **这一份是全局共用的**：四个档位不各自限额，而是所有档位（外加相册封面、
-     * 地图标记那些）混在同一个 LRU 里抢这一块。好处是容量按需要流动 ——
-     * 16 列时小图把它装满，切回 4 列时小图被自然挤出去换成大图，不用为每种列数
-     * 预留一块只在自己场景里有用的额度。
+     * 这一份只给缩略图档位（[THUMB_BUCKETS]）用，不和封面、详情页大图混在一起 ——
+     * 以前是一个大池子，看几张 1600px 的大图（每张七八 MB）就把几十 MB 缩略图全挤出去了，
+     * 退回网格时整屏重新解码，看着就是"返回后缩略图重新加载"。
      *
-     * 代价是切列数那一瞬间会有"换血"：新档位要从磁盘重新读一遍。
-     * 磁盘那级就是为这个存在的（见 [load]），代价是十几毫秒一张，不是解原图的几十毫秒。
-     *
-     * 本机 `dalvik.vm.heapsize = 512m` → 实际拿 85MB：
-     * 4 列（320 短边，~534KB/张）能放 **160 张 ≈ 8 屏**；
-     * 16 列（96 短边）能放一千七百多张。
+     * 本机 `dalvik.vm.heapsize = 512m` → 85MB：
+     * 4 列（320 短边，~534KB/张）能放 **160 张 ≈ 8 屏**；16 列能放一千七百多张。
      */
-    private val maxCacheKb: Int = run {
+    private val thumbCacheKb: Int = poolKb(divisor = 6, minMb = 48, maxMb = 128)
+
+    /**
+     * **相册封面**的内存额度：堆的 1/20，16–32MB。
+     *
+     * 封面格子比网格大得多（1200px 屏、两列 → 一格约 555px），必须按 640 档取图才不糊，
+     * 单张 4:3 就要 1.5–2MB。给它单独一小池：相册列表一屏只显示四五个封面，
+     * 25MB 够放十几张，返回列表时不用重新解原图。
+     */
+    private val coverCacheKb: Int = poolKb(divisor = 20, minMb = 16, maxMb = 32)
+
+    /**
+     * **详情页大图**的内存额度：堆的 1/12，24–48MB。
+     *
+     * 1600 长边一张约 7.7MB，这一池大约能放五六张 —— 正好是"当前 + 前后各一张"，
+     * 左右翻页时相邻那张已经在内存里。
+     */
+    private val previewCacheKb: Int = poolKb(divisor = 12, minMb = 24, maxMb = 48)
+
+    private fun poolKb(divisor: Int, minMb: Int, maxMb: Int): Int {
         val heapMb = Runtime.getRuntime().maxMemory() / 1024 / 1024
-        (heapMb / 6 * 1024).toInt().coerceIn(48 * 1024, 128 * 1024)
+        return (heapMb / divisor * 1024).toInt()
+            .coerceIn(minMb * 1024, maxMb * 1024)
     }
 
-    private val cache = object : LruCache<String, ImageBitmap>(maxCacheKb) {
+    private fun newCache(kb: Int) = object : LruCache<String, ImageBitmap>(kb) {
         override fun sizeOf(key: String, value: ImageBitmap): Int =
             (value.width.toLong() * value.height * 4 / 1024).toInt().coerceAtLeast(1)
+    }
+
+    /** 缩略图池（[THUMB_BUCKETS] 各档共用，LRU 互相挤） */
+    private val cache = newCache(thumbCacheKb)
+
+    /** 相册封面池 */
+    private val coverCache = newCache(coverCacheKb)
+
+    /** 详情页大图池 */
+    private val previewCache = newCache(previewCacheKb)
+
+    /** 按目标尺寸选池子：小的给网格，中的给封面，大的给详情页 */
+    private fun poolFor(targetPx: Int): LruCache<String, ImageBitmap> = when {
+        targetPx <= THUMB_PX -> cache
+        targetPx <= COVER_PX -> coverCache
+        else -> previewCache
     }
 
     /**
@@ -87,11 +118,27 @@ object ImageLoader {
      */
     val THUMB_BUCKETS = intArrayOf(320, 256, 160, 96, 64)
 
-    /** 最大档（**短边** 320）：相册封面、地图标记、逐条预览的缩略图直接用它 */
+    /** 最大档（**短边** 320）：网格缩略图、地图标记直接用它 */
     const val THUMB_PX = 320
+
+    /**
+     * 相册封面的目标短边。
+     *
+     * 相册列表是两列，1200px 屏上一格约 **555px**，以前拿 320 档当封面等于放大 1.7 倍，
+     * 一眼就是糊的。640 对 555px 的格子是 1.15 倍**下采样**，物理像素级别清晰。
+     */
+    const val COVER_PX = 640
 
     /** 详情页预览的目标像素（长边） */
     const val PREVIEW_PX = 1600
+
+    /**
+     * 磁盘上可能出现的所有档位（从大到小）。
+     *
+     * 封面那份（640）也能喂给网格：某张照片当过相册封面，它的 640 文件就能缩成任意小档，
+     * 省掉一次解原图。
+     */
+    private val DISK_BUCKETS = intArrayOf(COVER_PX, *THUMB_BUCKETS)
 
     /**
      * 按格子边长挑一档：不小于 `cellPx` 的最小档；超出最大档就取最大档。
@@ -123,17 +170,19 @@ object ImageLoader {
     }
 
     /** 同步取内存里的那一张；没有就返回 null。给 UI 首帧用 */
-    fun peek(path: String, targetPx: Int): ImageBitmap? = cache.get(keyOf(path, targetPx))
+    fun peek(path: String, targetPx: Int): ImageBitmap? =
+        poolFor(targetPx).get(keyOf(path, targetPx))
 
     suspend fun load(path: String, targetPx: Int): ImageBitmap? = withContext(Dispatchers.IO) {
         val key = keyOf(path, targetPx)
-        cache.get(key)?.let { return@withContext it }
+        val pool = poolFor(targetPx)
+        pool.get(key)?.let { return@withContext it }
 
         val src = File(path)
         if (!src.exists() || !src.canRead()) return@withContext null
 
-        // 缩略图按短边对齐（格子是方的，短边才是清晰度的瓶颈）；预览图按长边
-        val useDisk = targetPx <= THUMB_PX && diskDir != null
+        // 缩略图和封面按短边对齐（格子是方的，短边才是清晰度的瓶颈）；详情页大图按长边
+        val useDisk = targetPx <= COVER_PX && diskDir != null
         val byShort = useDisk
         if (useDisk) {
             // 1) 同档位
@@ -142,19 +191,19 @@ object ImageLoader {
                 val bmp = decodeFileBitmap(exact)
                 if (bmp != null) {
                     val image = bmp.asImageBitmap()
-                    cache.put(key, image)
+                    pool.put(key, image)
                     return@withContext image
                 }
                 runCatching { exact.delete() }      // 写坏的半截文件
             }
             // 2) 有更大的一档就缩下来 —— 几毫秒，远快于重新解原图
-            for (bigger in THUMB_BUCKETS) {
+            for (bigger in DISK_BUCKETS) {
                 if (bigger <= targetPx) continue
                 val f = diskFile(path, src, bigger) ?: continue
                 if (!f.exists()) continue
                 val bmp = decodeFileBitmap(f) ?: continue
                 val image = scaleDown(bmp, targetPx, byShort = true).asImageBitmap()
-                cache.put(key, image)
+                pool.put(key, image)
                 return@withContext image
             }
         }
@@ -169,7 +218,7 @@ object ImageLoader {
         } ?: return@withContext null
 
         val image = bmp.asImageBitmap()
-        cache.put(key, image)
+        pool.put(key, image)
         if (useDisk) diskFile(path, src, targetPx)?.let { writeDisk(it, bmp) }
         image
     }
@@ -316,6 +365,8 @@ object ImageLoader {
     /** 重新扫描后文件可能变了，清掉缓存里的旧图（磁盘那份也一起清） */
     fun clear() {
         cache.evictAll()
+        coverCache.evictAll()
+        previewCache.evictAll()
         runCatching { diskDir?.listFiles()?.forEach { it.delete() } }
     }
 
@@ -327,8 +378,10 @@ object ImageLoader {
     fun forget(paths: Collection<String>) {
         if (paths.isEmpty()) return
         val targets = paths.toHashSet()
-        for (key in cache.snapshot().keys) {
-            if (key.substringBeforeLast('@') in targets) cache.remove(key)
+        for (pool in arrayOf(cache, coverCache, previewCache)) {
+            for (key in pool.snapshot().keys) {
+                if (key.substringBeforeLast('@') in targets) pool.remove(key)
+            }
         }
     }
 

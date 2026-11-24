@@ -49,6 +49,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -316,33 +317,34 @@ fun PhotoGrid(
                         // 用增量而不是累计值：换档时会把基准重置，累计值就不再有意义
                         val dz = if (lastAcc > 0f) acc / lastAcc else 1f
                         lastAcc = acc
-                        var gs = (gestureScale * dz).coerceIn(0.6f, 1.6f)
+                        // 只防住"手指抽风"级别的极端值，**不能**夹太窄：
+                        // 16 列→8 列需要放大到 2.0 倍（148/74）才够，夹在 1.6 就永远换不过去
+                        var gs = (gestureScale * dz).coerceIn(0.25f, 4f)
 
                         // **一次手势只换一档**：换过之后这一趟剩下的距离只做视觉缩放。
-                        // 以前是按累计倍数连续换（5→8→16 一把到底），手指一快就直接跨两档，
-                        // 用户根本看不清中间那一档长什么样，也容易误跳。
+                        // 换档时机取"缩放后的视觉格子尺寸正好等于下一档的自然尺寸"：
+                        // 那一刻换列，画面尺寸完全不变、只有布局重排，看不出跳动。
                         if (!steppedThisGesture) {
                             val cur = gestureCols
                             val denser = denserOf(cur)
                             val sparser = sparserOf(cur)
-                            // 变密：缩到"这一行刚好多挤得下一张"才换 —— 换档那一刻
-                            // 视觉尺寸不变，只有布局重排，不会有一帧放大/缩小
-                            if (denser != cur &&
-                                gs * cellWidthPx(cur, gridWidth, gapPx) * (cur + 1) <= gridWidth.toFloat()
-                            ) {
-                                gestureCols = denser
-                                gs = 1f
-                                steppedThisGesture = true
-                                columnsCb.value?.invoke(denser)
-                            } else if (sparser != cur &&
-                                gs * cellWidthPx(cur, gridWidth, gapPx) >=
-                                cellWidthPx(sparser, gridWidth, gapPx)
-                            ) {
-                                // 变疏：放大到等于上一档的自然尺寸才换
-                                gestureCols = sparser
-                                gs = 1f
-                                steppedThisGesture = true
-                                columnsCb.value?.invoke(sparser)
+                            val curCell = cellWidthPx(cur, gridWidth, gapPx)
+                            if (curCell > 0f) {
+                                if (denser != cur &&
+                                    gs * curCell <= cellWidthPx(denser, gridWidth, gapPx)
+                                ) {
+                                    gestureCols = denser
+                                    gs = 1f
+                                    steppedThisGesture = true
+                                    columnsCb.value?.invoke(denser)
+                                } else if (sparser != cur &&
+                                    gs * curCell >= cellWidthPx(sparser, gridWidth, gapPx)
+                                ) {
+                                    gestureCols = sparser
+                                    gs = 1f
+                                    steppedThisGesture = true
+                                    columnsCb.value?.invoke(sparser)
+                                }
                             }
                         }
 
@@ -424,8 +426,26 @@ fun PhotoGrid(
                         onClick = {
                             when {
                                 selectionMode -> actions.onToggle(e.item)
-                                columns >= TINY_COLUMNS ->
-                                    actions.onColumns?.invoke(sparserOf(columns))
+                                columns >= TINY_COLUMNS -> {
+                                    // 退档时**以点中的这张为中心**重新铺满：
+                                    // 不然换列后它会跑到屏幕外，用户还得再找一遍。
+                                    // entries 的顺序和列数无关，所以这个索引换列后仍然有效。
+                                    val idx = state.layoutInfo.visibleItemsInfo
+                                        .firstOrNull { it.key == e.key }?.index ?: 0
+                                    val newCols = sparserOf(columns)
+                                    val vh = state.layoutInfo.viewportSize.height
+                                    val newCell = cellWidthPx(newCols, gridWidth, gapPx)
+                                    val rows = if (newCell > 0f) (vh / newCell).toInt() else 0
+                                    // 让点中的那行落在竖直中间：往上挪半屏的条目数
+                                    val offset = (rows / 2).coerceAtLeast(1) * newCols
+                                    actions.onColumns?.invoke(newCols)
+                                    scope.launch {
+                                        // 等新列数真正布好局再滚，否则会被 LazyGrid 按旧锚点拽回去
+                                        withFrameNanos { }
+                                        withFrameNanos { }
+                                        state.scrollToItem((idx - offset).coerceAtLeast(0))
+                                    }
+                                }
                                 else -> actions.onOpen(e.item)
                             }
                         },

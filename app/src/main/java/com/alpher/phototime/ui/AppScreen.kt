@@ -1789,6 +1789,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         // 进另一个相册就清掉关键词：上一个相册的搜索词带过来只会让人看到一片空白。
         // 筛选条件保留 —— 逐个相册处理「缺 GPS」是常见流程，别打断。
         if (keyword.isNotEmpty()) keyword = ""
+        // 每次从封面进相册都回到 5 列。
+        // 沿用上次的 16 列的话，一进来就要同时解码一屏上百张小图，正是最卡的场景；
+        // 而 5 列是"看清楚"的默认档，想密一点再自己捏。
+        columns = MIN_COLUMNS
         currentAlbum = a
         // 换相册回到顶部由下面那个 LaunchedEffect(album?.path) 负责，这里不再自己滚
         val cached = photos.any { it.dirPath == a.path }

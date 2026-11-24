@@ -1,6 +1,7 @@
 package com.alpher.phototime
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.time.LocalDateTime
@@ -160,7 +161,7 @@ object PhotoScanner {
         files: List<Pair<File, String>>,
         preferFilename: Boolean,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
-        /** 边读边报：每约 24 张发一批，界面就能「读到多少显示多少」 */
+        /** 边读边报：攒够一批（或攒够一段时间）就发一次，界面就能「读到多少显示多少」 */
         onItems: (List<PhotoItem>) -> Unit = {},
         /** 用户切走了就停：不再占着 IO 读一个已经没人看的相册 */
         shouldStop: () -> Boolean = { false }
@@ -173,12 +174,19 @@ object PhotoScanner {
 
         val out = ArrayList<PhotoItem>(files.size)
         var emitted = 0
+        var lastEmit = SystemClock.elapsedRealtime()
         for ((f, ext) in files) {
             if (shouldStop()) break
             out.add(buildItem(f, ext, preferFilename, stored[f.absolutePath]))
-            if (out.size - emitted >= 24) {
+            // 批次大小直接决定界面的重组次数：每 24 张发一次的话，一万张就是四百多轮，
+            // 而每一轮界面都要重做「过滤 + 排序 + 分组 + 重建网格」——
+            // 一万张时这才是卡顿的主因。改成「攒够 60 张，或攒够 120ms」发一次，
+            // 更新次数降到十分之一以下，"边读边显示"的手感还在。
+            val now = SystemClock.elapsedRealtime()
+            if (out.size - emitted >= 60 || now - lastEmit >= 120L) {
                 onItems(ArrayList(out.subList(emitted, out.size)))
                 emitted = out.size
+                lastEmit = now
             }
         }
         if (out.size > emitted) onItems(ArrayList(out.subList(emitted, out.size)))

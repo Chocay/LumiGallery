@@ -1,5 +1,6 @@
 package com.alpher.phototime
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
@@ -11,8 +12,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * 缩略图 / 预览图加载。
@@ -21,10 +25,16 @@ import java.io.File
  * 手机竖拍的照片在文件里常是横的 + 一个 Orientation=6，BitmapFactory 解出来是躺着的，
  * 得自己读 EXIF 再转；ImageDecoder 直接给正立的图。
  *
- * 视频没有那种标记，要用 MediaMetadataRetriever 抽一帧，旋转角度在容器的 tkhd 里，
- * 得自己按 METADATA_KEY_VIDEO_ROTATION 转回来。
+ * ## 三级缓存
  *
- * 缓存按像素占用量算（LruCache 的 sizeOf），超了自动淘汰最早用的。
+ * 1. **内存**（[cache]，按像素占用量算）：命中就零延迟、一帧都不用等；
+ * 2. **磁盘**（`cacheDir/thumbs`，只给缩略图那一档）：存的是**已经缩到 360px 的小图**，
+ *    命中时解码一个几 KB 的文件，几毫秒就好；没它就得重新解一张 1200 万像素的原图，
+ *    三十毫秒起步 —— 一万张照片来回滚的时候，这就是"卡"和"顺"的区别；
+ * 3. 原图（`ImageDecoder` 直接按目标尺寸解，不会真的把 12MP 读进内存）。
+ *
+ * 磁盘文件名 = SHA-1(路径 + 目标尺寸 + mtime + 文件大小)：照片被改过/替换过，
+ * mtime 或大小一变，旧缩略图自然不会再被命中，不用专门做失效逻辑。
  */
 object ImageLoader {
 
@@ -45,23 +55,97 @@ object ImageLoader {
     /** 详情页预览的目标像素（长边） */
     const val PREVIEW_PX = 1600
 
+    /**
+     * 同时解码的上限。
+     *
+     * `Dispatchers.IO` 默认 64 个线程，一次快速滑动能同时塞进去几十个解码任务，
+     * 每个都在解原图 —— CPU 和内存带宽互相抢，反而更卡。
+     * 限量之后队列会自然排队，已经滑出屏幕的那些还会被取消，实际工作量小得多。
+     */
+    private val decodeSlots = Semaphore(4)
+
+    @Volatile
+    private var diskDir: File? = null
+
+    /**
+     * 准备磁盘缓存目录。启动时调一次即可，重复调用无副作用。
+     */
+    fun init(ctx: Context) {
+        if (diskDir != null) return
+        val dir = File(ctx.applicationContext.cacheDir, "thumbs")
+        runCatching { dir.mkdirs() }
+        diskDir = dir
+        pruneDisk()
+    }
+
+    /** 同步取内存里的那一张；没有就返回 null。给 UI 首帧用 */
+    fun peek(path: String, targetPx: Int): ImageBitmap? = cache.get(keyOf(path, targetPx))
+
     suspend fun load(path: String, targetPx: Int): ImageBitmap? = withContext(Dispatchers.IO) {
-        val key = "$path@$targetPx"
+        val key = keyOf(path, targetPx)
         cache.get(key)?.let { return@withContext it }
 
         val f = File(path)
         if (!f.exists() || !f.canRead()) return@withContext null
 
-        val bmp = if (MediaExt.isVideo(f.extension.lowercase())) {
-            decodeVideo(f, targetPx)
-        } else {
-            decodeImage(f, targetPx)
+        // 只有缩略图这一档走磁盘缓存：详情页那张 1600px 存下来动辄两三百 KB，
+        // 写盘的时间和收益不成比例
+        val useDisk = targetPx <= THUMB_PX && diskDir != null
+        val disk = if (useDisk) diskFile(key, f, targetPx) else null
+        if (disk != null && disk.exists()) {
+            decodeFile(disk)?.let {
+                cache.put(key, it)
+                return@withContext it
+            }
+            // 坏文件（写到一半被杀进程）：删掉，走下面重新解
+            runCatching { disk.delete() }
+        }
+
+        val bmp = decodeSlots.withPermit {
+            if (MediaExt.isVideo(f.extension.lowercase())) {
+                decodeVideo(f, targetPx)
+            } else {
+                decodeImage(f, targetPx)
+            }
         } ?: return@withContext null
 
         val image = bmp.asImageBitmap()
         cache.put(key, image)
+        if (disk != null) writeDisk(disk, bmp)
         image
     }
+
+    private fun keyOf(path: String, targetPx: Int) = "$path@$targetPx"
+
+    /** 磁盘文件名：把"哪张图、多大、哪个版本"一起摘要掉 */
+    private fun diskFile(key: String, src: File, targetPx: Int): File? {
+        val dir = diskDir ?: return null
+        val raw = "$key|${src.lastModified()}|${src.length()}|$targetPx"
+        val name = runCatching {
+            MessageDigest.getInstance("SHA-1").digest(raw.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+        }.getOrNull() ?: return null
+        return File(dir, name)
+    }
+
+    private fun writeDisk(target: File, bmp: Bitmap) {
+        runCatching {
+            val tmp = File(target.parentFile, target.name + ".tmp")
+            tmp.outputStream().use { out ->
+                // 有 alpha 的（截图、PNG）存 PNG，否则 WebP：体积小、解码快
+                val fmt = if (bmp.hasAlpha()) Bitmap.CompressFormat.PNG
+                else Bitmap.CompressFormat.WEBP_LOSSY
+                bmp.compress(fmt, 88, out)
+            }
+            tmp.renameTo(target)
+        }
+    }
+
+    private fun decodeFile(f: File): ImageBitmap? = runCatching {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(f)) { decoder, _, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }.asImageBitmap()
+    }.getOrNull()
 
     private fun decodeImage(f: File, targetPx: Int): Bitmap? = runCatching {
         val source = ImageDecoder.createSource(f)
@@ -129,9 +213,10 @@ object ImageLoader {
         }.getOrDefault(src)
     }
 
-    /** 重新扫描后文件可能变了，清掉缓存里的旧图 */
+    /** 重新扫描后文件可能变了，清掉缓存里的旧图（磁盘那份也一起清） */
     fun clear() {
         cache.evictAll()
+        runCatching { diskDir?.listFiles()?.forEach { it.delete() } }
     }
 
     /**
@@ -139,6 +224,8 @@ object ImageLoader {
      *
      * LruCache 没有按前缀删除的接口，只能遍历快照按 key 前缀匹配。
      * 直接 [clear] 会让整屏缩略图重新解码，视觉上闪一下，还白烧 CPU。
+     * 磁盘那份不用管：文件名带着 mtime/大小，照片没了也命中不到，
+     * 由 [pruneDisk] 按数量淘汰。
      */
     fun forget(paths: Collection<String>) {
         if (paths.isEmpty()) return
@@ -147,15 +234,38 @@ object ImageLoader {
             if (key.substringBeforeLast('@') in targets) cache.remove(key)
         }
     }
+
+    /**
+     * 磁盘缓存按数量淘汰。
+     *
+     * 只做"超过上限就删最旧的一半"，不做精确的字节统计 —— 缩略图每个几 KB，
+     * 一万张也就几十 MB，按数量控住足够了。
+     */
+    private fun pruneDisk(limit: Int = 6_000) {
+        val dir = diskDir ?: return
+        runCatching {
+            val files = dir.listFiles() ?: return
+            if (files.size <= limit) return
+            files.sortedBy { it.lastModified() }
+                .take(files.size - limit / 2)
+                .forEach { it.delete() }
+        }
+    }
 }
 
 /**
  * 在 Compose 里取一张图；离开组合自动取消，切换照片自动重取。
+ *
+ * **先同步查内存**：以前一律从 null 起步，于是每次重组（返回列表、滚动回来）
+ * 都要先空一帧再补上 —— 缓存里明明有，看着却像"整屏重新加载"。
  */
 @Composable
 fun rememberImage(path: String, targetPx: Int): ImageBitmap? {
-    val state = produceState<ImageBitmap?>(initialValue = null, path, targetPx) {
-        value = ImageLoader.load(path, targetPx)
+    val hit = androidx.compose.runtime.remember(path, targetPx) {
+        ImageLoader.peek(path, targetPx)
+    }
+    val state = produceState<ImageBitmap?>(initialValue = hit, path, targetPx) {
+        if (value == null) value = ImageLoader.load(path, targetPx)
     }
     return state.value
 }

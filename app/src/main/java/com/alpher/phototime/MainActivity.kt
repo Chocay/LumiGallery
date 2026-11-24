@@ -28,6 +28,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // 尽早装：后面任何一步崩了都要留证据，包括 setContent 里的首帧
         CrashLog.install(this)
+        // 缩略图磁盘缓存目录（cacheDir/thumbs）：一万张照片来回滚时，
+        // 内存缓存必然装不下，没有磁盘这一级就得反复解原图
+        ImageLoader.init(this)
         // 沉浸式：状态栏 / 导航栏都透明，内容一直画到栏后面。
         // 图标明暗必须显式指定：透明 scrim 交给 auto 会被判成「深色背景」，
         // 浅色主题下就成了白底白字。

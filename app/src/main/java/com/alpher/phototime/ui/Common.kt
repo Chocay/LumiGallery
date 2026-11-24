@@ -623,7 +623,6 @@ private fun TimeEntryRow(
                 Text(
                     actionLabel,
                     fontSize = AppText.Body,
-                    fontWeight = FontWeight.SemiBold,
                     color = if (actionActive) colors.primary else colors.onSurfaceVariant,
                     maxLines = 1
                 )
@@ -658,9 +657,9 @@ private fun DialogButton(
     ) {
         Text(
             text,
-            // 「取消 / 确定」是这次对话的主操作，用强调档（18sp）而不是正文档
+            // 「取消 / 确定」是这次对话的主操作，用强调档（17sp）而不是正文档；
+            // 主次靠颜色（主色实心 / 白底描边）区分，字重不加粗
             fontSize = AppText.Emphasis,
-            fontWeight = FontWeight.SemiBold,
             color = if (filled) colors.onPrimary else colors.onSurface
         )
     }

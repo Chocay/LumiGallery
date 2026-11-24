@@ -36,7 +36,9 @@ val AppTypography = Typography(
     bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 21.sp),
     bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 21.sp),
     bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 17.sp),
-    labelLarge = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+    // 按钮文字一律不加粗：Material 的 Button / TextButton / OutlinedButton / Chip
+    // 默认取 labelLarge，这里给常规字重，全 app 的按钮就不必各自写一遍
+    labelLarge = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal),
     labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 17.sp),
     labelSmall = TextStyle(fontSize = 10.sp, lineHeight = 14.sp)
 )

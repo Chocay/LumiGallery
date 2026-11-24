@@ -3637,7 +3637,7 @@ private fun GalleryBottomBar(
                 ) { Text("重命名", fontSize = AppText.Body) }
                 Spacer(Modifier.width(2.dp))
                 // 主操作也不再是实心蓝按钮：这一条是浮在照片上的浅色卡片，
-                // 里面再扣一块饱和色的块，既跳又抢眼。改用文字按钮 + 主色 + 加粗来强调就够了
+                // 里面再扣一块饱和色的块，既跳又抢眼。改用文字按钮 + 主色来强调就够了
                 TextButton(
                     onClick = onSetTime,
                     enabled = willApply > 0 && !applying,
@@ -3646,7 +3646,6 @@ private fun GalleryBottomBar(
                     Text(
                         if (applying) "处理中" else "设置时间",
                         fontSize = AppText.Body,
-                        fontWeight = FontWeight.SemiBold,
                         color = if (willApply > 0 && !applying) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                     )

@@ -28,36 +28,49 @@ import java.security.MessageDigest
  * 手机竖拍的照片在文件里常是横的 + 一个 Orientation=6，BitmapFactory 解出来是躺着的，
  * 得自己读 EXIF 再转；ImageDecoder 直接给正立的图。
  *
- * ## 分级：同一张照片按"格子多大"取不同档位
+ * ## 分级：档位是"短边"像素，对齐到格子的边长
  *
- * 4 列一格约 300px、16 列一格只有 70 多 px。一律按 360px 解码的话，16 列时
- * 一屏一百多个格子白白多占二三十 MB，内存缓存能装的张数掉一个量级，
- * 快速下滑时不断重新解码 —— 越滑越慢。所以按档位取图（[THUMB_BUCKETS]）。
+ * 格子是**正方形**（`aspectRatio(1f)` + `ContentScale.Crop`）：一张 4:3 的照片
+ * 塞进方格，是让它的**短边**去填满格子边长的（长边两侧被裁掉）。所以决定清晰度的
+ * 是短边，不是长边 —— 档位按**短边**对齐，任何比例的图在格子里都是 1:1 左右，
+ * 不会被放大发虚。
  *
- * 格子是**正方形**（`aspectRatio(1f)` + `Crop`），所以缺的像素会直接被放大出来，
- * 档位不能比格子小太多（1.2 倍以内基本看不出来）：
+ * | 列数 | 格子(px) | 档位(短边) | 4:3 实际位图 | 单张内存 |
+ * |---|---|---|---|---|
+ * | 4 | ~298 | 320 | 427×320 | ~534KB |
+ * | 5 | ~237 | 256 | 341×256 | ~341KB |
+ * | 8 | ~148 | 160 | 213×160 | ~133KB |
+ * | 16 | ~73 | 96 | 128×96 | ~48KB |
  *
- * | 列数 | 格子(px) | 档位 | 放大倍数 | 单张内存 | 96MB 能装 |
- * |---|---|---|---|---|---|
- * | 4 | ~298 | 360 | 0.83× | ~390KB | ~250 张 |
- * | 5 | ~237 | 256 | 0.93× | ~200KB | ~490 张 |
- * | 8 | ~148 | 160 | 0.93× | ~78KB | ~1200 张 |
- * | 16 | ~73 | 96 | 0.76× | ~28KB | ~3400 张 |
+ * 全景图（1:8 那种）按短边对齐会把长边撑成好几千，所以长边另设 2.5×档位 的上限，
+ * 宁可让它糊一点也不能一张缩略图吃掉 10MB。
  *
  * 内存里每档是独立的 key（`路径@档位`）；磁盘上优先用**更大那一档**缩下来
  * （几毫秒），而不是重新解一张一千万像素的原图（几十毫秒）。
+ *
+ * 详情页的预览图（[PREVIEW_PX]）不走这套：那里按**长边**对齐，
+ * 因为大图是整张铺满看，长边才是屏幕的约束。
  */
 object ImageLoader {
 
     /**
-     * 内存缓存容量：堆的 1/8，下限 32MB、上限 96MB。
+     * 内存缓存容量：堆的 1/6，下限 48MB、上限 128MB。
      *
-     * 96MB 在 4 列（360 档，单张约 390KB）能装 250 张 ≈ 十屏；
-     * 在 16 列（96 档，单张约 28KB）能装三千多张 —— 足够"快速往下滑也不掉队"。
+     * **这一份是全局共用的**：四个档位不各自限额，而是所有档位（外加相册封面、
+     * 地图标记那些）混在同一个 LRU 里抢这一块。好处是容量按需要流动 ——
+     * 16 列时小图把它装满，切回 4 列时小图被自然挤出去换成大图，不用为每种列数
+     * 预留一块只在自己场景里有用的额度。
+     *
+     * 代价是切列数那一瞬间会有"换血"：新档位要从磁盘重新读一遍。
+     * 磁盘那级就是为这个存在的（见 [load]），代价是十几毫秒一张，不是解原图的几十毫秒。
+     *
+     * 本机 `dalvik.vm.heapsize = 512m` → 实际拿 85MB：
+     * 4 列（320 短边，~534KB/张）能放 **160 张 ≈ 8 屏**；
+     * 16 列（96 短边）能放一千七百多张。
      */
     private val maxCacheKb: Int = run {
         val heapMb = Runtime.getRuntime().maxMemory() / 1024 / 1024
-        (heapMb / 8 * 1024).toInt().coerceIn(32 * 1024, 96 * 1024)
+        (heapMb / 6 * 1024).toInt().coerceIn(48 * 1024, 128 * 1024)
     }
 
     private val cache = object : LruCache<String, ImageBitmap>(maxCacheKb) {
@@ -66,24 +79,25 @@ object ImageLoader {
     }
 
     /**
-     * 允许的缩略图档位（长边像素），从大到小。
+     * 允许的缩略图档位（**短边**像素），从大到小。
      *
-     * 档位就是按常见列数反推的：4 列 → 360、5 列 → 256、8 列 → 160、16 列 → 96。
-     * 16 列时格子只有 73px，再往下取（64）就开始糊了，96 在 3x 屏上正好一像素对一像素。
+     * 数字直接对着格子边长：4 列 → 298px → 320 档；5 列 → 237 → 256；
+     * 8 列 → 148 → 160；16 列 → 73 → 96。每档都比格子大 7%~30%，
+     * 留出 `Crop` 取整和亚像素插值的余量，不会放大发虚。
      */
-    val THUMB_BUCKETS = intArrayOf(360, 256, 160, 96, 64)
+    val THUMB_BUCKETS = intArrayOf(320, 256, 160, 96, 64)
 
-    /** 最大档：相册封面、地图标记、详情页底栏缩略图这些地方直接用它 */
-    const val THUMB_PX = 360
+    /** 最大档（**短边** 320）：相册封面、地图标记、逐条预览的缩略图直接用它 */
+    const val THUMB_PX = 320
 
     /** 详情页预览的目标像素（长边） */
     const val PREVIEW_PX = 1600
 
     /**
-     * 按格子尺寸挑一档：不小于 `cellPx` 的最小档；超出最大档就取最大档。
+     * 按格子边长挑一档：不小于 `cellPx` 的最小档；超出最大档就取最大档。
      *
-     * 不额外留余量 —— 档位本身就是按常见列数挑的（360/256/160/96 相对格子
-     * 都留了 8%~30%），再加系数只会把小格子推到不必要的上一档。
+     * 因为档位是短边、格子是正方形，`档位 ≥ 格子边长` 就意味着**不会被放大**，
+     * 所以不需要再乘 1.1 之类的余量系数。
      */
     fun bucketFor(cellPx: Int): Int =
         THUMB_BUCKETS.lastOrNull { it >= cellPx } ?: THUMB_PX
@@ -118,8 +132,9 @@ object ImageLoader {
         val src = File(path)
         if (!src.exists() || !src.canRead()) return@withContext null
 
-        // 只有缩略图这一档走磁盘：详情页那张 1600px 存下来动辄两三百 KB，不值
+        // 缩略图按短边对齐（格子是方的，短边才是清晰度的瓶颈）；预览图按长边
         val useDisk = targetPx <= THUMB_PX && diskDir != null
+        val byShort = useDisk
         if (useDisk) {
             // 1) 同档位
             val exact = diskFile(path, src, targetPx)
@@ -138,7 +153,7 @@ object ImageLoader {
                 val f = diskFile(path, src, bigger) ?: continue
                 if (!f.exists()) continue
                 val bmp = decodeFileBitmap(f) ?: continue
-                val image = scaleDown(bmp, targetPx).asImageBitmap()
+                val image = scaleDown(bmp, targetPx, byShort = true).asImageBitmap()
                 cache.put(key, image)
                 return@withContext image
             }
@@ -147,9 +162,9 @@ object ImageLoader {
         // 3) 从原图解（顺带写一份磁盘缓存）
         val bmp = decodeSlots.withPermit {
             if (MediaExt.isVideo(src.extension.lowercase())) {
-                decodeVideo(src, targetPx)
+                decodeVideo(src, targetPx, byShort)
             } else {
-                decodeImage(src, targetPx)
+                decodeImage(src, targetPx, byShort)
             }
         } ?: return@withContext null
 
@@ -161,10 +176,15 @@ object ImageLoader {
 
     private fun keyOf(path: String, targetPx: Int) = "$path@$targetPx"
 
-    private fun scaleDown(src: Bitmap, px: Int): Bitmap {
-        val longest = maxOf(src.width, src.height)
-        if (longest <= px) return src
-        val s = px.toFloat() / longest
+    /**
+     * 把已经解出来的位图缩到 [px]。
+     *
+     * `byShort` = true 时按**短边**对齐（缩略图），否则按长边（预览图）。
+     */
+    private fun scaleDown(src: Bitmap, px: Int, byShort: Boolean): Bitmap {
+        val base = if (byShort) minOf(src.width, src.height) else maxOf(src.width, src.height)
+        if (base <= px) return src
+        val s = px.toFloat() / base
         return runCatching {
             Bitmap.createScaledBitmap(
                 src,
@@ -178,7 +198,9 @@ object ImageLoader {
     /** 磁盘文件名：把"哪张图、哪一档、哪个版本"一起摘要掉 */
     private fun diskFile(path: String, src: File, bucket: Int): File? {
         val dir = diskDir ?: return null
-        val raw = "$path@$bucket|${src.lastModified()}|${src.length()}"
+        // `v2|`：档位含义从"长边"改成"短边"了，同样数字对应的文件不一样，
+        // 不加这个盐会把旧文件当成新档位直接用（图会糊一档）
+        val raw = "v2|$path@$bucket|${src.lastModified()}|${src.length()}"
         val name = runCatching {
             MessageDigest.getInstance("SHA-1").digest(raw.toByteArray())
                 .joinToString("") { "%02x".format(it) }
@@ -205,7 +227,16 @@ object ImageLoader {
         }
     }.getOrNull()
 
-    private fun decodeImage(f: File, targetPx: Int): Bitmap? = runCatching {
+    /**
+     * 解一张图到目标尺寸。
+     *
+     * `byShort` = true（缩略图）：让**短边**等于 [targetPx] —— 这种图最终要塞进一个
+     * 正方形格子里 `Crop`，短边决定清晰度；同时给长边设 2.5× 上限，
+     * 免得一张 1:8 的全景图按短边对齐后长边被撑到三千多像素。
+     *
+     * `byShort` = false（详情页预览）：按**长边**对齐，因为大图是整张铺满看的。
+     */
+    private fun decodeImage(f: File, targetPx: Int, byShort: Boolean): Bitmap? = runCatching {
         val source = ImageDecoder.createSource(f)
         ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             // SOFTWARE 解码：硬件位图不能用于自定义绘制，部分 ROM 上还会直接抛异常
@@ -214,13 +245,22 @@ object ImageLoader {
             val w = info.size.width
             val h = info.size.height
             val longest = maxOf(w, h)
-            if (longest > targetPx && longest > 0) {
-                val scale = targetPx.toFloat() / longest
-                decoder.setTargetSize(
-                    (w * scale).toInt().coerceAtLeast(1),
-                    (h * scale).toInt().coerceAtLeast(1)
-                )
+            val shortest = minOf(w, h)
+            if (w <= 0 || h <= 0) return@decodeBitmap
+
+            var scale = when {
+                byShort -> targetPx.toFloat() / shortest
+                else -> targetPx.toFloat() / longest
             }
+            // 短边对齐时长边会跟着变长，给它一个上限（全景图专用）
+            if (byShort && longest * scale > targetPx * 2.5f) {
+                scale = targetPx * 2.5f / longest
+            }
+            if (scale >= 1f) return@decodeBitmap      // 原图本来就小，不放大
+            decoder.setTargetSize(
+                (w * scale).toInt().coerceAtLeast(1),
+                (h * scale).toInt().coerceAtLeast(1)
+            )
         }
     }.getOrNull()
 
@@ -230,7 +270,7 @@ object ImageLoader {
      * 取 **10% 时长处**的关键帧，而不是第 0 帧 —— 手机视频开头常常是黑场或转场，
      * 拿 0 帧做封面会是一整块黑的。抽不到再退回任意一帧。
      */
-    private fun decodeVideo(f: File, targetPx: Int): Bitmap? = runCatching {
+    private fun decodeVideo(f: File, targetPx: Int, byShort: Boolean): Bitmap? = runCatching {
         val mmr = MediaMetadataRetriever()
         try {
             mmr.setDataSource(f.absolutePath)
@@ -244,8 +284,10 @@ object ImageLoader {
                 ?.trim()?.toIntOrNull() ?: 0
 
             val atUs = if (dur > 0) dur * 100L else 1_000_000L
-            val frame = if (w > 0 && h > 0 && maxOf(w, h) > targetPx) {
-                val scale = targetPx.toFloat() / maxOf(w, h)
+            // 和图片同一套口径：缩略图按短边，预览按长边
+            val base = if (byShort) minOf(w, h) else maxOf(w, h)
+            val frame = if (w > 0 && h > 0 && base > targetPx) {
+                val scale = targetPx.toFloat() / base
                 mmr.getScaledFrameAtTime(
                     atUs,
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC,

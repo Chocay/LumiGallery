@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -183,8 +184,13 @@ private const val PUSH_SHIFT = 0.25f
 /** 旧页压暗的强度（纯黑 8%）—— 只压暗，不缩放 */
 private const val DIM_ALPHA = 0.08f
 
-/** 返回时被关掉的那一页，走到最后会淡到多透明（"轻微弱化"） */
-private const val EXIT_ALPHA = 0.65f
+/**
+ * 返回时被关掉的那一页，**最后一小段**才淡到多透明。
+ *
+ * 不能整段都淡：那样看着像"还没滑出去就被抹掉了"（用户原话：还有 1/4 就慢慢移除）。
+ * 所以前 3/4 时间完全不透明、老老实实往右滑，最后 1/4 才稍微弱化一点点。
+ */
+private const val EXIT_ALPHA = 0.85f
 
 /**
  * 新页进场曲线：**起步快、越接近左边界越慢**。
@@ -1898,7 +1904,16 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 }
             }
             val pageAlpha by transition.animateFloat(
-                transitionSpec = { tween(NAV_MS, easing = PageExitEase) },
+                // 前 3/4 时间一直是 1（完全实心），最后 1/4 才轻微弱化 ——
+                // "滑出去"必须是滑出去，不能提前变淡，否则看着像被抹掉
+                transitionSpec = {
+                    keyframes {
+                        durationMillis = NAV_MS
+                        1f at 0
+                        1f at (NAV_MS * 3 / 4)
+                        EXIT_ALPHA at NAV_MS
+                    }
+                },
                 label = "pageAlpha"
             ) { state ->
                 if (!navForward && state == EnterExitState.PostExit) EXIT_ALPHA else 1f
@@ -1907,6 +1922,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             Box(
                 Modifier
                     .fillMaxSize()
+                    // 整屏一起动的关键：每一页自己带一层铺满窗口（含状态栏、导航栏后面）的底色。
+                    // 少了这一层，滑动时露出来的就是窗口底色 —— 看起来像"只有内容在动、状态栏那块没动"。
+                    .background(MaterialTheme.colorScheme.background)
                     .graphicsLayer { alpha = pageAlpha }
             ) {
                 when (route) {

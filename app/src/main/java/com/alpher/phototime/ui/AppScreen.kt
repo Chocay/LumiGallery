@@ -250,18 +250,6 @@ private const val PARALLAX = 0.30f
 private const val DIM_ALPHA = 0.25f
 
 /**
- * 地图页进场后**等多久才建图**（ms）。
- *
- * 取转场时长的 35%（≈112ms）：让建图在转场还没结束时就开始准备，转场一结束地图已经在路上，
- * 而不是像之前那样等到 360ms 才开始 —— 那一段用户看到的全是空白。
- *
- * 敢提前的原因：`MapStage` 现在只暂停、不再"摘下来"，所以不会出现
- * "新页刚挂上、旧页销毁时又把它摘走"的互相踩；而画线画点也已经合并/缓存过，
- * 首帧的主线程负担比当初小很多（当时正是因为几百次 `addPolyline` 才把动画拖到掉帧）。
- */
-private const val MAP_SETTLE_MS = NAV_MS * 35L / 100L
-
-/**
  * 页面栈的转场容器：同时渲染「当前页」和「正在离场的那一页」，用**显式 zIndex** 决定谁在上面。
  *
  * 为什么不用 `AnimatedContent`：它的绘制顺序不保证（重复切换后目标页不再排最后），
@@ -2040,7 +2028,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
                     AppRoute.MAP_PIN -> {
                         MapStage(
-                            settleMs = MAP_SETTLE_MS,
                             pin = mapPin,
                             onClose = { back() }
                         )
@@ -2051,7 +2038,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         // 这里**不清 gpsDots**：清了之后退出动画里这一页会变成空白
                         // （MapStage 拿不到落点就只剩一张空地图）。下次点进来 openGpsDots() 会重算。
                         MapStage(
-                            settleMs = MAP_SETTLE_MS,
                             pin = null,
                             onClose = { back() },
                             dots = gpsDots
@@ -2063,7 +2049,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         // 详情页压在这一页上面，返回时线还在（栈自己记得），不用手工恢复。
                         val t = trailTrack
                         if (t != null) MapStage(
-                            settleMs = MAP_SETTLE_MS,
+                            // 基础地图跟着转场一起加载，线点等停稳后再画（见 overlayMs）
+                            overlayMs = NAV_MS.toLong(),
                             pin = null,
                             onClose = {
                                 // trailTrack 先留着：清了之后退出动画里这一页就只剩背景。
@@ -2110,7 +2097,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             // 会把它下面那一页也退掉。
                             LaunchedEffect(Unit) { if (backStack.last() == AppRoute.PICK) back() }
                         } else MapStage(
-                            settleMs = MAP_SETTLE_MS,
                             pin = null,
                             onClose = {
                                 // 只出栈；状态清理由上面的 DisposableEffect 负责

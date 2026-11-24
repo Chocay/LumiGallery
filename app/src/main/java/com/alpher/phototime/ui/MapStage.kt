@@ -48,6 +48,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,7 +93,9 @@ import com.amap.api.maps.model.Marker
 import com.amap.api.maps.model.MarkerOptions
 import com.amap.api.maps.model.PolylineOptions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.IdentityHashMap
 
@@ -207,8 +210,18 @@ fun MapStage(
      * 所以：转场期间这一块只铺页面底色，等这一页停稳（上层页面也已经销毁、不再抢
      * 那个进程唯一的 MapView）再建图。代价是地图晚出现约半秒 —— 反正它本来也要
      * 等瓦片加载，这一下看上去就是"地图在加载"，比整段动画哆嗦要自然。
+     *
+     * 现在建图本身的负担已经降下来了（折线合并、图标缓存），所以默认 0 = 立刻建。
      */
-    settleMs: Long = 0L
+    settleMs: Long = 0L,
+    /**
+     * 画「线 / 点」这些图层的延迟（ms）。0 = 跟着地图一起画。
+     *
+     * 地图足迹那种几百个点连线的页面，转场一开始就把基础地图铺上是更好的选择：
+     * 镜头先对到位（建框 + `moveCamera`，很便宜），线点等这一页停稳后再画。
+     * 这样转场那 300ms 里用户看到的是"已经在加载的正确区域"，而不是一块空白。
+     */
+    overlayMs: Long = 0L
 ) {
     val ctx = LocalContext.current
     val activity = remember(ctx) { ctx.findActivity() }
@@ -245,6 +258,18 @@ fun MapStage(
      * 办法是在它上面盖一层页面底色，等它出第一帧（或等够时间）再把这层淡掉，
      * 观感就变成"地图从底色里浮出来"。
      */
+    /** 图层（线、点）可以画了没有 —— 见 [overlayMs] */
+    var overlayReady by remember { mutableStateOf(overlayMs <= 0L) }
+    LaunchedEffect(overlayMs) {
+        if (overlayReady) return@LaunchedEffect
+        delay(overlayMs)
+        overlayReady = true
+    }
+    /** 线"长出来"的动画只做一次；之后的重画直接出全量 */
+    var grewOnce by remember { mutableStateOf(false) }
+    var growJob by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+
     var covered by remember { mutableStateOf(true) }
     val coverAlpha = remember { Animatable(1f) }
     LaunchedEffect(settled) {
@@ -571,6 +596,8 @@ fun MapStage(
                                 append(if (hideRefs) "hide" else "show").append('|')
                                 append(thumbs.size).append('|')
                                 append(picked?.toString() ?: "-")
+                                // 图层就绪前后各画一遍：转场先铺基础图，停稳后再上线点
+                                append(if (overlayReady) "|R" else "|P")
                             }
                             if (drawnKey != print) {
                                 runCatching {
@@ -646,10 +673,29 @@ fun MapStage(
                                                 val g = Geo.wgs84ToGcj02(p)
                                                 return LatLng(g.lat, g.lon)
                                             }
+                                            // 先把镜头对好：这一步只有纯 Kotlin 的建框 + 一次 moveCamera，
+                                            // 很便宜，所以跟着地图一起做 —— 于是转场进行中，
+                                            // 用户看到的就已经是"这一趟行程那片区域"的基础地图。
+                                            trail?.legs?.forEach { leg ->
+                                                b.include(ll(leg.from.wgs))
+                                                b.include(ll(leg.to.wgs))
+                                            }
+                                            val stops = trail?.stops.orEmpty()
+                                            stops.forEach { b.include(ll(it.wgs)) }
+                                            // 一条航线常常横跨几天、几百公里，交给 fitOrZoom 判断级别
+                                            if (!restored) fitOrZoom(map, b, target)
+
+                                            // 线、点这些"图层"留到 [overlayMs] 之后再画：
+                                            // 转场时先把基础地图铺上，停稳后再动它们，动画就不会被 JNI 拖住。
+                                            // 注意先把指纹记下来再退出，否则下一次重组会反复重进这段。
+                                            if (!overlayReady) {
+                                                drawnKey = print
+                                                return@runCatching
+                                            }
+
                                             // 相邻的连续段**合并成一条折线**再画。
                                             // 一段一次 addPolyline 是跨 JNI 的：几百张照片就是几百段，
-                                            // 全压在首帧上，地图页进场就会明显迟滞。
-                                            // 合并后通常只剩几条（连续/中断各若干串），首帧快得多。
+                                            // 合并后通常只剩几条（连续/中断各若干串）。
                                             val solidRuns = ArrayList<MutableList<LatLng>>()
                                             val brokenRuns = ArrayList<MutableList<LatLng>>()
                                             fun push(runs: ArrayList<MutableList<LatLng>>, a: LatLng, z: LatLng) {
@@ -664,29 +710,53 @@ fun MapStage(
                                                 }
                                             }
                                             trail?.legs?.forEach { leg ->
-                                                val a = ll(leg.from.wgs)
-                                                val z = ll(leg.to.wgs)
-                                                b.include(a)
-                                                b.include(z)
-                                                push(if (leg.continuous) solidRuns else brokenRuns, a, z)
-                                            }
-                                            solidRuns.forEach {
-                                                map.addPolyline(
-                                                    PolylineOptions().addAll(it)
-                                                        .color(LEG_SOLID).width(9f)
+                                                push(
+                                                    if (leg.continuous) solidRuns else brokenRuns,
+                                                    ll(leg.from.wgs),
+                                                    ll(leg.to.wgs)
                                                 )
                                             }
-                                            brokenRuns.forEach {
-                                                map.addPolyline(
-                                                    PolylineOptions().addAll(it)
-                                                        .color(LEG_BROKEN).width(4f)
-                                                        .setDottedLine(true)
+                                            // 线"长"出来：几百个点一次性出现像刷屏，
+                                            // 分十几步补上去，看着就是路线在现场画出来。
+                                            // 只在这一页第一次画的时候做动画，之后的重画（切卫星图、
+                                            // 缩略图到齐）直接出全量，避免反复"重画一遍"。
+                                            val grow = !grewOnce
+                                            fun drawRun(
+                                                pts: List<LatLng>,
+                                                color: Int,
+                                                width: Float,
+                                                dotted: Boolean
+                                            ) {
+                                                if (pts.size < 2) return
+                                                val head = if (grow && pts.size > 4) pts.subList(0, 2)
+                                                else pts
+                                                val poly = map.addPolyline(
+                                                    PolylineOptions().addAll(ArrayList(head))
+                                                        .color(color).width(width)
+                                                        .setDottedLine(dotted)
                                                 )
+                                                if (grow && pts.size > 4) {
+                                                    growJob?.cancel()
+                                                    growJob = scope.launch {
+                                                        val steps = 10
+                                                        repeat(steps) { i ->
+                                                            delay(45)
+                                                            val n = (pts.size * (i + 1) / steps)
+                                                                .coerceIn(2, pts.size)
+                                                            runCatching {
+                                                                poly.points =
+                                                                    ArrayList(pts.subList(0, n))
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
-                                            val stops = trail?.stops.orEmpty()
-                                            stops.forEachIndexed { i, s ->
-                                                val pos = ll(s.wgs)
-                                                b.include(pos)
+                                            solidRuns.forEach { drawRun(it, LEG_SOLID, 9f, false) }
+                                            brokenRuns.forEach { drawRun(it, LEG_BROKEN, 4f, true) }
+                                            if (grow) grewOnce = true
+
+                                            stops.forEachIndexed { i, st ->
+                                                val pos = ll(st.wgs)
                                                 // 首尾用不同颜色：一眼看出从哪开始、在哪结束
                                                 val color = when {
                                                     stops.size == 1 -> STOP_MID
@@ -694,22 +764,20 @@ fun MapStage(
                                                     i == stops.lastIndex -> STOP_END
                                                     else -> STOP_MID
                                                 }
-                                                val first = s.photos.first()
+                                                val first = st.photos.first()
                                                 val opts = MarkerOptions()
                                                     .position(pos)
-                                                    .title("${i + 1}. ${TrailTrack.caption(s)}")
+                                                    .title("${i + 1}. ${TrailTrack.caption(st)}")
                                                     .snippet(first.name)
                                                     .anchor(0.5f, 0.5f)
                                                 stopMarkerIcon(
                                                     color,
-                                                    s.photos.size,
+                                                    st.photos.size,
                                                     stopMarkerPx
                                                 )?.let { opts.icon(it) }
                                                 val m = map.addMarker(opts)
                                                 if (m != null) markerKeys[m] = first.key
                                             }
-                                            // 一条航线常常横跨几天、几百公里，交给 fitOrZoom 判断级别
-                                            if (!restored) fitOrZoom(map, b, target)
                                         }
 
                                         // 落点预览：一处一个标记，视野收到「全部点都在屏幕里」

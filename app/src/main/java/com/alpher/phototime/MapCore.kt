@@ -112,6 +112,14 @@ object MapCore {
     }
 
     /**
+     * 这个凭据现在是不是主人。
+     *
+     * 用于「视口自检」这类**会持续几百毫秒**的后台动作：一旦页面离场、使用权交给下一页，
+     * 旧页的循环必须立刻停 —— 否则它会在新页上继续 `moveCamera`，把镜头拽回旧位置。
+     */
+    fun isOwner(token: Any): Boolean = owner === token
+
+    /**
      * 取出唯一实例，没有就创建。
      *
      * 注意顺序：`updatePrivacyShow` / `updatePrivacyAgree` 必须在**创建之前**，

@@ -99,6 +99,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.IdentityHashMap
+import kotlin.math.abs
 
 /** 要在地图上打的一个点。坐标一律是 EXIF 原值（WGS-84），换算在内部做 */
 data class MapPin(
@@ -306,26 +307,59 @@ fun MapStage(
     var lastMapSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
 
 
+    /** 正在跑的视口自检循环：同一时刻只留一条，新的会取消旧的 */
+    var viewportJob by remember { mutableStateOf<Job?>(null) }
+
     /**
-     * 让地图按**真实视口**重算一次。
+     * 让地图表面按**真实视口**对齐，并且持续校对到对齐为止。
      *
-     * 现象：转场结束后地图底部有时会留一条纯黑的带子。
-     * 原因：地图是 `SurfaceView`，它那块 surface 的位置/尺寸由系统按"变换后的边界"算，
-     * 而转场期间整页被 `graphicsLayer` 平移过 —— 动画结束、位移归零时，
-     * 并没有任何东西通知 surface 重新量一次；高德又只在"有变化"时才重绘，
-     * 那条没被覆盖的带子就一直黑着（页面底色是白的，所以这块黑特别显眼）。
+     * 现象：底部有时留一条纯黑的带子。它**不是瓦片没加载完**（那会是地图底色），
+     * 而是 `SurfaceView` 的 buffer 没覆盖满 View：底栏高度变化、转场平移期间建 surface、
+     * pause→resume 重建表面，都会让"洞"比"surface"大一条，露出的那块就是没有内容的黑。
      *
-     * `requestLayout()` 让 surface 按当前布局重量一次，
-     * 再用**同一个镜头** `moveCamera` 一遍，逼 SDK 按新视口重算并补瓦片。
-     * 两次都是幂等的：位置没变，画面上看不出任何跳动。
+     * 为什么不能像以前那样只打一枪（delay 64ms 后 requestLayout 一次）：
+     * surface 的尺寸重分配发生在 GL 线程，低端机或瓦片请求正忙时那一下会打空，
+     * 之后没有任何东西再通知它 —— 黑条就一直留着；拖动也不会消（拖动不改 surface 尺寸），
+     * 只有重进页面（表面重建）才好，正是之前看到的现象。
+     *
+     * 所以改成**自检循环**：每 64ms 比一次 MapView 的实际宽高与容器尺寸，
+     * 差超过 1px 就 requestLayout；不管对不对都补一次同镜头的 moveCamera 逼它重绘。
+     * 尺寸对齐后再多画一帧就收工；页面一旦失去使用权立刻停（见 [MapCore.isOwner]），
+     * 否则离场页会在新页上继续 moveCamera，把镜头拽回旧位置。
      */
-    fun nudgeViewport() {
-        val mv = MapCore.current ?: return
-        if (!MapCore.isCurrent(mv)) return
-        runCatching {
-            mv.requestLayout()
-            val m = mv.map ?: return@runCatching
-            m.cameraPosition?.let { m.moveCamera(CameraUpdateFactory.newCameraPosition(it)) }
+    fun verifyViewport(size: androidx.compose.ui.unit.IntSize, attempts: Int = 24) {
+        if (size == androidx.compose.ui.unit.IntSize.Zero) return
+        viewportJob?.cancel()
+        viewportJob = scope.launch {
+            var lastOff = true
+            for (i in 0 until attempts) {
+                if (!MapCore.isOwner(ownerToken)) return@launch
+                val mv = MapCore.current ?: return@launch
+                if (!MapCore.isCurrent(mv)) return@launch
+                // 已经摘下窗口：尺寸校了也没用，等 attach 之后的那一轮
+                if (!mv.isAttachedToWindow) {
+                    delay(64)
+                    continue
+                }
+                val off = mv.width == 0 || abs(mv.width - size.width) > 1 ||
+                    abs(mv.height - size.height) > 1
+                lastOff = off
+                runCatching {
+                    // 尺寸不对才需要唤醒 GL：pause 状态下 requestLayout 不产出新 buffer。
+                    // 尺寸本来就对时不动渲染状态，免得后台页被反复叫醒
+                    if (off) {
+                        MapCore.resume()
+                        mv.requestLayout()
+                    }
+                    val m = mv.map ?: return@runCatching
+                    // 同一个镜头重设一次：幂等，但会逼 SDK 按新视口重算并补瓦片
+                    m.cameraPosition?.let { m.moveCamera(CameraUpdateFactory.newCameraPosition(it)) }
+                }
+                // 尺寸已经对齐，且对齐之后画过一帧 —— 收工
+                if (!off && i > 0) return@launch
+                delay(64)
+            }
+            if (lastOff) Log.w(TAG, "map viewport still mismatched after $attempts retries")
         }
     }
 
@@ -345,7 +379,7 @@ fun MapStage(
         covered = false
         // 出图这一刻再校一次视口：上面的定时校正可能早于 `onMapLoaded` 就跑了
         //（网络慢、瓦片迟迟不到时就是这样），那次等于白校，黑边照样留着
-        nudgeViewport()
+        verifyViewport(lastMapSize)
     }
 
     /**
@@ -360,9 +394,8 @@ fun MapStage(
     LaunchedEffect(settled) {
         if (!settled) return@LaunchedEffect
         delay(settleMsForViewport)
-        nudgeViewport()
-        delay(350)
-        nudgeViewport()
+        // 自检循环自己会在对齐后收工，不必再手排第二次
+        verifyViewport(lastMapSize)
     }
 
     var hintHidden by remember { mutableStateOf(false) }
@@ -564,7 +597,9 @@ fun MapStage(
                     if (sz == lastMapSize) return@onSizeChanged
                     val had = lastMapSize != androidx.compose.ui.unit.IntSize.Zero
                     lastMapSize = sz
-                    if (had) scope.launch { delay(64); nudgeViewport() }
+                    // 底栏状态切换（选点栏 / 证据栏 / 足迹条）会改变地图高度，
+                    // 这是黑块最主要的触发点：直接进自检循环，让它自己对到齐为止
+                    if (had) verifyViewport(sz)
                 }
         ) {
             when {

@@ -243,6 +243,16 @@ private const val NAV_MS = 320
 private const val PARALLAX = 0.30f
 
 /**
+ * 边读边显示的张数上限。
+ *
+ * 打开相册时"读到多少显示多少"是为了让用户立刻看到东西，但它每刷一次，
+ * 界面就要重做一遍「过滤 → 排序 → 分组 → 重建网格表」。一千二百张以内这很划算；
+ * 到了几千上万张，几十轮 O(n log n) 会实打实地堆在加载过程中 ——
+ * 所以超过这个数就不再逐批刷新，安静读完，最后一次性贴上去。
+ */
+private const val STREAM_LIMIT = 1_200
+
+/**
  * 被推走那一层的压暗强度（纯黑 25%）。
  *
  * 8% 在真机上几乎看不出来，两层"错开"的层次感就没了。
@@ -1492,7 +1502,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         ctx, targets, snapshot, stamps, preferFilename, newestFirst,
                         // 首次进相册（非静默）：读到一批就往前塞一批，不等全部读完
                         onItems = { batch ->
-                            if (!silent && !stale()) mainHandler.post {
+                            // 见 [STREAM_LIMIT]：超过一两千张就不再逐批刷新
+                            if (!silent && !stale() && photos.size < STREAM_LIMIT) mainHandler.post {
                                 if (stale()) return@post
                                 val have = photos.mapTo(HashSet()) { it.path }
                                 val add = batch.filter { it.path !in have }

@@ -38,10 +38,17 @@ import java.security.MessageDigest
  */
 object ImageLoader {
 
-    /** 内存允许的话最多占 1/6 堆，上限 96MB */
+    /**
+     * 内存缓存容量：堆的 1/8，下限 32MB、上限 96MB。
+     *
+     * 定这个数的依据：320px 缩略图一张约 `320×240×4 ≈ 300KB`，
+     * 所以 96MB ≈ 320 张 ≈ 十几屏（4 列一屏可见 20 张左右）。
+     * 再多意义不大 —— 一万张本来就不可能全放下，靠磁盘那级兜底；
+     * 再少就会在"往回滚"时频繁重新解码。
+     */
     private val maxCacheKb: Int = run {
         val heapMb = Runtime.getRuntime().maxMemory() / 1024 / 1024
-        (heapMb / 6 * 1024).toInt().coerceIn(16 * 1024, 96 * 1024)
+        (heapMb / 8 * 1024).toInt().coerceIn(32 * 1024, 96 * 1024)
     }
 
     private val cache = object : LruCache<String, ImageBitmap>(maxCacheKb) {
@@ -49,8 +56,13 @@ object ImageLoader {
             (value.width.toLong() * value.height * 4 / 1024).toInt().coerceAtLeast(1)
     }
 
-    /** 网格缩略图的目标像素（长边） */
-    const val THUMB_PX = 360
+    /**
+     * 网格缩略图的目标像素（长边）。
+     *
+     * 4 列时格子约 300px，取 320 足够 `Crop` 用；比 360 每张少占约 20% 内存，
+     * 相当于同样的缓存能多放四分之一的图。
+     */
+    const val THUMB_PX = 320
 
     /** 详情页预览的目标像素（长边） */
     const val PREVIEW_PX = 1600
@@ -241,7 +253,7 @@ object ImageLoader {
      * 只做"超过上限就删最旧的一半"，不做精确的字节统计 —— 缩略图每个几 KB，
      * 一万张也就几十 MB，按数量控住足够了。
      */
-    private fun pruneDisk(limit: Int = 6_000) {
+    private fun pruneDisk(limit: Int = 8_000) {
         val dir = diskDir ?: return
         runCatching {
             val files = dir.listFiles() ?: return

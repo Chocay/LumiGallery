@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -258,6 +259,15 @@ fun MapStage(
      * 办法是在它上面盖一层页面底色，等它出第一帧（或等够时间）再把这层淡掉，
      * 观感就变成"地图从底色里浮出来"。
      */
+    /**
+     * 等多久才做视口校正（ms）。
+     *
+     * 转场时长（320ms）之后再多给一帧：那时整页的 `graphicsLayer` 位移已经归零。
+     * 写死常量而不是引用 AppScreen 的 NAV_MS —— 那个是 private，
+     * 这里只要"比转场长"就够，多等一帧没有副作用。
+     */
+    val settleMsForViewport = 384L
+
     /** 图层（线、点）可以画了没有 —— 见 [overlayMs] */
     var overlayReady by remember { mutableStateOf(overlayMs <= 0L) }
     LaunchedEffect(overlayMs) {
@@ -269,6 +279,8 @@ fun MapStage(
     var grewOnce by remember { mutableStateOf(false) }
     var growJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
+    /** 地图区域上一次的尺寸：用来判断"真的变了"，避免 onSizeChanged 自己触发自己 */
+    var lastMapSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
 
 
     /**
@@ -308,9 +320,22 @@ fun MapStage(
         }
         coverAlpha.animateTo(0f, tween(260, easing = LinearEasing))
         covered = false
-        // 视口校正（见下面的说明），连着做两次：一次立刻，一次等布局彻底定下来
+    }
+
+    /**
+     * 转场彻底结束之后再做视口校正。
+     *
+     * 不能跟着遮罩一起做：遮罩可能在转场还没结束时就揭开（地图实例是复用的，
+     * 只等 120ms），那一帧整页还在 `graphicsLayer` 平移里，
+     * 此时让系统去量 surface 会量出一个错位的矩形，而且之后平移归零时
+     * 没有任何东西再触发一次 —— 底部那条黑边就一直留着（拖动地图也不会消）。
+     * 只有重新进页面（surface 重建）才会好，这正是之前看到的现象。
+     */
+    LaunchedEffect(settled) {
+        if (!settled) return@LaunchedEffect
+        delay(settleMsForViewport)
         nudgeViewport()
-        delay(200)
+        delay(350)
         nudgeViewport()
     }
 
@@ -503,7 +528,19 @@ fun MapStage(
             }
         )
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                // 地图区域尺寸一变（底栏高度变化、旋转、分屏），surface 也得重量一次，
+                // 否则又会出现底部那条没渲染的黑边
+                .onSizeChanged { sz ->
+                    if (sz == lastMapSize) return@onSizeChanged
+                    val had = lastMapSize != androidx.compose.ui.unit.IntSize.Zero
+                    lastMapSize = sz
+                    if (had) scope.launch { delay(64); nudgeViewport() }
+                }
+        ) {
             when {
                 !MapConfig.keyReady -> KeyHelp()
 

@@ -10,10 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
@@ -92,7 +89,6 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -110,8 +106,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -198,16 +192,6 @@ private fun screenCornerRadiusPx(ctx: Context): Float {
     }.getOrDefault(0f)
 }
 
-/**
- * 换页时"旧页让出多少屏宽"。
- *
- * 照着小米系统设置里量出来的：旧页匀速往左让出大约 1/4 屏，不缩放、只压暗；
- * 新页从右边缘进来。让得太少（1/8）就看不出"两层在错开"，像一整块在平移。
- */
-private const val PUSH_SHIFT = 0.25f
-
-/** 旧页压暗的强度（纯黑 8%）—— 只压暗，不缩放 */
-private const val DIM_ALPHA = 0.08f
 
 /**
  * 新页进场曲线的四个控制点：**两端都软、中间走完大半**。
@@ -221,7 +205,6 @@ private const val DIM_ALPHA = 0.08f
  *     反向曲线 = 同一条曲线（下面 PageExitEase 算出来就是它自己）
  *
  * 于是 A→B 和 B→A 不只是互为逆过程，节奏也逐帧相同，观感上的"时长"必然一致。
- * 代价是进场不再有"起步就冲"的味道 —— 换成从静止柔和起步、中段快、末尾稳稳收住。
  */
 private const val ENTER_X1 = 0.34f
 private const val ENTER_Y1 = 0.08f
@@ -231,11 +214,8 @@ private const val ENTER_Y2 = 0.92f
 private val PageEnterEase = CubicBezierEasing(ENTER_X1, ENTER_Y1, ENTER_X2, ENTER_Y2)
 
 /**
- * 返回时离场用的曲线 —— **进场曲线的严格时间反演**，不是另调一条。
- *
- * 三次贝塞尔的时间反演（t → 1−t）等价于把控制点做 180° 中心对称：
- * `(x1,y1,x2,y2) → (1−x2, 1−y2, 1−x1, 1−y1)`。
- * 这样 B→A 的第 t 帧位置 = 1 − （A→B 第 1−t 帧位置）。
+ * 离场曲线 —— **进场曲线的严格时间反演**（控制点 180° 中心对称：
+ * `(x1,y1,x2,y2) → (1−x2, 1−y2, 1−x1, 1−y1)`）。
  *
  * 因为上面那条是自逆的，这里算出来和 PageEnterEase **是同一个函数** ——
  * 这正是"两个方向节奏完全一致"的来源，不是巧合。
@@ -257,9 +237,15 @@ private const val NAV_MS = 420
  * 整页转场的内容变换 —— **所有"整页切换"共用这一份**：
  * 路由切换（详情 / 地图 / 设置…）和「相册列表 ⇄ 相册网格」都调它。
  *
- * 前进：新页从右边缘整屏进来（[PageEnterEase]），旧页匀速让出 1/4 屏；
- * 返回：严格倒过来 —— 旧页整屏右移出去（[PageExitEase]），被揭开的那页从 −1/4 匀速归位。
+ * 前进：新页从右侧整屏推进来，旧页同时整屏推出去（往左）；
+ * 返回：完全相反，新页从左侧推进来，旧页整屏往右移出去。
  *
+ * **进入的那一页起点必须在屏幕外**，不能做"旧页只让 1/4、新页盖在它上面"那种丝带效果：
+ * `AnimatedContent` 的绘制顺序并不保证（目标页正常排在末尾，可重复切页时它会在
+ * 原位置替换、顺序会翻过来），一旦顺序反了，就会出现"A 反过来压在 B 上面"。
+ * 起点在屏幕外就不依赖任何层级假设 —— 两页各自滑各自的，谁在上面都对。
+ *
+ * 两页用同一条（自逆）曲线、同一个时长，接缝逐帧严丝合缝（B 左边缘 ≡ A 右边缘）。
  * 关掉 SizeTransform：两页都是 fillMaxSize，没有尺寸要动，
  * 而它会按"旧页测出来的尺寸"把新页裁在框里 —— 第一帧就成了缺一块。
  */
@@ -268,42 +254,12 @@ private fun pageTransform(forward: Boolean): ContentTransform {
     val exit: ExitTransition
     if (forward) {
         enter = slideInHorizontally(tween(NAV_MS, easing = PageEnterEase)) { it }
-        exit = slideOutHorizontally(tween(NAV_MS, easing = LinearEasing)) {
-            -(it * PUSH_SHIFT).toInt()
-        }
+        exit = slideOutHorizontally(tween(NAV_MS, easing = PageExitEase)) { -it }
     } else {
-        enter = slideInHorizontally(tween(NAV_MS, easing = LinearEasing)) {
-            -(it * PUSH_SHIFT).toInt()
-        }
+        enter = slideInHorizontally(tween(NAV_MS, easing = PageEnterEase)) { -it }
         exit = slideOutHorizontally(tween(NAV_MS, easing = PageExitEase)) { it }
     }
     return ContentTransform(enter, exit, sizeTransform = null)
-}
-
-/**
- * 返回动画里"被揭开的那一页"要被裁到离场页已经让出来的那一条。
- *
- * 起因：`AnimatedContent` 同 zIndex 时**目标页永远画在最上面**（见框架源码注释），
- * 而返回时目标页正是被揭开的那一页 A，它的进场起点是 −1/4 屏 ——
- * 不裁的话第一帧 A 就用不透明底色盖住屏幕左侧 3/4，看起来是"B 还没走就被抹掉"。
- * 裁到 `[0, 离场页左边缘]` 之后，画面和"离场页压在 A 上面"完全等价。
- *
- * 参数是 [State] 而不是 Float：进度在**绘制阶段**读，只触发重绘，
- * 不带着整页内容每帧重组。
- */
-private fun Modifier.coverClip(progress: State<Float>): Modifier = drawWithContent {
-    // 离场页的右移量 = 它已经让出的宽度（占全屏的比例）
-    val freed = PageExitEase.transform(progress.value)
-    if (freed >= 0.999f) {
-        this.drawContent()
-    } else {
-        // 这一页自己整体左移了 PUSH_SHIFT×(1−进度)，所以"让出到屏幕哪个位置"
-        // 换算到这一页的局部坐标时要把它加回来，否则中间会空出一条窗口底色。
-        val cut = (freed + PUSH_SHIFT * (1f - progress.value)) * size.width
-        clipRect(right = cut) {
-            this@drawWithContent.drawContent()
-        }
-    }
 }
 
 /**
@@ -1983,53 +1939,15 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             label = "page",
             modifier = Modifier.fillMaxSize()
         ) { route ->
-            // ---- 每一页自己的压暗 ----
-            // 由 AnimatedContent 的 EnterExitState 驱动：
-            //  - 前进：正在退出的那一页（PostExit）从 0 压暗到 DIM_ALPHA；
-            //  - 返回：被揭开的那一页（PreEnter → Visible）从 DIM_ALPHA 回到 0。
-            // 只有"被推到后面去的那一页"会变暗，两个方向完全对称 ——
-            // 以前返回时额外给离场页做了透明渐隐，那个渐隐只在一个方向存在，
-            // 就是"返回不像前进的逆过程"的真正来源，已经整块删掉。
-            val dark by transition.animateFloat(
-                transitionSpec = { tween(NAV_MS, easing = LinearEasing) },
-                label = "pageDim"
-            ) { state ->
-                when {
-                    navForward && state == EnterExitState.PostExit -> DIM_ALPHA
-                    !navForward && state == EnterExitState.PreEnter -> DIM_ALPHA
-                    else -> 0f
-                }
-            }
-
-            /**
-             * 这一页**进场**的时间进度（0 → 1，线性）。
-             *
-             * 返回动画里要用它算"离场页已经让出了多宽"，见 [coverClip]。
-             * 进场页从 PreEnter 走到 Visible 正好是我们那条 420ms 的时长，所以它就是时间进度。
-             * 保持 State 形态传下去：进度在绘制阶段读，不会带着整页内容每帧重组。
-             */
-            val enterP = transition.animateFloat(
-                transitionSpec = { tween(NAV_MS, easing = LinearEasing) },
-                label = "pageEnterProgress"
-            ) { state -> if (state == EnterExitState.PreEnter) 0f else 1f }
-
             Box(
                 Modifier
                     .fillMaxSize()
                     // ---- 离场页的左上 / 左下角跟着屏幕的 R 角 ----
-                    // 返回时 B 往右移出去，左边露出来的就是它自己的左边缘。
-                    // 不圆角的话那条边是直角，会从屏幕的圆角里"顶"出来一块；
+                    // 返回时 B 往右移出去，它的左边缘会横在屏幕中间。
+                    // 不圆角的话那条边是直角，看着就像一张"纸"被硬拽出去；
                     // 半径直接问系统要（API 31+），和物理屏幕对得上。
-                    // 只给返回时的离场页：前进时旧页只让 1/4、左边缘一直在屏幕外，不需要。
                     .then(
                         if (!navForward && route != currentRoute) Modifier.clip(screenCornerShape)
-                        else Modifier
-                    )
-                    // 返回时被揭开的那一页要裁到离场页让出来的区域（见 [coverClip]）。
-                    // 顺序要紧：必须放在 .background() **前面**，否则这页自己的底色不在裁剪范围里，
-                    // 裁剪量为 0 的那一帧仍然会被一整块不透明的页面底盖住。
-                    .then(
-                        if (!navForward && route == currentRoute) Modifier.coverClip(enterP)
                         else Modifier
                     )
                     // 整屏一起动的关键：每一页自己带一层铺满窗口（含状态栏、导航栏后面）的底色。
@@ -2401,30 +2319,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 if (album == null) LazyGridState()
                                 else albumGridStates.getOrPut(album.key) { LazyGridState() }
                             }
-                            // 和路由转场同款：被推到后面的那页压暗；返回时被揭开的那页要裁剪。
-                            val innerDark by transition.animateFloat(
-                                transitionSpec = { tween(NAV_MS, easing = LinearEasing) },
-                                label = "albumDim"
-                            ) { state ->
-                                when {
-                                    navForward && state == EnterExitState.PostExit -> DIM_ALPHA
-                                    !navForward && state == EnterExitState.PreEnter -> DIM_ALPHA
-                                    else -> 0f
-                                }
-                            }
-                            val innerEnter = transition.animateFloat(
-                                transitionSpec = { tween(NAV_MS, easing = LinearEasing) },
-                                label = "albumEnter"
-                            ) { state -> if (state == EnterExitState.PreEnter) 0f else 1f }
                             Box(
                                 Modifier
                                     .fillMaxSize()
+                                    // 离场的那一页（返回时是网格）左边缘同样跟屏幕 R 角
                                     .then(
                                         if (!navForward && key != albumKey) Modifier.clip(screenCornerShape)
-                                        else Modifier
-                                    )
-                                    .then(
-                                        if (!navForward && key == albumKey) Modifier.coverClip(innerEnter)
                                         else Modifier
                                     )
                                     .background(MaterialTheme.colorScheme.background)
@@ -2816,24 +2716,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 }
                             }
                         }
-
-                                    // 压暗层：被推到后面的那一页压暗 8%，和路由转场同一套
-                                    if (innerDark > 0f) {
-                                        Box(
-                                            Modifier
-                                                .fillMaxSize()
-                                                .background(Color.Black.copy(alpha = innerDark))
-                                        )
-                                    }
                             }
                         }
                     }
                 }
 
-                    // 压暗层：只盖在这一页上，不消费触摸
-                    if (dark > 0f) {
-                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dark)))
-                    }
             }
         }
     }

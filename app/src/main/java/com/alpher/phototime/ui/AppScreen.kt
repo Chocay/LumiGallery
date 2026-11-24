@@ -126,6 +126,8 @@ import com.alpher.phototime.BuildConfig
 import com.alpher.phototime.CrashLog
 import com.alpher.phototime.Diagnose
 import com.alpher.phototime.Geo
+import com.alpher.phototime.MapCore
+import com.alpher.phototime.MapConfig
 import com.alpher.phototime.GroupMode
 import com.alpher.phototime.groupModeOf
 import com.alpher.phototime.GeoPoint
@@ -241,12 +243,11 @@ private const val NAV_MS = 320
 private const val PARALLAX = 0.30f
 
 /**
- * 被推走那一层的压暗强度（纯黑 16%）。
+ * 被推走那一层的压暗强度（纯黑 25%）。
  *
- * 8% 在真机上几乎看不出来，两层"错开"的层次感就没了；
- * iOS 下层页的变暗幅度也在这个量级。
+ * 8% 在真机上几乎看不出来，两层"错开"的层次感就没了。
  */
-private const val DIM_ALPHA = 0.16f
+private const val DIM_ALPHA = 0.25f
 
 /**
  * 地图页进场后**等多久才建图**（ms）。
@@ -1977,6 +1978,29 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         startIndex(silent = hasCache)
     }
 
+    /**
+     * 地图引擎预热。
+     *
+     * 高德第一次建图要加载 so、起 GL 线程，那一段就是几百毫秒 —— 用户看到的是
+     * "进了地图页，中间白着半天"。同意过隐私政策、key 也正常的用户，
+     * 进相册后空闲时先把引擎建出来（MapView 建好但不挂窗口，不占屏幕也不画东西），
+     * 之后第一次进地图页就只剩"挂上去 + 画点画线"。
+     *
+     * 跳过条件：没同意隐私政策（合规要求）、key 没配好（建了也是白屏）。
+     * 失败不处理：MapCore 自己会置 broken，真正进地图页时会走降级面板。
+     */
+    LaunchedEffect(hasAccess) {
+        if (!hasAccess) return@LaunchedEffect
+        val prefs = ctx.getSharedPreferences("map_stage", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("amap_consent", false) || !MapConfig.keyReady) return@LaunchedEffect
+        // 先让首页把活干完（读缓存、起扫描），再把主线程借给地图引擎
+        delay(1_500)
+        // 已经建过了（用户手快、先开了地图页）就什么都别做：
+        // 再 obtain 一次会把它从那个页面上摘下来，地图直接白掉
+        if (MapCore.current != null) return@LaunchedEffect
+        runCatching { MapCore.obtain(ctx, ctx as? Activity) }
+    }
+
     val viewer = viewerIndex
     val evidence = gpsEvidence
     /**
@@ -2059,6 +2083,20 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     AppRoute.PICK -> {
                         // 「位置选点」：显示推断依据 + 点地图 / 拖针改位置。
                         // 关掉回上一页（详情页或逐条预览），点「确认」才写文件。
+                        //
+                        // 目标状态**不能**在返回那一刻清：离场动画期间这一页还在组合里，
+                        // 一清它就走到下面的"空壳"分支，用户看到的就是"选点页内容瞬间消失"。
+                        // 改成这一页真正离开组合、且栈里已经没有 PICK 时再清
+                        // （被地图里的详情页压住时不能清，否则回来会变成空壳自动弹出）。
+                        DisposableEffect(Unit) {
+                            onDispose {
+                                if (AppRoute.PICK !in backStack) {
+                                    positionTarget = null
+                                    gpsEvidence = null
+                                    MapCameraMemo.clear()
+                                }
+                            }
+                        }
                         val target = positionTarget
                         if (target == null) {
                             // 「确认 / 关闭」都是先清目标再出栈。可栈里可能还压着**另一层** PICK：
@@ -2072,11 +2110,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             settleMs = MAP_SETTLE_MS,
                             pin = null,
                             onClose = {
-                                positionTarget = null
-                                gpsEvidence = null
-                                // 关掉这一页就把镜头记忆丢掉：下次再进来重新 fit 到这张的位置
-                                MapCameraMemo.clear()
-                                back()
+                                // 只出栈；状态清理由上面的 DisposableEffect 负责
+                                // （镜头记忆一并丢掉，下次进来重新 fit 到这张的位置）
+                                if (backStack.last() == AppRoute.PICK) back()
                             },
                             evidence = evidence,
                             onOpenPhoto = { key -> openPhotoFromEvidence(key) },
@@ -2119,10 +2155,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                     (inferred.accuracyMeters?.let { ";ACC=" + it.roundToInt() } ?: "")
                                             else -> "MANUAL_PICK"
                                         }
-                                        positionTarget = null
-                                        gpsEvidence = null
-                                        MapCameraMemo.clear()
-                                        back()
+                                        // 同样只出栈：离场那一帧还要显示这张地图
+                                        if (backStack.last() == AppRoute.PICK) back()
                                         if (marker == null) toast("位置没有变化")
                                         else writeLocation(target, g, marker)
                                     }

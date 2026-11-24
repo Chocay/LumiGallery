@@ -616,19 +616,41 @@ fun MapStage(
                                                 val g = Geo.wgs84ToGcj02(p)
                                                 return LatLng(g.lat, g.lon)
                                             }
+                                            // 相邻的连续段**合并成一条折线**再画。
+                                            // 一段一次 addPolyline 是跨 JNI 的：几百张照片就是几百段，
+                                            // 全压在首帧上，地图页进场就会明显迟滞。
+                                            // 合并后通常只剩几条（连续/中断各若干串），首帧快得多。
+                                            val solidRuns = ArrayList<MutableList<LatLng>>()
+                                            val brokenRuns = ArrayList<MutableList<LatLng>>()
+                                            fun push(runs: ArrayList<MutableList<LatLng>>, a: LatLng, z: LatLng) {
+                                                val cur = runs.lastOrNull()
+                                                if (cur != null &&
+                                                    cur.last().latitude == a.latitude &&
+                                                    cur.last().longitude == a.longitude
+                                                ) {
+                                                    cur.add(z)
+                                                } else {
+                                                    runs.add(mutableListOf(a, z))
+                                                }
+                                            }
                                             trail?.legs?.forEach { leg ->
                                                 val a = ll(leg.from.wgs)
                                                 val z = ll(leg.to.wgs)
                                                 b.include(a)
                                                 b.include(z)
+                                                push(if (leg.continuous) solidRuns else brokenRuns, a, z)
+                                            }
+                                            solidRuns.forEach {
                                                 map.addPolyline(
-                                                    PolylineOptions()
-                                                        .add(a).add(z)
-                                                        .color(
-                                                            if (leg.continuous) LEG_SOLID else LEG_BROKEN
-                                                        )
-                                                        .width(if (leg.continuous) 9f else 4f)
-                                                        .setDottedLine(!leg.continuous)
+                                                    PolylineOptions().addAll(it)
+                                                        .color(LEG_SOLID).width(9f)
+                                                )
+                                            }
+                                            brokenRuns.forEach {
+                                                map.addPolyline(
+                                                    PolylineOptions().addAll(it)
+                                                        .color(LEG_BROKEN).width(4f)
+                                                        .setDottedLine(true)
                                                 )
                                             }
                                             val stops = trail?.stops.orEmpty()
@@ -1419,7 +1441,19 @@ private val STOP_END = 0xFFC62828.toInt()
  * 不用缩略图：一条足迹动辄几十处，几十张 192px 的位图既慢又会互相压住线条，
  * 而这一页要看的就是「线怎么走的」。想看拍的是什么，点开那一处进详情。
  */
+/**
+ * 停留点图标的缓存（key = 颜色|张数|像素尺寸）。
+ *
+ * 每调用一次就要现画一张位图 + `fromBitmap`（往 GL 上传纹理），这是很贵的；
+ * 一条几十处的足迹就是几十次，全压在首帧上。
+ * 而颜色只有三种、张数多数是 1，缓存之后每种组合只画一次，之后只是复用同一个 descriptor。
+ */
+private val stopIconCache = HashMap<String, BitmapDescriptor?>()
+
 private fun stopMarkerIcon(color: Int, count: Int, sizePx: Int): BitmapDescriptor? =
+    stopIconCache.getOrPut("$color|$count|$sizePx") { buildStopMarkerIcon(color, count, sizePx) }
+
+private fun buildStopMarkerIcon(color: Int, count: Int, sizePx: Int): BitmapDescriptor? =
     runCatching {
         if (sizePx <= 0) return@runCatching null
         val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)

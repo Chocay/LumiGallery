@@ -1440,7 +1440,7 @@ private fun CrashPane(
 /** 一次性地说明「内置地图会联网」，同意后才创建 MapView */
 @Composable
 private fun ConsentDialog(onAgree: () -> Unit, onCancel: () -> Unit) {
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onCancel,
         title = { Text("内置地图需要联网", fontSize = AppText.Title) },
         text = {

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -337,7 +338,10 @@ fun PhotoViewer(
                             }
                             DropdownMenu(
                                 expanded = menuOpen,
-                                onDismissRequest = { menuOpen = false }
+                                onDismissRequest = { menuOpen = false },
+                                shape = RoundedCornerShape(14.dp),
+                                containerColor = MaterialTheme.colorScheme.background,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                             ) {
                                 // 方向调整收进菜单：设计稿的抽屉里不带这一栏，但它不能不办事
                                 if (shownRotation != savedRotation) {

@@ -11,7 +11,7 @@ import androidx.compose.ui.unit.sp
  * | 档位 | 字号 | 用在哪 |
  * | --- | --- | --- |
  * | [Title] | 20sp | 页面标题（顶栏）、对话框标题 |
- * | [Emphasis] | 18sp | 需要压过正文的标题：分组标题、对话框里的主按钮 |
+ * | [Emphasis] | 17sp | 需要压过正文的标题：分组标题、对话框里的主按钮 |
  * | [Body] | 15sp | 正文、参数值、普通按钮文字（主力） |
  * | [Label] | 12sp | 辅助说明、提示、单位 |
  * | [Caption] | 10sp | 角标、极小信息 |
@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.sp
  */
 object AppText {
     val Title = 20.sp
-    val Emphasis = 18.sp
+    val Emphasis = 17.sp
     val Body = 15.sp
     val Label = 12.sp
     val Caption = 10.sp

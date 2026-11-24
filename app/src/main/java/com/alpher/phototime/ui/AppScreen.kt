@@ -2660,7 +2660,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                     }
                                                     DropdownMenu(
                                                         expanded = locMenuOpen,
-                                                        onDismissRequest = { locMenuOpen = false }
+                                                        onDismissRequest = { locMenuOpen = false },
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        containerColor = MaterialTheme.colorScheme.background,
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                                                     ) {
                                                         DropdownMenuItem(
                                                             text = { Text("查看地图足迹", fontSize = AppText.Body) },
@@ -2730,7 +2733,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                     }
                                                     DropdownMenu(
                                                         expanded = sortMenuOpen,
-                                                        onDismissRequest = { sortMenuOpen = false }
+                                                        onDismissRequest = { sortMenuOpen = false },
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        containerColor = MaterialTheme.colorScheme.background,
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                                                     ) {
                                                         SortKey.entries.forEach { k ->
                                                             val active = k == sortKey
@@ -3081,10 +3087,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             }
         } else {
             val warned = r.results.filter { it.ok && it.warning != null }
-            androidx.compose.material3.AlertDialog(
+            AppAlertDialog(
                 onDismissRequest = { outcome = null },
                 title = {
-                    Text(if (r.fail == 0) "时间已写入" else "部分写入失败", fontSize = AppText.Title)
+                    Text(if (r.fail == 0) "时间已写入" else "部分写入失败", fontSize = AppText.Emphasis)
                 },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -3151,9 +3157,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             if (clearPickInferred) addAll(inferred)
             if (clearPickManual) addAll(manual)
         }
-        androidx.compose.material3.AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { clearAllPending = null },
-            title = { Text("清除本相册的位置？", fontSize = AppText.Title) },
+            title = { Text("清除本相册的位置？", fontSize = AppText.Emphasis) },
             text = {
                 Column {
                     Text(
@@ -3198,9 +3204,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     // ---- 清空位置确认 ----
     clearLocPending?.let { item ->
-        androidx.compose.material3.AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { clearLocPending = null },
-            title = { Text("清除此照片的位置？", fontSize = AppText.Title) },
+            title = { Text("清除此照片的位置？", fontSize = AppText.Emphasis) },
             text = {
                 Column {
                     Text(
@@ -3241,9 +3247,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         else gpsTargets(plan, ordered, gpsParams.writeLowConfidence)
         val low = willWrite.count { it.second.source.isLow }
         val moved = willWrite.count { gpsOverrides[it.first.path] != null }
-        androidx.compose.material3.AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { gpsWriteConfirm = false },
-            title = { Text("写入 ${willWrite.size} 张照片的位置？", fontSize = AppText.Title) },
+            title = { Text("写入 ${willWrite.size} 张照片的位置？", fontSize = AppText.Emphasis) },
             text = {
                 Column {
                     Text(
@@ -3284,9 +3290,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     deletePending?.let { list ->
         val n = list.size
         val sample = list.firstOrNull()
-        androidx.compose.material3.AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { deletePending = null },
-            title = { Text(if (n == 1) "删除这 1 项？" else "删除 $n 项？", fontSize = AppText.Title) },
+            title = { Text(if (n == 1) "删除这 1 项？" else "删除 $n 项？", fontSize = AppText.Emphasis) },
             text = {
                 Column {
                     if (n == 1 && sample != null) {
@@ -3324,12 +3330,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     // ---- 回收站里彻底删除的确认（删了就找不回来，必须问一次） ----
     purgePending?.let { list ->
-        androidx.compose.material3.AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { purgePending = null },
             title = {
                 Text(
                     if (list.size == 1) "彻底删除这 1 项？" else "彻底删除 ${list.size} 项？",
-                    fontSize = AppText.Title
+                    fontSize = AppText.Emphasis
                 )
             },
             text = { Text("删除后无法找回", fontSize = AppText.Label) },
@@ -3354,7 +3360,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     // 诊断面板：把三处原始值一次摊开，可整段复制发出来
     diagText?.let { t ->
-        androidx.compose.material3.AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { diagText = null },
             title = { Text("诊断信息", fontSize = AppText.Emphasis) },
             text = {

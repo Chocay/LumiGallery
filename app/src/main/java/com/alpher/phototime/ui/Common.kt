@@ -75,7 +75,7 @@ import java.time.LocalDateTime
 fun ProgressDialog(title: String, done: Int, total: Int) {
     val safeTotal = total.coerceAtLeast(1)
     val frac = (done.toFloat() / safeTotal).coerceIn(0f, 1f)
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = {},
         title = { Text(title, fontSize = AppText.Title) },
         text = {
@@ -248,6 +248,56 @@ fun ParamRow(
  * 打开后不填具体值，而是让每张照片的修改时间等于**它自己**的拍摄时间。
  * 批量对话框只有一个输入框，填死一个值只能把一批改成同一时刻，这不是用户要的。
  */
+/**
+ * 全 app 统一的对话框外观 —— **和「设置拍摄时间」那个对话框是同一套**。
+ *
+ * 之前各处的确认框都是 Material 的 `AlertDialog`：圆角 28dp、底色 `surfaceContainerHigh`、
+ * 标题灰、按钮是文字按钮。摆在自定义的时间对话框旁边，一眼就是两套设计。
+ *
+ * 现在统一成：24dp 圆角 + 页面底色 + 16/18 内边距 + 等宽按钮行（间距 12dp）。
+ * 参数刻意和 Material 的 `AlertDialog` 同名同形，调用处只需换函数名。
+ */
+@Composable
+fun AppAlertDialog(
+    onDismissRequest: () -> Unit,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null
+) {
+    Dialog(onDismissRequest = onDismissRequest) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.background,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 16.dp)
+            ) {
+                if (title != null) {
+                    title()
+                    Spacer(Modifier.height(10.dp))
+                }
+                if (text != null) text()
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (dismissButton != null) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            dismissButton()
+                        }
+                    }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        confirmButton()
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** 时间对话框要编辑哪一项：详情页把"拍摄/修改"拆成了两个入口 */
 enum class TimePart { BOTH, SHOT, MODIFY }
 
@@ -673,7 +723,7 @@ fun RenameDialog(
         else RenameTemplate.parse(videoTemplate).getOrNull()
     }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("按拍摄时间重命名", fontSize = AppText.Title) },
         text = {

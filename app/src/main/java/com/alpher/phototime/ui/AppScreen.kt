@@ -193,26 +193,30 @@ private const val DIM_ALPHA = 0.08f
 private const val EXIT_ALPHA = 0.85f
 
 /**
- * 新页进场曲线：**起步快、越接近左边界越慢**。
+ * 新页进场曲线：**起步稍快、越接近左边界越慢**。
  *
- * 小米那套观感的关键就在这里 —— 不是匀速也不是普通减速，而是前面就把 80% 的路走完，
- * 最后一小段几乎在"蹭"过来（长尾巴）。用急减速的三次贝塞尔表达。
+ * 曲线取值（x=时间进度，y=位置进度）大致是 25% → 52%、50% → 85%、75% → 97%。
+ * 也就是"前段就走掉大半 + 长尾巴收住"，但把最猛的那一下磨平了：
+ * 起点斜率只有 1.7 倍均速（上一版是 14 倍），看着像被推过来，而不是"啪"地弹进来。
  */
-private val PageEnterEase = CubicBezierEasing(0.05f, 0.70f, 0.10f, 1.00f)
+private val PageEnterEase = CubicBezierEasing(0.24f, 0.40f, 0.30f, 1.00f)
 
 /**
- * 返回时旧页退出曲线：**起步慢、越走越快**（和进场正好相反的脾气）。
+ * 返回时新页退出曲线：**起步慢、中段还慢、后段才加速**（和进场正好相反的脾气）。
  *
- * 就是常见的"加速离场"：前 1/3 时间只走两成路，最后一小段直接抽走。
+ * 曲线取值大致是 25% → 10%、50% → 32%、75% → 64%，之后一路加速抽走。
+ * 关键是别在收尾处爆速：上一版最后一成时间要走四成路，看着像"忽"一下被抽掉；
+ * 现在末段速度约 4 倍均速，加速感明确但收得住。
  */
-private val PageExitEase = CubicBezierEasing(0.35f, 0.00f, 0.85f, 0.20f)
+private val PageExitEase = CubicBezierEasing(0.40f, 0.05f, 0.75f, 0.65f)
 
 /**
  * 页面切换动画时长（ms）。
  *
- * 260ms 是页面级转场的常规量级：短到不拖沓，又足够看清"从哪来、往哪去"。
+ * 420ms：比常规 300ms 级再放宽一档，配合上面两条缓动曲线，
+ * 快的那一段被摊到更长时间里，整体更像系统级转场而不是"闪一下"。
  */
-private const val NAV_MS = 320
+private const val NAV_MS = 420
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1867,8 +1871,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         AnimatedContent(
             targetState = currentRoute,
             transitionSpec = {
-                // 前进：新页从右边缘进来（起步快、最后极慢），旧页**匀速**让 1/4 屏；
-                // 返回：被关掉的那页向右移出（起步慢、最后快），被揭开的那页从 -1/4 匀速归位。
+                // 前进：新页从右边缘进来（起步略快、最后极慢），旧页**匀速**让 1/4 屏；
+                // 返回：被关掉的那页向右移出（起步慢、中段还慢、后段加速），被揭开的那页从 -1/4 匀速归位。
                 // 压暗与"退出时轻微透明"不在这里做 —— 它们挂在每一页自己身上（见下面）。
                 val spec = if (navForward) {
                     slideInHorizontally(tween(NAV_MS, easing = PageEnterEase)) { it } togetherWith

@@ -1,6 +1,9 @@
 package com.alpher.phototime.ui
 
 import android.app.Activity
+import android.content.Context
+import android.os.Build
+import android.view.RoundedCorner
 import android.net.Uri
 import android.os.Environment
 import android.os.Handler
@@ -8,7 +11,6 @@ import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.LinearEasing
@@ -16,6 +18,9 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
@@ -87,6 +92,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -108,6 +114,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -175,6 +182,23 @@ import java.util.concurrent.atomic.AtomicLong
 private fun defaultRoot(): String = Environment.getExternalStorageDirectory().absolutePath
 
 /**
+ * 屏幕四角的物理圆角半径（px）。
+ *
+ * API 31 起才能直接问系统（`Display.getRoundedCorner`）。拿不到就返回 0 ——
+ * 那时候离场页就是直角，不比改之前更差，只是少了这一点圆角。
+ */
+private fun screenCornerRadiusPx(ctx: Context): Float {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 0f
+    return runCatching {
+        val d = (ctx as? Activity)?.display ?: return 0f
+        listOf(RoundedCorner.POSITION_TOP_LEFT, RoundedCorner.POSITION_TOP_RIGHT)
+            .map { d.getRoundedCorner(it)?.radius ?: 0 }
+            .max()
+            .toFloat()
+    }.getOrDefault(0f)
+}
+
+/**
  * 换页时"旧页让出多少屏宽"。
  *
  * 照着小米系统设置里量出来的：旧页匀速往左让出大约 1/4 屏，不缩放、只压暗；
@@ -186,16 +210,23 @@ private const val PUSH_SHIFT = 0.25f
 private const val DIM_ALPHA = 0.08f
 
 /**
- * 新页进场曲线的四个控制点：**起步稍快、越接近左边界越慢**。
+ * 新页进场曲线的四个控制点：**两端都软、中间走完大半**。
  *
- * 取值（x=时间进度，y=位置进度）大致是 25% → 52%、50% → 85%、75% → 97%：
- * 前段就走掉大半 + 长尾巴收住，但起点斜率只有 1.7 倍均速（更早的版本是 14 倍），
- * 看着像被推过来，而不是"啪"地弹进来。
+ * 取值（x=时间进度，y=位置进度）大致是 25% → 19%、50% → 50%、75% → 81%。
+ *
+ * 为什么不是"起步快 + 长尾巴"：那样倒过来播就是"前 200ms 几乎不动、最后一下抽走"，
+ * 前进和返回会**看起来时长不一样**（其实都是 420ms，但一个前段就走完、一个前段不动）。
+ * 现在这条满足 `P2 = 1 − P1`，是**自逆**的：
+ *
+ *     反向曲线 = 同一条曲线（下面 PageExitEase 算出来就是它自己）
+ *
+ * 于是 A→B 和 B→A 不只是互为逆过程，节奏也逐帧相同，观感上的"时长"必然一致。
+ * 代价是进场不再有"起步就冲"的味道 —— 换成从静止柔和起步、中段快、末尾稳稳收住。
  */
-private const val ENTER_X1 = 0.24f
-private const val ENTER_Y1 = 0.40f
-private const val ENTER_X2 = 0.30f
-private const val ENTER_Y2 = 1.00f
+private const val ENTER_X1 = 0.34f
+private const val ENTER_Y1 = 0.08f
+private const val ENTER_X2 = 0.66f
+private const val ENTER_Y2 = 0.92f
 
 private val PageEnterEase = CubicBezierEasing(ENTER_X1, ENTER_Y1, ENTER_X2, ENTER_Y2)
 
@@ -204,11 +235,10 @@ private val PageEnterEase = CubicBezierEasing(ENTER_X1, ENTER_Y1, ENTER_X2, ENTE
  *
  * 三次贝塞尔的时间反演（t → 1−t）等价于把控制点做 180° 中心对称：
  * `(x1,y1,x2,y2) → (1−x2, 1−y2, 1−x1, 1−y1)`。
- * 这样 B→A 的第 t 帧位置 = 1 − （A→B 第 1−t 帧位置），两条曲线在数学上就是互逆的，
- * 再也不可能出现"前进和返回手感不是一套"的问题。
+ * 这样 B→A 的第 t 帧位置 = 1 − （A→B 第 1−t 帧位置）。
  *
- * 反演的直观结果：起步极慢、过了 1/4 处仍然很慢（跑到 3%），后段才一路加速抽走 ——
- * 正好是进场那条"长尾巴"倒着播。
+ * 因为上面那条是自逆的，这里算出来和 PageEnterEase **是同一个函数** ——
+ * 这正是"两个方向节奏完全一致"的来源，不是巧合。
  */
 private val PageExitEase = CubicBezierEasing(
     1f - ENTER_X2, 1f - ENTER_Y2,
@@ -224,6 +254,59 @@ private val PageExitEase = CubicBezierEasing(
 private const val NAV_MS = 420
 
 /**
+ * 整页转场的内容变换 —— **所有"整页切换"共用这一份**：
+ * 路由切换（详情 / 地图 / 设置…）和「相册列表 ⇄ 相册网格」都调它。
+ *
+ * 前进：新页从右边缘整屏进来（[PageEnterEase]），旧页匀速让出 1/4 屏；
+ * 返回：严格倒过来 —— 旧页整屏右移出去（[PageExitEase]），被揭开的那页从 −1/4 匀速归位。
+ *
+ * 关掉 SizeTransform：两页都是 fillMaxSize，没有尺寸要动，
+ * 而它会按"旧页测出来的尺寸"把新页裁在框里 —— 第一帧就成了缺一块。
+ */
+private fun pageTransform(forward: Boolean): ContentTransform {
+    val enter: EnterTransition
+    val exit: ExitTransition
+    if (forward) {
+        enter = slideInHorizontally(tween(NAV_MS, easing = PageEnterEase)) { it }
+        exit = slideOutHorizontally(tween(NAV_MS, easing = LinearEasing)) {
+            -(it * PUSH_SHIFT).toInt()
+        }
+    } else {
+        enter = slideInHorizontally(tween(NAV_MS, easing = LinearEasing)) {
+            -(it * PUSH_SHIFT).toInt()
+        }
+        exit = slideOutHorizontally(tween(NAV_MS, easing = PageExitEase)) { it }
+    }
+    return ContentTransform(enter, exit, sizeTransform = null)
+}
+
+/**
+ * 返回动画里"被揭开的那一页"要被裁到离场页已经让出来的那一条。
+ *
+ * 起因：`AnimatedContent` 同 zIndex 时**目标页永远画在最上面**（见框架源码注释），
+ * 而返回时目标页正是被揭开的那一页 A，它的进场起点是 −1/4 屏 ——
+ * 不裁的话第一帧 A 就用不透明底色盖住屏幕左侧 3/4，看起来是"B 还没走就被抹掉"。
+ * 裁到 `[0, 离场页左边缘]` 之后，画面和"离场页压在 A 上面"完全等价。
+ *
+ * 参数是 [State] 而不是 Float：进度在**绘制阶段**读，只触发重绘，
+ * 不带着整页内容每帧重组。
+ */
+private fun Modifier.coverClip(progress: State<Float>): Modifier = drawWithContent {
+    // 离场页的右移量 = 它已经让出的宽度（占全屏的比例）
+    val freed = PageExitEase.transform(progress.value)
+    if (freed >= 0.999f) {
+        this.drawContent()
+    } else {
+        // 这一页自己整体左移了 PUSH_SHIFT×(1−进度)，所以"让出到屏幕哪个位置"
+        // 换算到这一页的局部坐标时要把它加回来，否则中间会空出一条窗口底色。
+        val cut = (freed + PUSH_SHIFT * (1f - progress.value)) * size.width
+        clipRect(right = cut) {
+            this@drawWithContent.drawContent()
+        }
+    }
+}
+
+/**
  * 地图页进场后**等多久才建图**（ms）。
  *
  * 比转场时长再晚一点：要等上一页彻底销毁，它才会把那个进程唯一的 MapView 放开。
@@ -236,6 +319,16 @@ private const val MAP_SETTLE_MS = NAV_MS + 40L
 @Composable
 fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     val ctx = LocalContext.current
+    val density = LocalDensity.current
+    /**
+     * 屏幕四角的物理圆角形状。
+     *
+     * 返回动画里离场的那一页要用它：B 往右移出去时，左边露出的那条边得和屏幕 R 角同弧度，
+     * 不然会从屏幕圆角里顶出一块直角。
+     */
+    val screenCornerShape = remember(density) {
+        with(density) { RoundedCornerShape(screenCornerRadiusPx(ctx).toDp()) }
+    }
     val scope = rememberCoroutineScope()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
@@ -423,38 +516,22 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var backupEpoch by remember { mutableStateOf(0) }
 
     /**
-     * 相册 ⇄ 相册列表的入场动画进度（0 = 到位，±1 = 在侧边）。
+     * 相册切换用的 key：`""` = 相册列表，其余 = 那本相册的路径。
      *
-     * 必须放在**路由内容之外**：`AnimatedContent` 每次切页都会重建内容，
-     * 状态放在里面的话，从详情页退回相册时会被当成"又一次进入相册"重新播一遍 ——
-     * 表现就是网格突然淡一下、还从侧面滑进来。
-     *
-     * 只管入场：离开相册的那一刻 `albumPhotos` 就被清空了（它从 currentAlbum 现算），
-     * 硬留离场帧只会是一个空列表，比不做动画更难看 —— 所以这一步做不成"两页对推"，
-     * 只能让**整屏**（顶栏 + 内容一起）从侧边滑进来，用一点点淡入盖住内容瞬间换掉的那一帧。
-     * 时长和曲线跟路由转场完全一致，观感才对得上。
+     * 相册列表 ⇄ 相册网格现在也是**整页切换**（同一个 [pageTransform]，同一个 AnimatedContent），
+     * 所以这里只需要一个能标识"哪一页"的值。
      */
     val albumKey = currentAlbum?.path ?: ""
-    val albumShift = remember(albumKey) {
-        Animatable(if (navForward) 1f else -1f)
-    }
-    LaunchedEffect(albumKey) {
-        // 和路由转场同一条曲线、同一个时长：以前用 FastOutSlowInEasing，
-        // 和别的页面不是一套手感
-        albumShift.animateTo(0f, tween(NAV_MS, easing = PageEnterEase))
-    }
 
     /**
-     * 相册页整屏（**含顶栏**）的入场位移 + 淡入。
+     * 见过的相册（path → AlbumEntry）。
      *
-     * 顶栏和内容必须挂同一个 modifier：只动内容的话，顶栏会定在原地看着下面滑 ——
-     * 用户原话"甚至界面的顶栏没有动画"。位移量取 [PUSH_SHIFT]，和路由转场里
-     * "旧页让出 1/4 屏"是同一个数；alpha 从 0.65 回到 1，用来盖住内容瞬间换掉的那一帧。
+     * 离场的那一帧还要按自己那本相册渲染：切走之后 `currentAlbum` 已经是 null / 另一本了，
+     * 光靠它拿不到旧的那本。这里留一份引用，离场页才画得出来。
      */
-    val albumSlide = Modifier.graphicsLayer {
-        translationX = albumShift.value * size.width * PUSH_SHIFT
-        alpha = 1f - kotlin.math.abs(albumShift.value) * 0.35f
-    }
+    val albumMemo = remember { HashMap<String, AlbumEntry>() }
+    currentAlbum?.let { albumMemo[it.path] = it }
+
     var gpsWorking by remember { mutableStateOf(false) }
     var locMenuOpen by remember { mutableStateOf(false) }
     /** 排序方式菜单（顶部那个箭头按钮） */
@@ -1900,26 +1977,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = currentRoute,
-            transitionSpec = {
-                // 前进：新页从右边缘进来（起步略快、最后极慢），旧页**匀速**让 1/4 屏；
-                // 返回：被关掉的那页向右移出，被揭开的那页从 -1/4 匀速归位。
-                // 两条曲线互为时间反演（见 PageExitEase），位移也都是对称的，
-                // 所以返回就是前进的倒放。压暗不在这里做，挂在每一页自己身上（见下面）。
-                val spec = if (navForward) {
-                    slideInHorizontally(tween(NAV_MS, easing = PageEnterEase)) { it } togetherWith
-                        slideOutHorizontally(tween(NAV_MS, easing = LinearEasing)) {
-                            -(it * PUSH_SHIFT).toInt()
-                        }
-                } else {
-                    slideInHorizontally(tween(NAV_MS, easing = LinearEasing)) {
-                        -(it * PUSH_SHIFT).toInt()
-                    } togetherWith
-                        slideOutHorizontally(tween(NAV_MS, easing = PageExitEase)) { it }
-                }
-                // 关掉尺寸补间：两页都是 fillMaxSize，没有尺寸要动，
-                // 而它会按"旧页测出来的尺寸"把新页裁在框里 —— 第一帧就成了缺一块。
-                spec.using(null)
-            },
+            // 位移和曲线集中在 [pageTransform] 里：相册列表 ⇄ 相册网格用的是同一个函数，
+            // 两条路径不可能再各自漂移。压暗不在这里做，挂在每一页自己身上（见下面）。
+            transitionSpec = { pageTransform(navForward) },
             label = "page",
             modifier = Modifier.fillMaxSize()
         ) { route ->
@@ -1944,10 +2004,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             /**
              * 这一页**进场**的时间进度（0 → 1，线性）。
              *
-             * 返回动画里要用它算"离场页已经让出了多宽"，见下面 [drawWithContent] 的说明。
+             * 返回动画里要用它算"离场页已经让出了多宽"，见 [coverClip]。
              * 进场页从 PreEnter 走到 Visible 正好是我们那条 420ms 的时长，所以它就是时间进度。
+             * 保持 State 形态传下去：进度在绘制阶段读，不会带着整页内容每帧重组。
              */
-            val enterP by transition.animateFloat(
+            val enterP = transition.animateFloat(
                 transitionSpec = { tween(NAV_MS, easing = LinearEasing) },
                 label = "pageEnterProgress"
             ) { state -> if (state == EnterExitState.PreEnter) 0f else 1f }
@@ -1955,34 +2016,21 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    // ---- 返回动画里"谁压在谁上面" ----
-                    // AnimatedContent 永远把目标页（这里是**被揭开**的那一页 A）排在最后、画在最上面，
-                    // 而正确的层次是离场的 B 在上面：B 才是刚才盖在 A 上面的那一张。
-                    // 这个顺序改不了，于是把 A 裁到"B 已经让出来的那一条"里 ——
-                    // 屏幕左侧那一条露出 A、右边剩下的是 B，和 B 压在 A 上面得到的画面完全一样。
-                    // 不裁的话，返回的第一帧 A 就横在 -1/4 屏的位置盖住整个屏幕的 3/4，
-                    // 看起来就是"B 还剩 1/4 就被抹掉了/直接跳成了 A"。
-                    // 必须放在 .background() **前面**：否则这页自己的底色不在裁剪范围内，
-                    // 裁剪比例为 0 的那一帧仍然会有一整块不透明的页面底盖住 B。
+                    // ---- 离场页的左上 / 左下角跟着屏幕的 R 角 ----
+                    // 返回时 B 往右移出去，左边露出来的就是它自己的左边缘。
+                    // 不圆角的话那条边是直角，会从屏幕的圆角里"顶"出来一块；
+                    // 半径直接问系统要（API 31+），和物理屏幕对得上。
+                    // 只给返回时的离场页：前进时旧页只让 1/4、左边缘一直在屏幕外，不需要。
                     .then(
-                        if (!navForward && route == currentRoute) {
-                            Modifier.drawWithContent {
-                                // 离场页的右移量 = 它已经让出的宽度（占全屏的比例）
-                                val freed = PageExitEase.transform(enterP)
-                                if (freed >= 0.999f) {
-                                    this.drawContent()
-                                } else {
-                                    // 这一页自己整体左移了 PUSH_SHIFT×(1−进度)，所以"让出到屏幕哪个位置"
-                                    // 换算到这一页的局部坐标时要把它加回来，否则中间会空出一条窗口底色。
-                                    val cut = (freed + PUSH_SHIFT * (1f - enterP)) * size.width
-                                    clipRect(right = cut) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                }
-                            }
-                        } else {
-                            Modifier
-                        }
+                        if (!navForward && route != currentRoute) Modifier.clip(screenCornerShape)
+                        else Modifier
+                    )
+                    // 返回时被揭开的那一页要裁到离场页让出来的区域（见 [coverClip]）。
+                    // 顺序要紧：必须放在 .background() **前面**，否则这页自己的底色不在裁剪范围里，
+                    // 裁剪量为 0 的那一帧仍然会被一整块不透明的页面底盖住。
+                    .then(
+                        if (!navForward && route == currentRoute) Modifier.coverClip(enterP)
+                        else Modifier
                     )
                     // 整屏一起动的关键：每一页自己带一层铺满窗口（含状态栏、导航栏后面）的底色。
                     // 少了这一层，滑动时露出来的就是窗口底色 —— 看起来像"只有内容在动、状态栏那块没动"。
@@ -2317,6 +2365,70 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             if (selectionMode) exitSelection() else backToAlbums()
                         }
 
+                        // ---- 相册列表 ⇄ 相册网格：和路由切换**同一套**整页转场 ----
+                        // 以前这是页内一个 22% 的位移，顶栏压根不参与（"顶栏没有动画"就是这么来的）。
+                        // 现在列表和网格各自是完整一页（各带自己的顶栏），用同一个 [pageTransform]，
+                        // 所以时长、曲线、位移、压暗全部和别的页面一致。
+                        //
+                        // 下面那几百行照旧写 album / albumPhotos / ordered / groups / gridState，
+                        // 靠这里**同名的局部变量**把它们换成"这一页自己的那一份" ——
+                        // 离场的那一帧必须用旧相册的数据，否则切走的一瞬间网格就被清空、闪一下空白。
+                        AnimatedContent(
+                            targetState = albumKey,
+                            transitionSpec = { pageTransform(navForward) },
+                            label = "album",
+                            modifier = Modifier.fillMaxSize()
+                        ) { key ->
+                            val album = if (key.isEmpty()) null
+                            else (currentAlbum?.takeIf { it.path == key } ?: albumMemo[key])
+                            val albumPhotos = when {
+                                album == null -> emptyList()
+                                album.isAll -> photos
+                                else -> photos.filter { it.dirPath == album.path }
+                            }
+                            val localKeys = remember(keyword) { Keyword.parse(keyword) }
+                            val keywordBase = if (localKeys.isEmpty()) albumPhotos
+                            else albumPhotos.filter { Keyword.matches(it.name, localKeys) }
+                            val ordered = keywordBase
+                                .filter { filter.matches(it) }
+                                .sortedWith(sortKey.comparator(newestFirst))
+                            val localGroupMode =
+                                if (sortKey.byMonth) groupModeOf(columns) else GroupMode.NONE
+                            val groups = if (localGroupMode != GroupMode.NONE)
+                                ordered.groupBy { sortKey.groupOf(it, localGroupMode) }.toList()
+                            else listOf("" to ordered)
+                            val gridState = remember(album?.key) {
+                                if (album == null) LazyGridState()
+                                else albumGridStates.getOrPut(album.key) { LazyGridState() }
+                            }
+                            // 和路由转场同款：被推到后面的那页压暗；返回时被揭开的那页要裁剪。
+                            val innerDark by transition.animateFloat(
+                                transitionSpec = { tween(NAV_MS, easing = LinearEasing) },
+                                label = "albumDim"
+                            ) { state ->
+                                when {
+                                    navForward && state == EnterExitState.PostExit -> DIM_ALPHA
+                                    !navForward && state == EnterExitState.PreEnter -> DIM_ALPHA
+                                    else -> 0f
+                                }
+                            }
+                            val innerEnter = transition.animateFloat(
+                                transitionSpec = { tween(NAV_MS, easing = LinearEasing) },
+                                label = "albumEnter"
+                            ) { state -> if (state == EnterExitState.PreEnter) 0f else 1f }
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .then(
+                                        if (!navForward && key != albumKey) Modifier.clip(screenCornerShape)
+                                        else Modifier
+                                    )
+                                    .then(
+                                        if (!navForward && key == albumKey) Modifier.coverClip(innerEnter)
+                                        else Modifier
+                                    )
+                                    .background(MaterialTheme.colorScheme.background)
+                            ) {
                         Scaffold(
                             containerColor = MaterialTheme.colorScheme.background,
                             // 内容一律画到系统栏后面，系统栏的避让交给各个控件自己：
@@ -2329,9 +2441,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 AppTopBar(
                                     modifier = Modifier
                                         .background(MaterialTheme.colorScheme.background)
-                                        .statusBarsPadding()
-                                        // 顶栏跟着内容一起动（和下面那个 Column 共用同一个 modifier）
-                                        .then(albumSlide),
+                                        .statusBarsPadding(),
                                     // 首页（无相册、非多选）没有返回/叉图标，标题直接贴左，不留空图标位；
                                     // 多选态是叉、相册内是返回箭头，这两种要保留 48dp 图标位
                                     navIconSpace = selectionMode || album != null,
@@ -2563,8 +2673,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                     Column(
                                         Modifier
                                             .fillMaxSize()
-                                            // 和顶栏同一个 modifier：整屏（顶栏 + 列表/网格）一起滑
-                                            .then(albumSlide)
                                     ) {
                                     when {
                                             !hasAccess -> PermissionCard(onRequestAccess)
@@ -2706,6 +2814,17 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         }
                                     )
                                 }
+                            }
+                        }
+
+                                    // 压暗层：被推到后面的那一页压暗 8%，和路由转场同一套
+                                    if (innerDark > 0f) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = innerDark))
+                                        )
+                                    }
                             }
                         }
                     }

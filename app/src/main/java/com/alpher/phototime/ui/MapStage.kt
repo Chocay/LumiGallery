@@ -270,6 +270,30 @@ fun MapStage(
     var growJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
 
+
+    /**
+     * 让地图按**真实视口**重算一次。
+     *
+     * 现象：转场结束后地图底部有时会留一条纯黑的带子。
+     * 原因：地图是 `SurfaceView`，它那块 surface 的位置/尺寸由系统按"变换后的边界"算，
+     * 而转场期间整页被 `graphicsLayer` 平移过 —— 动画结束、位移归零时，
+     * 并没有任何东西通知 surface 重新量一次；高德又只在"有变化"时才重绘，
+     * 那条没被覆盖的带子就一直黑着（页面底色是白的，所以这块黑特别显眼）。
+     *
+     * `requestLayout()` 让 surface 按当前布局重量一次，
+     * 再用**同一个镜头** `moveCamera` 一遍，逼 SDK 按新视口重算并补瓦片。
+     * 两次都是幂等的：位置没变，画面上看不出任何跳动。
+     */
+    fun nudgeViewport() {
+        val mv = MapCore.current ?: return
+        if (!MapCore.isCurrent(mv)) return
+        runCatching {
+            mv.requestLayout()
+            val m = mv.map ?: return@runCatching
+            m.cameraPosition?.let { m.moveCamera(CameraUpdateFactory.newCameraPosition(it)) }
+        }
+    }
+
     var covered by remember { mutableStateOf(true) }
     val coverAlpha = remember { Animatable(1f) }
     LaunchedEffect(settled) {
@@ -284,7 +308,12 @@ fun MapStage(
         }
         coverAlpha.animateTo(0f, tween(260, easing = LinearEasing))
         covered = false
+        // 视口校正（见下面的说明），连着做两次：一次立刻，一次等布局彻底定下来
+        nudgeViewport()
+        delay(200)
+        nudgeViewport()
     }
+
     var hintHidden by remember { mutableStateOf(false) }
     // 上次进这个页面之后没有正常退出 —— 说明创建/渲染 MapView 时把进程搞挂了。
     // 只可能来自原生崩溃（Java 层我们全都 try/catch 了），所以这一版**不再自动重试**：

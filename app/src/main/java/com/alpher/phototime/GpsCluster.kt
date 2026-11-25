@@ -261,7 +261,7 @@ object GpsCluster {
         // 把「无时间」的补进结果，并保持与输入同序
         val fixes = samples.map { s ->
             if (s.key in untimedKeys) {
-                Fix(s.key, null, Source.NONE, -1, "没有拍摄时间，无法放到时间轴")
+                Fix(s.key, null, Source.NONE, -1, "缺少拍摄时间，无法参与时间轴定位")
             } else {
                 result.byKey[s.key] ?: Fix(s.key, null, Source.NONE, -1, "未参与聚类")
             }
@@ -390,7 +390,7 @@ object GpsCluster {
             if (s.geo != null) {
                 // 有 GPS 字段但是 (0,0)：当成没有，但要明确告知原因
                 none++
-                fixes.add(Fix(s.key, null, Source.NONE, -1, "原图坐标是 (0,0)，视为无效"))
+                fixes.add(Fix(s.key, null, Source.NONE, -1, "原图坐标 (0,0) 无效"))
                 continue
             }
 
@@ -410,7 +410,7 @@ object GpsCluster {
                         fixes.add(
                             Fix(
                                 s.key, seg.anchor, Source.STAY, cl,
-                                "第 ${cl + 1} 簇内 ${seg.anchorCount} 张的共同位置",
+                                "邻近 ${seg.anchorCount} 张锚点共享质心",
                                 accuracyMeters = seg.diameter / 2 + 30,
                                 // 停留簇的依据是「簇内所有带坐标的照片」，不是两个端点
                                 refs = groups[cl].map { sorted[it].key }
@@ -436,7 +436,7 @@ object GpsCluster {
                         fixes.add(
                             Fix(
                                 s.key, burstGeo, src, cr,
-                                "与上一张连拍共用一处",
+                                "邻近连拍复用前序坐标",
                                 accuracyMeters = burstAcc,
                                 refs = burstRefs,
                                 verdict = burstVerdict
@@ -489,7 +489,7 @@ object GpsCluster {
                         fixes.add(
                             Fix(
                                 s.key, burstGeo, src, -1,
-                                "与上一张连拍共用一处",
+                                "邻近连拍复用前序坐标",
                                 accuracyMeters = burstAcc,
                                 refs = burstRefs,
                                 verdict = burstVerdict
@@ -518,7 +518,7 @@ object GpsCluster {
                                 s.key, sorted[near].geo,
                                 if (low) Source.EDGE_LOW else Source.EDGE,
                                 clusterOf[near],
-                                "沿用最近一张的坐标（相隔 ${describeGap(gap)}）",
+                                "仅单侧有锚点（相隔 ${describeGap(gap)}）",
                                 accuracyMeters = acc,
                                 refs = listOf(sorted[near].key)
                             )
@@ -537,7 +537,7 @@ object GpsCluster {
                         fixes.add(
                             Fix(
                                 s.key, null, Source.NONE, -1,
-                                "只有一侧有坐标，且相隔 ${describeGap(gap)}，超出可信范围",
+                                "仅单侧有锚点，相隔 ${describeGap(gap)} 超出范围",
                                 refs = listOf(sorted[near].key)
                             )
                         )
@@ -547,7 +547,7 @@ object GpsCluster {
                 else -> {
                     resetBurst()
                     none++
-                    fixes.add(Fix(s.key, null, Source.NONE, -1, "整段行程里没有任何坐标，无法推断"))
+                    fixes.add(Fix(s.key, null, Source.NONE, -1, "当前范围无可用 GPS 锚点"))
                 }
             }
         }
@@ -612,18 +612,17 @@ object GpsCluster {
                 Source.INTERP,
                 lerp(a, b, alpha),
                 max(30.0, dd / 2 + 30),
-                "两侧锚点只差 ${describeDistance(dd)}，位置基本确定（同一处，不按步行上限卡）",
+                "两端锚点仅距 ${describeDistance(dd)}，位于同一处",
                 verdict
             )
 
             GapVerdict.TOO_LONG -> refused(
-                "空档跨了 ${describeGap(dt)}，超过步行范围设定的 ${describeGap(p.interpMaxSeconds)}，不插",
+                "两端间隔 ${describeGap(dt)}，超过步行范围上限 ${describeGap(p.interpMaxSeconds)}",
                 verdict
             )
 
             GapVerdict.TOO_FAR -> refused(
-                "两侧相距 ${describeDistance(dd)}，超过步行范围设定的 " +
-                    "${describeDistance(p.interpMaxMeters)}，不插",
+                "两端相距 ${describeDistance(dd)}，超过步行范围上限 ${describeDistance(p.interpMaxMeters)}",
                 verdict
             )
 
@@ -636,8 +635,7 @@ object GpsCluster {
                     if (low) Source.INTERP_LOW else Source.INTERP,
                     lerp(a, b, alpha),
                     acc,
-                    "步行范围 · 两侧相距 ${describeDistance(dd)}、隔 ${describeGap(dt)} · " +
-                        "按时间插到 $pct% 处",
+                    "步行范围 · 两端 ${describeDistance(dd)} / ${describeGap(dt)}（时间分位 $pct%）",
                     verdict
                 )
             }

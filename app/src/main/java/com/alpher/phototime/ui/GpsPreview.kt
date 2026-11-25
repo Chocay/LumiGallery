@@ -523,7 +523,7 @@ private fun PreviewRow(
                                 dateStr,
                                 fontSize = AppText.Primary,
                                 lineHeight = AppText.PrimaryLine,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 style = AppTnum.style,
                                 maxLines = 1,
                                 softWrap = false,
@@ -534,7 +534,7 @@ private fun PreviewRow(
                                 item.name,
                                 fontSize = AppText.Primary,
                                 lineHeight = AppText.PrimaryLine,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 style = AppTnum.style,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -546,10 +546,11 @@ private fun PreviewRow(
                             Spacer(Modifier.width(5.dp))
                             Text(
                                 clock,
-                                fontSize = AppText.Secondary,
-                                lineHeight = AppText.SecondaryLine,
+                                fontSize = AppText.Primary,
+                                lineHeight = AppText.PrimaryLine,
+                                fontWeight = FontWeight.SemiBold,
                                 style = AppTnum.style,
-                                color = colors.text3,
+                                color = if (willWrite) colors.text3 else colors.text4,
                                 maxLines = 1,
                                 softWrap = false
                             )

@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.alpher.phototime.Geo
 import com.alpher.phototime.GeoPoint
 import com.alpher.phototime.GpsCluster
 import com.alpher.phototime.ImageLoader
@@ -443,9 +444,11 @@ private fun PreviewRow(
             )
             .padding(horizontal = 14.dp, vertical = 11.dp)
     ) {
+        // 一行三段：
+        //   [缩略图] + 右侧两行（日期/时间、经纬度/误差/位置选点）
+        //   缩略图下方一整行：推断依据
         Row(verticalAlignment = Alignment.Top) {
-            // 文件名左边放这张照片的缩略图，一眼就能认出是哪张；
-            // rememberImage 按 path 缓存、只解码列表可见的那些，不会一次把整组都读进来
+            // 缩略图一眼认出是哪张；rememberImage 只解码列表可见的那些
             val thumb = rememberImage(item.path, ImageLoader.THUMB_PX)
             Box(
                 modifier = Modifier
@@ -464,20 +467,35 @@ private fun PreviewRow(
                 }
             }
             Spacer(Modifier.width(10.dp))
-            // 日期 / 时分 / 依据都排在同一列：都在缩略图右侧，左边一条竖线对齐
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // ---- 第一行：年月日（加粗）+ 时分（加粗、浅一级） ----
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(
-                        // 主信息换成拍摄日期：这一页是逐条核对"哪天哪张"，文件名只做兜底
+                        // 没有拍摄时间就退回文件名，免得这一行只剩一个空日期
                         item.exifTime?.format(PREVIEW_DATE) ?: item.name,
                         fontSize = AppText.Body,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = if (willWrite) MaterialTheme.colorScheme.onSurface
-                        else Color(0xFF8A909C),
-                        modifier = Modifier.weight(1f)
+                        else Color(0xFF8A909C)
                     )
+                    val clock = item.exifTime?.format(PREVIEW_TIME).orEmpty()
+                    if (clock.isNotEmpty()) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            clock,
+                            fontSize = AppText.Body,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace,
+                            // 加粗但降一级颜色：日期是「哪天」，时分是补充
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
                     Text(
                         pillText,
                         fontSize = AppText.Label,
@@ -486,63 +504,76 @@ private fun PreviewRow(
                             .background(pillColor.copy(alpha = 0.10f), RoundedCornerShape(4.dp))
                             .padding(horizontal = 5.dp, vertical = 2.dp)
                     )
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // 只显示时分：经纬度对"哪天、几点、写不写"这件事没有帮助，只会把行撑满
-                    Text(
-                        item.exifTime?.format(PREVIEW_TIME) ?: "无时间",
-                        fontSize = AppText.Body,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    fix.accuracyMeters?.let { acc ->
+                    if (selecting) {
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            "±${GpsCluster.describeDistance(acc)}",
-                            fontSize = AppText.Label,
-                            fontFamily = FontFamily.Monospace,
-                            color = if (willWrite) MaterialTheme.colorScheme.onSurfaceVariant
-                            else Color(0xFF8A909C)
-                        )
+                        SelectionBadge(selected)
                     }
                 }
-                fix.detail?.let { d ->
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        d,
-                        fontSize = AppText.Label,
-                        lineHeight = 17.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                Spacer(Modifier.height(3.dp))
+                // ---- 第二行：经纬度 + 误差 + 位置选点 ----
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    // 坐标和误差单独一层：坐标按内容宽度排（最多吃满这一层），
+                    // 误差紧跟其后。直接在外层用 weight 会和按钮的 Spacer 平分宽度，
+                    // 坐标就会被截成「116.3…」。
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val coord = fix.geo?.takeIf { it.isValid }?.let { Geo.format(it) }
+                        Text(
+                            coord ?: "无坐标",
+                            // 坐标是第二行的主体但要和日期分层次：12sp 等宽 + 次级色
+                            fontSize = AppText.Label,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (coord != null) MaterialTheme.colorScheme.onSurfaceVariant
+                            else Color(0xFF8A909C),
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        fix.accuracyMeters?.let { acc ->
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "±${GpsCluster.describeDistance(acc)}",
+                                fontSize = AppText.Label,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (willWrite) MaterialTheme.colorScheme.onSurfaceVariant
+                                else Color(0xFF8A909C)
+                            )
+                        }
+                    }
+                    // 多选时不摆它：这一行正被勾成一批，单独给一张选点会打断批量操作
+                    if (!selecting) {
+                        TextButton(
+                            onClick = { onEvidence(item) },
+                            contentPadding = PaddingValues(start = 10.dp, end = 0.dp),
+                            modifier = Modifier.height(26.dp)
+                        ) {
+                            Text(
+                                "位置选点 ›",
+                                fontSize = AppText.Label,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
-            }
-            if (selecting) {
-                Spacer(Modifier.width(8.dp))
-                SelectionBadge(selected)
             }
         }
 
-        // 逐张核对：地图只画「这一张」参考的几张照片 + 推出来的落点。
-        // 整行点击仍是打开照片详情，这个按钮单独走地图，两者不混。
-        // 多选时不摆它：这一行正处于"被勾成一批"的状态，单独给一张选点会打断批量操作。
-        if (!selecting) Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
-        ) {
-            TextButton(
-                onClick = { onEvidence(item) },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                modifier = Modifier.height(26.dp)
-            ) {
-                Text(
-                    "位置选点 ›",
-                    fontSize = AppText.Label,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
+        // ---- 第三行：推断依据，铺在缩略图下方 ----
+        fix.detail?.let { d ->
+            Spacer(Modifier.height(5.dp))
+            Text(
+                d,
+                fontSize = AppText.Label,
+                lineHeight = 17.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

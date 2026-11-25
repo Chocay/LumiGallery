@@ -237,4 +237,23 @@ class GpsEvidenceTest {
         val zero = GpsEvidence.nearbyForPin("target", at(0), null, list, maxTotal = 0)
         assertTrue(zero.isEmpty())
     }
+
+    @Test
+    fun 同一位置多张重合照片只占1个位置名额_且全部返回用于角标计数() {
+        val list = listOf(
+            Sample("p_far", at(-120), east(-200.0)),
+            Sample("p_same_1", at(-60), east(-100.0)),
+            Sample("p_same_2", at(-30), east(-102.0)),
+            Sample("target", at(0), base),
+            Sample("n_same_1", at(20), east(100.0)),
+            Sample("n_same_2", at(40), east(104.0)),
+            Sample("n_far", at(90), east(200.0))
+        )
+        // maxTotal = 4 => 前后各最多 2 个位置；p_same_1/2 共占 1 个位置，n_same_1/2 共占 1 个位置
+        val res = GpsEvidence.nearbyForPin("target", at(0), null, list, maxTotal = 4)
+        assertEquals(
+            listOf("p_far", "p_same_1", "p_same_2", "n_same_1", "n_same_2", "n_far"),
+            res.map { it.key }
+        )
+    }
 }

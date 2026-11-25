@@ -271,9 +271,9 @@ fun GpsConfigScreen(
             subtitle = "统一控制「位置选点」与「拍摄位置」地图周边展示数量"
         ) {
             ParamSliderRow(
-                label = "前后邻近参考上限",
-                hint = "前后总共张数，前、后拍摄时间邻近照片各占一半（各最多 ${params.nearbyContextMaxTotal / 2} 张）",
-                valueText = "共最多 ${params.nearbyContextMaxTotal} 张",
+                label = "前后邻近位置上限",
+                hint = "前后总共位置数，前、后拍摄时间邻近位置各占一半（各最多 ${params.nearbyContextMaxTotal / 2} 个位置）",
+                valueText = "共最多 ${params.nearbyContextMaxTotal} 个位置",
                 value = params.nearbyContextMaxTotal.toFloat().coerceIn(0f, 24f),
                 valueRange = 0f..24f,
                 onValueChange = { v ->

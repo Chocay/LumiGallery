@@ -318,7 +318,19 @@ object GpsEvidence {
         t?.format(TIME_FMT) ?: "无时间"
 
     /**
-     * 按时间轴收集 [minEpoch] 之前与 [maxEpoch] 之后各占总数一半的带坐标邻近参考点（共最多 [maxTotal] 张）。
+     * 30 米网格键，与地图缩略图聚类 `clusterRefs` 保持同一空间粒度，
+     * 保证多张重合在同一处（±30m）的照片只算作 1 个位置。
+     */
+    internal fun locationCellKey(wgs: GeoPoint, cellMeters: Double = 30.0): Long {
+        val cell = cellMeters / 111_320.0
+        val gx = (wgs.lat / cell).toLong()
+        val gy = (wgs.lon / cell).toLong()
+        return (gx shl 32) xor (gy and 0xFFFF_FFFFL)
+    }
+
+    /**
+     * 按时间轴收集 [minEpoch] 之前与 [maxEpoch] 之后各占总数一半的邻近**位置**（共最多 [maxTotal] 个位置）。
+     * 同一 30m 位置内多张重合照片只占 1 个位置名额，并全部返回以便地图角标展示重合张数。
      * 「位置选点」的外围参考与「拍摄位置」的周边照片共用同一条检索逻辑。
      */
     fun nearbyAround(
@@ -342,21 +354,37 @@ object GpsEvidence {
                 Triple(s, g, ep)
             }
             .toList()
-        val before = timed.asSequence()
-            .filter { (_, _, ep) ->
-                ep <= minEpoch && (maxWindowSeconds == null || (minEpoch - ep) <= maxWindowSeconds)
+
+        fun pickByPositions(
+            ordered: Sequence<Triple<GpsCluster.Sample, GeoPoint, Long>>
+        ): List<Triple<GpsCluster.Sample, GeoPoint, Long>> {
+            val cells = LinkedHashSet<Long>(limitEach)
+            val picked = ArrayList<Triple<GpsCluster.Sample, GeoPoint, Long>>()
+            for (item in ordered) {
+                val cell = locationCellKey(item.second)
+                if (cell !in cells) {
+                    if (cells.size >= limitEach) break
+                    cells.add(cell)
+                }
+                picked.add(item)
             }
-            .sortedByDescending { it.third }
-            .take(limitEach)
-            .toList()
-            .asReversed()
-        val after = timed.asSequence()
-            .filter { (_, _, ep) ->
-                ep >= maxEpoch && (maxWindowSeconds == null || (ep - maxEpoch) <= maxWindowSeconds)
-            }
-            .sortedBy { it.third }
-            .take(limitEach)
-            .toList()
+            return picked
+        }
+
+        val before = pickByPositions(
+            timed.asSequence()
+                .filter { (_, _, ep) ->
+                    ep <= minEpoch && (maxWindowSeconds == null || (minEpoch - ep) <= maxWindowSeconds)
+                }
+                .sortedByDescending { it.third }
+        ).asReversed()
+        val after = pickByPositions(
+            timed.asSequence()
+                .filter { (_, _, ep) ->
+                    ep >= maxEpoch && (maxWindowSeconds == null || (ep - maxEpoch) <= maxWindowSeconds)
+                }
+                .sortedBy { it.third }
+        )
         return (before + after).distinctBy { it.first.key }.map { (s, g, ep) ->
             RefPoint(
                 key = s.key,
@@ -370,7 +398,7 @@ object GpsEvidence {
     }
 
     /**
-     * 为「拍摄位置」单张查看模式收集前后总共最多 [maxTotal] 张（前后各占一半）带坐标的照片。
+     * 为「拍摄位置」单张查看模式收集前后总共最多 [maxTotal] 个位置（前后各占一半）的带坐标照片。
      */
     fun nearbyForPin(
         targetKey: String,

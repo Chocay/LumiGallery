@@ -138,20 +138,30 @@ object GpsEvidence {
         val limit = maxRefs.coerceAtLeast(1)
         val refs = allRefs.take(limit)
 
-        // 只有「经过两道门」的那类（插值 / 被拒绝）才有走廊；
-        // 停留簇是「好几张都在同一处」，单侧外推只有一个锚点，都不该硬拉一条线
         val verdict = fix.verdict
         val corridor = if (allRefs.size >= 2 && verdict != null) {
             val a = allRefs.first()
             val b = allRefs.last()
             val dd = Geo.distanceMeters(a.wgs, b.wgs)
-            val dt = seconds(byKey[a.key]?.time, byKey[b.key]?.time)
+            val sa = byKey[a.key]
+            val sb = byKey[b.key]
+            val dt = if (sa != null && sb != null) {
+                kotlin.math.abs(GpsCluster.gapSeconds(sa, sb))
+            } else {
+                kotlin.math.abs(seconds(sa?.time, sb?.time))
+            }
+            val accepted = fix.source != GpsCluster.Source.NONE
             Corridor(
                 from = a.wgs,
                 to = b.wgs,
-                accepted = verdict == GpsCluster.GapVerdict.CERTAIN ||
-                    verdict == GpsCluster.GapVerdict.WALK,
-                label = corridorLabel(verdict, dt, dd, params)
+                accepted = accepted,
+                label = if (accepted && (verdict == GpsCluster.GapVerdict.TOO_LONG ||
+                        verdict == GpsCluster.GapVerdict.TOO_FAR)
+                ) {
+                    "放宽步行范围 · 相距 ${GpsCluster.describeDistance(dd)}，相隔 ${GpsCluster.describeGap(dt)}"
+                } else {
+                    corridorLabel(verdict, dt, dd, params)
+                }
             )
         } else null
 
@@ -167,12 +177,11 @@ object GpsEvidence {
         // 原图坐标不是「推出来的」，不该在这一页被画成推断落点
         val auto = fix.geo?.takeIf { it.isValid }
         // 时间偏向：目标在两端锚点之间的位置。只有两侧都有参考时才谈得上「偏向」
-        val bias = if (allRefs.size >= 2) {
-            biasOf(
-                byKey[allRefs.first().key]?.time,
-                byKey[allRefs.last().key]?.time,
-                targetSample?.time
-            )
+        val bias = if (allRefs.size >= 2 && targetSample != null) {
+            val sa = byKey[allRefs.first().key]
+            val sb = byKey[allRefs.last().key]
+            if (sa != null && sb != null) biasOfSamples(sa, sb, targetSample)
+            else biasOf(sa?.time, sb?.time, targetSample.time)
         } else null
         val inferred = if (!fix.source.isInferred) null else (override ?: auto)?.let { g ->
             val manual = override != null
@@ -232,6 +241,16 @@ object GpsEvidence {
         val span = Duration.between(from, to).seconds.toDouble()
         if (span == 0.0) return null
         return (Duration.between(from, t).seconds / span).coerceIn(0.0, 1.0)
+    }
+
+    private fun biasOfSamples(
+        from: GpsCluster.Sample,
+        to: GpsCluster.Sample,
+        t: GpsCluster.Sample
+    ): Double? {
+        val span = GpsCluster.gapSeconds(from, to).toDouble()
+        if (span == 0.0) return null
+        return (GpsCluster.gapSeconds(from, t) / span).coerceIn(0.0, 1.0)
     }
 
     private fun corridorLabel(

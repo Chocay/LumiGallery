@@ -952,46 +952,64 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         // 硬加进去只会得到一批没有时间的样本，反而把时间轴弄乱。
         val base = if (gpsScope == GpsScope.ALL) photos else albumPhotos
         return base.filter { !it.isVideo }.map { item ->
+            val overrideGeo = gpsOverrides[item.path]
+            // 坐标来源按可信度排：地图上手动点过但还没写盘的 > 文件里已有的
+            val geo = overrideGeo
+                ?: if (item.params.lat != null && item.params.lon != null) {
+                    GeoPoint(item.params.lat!!, item.params.lon!!)
+                } else null
+            // 仅原图 GPS 与手动选点参与传播参考；此前自动推算写入的坐标（INFERRED_*）保留自身位置不被覆盖，但不作参考锚点
+            val isRealAnchor = geo?.isValid == true &&
+                (overrideGeo != null || !item.params.gpsIsInferred)
+            val anchorAcc = when {
+                !isRealAnchor -> 0.0
+                overrideGeo != null || item.params.gpsIsManual -> 15.0
+                else -> 25.0
+            }
             GpsCluster.Sample(
                 key = item.path,
                 // 只信 EXIF 时间。mediaModify 可能是导入那一刻，拿它排时间轴会把顺序彻底搞乱
                 time = item.exifTime,
-                // 坐标来源按可信度排：地图上手动点过但还没写盘的 > 文件里已有的
-                //（原图自带 / 之前手动选过）。刚确认一张就退回补全面板时，
-                // 它必须立刻成为锚点，而不是等下一次重扫文件。
-                geo = gpsOverrides[item.path]
-                    ?: if (item.params.lat != null && item.params.lon != null) {
-                        GeoPoint(item.params.lat!!, item.params.lon!!)
-                    } else null
+                geo = geo,
+                offset = item.params.offsetOriginal,
+                isAnchorCandidate = isRealAnchor,
+                accuracyMeters = anchorAcc
             )
         }
     }
 
+    var gpsPlanJob by remember { mutableStateOf<Job?>(null) }
+
     fun buildGpsPlan(p: GpsCluster.Params): GpsCluster.Plan =
         GpsCluster.plan(gpsSamples(), p)
 
+    fun recomputeGpsPlanAsync(p: GpsCluster.Params = gpsParams, debounceMs: Long = 0L) {
+        gpsPlanJob?.cancel()
+        val snapshot = gpsSamples()
+        gpsPlanJob = scope.launch {
+            if (debounceMs > 0L) delay(debounceMs)
+            val computed = withContext(Dispatchers.Default) {
+                GpsCluster.plan(snapshot, p)
+            }
+            gpsPlan = computed
+        }
+    }
+
     /**
      * 计划被清掉时补算。
-     *
-     * 以前这里什么都不做：计划一旦变成 null（写完一批位置、清过某张的坐标、
-     * 或者从某条分支里被置空），补全面板就永远停在「正在计算…」，
-     * 逐条预览更是整页空白 —— 而且**没有任何东西会把它算回来**。
-     * 进这两个页面时兜一次，保证「看得见的页面一定有数据」。
      */
     LaunchedEffect(currentRoute) {
         if ((currentRoute == AppRoute.GPS || currentRoute == AppRoute.PREVIEW) && gpsPlan == null) {
+            gpsPlanJob?.cancel()
             gpsPlan = buildGpsPlan(gpsParams)
         }
     }
 
     /**
      * 坐标变了（写入 / 清除）之后重算计划。
-     *
-     * 以前是直接置 null：写完整批再退回补全面板，面板就只剩「正在计算…」，
-     * 预览页更是空白。就地重算，面板和预览立刻是新数据。
-     * 面板没开着（`gpsPlan == null`）时不必白算一遍。
      */
     fun refreshGpsPlan() {
+        gpsPlanJob?.cancel()
         if (gpsPlan != null) gpsPlan = buildGpsPlan(gpsParams)
     }
 
@@ -1050,30 +1068,27 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     fun openGpsSheet() {
         if (gpsWorking) return
+        gpsPlanJob?.cancel()
         gpsPlan = buildGpsPlan(gpsParams)
         go(AppRoute.GPS)
     }
 
     /**
-     * 参数一改就重算：预览上的数字必须和最终会写进去的一致。
-     *
-     * 「也写入低置信结果」不影响推断结果本身，只影响写不写 —— 单独走开关就不要重算整本相册，
-     * 拖动三个滑块时每一帧都重建聚类会明显卡手。
+     * 参数一改就异步重算：拖动滑块时防抖并放到后台线程，保持滑动顺畅且结果实时同步。
      */
     fun updateGpsParams(p: GpsCluster.Params) {
         val onlyToggle = p.copy(writeLowConfidence = gpsParams.writeLowConfidence) == gpsParams
         gpsParams = p
-        if (!onlyToggle) gpsPlan = buildGpsPlan(p)
+        if (!onlyToggle) recomputeGpsPlanAsync(p, debounceMs = 80L)
     }
 
     /**
      * 换参照范围：整份计划重算。
-     *
-     * 只重建计划、不动参数 —— 「空档多长、要多远」和「拿哪些照片当锚点」是两件事。
      */
     fun setGpsScope(s: GpsScope) {
         if (s == gpsScope) return
         gpsScope = s
+        gpsPlanJob?.cancel()
         if (gpsPlan != null) gpsPlan = buildGpsPlan(gpsParams)
     }
 

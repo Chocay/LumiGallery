@@ -275,7 +275,7 @@ fun GpsSheet(
 
             SwitchRow(
                 title = "也写入低置信结果",
-                subtitle = "误差超过 ${GpsCluster.describeDistance(params.lowAccuracyMeters)} 的结果也会写入，支持事后筛选撤回",
+                subtitle = "误差超过 ${GpsCluster.describeDistance(params.lowAccuracyMeters)}、放宽范围或移动较快的结果也会写入，支持事后筛选撤回",
                 checked = writeLow,
                 onChange = { onParams(params.copy(writeLowConfidence = it)) }
             )

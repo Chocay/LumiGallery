@@ -572,4 +572,161 @@ class GpsClusterTest {
         assertEquals(Source.NONE, far.source)
         assertEquals(listOf("a"), far.refs)
     }
+
+    // ---------------------------------------------------------------- 重构规则覆盖（无二级参考 / 漂移 / 双停留 / 速度 / 时区）
+
+    @Test
+    fun 不要二级参考_之前自动推断写入的坐标不作为锚点() {
+        val p = GpsCluster.plan(
+            listOf(
+                Sample("real", at(0), base, isAnchorCandidate = true),
+                Sample("inferred", at(10), east(200.0), isAnchorCandidate = false),
+                Sample("lostNearInferred", at(12), null)
+            )
+        )
+        // 已自动推断过的照片本身保持原状不被覆盖，但不会传播给 12 分钟处的照片
+        assertEquals(Source.ORIGINAL, p.byKey.getValue("inferred").source)
+        val lost = p.byKey.getValue("lostNearInferred")
+        // 没有右侧真实锚点时，lost 只能向左侧 real 外推（相隔 12 分钟 -> 低置信），而不是与 inferred 组成停留簇
+        assertEquals(Source.EDGE_LOW, lost.source)
+        assertEquals(listOf("real"), lost.refs)
+    }
+
+    @Test
+    fun 室内远距离漂移回弹被剔除_不影响停留簇() {
+        val p = plan(
+            s("a1", 0, base),
+            s("wifiJump", 3, east(2_500.0)),   // 2.5km 远距离 WiFi 漂移
+            s("lost", 5),
+            s("a2", 8, east(20.0))
+        )
+        // wifiJump 被剔除出参考集合，自身保留 ORIGINAL，lost 正常在停留簇共享 base 附近位置
+        assertEquals(Source.ORIGINAL, p.byKey.getValue("wifiJump").source)
+        val lost = p.byKey.getValue("lost")
+        assertEquals(Source.STAY, lost.source)
+        assertTrue(Geo.distanceMeters(lost.geo!!, base) < 100.0)
+        assertEquals(listOf("a1", "a2"), lost.refs)
+    }
+
+    @Test
+    fun 停留A步行八百米再到停留B_分成两个独立停留簇() {
+        val stayB = east(800.0)
+        val p = plan(
+            s("a1", 0, base),
+            s("a2", 2, east(10.0)),
+            s("inA", 3),
+            s("a3", 5, east(20.0)),
+            s("walking", 12),
+            s("b1", 20, stayB),
+            s("b2", 22, east(810.0)),
+            s("inB", 23),
+            s("b3", 25, east(820.0))
+        )
+        assertEquals(Source.STAY, p.byKey.getValue("inA").source)
+        assertEquals(Source.STAY, p.byKey.getValue("inB").source)
+        assertEquals(Source.INTERP, p.byKey.getValue("walking").source)
+        assertTrue(Geo.distanceMeters(p.byKey.getValue("inA").geo!!, base) < 50.0)
+        assertTrue(Geo.distanceMeters(p.byKey.getValue("inB").geo!!, stayB) < 50.0)
+        assertEquals(2, p.segments.count { it.isStay })
+    }
+
+    @Test
+    fun 距离长但时间极短_快速移动降为低置信_瞬间跃迁直接拒绝() {
+        // 3 分钟移动 1.8 km -> 10 m/s（乘车），在 2km/30min 内但超步行速度 -> INTERP_LOW
+        val ride = plan(
+            Sample("a", atSec(0), base),
+            Sample("m", atSec(90), null),
+            Sample("b", atSec(180), east(1_800.0))
+        ).byKey.getValue("m")
+        assertEquals(Source.INTERP_LOW, ride.source)
+        assertNotNull(ride.geo)
+
+        // 10 秒移动 1.8 km -> 180 m/s，超出合理位移速度 -> NONE
+        val teleport = plan(
+            Sample("a", atSec(0), base),
+            Sample("m", atSec(5), null),
+            Sample("b", atSec(10), east(1_800.0))
+        ).byKey.getValue("m")
+        assertEquals(Source.NONE, teleport.source)
+        assertNull(teleport.geo)
+    }
+
+    @Test
+    fun 放宽窗口给出低置信插值_超出放宽上限才拒绝() {
+        // 45 分钟走 1.5 km（在默认 30..60 分钟放宽带内）-> INTERP_LOW
+        val relaxed = plan(
+            s("a", 0, base),
+            s("m", 22),
+            s("b", 45, east(1_500.0))
+        ).byKey.getValue("m")
+        assertEquals(Source.INTERP_LOW, relaxed.source)
+        assertNotNull(relaxed.geo)
+
+        // 25 分钟走 3.0 km（在默认 2..4 km 放宽带内）-> INTERP_LOW
+        val relaxedDist = plan(
+            s("a", 0, base),
+            s("m", 12),
+            s("b", 25, east(3_000.0))
+        ).byKey.getValue("m")
+        assertEquals(Source.INTERP_LOW, relaxedDist.source)
+        assertNotNull(relaxedDist.geo)
+    }
+
+    @Test
+    fun 距离近但时间很长_十小时低置信_十四小时拒绝() {
+        // 10 小时（600 分钟）只差 150 米 -> INTERP_LOW（可能曾离开后返回）
+        val p10 = plan(
+            s("a", 0, base),
+            s("m", 300),
+            s("b", 600, east(150.0))
+        ).byKey.getValue("m")
+        assertEquals(Source.INTERP_LOW, p10.source)
+
+        // 14 小时（840 分钟）-> NONE
+        val p14 = plan(
+            s("a", 0, base),
+            s("m", 420),
+            s("b", 840, east(150.0))
+        ).byKey.getValue("m")
+        assertEquals(Source.NONE, p14.source)
+        assertNull(p14.geo)
+    }
+
+    @Test
+    fun 单侧外推十二分钟为低置信() {
+        val edgeLow = plan(s("a", 0, base), s("m", 12)).byKey.getValue("m")
+        assertEquals(Source.EDGE_LOW, edgeLow.source)
+        assertNotNull(edgeLow.geo)
+    }
+
+    @Test
+    fun 跨时区拍摄带offset按真实经过时间推算() {
+        // 北京时间 09:00 (+08:00) 起飞到东京 10:15 (+09:00)，实际只经过 15 分钟而非 75 分钟
+        val p = GpsCluster.plan(
+            listOf(
+                Sample("a", at(0), base, offset = "+08:00"),
+                Sample("m", at(7), null, offset = "+08:00"),
+                Sample("b", at(75), east(900.0), offset = "+09:00")
+            )
+        )
+        val fix = p.byKey.getValue("m")
+        assertEquals(Source.INTERP, fix.source)
+        // 实际总间隔 15 分钟，7 分钟处应在约 7/15 ≈ 420 米处
+        val travelled = Geo.distanceMeters(base, fix.geo!!)
+        assertEquals(420.0, travelled, 60.0)
+    }
+
+    @Test
+    fun 锚点自带误差半径传播进插值误差() {
+        val p = GpsCluster.plan(
+            listOf(
+                Sample("a", at(0), base, accuracyMeters = 25.0),
+                Sample("m", at(10), null),
+                Sample("b", at(20), east(1_500.0), accuracyMeters = 25.0)
+            )
+        )
+        val fix = p.byKey.getValue("m")
+        // 225.0 + 25.0 = 250.0
+        assertEquals(250.0, fix.accuracyMeters!!, 25.0)
+    }
 }

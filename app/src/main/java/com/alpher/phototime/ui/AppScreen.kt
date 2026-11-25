@@ -2,6 +2,7 @@ package com.alpher.phototime.ui
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.view.RoundedCorner
 import android.net.Uri
@@ -126,6 +127,7 @@ import com.alpher.phototime.GpsEvidence
 import com.alpher.phototime.GpsFixer
 import com.alpher.phototime.ImageLoader
 import com.alpher.phototime.Keyword
+import com.alpher.phototime.LocationSampleExport
 import com.alpher.phototime.MediaRenamer
 import com.alpher.phototime.ParamsFormat
 import com.alpher.phototime.PhotoCache
@@ -643,6 +645,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var purgePending by remember { mutableStateOf<List<TrashBin.Entry>?>(null) }
     /** 「写入位置」是改原图文件，落盘前必须问一次 */
     var gpsWriteConfirm by remember { mutableStateOf(false) }
+    var exportingSamples by remember { mutableStateOf(false) }
+    /** 位置样本导出完成后的弹窗数据（含 MediaStore Uri，支持直接系统分享） */
+    var exportedSampleNotice by remember { mutableStateOf<Pair<LocationSampleExport.Result, TrailFile.Saved>?>(null) }
 
     /**
      * 二级页的滚动位置。
@@ -1939,6 +1944,96 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     /**
+     * 导出所有照片的拍摄时间与位置坐标 CSV，用于定位补全算法分析调优。
+     * 若有相册尚未扫描过，先按目录增量补扫完毕再一次性导出。
+     */
+    fun exportAllLocationSamples() {
+        if (!hasAccess) {
+            toast("请先授予文件访问权限")
+            return
+        }
+        if (exportingSamples) return
+        exportingSamples = true
+        scope.launch {
+            try {
+                // 若当前已有后台对账任务，先让出 mutex 避免读写冲突
+                syncSeq.incrementAndGet()
+                syncJob?.cancel()
+                activeAlbumPath = null
+                progressAlbumPath = null
+                loadingAlbum = false
+
+                val allAlbums = withContext(Dispatchers.IO) {
+                    if (albums.isNotEmpty()) albums
+                    else PhotoScanner.scanAlbums(File(rootPath.trim()))
+                }
+                if (albums.isEmpty() && allAlbums.isNotEmpty()) {
+                    albums = allAlbums
+                    indexed = true
+                }
+
+                val todoAlbums = allAlbums.filter { it.path !in completedAlbums }
+                if (todoAlbums.isNotEmpty()) {
+                    progressTitle = "正在整理全部照片"
+                    progressDone = 0
+                    progressTotal = todoAlbums.size
+                }
+
+                withContext(Dispatchers.IO) {
+                    syncCtrl.mutex.withLock {
+                        val (snapshot, stamps) = withContext(Dispatchers.Main.immediate) {
+                            photos.toList() to HashMap(cacheMtime)
+                        }
+                        val byDir = snapshot.groupBy { it.dirPath }
+                        todoAlbums.forEachIndexed { idx, album ->
+                            val dir = album.path
+                            val res = PhotoSync.syncSingleAlbum(
+                                ctx = ctx,
+                                album = album,
+                                albumExisting = byDir[dir].orEmpty(),
+                                mtimes = stamps,
+                                preferFilename = preferFilename,
+                                newestFirst = newestFirst
+                            )
+                            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                                mergeAlbumSlice(dir, res.items, res.mtimes, res.completed)
+                                if (res.completed) patchAlbumMeta(listOf(album), res.items, res.mtimes)
+                                progressDone = idx + 1
+                            }
+                        }
+                    }
+                }
+                if (todoAlbums.isNotEmpty()) {
+                    loadedAll = albums.isNotEmpty() && albums.all { it.path in completedAlbums }
+                    saveCache()
+                }
+                progressTotal = 0
+
+                val allPhotos = photos.toList()
+                val exportRes = withContext(Dispatchers.Default) {
+                    LocationSampleExport.csv(allPhotos)
+                }
+                if (exportRes.totalPhotos == 0) {
+                    message = "当前目录下没有可导出的照片"
+                    return@launch
+                }
+                val fileName = LocationSampleExport.fileName()
+                val saved = withContext(Dispatchers.IO) {
+                    TrailFile.saveTextWithUri(ctx, fileName, "text/csv", exportRes.csv)
+                }
+                if (saved == null) {
+                    message = "导出失败，无法写入下载目录"
+                } else {
+                    exportedSampleNotice = exportRes to saved
+                }
+            } finally {
+                exportingSamples = false
+                progressTotal = 0
+            }
+        }
+    }
+
+    /**
      * 重建「相册列表」（只遍历文件夹，不读 EXIF）。
      *
      * @param wipePhotos 换了照片目录才需要：连缓存、缩略图、已加载的条目一起清掉
@@ -2804,6 +2899,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             hasAccess = hasAccess,
                             onRequestAccess = onRequestAccess,
                             preferFilename = preferFilename,
+                            exportingSamples = exportingSamples,
+                            onExportSamples = { exportAllLocationSamples() },
                             onPreferFilename = { on ->
                                 preferFilename = on
                                 // 这个开关直接决定「拍摄时间从哪来」，缓存里的时间、来源、备注全都作废。
@@ -3270,8 +3367,56 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     // 进度对话框只服务批量操作；单张（progressTotal 被清零）不弹
-    if (gpsWorking && progressTotal > 0) {
+    if ((gpsWorking || exportingSamples) && progressTotal > 0) {
         ProgressDialog(progressTitle, progressDone, progressTotal)
+    }
+
+    exportedSampleNotice?.let { (res, saved) ->
+        AppAlertDialog(
+            onDismissRequest = { exportedSampleNotice = null },
+            title = { Text("已导出时间与位置") },
+            text = {
+                Column {
+                    Text(
+                        "共导出 ${res.totalPhotos} 张照片（含拍摄时间 ${res.timedCount} 张、带坐标 ${res.locatedCount} 张）。",
+                        style = AppTnum.secondary,
+                        color = appColors.text2
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "已保存到：${saved.displayPath}",
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = appColors.text3
+                    )
+                }
+            },
+            confirmButton = {
+                AppButton(
+                    text = "分享文件",
+                    onClick = {
+                        exportedSampleNotice = null
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/csv"
+                            putExtra(Intent.EXTRA_STREAM, saved.uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching {
+                            ctx.startActivity(Intent.createChooser(share, "分享时间与位置数据"))
+                        }.onFailure { toast("没有可用的分享应用") }
+                    },
+                    fillWidth = true
+                )
+            },
+            dismissButton = {
+                AppButton(
+                    text = "完成",
+                    onClick = { exportedSampleNotice = null },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
+            }
+        )
     }
 
     // ---- 单张设置时间：拍摄 / 修改 分别一个对话框 ----
@@ -4092,6 +4237,8 @@ private fun SettingsScreen(
     hasAccess: Boolean,
     onRequestAccess: () -> Unit,
     preferFilename: Boolean,
+    exportingSamples: Boolean,
+    onExportSamples: () -> Unit,
     onPreferFilename: (Boolean) -> Unit,
     onShowCrash: () -> Unit,
     onOpenTrash: () -> Unit,
@@ -4141,6 +4288,23 @@ private fun SettingsScreen(
                     "文件名包含日期时优先于 EXIF",
                     preferFilename,
                     onPreferFilename
+                )
+            }
+
+            SectionCard(title = "位置数据导出") {
+                Text(
+                    "仅导出所有照片的拍摄时间、时区与位置坐标（CSV），不含照片本体与设备信息，可用于分析优化位置推断算法。",
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = colors.text3
+                )
+                Spacer(Modifier.height(10.dp))
+                AppButton(
+                    text = if (exportingSamples) "正在导出…" else "导出照片时间与位置",
+                    onClick = onExportSamples,
+                    enabled = hasAccess && !exportingSamples,
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
                 )
             }
 

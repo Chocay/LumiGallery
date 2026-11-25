@@ -162,7 +162,7 @@ fun GpsSheet(
                 .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
         ) {
             Text(
-                "以带经纬度的照片当锚点，根据拍摄时间推断出其余照片的位置。",
+                "以带位置的照片为参考，按拍摄时间推算其余照片的位置。",
                 fontSize = AppText.Secondary,
                 lineHeight = AppText.SecondaryLine,
                 color = colors.text2
@@ -172,7 +172,7 @@ fun GpsSheet(
             Spacer(Modifier.height(10.dp))
 
             Text(
-                "推断时参照哪些照片",
+                "推算参考范围",
                 fontSize = AppText.Primary,
                 lineHeight = AppText.PrimaryLine,
                 fontWeight = FontWeight.Medium,
@@ -191,8 +191,8 @@ fun GpsSheet(
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                if (scope == GpsScope.ALL) "锚点更多，但跨相册的两张可能不在同一趟行程里"
-                else "跨相册不会互相干扰，但是空档可能更多",
+                if (scope == GpsScope.ALL) "参考照片更多，但跨相册可能不在同一趟行程内"
+                else "仅参考当前相册，避免跨相册误判",
                 fontSize = AppText.Micro,
                 lineHeight = AppText.MicroLine,
                 color = colors.text3
@@ -275,7 +275,7 @@ fun GpsSheet(
 
             SwitchRow(
                 title = "也写入低置信结果",
-                subtitle = "误差超过 ${GpsCluster.describeDistance(params.lowAccuracyMeters)} 的也写，可筛出来撤回",
+                subtitle = "误差超过 ${GpsCluster.describeDistance(params.lowAccuracyMeters)} 的结果也会写入，支持事后筛选撤回",
                 checked = writeLow,
                 onChange = { onParams(params.copy(writeLowConfidence = it)) }
             )
@@ -284,24 +284,24 @@ fun GpsSheet(
         // ---- 统计网格（2×2 独立白卡） ----
         Row(horizontalArrangement = Arrangement.spacedBy(AppSize.cardGap), modifier = Modifier.fillMaxWidth()) {
             Metric(
-                if (writeLow) "会写入（含低置信）" else "会写入",
+                if (writeLow) "预计写入（含低置信）" else "预计写入",
                 "$toWrite", "张", Modifier.weight(1f)
             )
-            Metric("拒绝，保持空着", "${summary.none}", "张", Modifier.weight(1f))
+            Metric("无法推算（保持为空）", "${summary.none}", "张", Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(AppSize.cardGap), modifier = Modifier.fillMaxWidth()) {
-            Metric("停留簇共享", "${summary.stay}", "张", Modifier.weight(1f))
-            Metric("步行范围插值", "${summary.interp}", "张", Modifier.weight(1f))
+            Metric("同地点共用", "${summary.stay}", "张", Modifier.weight(1f))
+            Metric("步行范围推算", "${summary.interp}", "张", Modifier.weight(1f))
         }
 
         if (summary.edge > 0 || summary.low > 0) {
             Text(
                 buildString {
-                    if (summary.edge > 0) append("${summary.edge} 张只有一侧参照")
+                    if (summary.edge > 0) append("${summary.edge} 张仅单侧有参考")
                     if (summary.edge > 0 && summary.low > 0) append("；")
                     if (summary.low > 0) {
-                        append("${summary.low} 张误差偏大")
-                        append(if (writeLow) "（已含在上面）" else "（默认不写）")
+                        append("${summary.low} 张误差较大")
+                        append(if (writeLow) "（已计入写入数）" else "（默认不写入）")
                     }
                 },
                 style = AppTnum.secondary,
@@ -319,7 +319,7 @@ fun GpsSheet(
                 .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
         ) {
             Text(
-                "识别出 ${plan.segments.size} 个地点（$staySegments 个停留、$moveSegments 段有移动）",
+                "共识别 ${plan.segments.size} 个区域（$staySegments 处停留、$moveSegments 段移动）",
                 style = AppTnum.primary,
                 fontWeight = FontWeight.Medium,
                 color = colors.text1
@@ -327,7 +327,7 @@ fun GpsSheet(
             if (plan.segments.isEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "缺少带坐标的照片，无法推断",
+                    "缺少带位置的照片，无法推算",
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
                     color = colors.text3
@@ -340,7 +340,7 @@ fun GpsSheet(
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "前几项会变成这样",
+                        "推算结果预览",
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
                         fontWeight = FontWeight.Medium,
@@ -405,9 +405,9 @@ fun GpsSheet(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     buildString {
-                        append("${summary.none} 张推不出来，保持为空")
+                        append("${summary.none} 张无法推算，将保持为空")
                         if (plan.untimedCount > 0) {
-                            append("（其中 ${plan.untimedCount} 张没有拍摄时间）")
+                            append("（其中 ${plan.untimedCount} 张缺少拍摄时间）")
                         }
                     },
                     style = AppTnum.secondary,

@@ -3254,7 +3254,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             text = {
                 Column {
                     Text(
-                        "原图自带的位置不在清除范围内，只清除本应用写入的位置信息。",
+                        "仅清除本应用写入的位置信息，原图自带位置不受影响。",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
                         color = appColors.text2
@@ -3312,10 +3312,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         color = appColors.text3
                     )
                     Spacer(Modifier.height(6.dp))
-                    Text("会删掉文件里的经纬度和来源标记，恢复成没有位置。")
+                    Text("将移除文件中的位置信息与来源标记。")
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "现在的位置来源于「${item.params.gpsSourceLabel ?: "未知"}」。",
+                        "当前位置来源：${item.params.gpsSourceLabel ?: "未知"}",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
                         color = appColors.text3
@@ -3353,11 +3353,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             title = { Text("写入 ${willWrite.size} 张照片的位置？") },
             text = {
                 Column {
-                    Text("只会改文件里的经纬度等位置信息")
+                    Text("仅更新文件中的位置信息，不修改拍摄与修改时间。")
                     if (low > 0) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "其中 $low 张是低置信结果（面板里启用了「也写入低置信结果」）。",
+                            "其中 $low 张为低置信结果（已启用「也写入低置信结果」）。",
                             style = AppTnum.secondary,
                             color = appColors.text3
                         )
@@ -3365,7 +3365,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     if (moved > 0) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "其中 $moved 张用的是地图上手动调整的位置。",
+                            "其中 $moved 张使用地图手动调整的位置。",
                             style = AppTnum.secondary,
                             color = appColors.text3
                         )
@@ -3413,14 +3413,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         )
                         Spacer(Modifier.height(6.dp))
                     }
-                    Text("会移到回收站，可在 设置 → 回收站 恢复。")
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "彻底删除才不可恢复。",
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
-                        color = appColors.text3
-                    )
+                    Text("将移入回收站，可在「设置 → 回收站」恢复，彻底删除后无法找回。")
                 }
             },
             confirmButton = {
@@ -3931,7 +3924,7 @@ private fun SettingsScreen(
 
             SectionCard(title = "自动规则") {
                 Text(
-                    "只有「设置时间」里手动填了修改时间，文件修改时间才会变。",
+                    "仅在手动指定修改时间时更新文件修改时间。",
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
                     color = colors.text3
@@ -3941,7 +3934,7 @@ private fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 SwitchRow(
                     "以文件名推断为准",
-                    "文件名里有日期时覆盖 EXIF",
+                    "文件名包含日期时优先于 EXIF",
                     preferFilename,
                     onPreferFilename
                 )
@@ -3949,7 +3942,7 @@ private fun SettingsScreen(
 
             SectionCard(title = "诊断") {
                 Text(
-                    "闪退堆栈会记在本地，可复制出来反馈。",
+                    "崩溃日志仅保存在本地，可复制用于问题排查。",
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
                     color = colors.text3

@@ -448,8 +448,8 @@ fun MapStage(
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     val sub = when {
-                        pickingMode -> "点击地图取点"
-                        dots != null -> "一处一个标记 · 点标记看时段"
+                        pickingMode -> "点击地图选择拍摄位置"
+                        dots != null -> "点击地图标记可查看对应时段"
                         else -> null
                     }
                     sub?.let {
@@ -1116,7 +1116,7 @@ fun MapStage(
                             .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
                     ) {
                         Text(
-                            if (pickPoint == null) "在地图上点击，选出此照片的拍摄位置"
+                            if (pickPoint == null) "点击地图选择此照片的拍摄位置"
                             else Geo.dms(pickPoint),
                             style = AppTnum.secondary,
                             color = appColors.text2
@@ -1151,7 +1151,7 @@ fun MapStage(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "只画会被写进去的坐标。点标记看这处对应的时间段。",
+                            "仅展示将要写入的落点，点击标记可查看对应时段。",
                             fontSize = AppText.Micro,
                             lineHeight = AppText.MicroLine,
                             color = appColors.text3

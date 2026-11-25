@@ -1025,7 +1025,7 @@ fun TimeEditorDialog(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "部分软件以修改时间作为相册时间线",
+                        "部分相册应用依据文件修改时间排序",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
                         color = colors.text3
@@ -1037,7 +1037,7 @@ fun TimeEditorDialog(
             if (hasFormatError) {
                 Spacer(Modifier.height(8.dp))
                 ValidationMsgRow(
-                    text = "格式非法，支持 YYYY-MM-DD 或 YYYY-MM-DD HH:MM（确定按钮已禁用）",
+                    text = "时间格式无效，请输入 YYYY-MM-DD 或 YYYY-MM-DD HH:MM",
                     isSoftWarning = false
                 )
             }
@@ -1046,7 +1046,7 @@ fun TimeEditorDialog(
             if (!hasFormatError && isModifyEarlier) {
                 Spacer(Modifier.height(8.dp))
                 ValidationMsgRow(
-                    text = "修改时间早于拍摄时间，可能是复制或导入场景，确认无误可继续提交。",
+                    text = "修改时间早于拍摄时间（常见于复制或导入文件），确认无误可继续提交。",
                     isSoftWarning = true
                 )
             }
@@ -1396,7 +1396,7 @@ fun RenameDialog(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "扩展名保持不变；重名自动加 _1、_2",
+                    "扩展名保持不变，重名将自动添加序号后缀",
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
                     color = colors.text3
@@ -1468,7 +1468,7 @@ fun RenameDialog(
                 }
                 if (samples.isEmpty()) {
                     Text(
-                        "没有可预览的项（这些项目都缺拍摄时间）",
+                        "所选项目均缺少拍摄时间，无法预览",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
                         color = colors.danger
@@ -1477,7 +1477,7 @@ fun RenameDialog(
                 if (skipCount > 0) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "另有 $skipCount 项没有拍摄时间，会跳过",
+                        "另有 $skipCount 项缺少拍摄时间，将自动跳过",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
                         style = AppTnum.secondary,

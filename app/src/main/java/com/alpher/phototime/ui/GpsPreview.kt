@@ -327,7 +327,7 @@ fun GpsPreviewScreen(
             if (shown.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        "这一组没有内容",
+                        "当前分组暂无内容",
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
                         color = colors.text3
@@ -407,7 +407,7 @@ fun GpsPreviewScreen(
                                 color = colors.text1
                             )
                             Text(
-                                "确认后这几张会写成同一个位置",
+                                "确认后将为所选照片写入同一位置",
                                 fontSize = AppText.Secondary,
                                 lineHeight = AppText.SecondaryLine,
                                 color = colors.text3
@@ -565,7 +565,7 @@ private fun PreviewRow(
                             val acc = fix.accuracyMeters
                             if (acc != null) "$coord · ±${GpsCluster.describeDistance(acc)}" else coord
                         } else {
-                            "暂无可用位置参考"
+                            "无可用位置参考"
                         },
                         style = AppTnum.coord,
                         color = if (coord != null) colors.text2 else colors.text4,

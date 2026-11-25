@@ -64,10 +64,10 @@ object GpsEvidence {
                 val b = bias ?: return null
                 val pct = (b * 100).roundToInt()
                 return when {
-                    pct <= 5 -> "时间上几乎贴着参考 1"
-                    pct >= 95 -> "时间上几乎贴着参考 2"
-                    b < 0.5 -> "时间上更靠近参考 1（${100 - pct}%）"
-                    else -> "时间上更靠近参考 2（$pct%）"
+                    pct <= 5 -> "拍摄时间接近参考照片 1"
+                    pct >= 95 -> "拍摄时间接近参考照片 2"
+                    b < 0.5 -> "拍摄时间更靠近参考照片 1（${100 - pct}%）"
+                    else -> "拍摄时间更靠近参考照片 2（$pct%）"
                 }
             }
     }
@@ -197,7 +197,7 @@ object GpsEvidence {
         }
 
         val reason = when {
-            fix.source == GpsCluster.Source.ORIGINAL -> "这张已有位置，不需要推断"
+            fix.source == GpsCluster.Source.ORIGINAL -> "此照片已有位置信息，无需推算"
             fix.detail != null -> fix.detail!!
             else -> fix.source.label
         }
@@ -241,17 +241,17 @@ object GpsEvidence {
         p: GpsCluster.Params
     ): String = when (v) {
         GpsCluster.GapVerdict.CERTAIN ->
-            "两端只差 ${GpsCluster.describeDistance(dd)}，基本是同一处"
+            "前后参考照片仅相距 ${GpsCluster.describeDistance(dd)}，位于同一处"
 
         GpsCluster.GapVerdict.WALK ->
-            "步行范围 · ${GpsCluster.describeDistance(dd)} / ${GpsCluster.describeGap(dt)} · 按时间比例插"
+            "步行范围 · 相距 ${GpsCluster.describeDistance(dd)}，相隔 ${GpsCluster.describeGap(dt)}"
 
         GpsCluster.GapVerdict.TOO_LONG ->
-            "跳过 · 隔了 ${GpsCluster.describeGap(dt)}，超过设定的 " +
+            "跳过 · 相隔 ${GpsCluster.describeGap(dt)}，超过上限 " +
                 GpsCluster.describeGap(p.interpMaxSeconds)
 
         GpsCluster.GapVerdict.TOO_FAR ->
-            "跳过 · 相距 ${GpsCluster.describeDistance(dd)}，超过设定的 " +
+            "跳过 · 相距 ${GpsCluster.describeDistance(dd)}，超过上限 " +
                 GpsCluster.describeDistance(p.interpMaxMeters)
     }
 

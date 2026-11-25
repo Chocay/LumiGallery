@@ -15,6 +15,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -346,8 +347,6 @@ fun MapStage(
     val markerPx = with(LocalDensity.current) { MARKER_DP.dp.roundToPx() }
     val contextMarkerPx = with(LocalDensity.current) { CONTEXT_MARKER_DP.dp.roundToPx() }
     val arrowPx = with(LocalDensity.current) { ARROW_DP.dp.roundToPx() }
-    val pinW = with(LocalDensity.current) { RED_PIN_W_DP.dp.roundToPx() }
-    val pinH = with(LocalDensity.current) { RED_PIN_H_DP.dp.roundToPx() }
     val stopMarkerPx = with(LocalDensity.current) { STOP_MARKER_DP.dp.roundToPx() }
 
     // 在 composable 作用域里读出来，update 回调才会跟着重组触发
@@ -1055,19 +1054,20 @@ fun MapStage(
                                                 // 同一小片区域，几个小图叠在一起谁也看不清。
                                                 // 这里用纯色坐标针，位置关系一眼就明；
                                                 // 缩略图只留给参考照片 —— 它们才是判断依据。
-                                                // 目标定位针：采用大号高德经典红色水滴定位针，显眼且不与参考缩略图混淆
-                                                val redOpts = MarkerOptions()
-                                                    .position(pos)
-                                                    .title(inf?.title ?: "手动选点")
-                                                    .snippet(inf?.snippet ?: Geo.format(drawAt))
-                                                    .draggable(picking != null || onInferredMoved != null)
-                                                    .zIndex(3f)
-                                                redPinMarkerIcon(pinW, pinH)?.let {
-                                                    redOpts.icon(it).anchor(0.5f, 0.94f)
-                                                } ?: redOpts.icon(
-                                                    BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED)
+                                                // 目标定位针：采用高德默认尺寸红色定位针，并固定置于最顶层以免被参考图/连线覆盖
+                                                inferMarker = map.addMarker(
+                                                    MarkerOptions()
+                                                        .position(pos)
+                                                        .title(inf?.title ?: "手动选点")
+                                                        .snippet(inf?.snippet ?: Geo.format(drawAt))
+                                                        .draggable(picking != null || onInferredMoved != null)
+                                                        .zIndex(10f)
+                                                        .icon(
+                                                            BitmapDescriptorFactory.defaultMarker(
+                                                                BitmapDescriptorFactory.HUE_RED
+                                                            )
+                                                        )
                                                 )
-                                                inferMarker = map.addMarker(redOpts)
                                                 // 手动定了位置之后，「算法误差」这个概念就不适用了
                                                 val acc = if (picking != null) null else inf?.accuracyMeters
                                                 if (acc != null && acc > 0.0) {
@@ -1099,16 +1099,17 @@ fun MapStage(
                                                     val pos = LatLng(ll.latitude, ll.longitude)
                                                     val m = markerObj
                                                     if (m == null) {
-                                                        val tapOpts = MarkerOptions()
-                                                            .position(pos)
-                                                            .title("选中的位置")
-                                                            .zIndex(3f)
-                                                        redPinMarkerIcon(pinW, pinH)?.let {
-                                                            tapOpts.icon(it).anchor(0.5f, 0.94f)
-                                                        } ?: tapOpts.icon(
-                                                            BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED)
+                                                        markerObj = map.addMarker(
+                                                            MarkerOptions()
+                                                                .position(pos)
+                                                                .title("选中的位置")
+                                                                .zIndex(10f)
+                                                                .icon(
+                                                                    BitmapDescriptorFactory.defaultMarker(
+                                                                        BitmapDescriptorFactory.HUE_RED
+                                                                    )
+                                                                )
                                                         )
-                                                        markerObj = map.addMarker(tapOpts)
                                                     } else {
                                                         m.position = pos
                                                     }
@@ -1170,17 +1171,18 @@ fun MapStage(
                                                     if (nm != null) markerKeys[nm] = first.key
                                                 }
                                             }
-                                            val pinOpts = MarkerOptions()
-                                                .position(target)
-                                                .title(pin?.label ?: "推测位置")
-                                                .snippet(Geo.format(start))
-                                                .zIndex(3f)
-                                            redPinMarkerIcon(pinW, pinH)?.let {
-                                                pinOpts.icon(it).anchor(0.5f, 0.94f)
-                                            } ?: pinOpts.icon(
-                                                BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED)
+                                            val m = map.addMarker(
+                                                MarkerOptions()
+                                                    .position(target)
+                                                    .title(pin?.label ?: "推测位置")
+                                                    .snippet(Geo.format(start))
+                                                    .zIndex(10f)
+                                                    .icon(
+                                                        BitmapDescriptorFactory.defaultMarker(
+                                                            BitmapDescriptorFactory.HUE_RED
+                                                        )
+                                                    )
                                             )
-                                            val m = map.addMarker(pinOpts)
                                             if (pickingMode) markerObj = m
                                             if (!restored) {
                                                 if (showNearby && pinNearbyClusters.isNotEmpty()) {
@@ -1228,10 +1230,10 @@ fun MapStage(
             }
         }
 
-        // 底部：纯白容器 + 0.5dp 顶部分割线 + 14dp 水平边距 + navigationBarsPadding
+        // 底部控制栏：与顶栏/抽屉保持一致的 Chrome 底色（#F4F5F7 / #0F1115）+ 0.5dp 顶部分割线
         if (!trail.none()) {
             Surface(
-                color = appColors.surfaceCard,
+                color = appColors.surfaceChrome,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
@@ -1263,7 +1265,7 @@ fun MapStage(
             }
         } else if (pickingMode) {
             Surface(
-                color = appColors.surfaceCard,
+                color = appColors.surfaceChrome,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
@@ -1291,7 +1293,7 @@ fun MapStage(
             }
         } else if (!dots.isNullOrEmpty()) {
             Surface(
-                color = appColors.surfaceCard,
+                color = appColors.surfaceChrome,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
@@ -1320,7 +1322,7 @@ fun MapStage(
         } else if (picking != null || (evidence != null && !evidence.isEmpty)) {
             val ev = evidence ?: emptyEvidence(picking?.name)
             Surface(
-                color = appColors.surfaceCard,
+                color = appColors.surfaceChrome,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
@@ -1418,7 +1420,7 @@ fun MapStage(
         } else {
             pin?.let { p ->
                 Surface(
-                    color = appColors.surfaceCard,
+                    color = appColors.surfaceChrome,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
@@ -1699,120 +1701,64 @@ private fun Context.findActivity(): ComponentActivity? {
     return null
 }
 
-/** 地图底栏用的大号步进器：展示前后总共的邻近参考照片上限（前后各占一半，步长 2，范围 0..24） */
+/** 地图底栏用的紧凑步进器：展示前后总共的邻近参考照片上限（前后各占一半，步长 2，范围 0..24） */
 @Composable
 private fun NearbyLimitStepper(
     value: Int,
     onChange: (Int) -> Unit
 ) {
     val colors = AppColor.colors
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(7.dp)
     Row(
         modifier = Modifier
-            .height(34.dp)
+            .height(28.dp)
             .clip(shape)
-            .background(colors.surfaceChrome)
+            .background(colors.surfaceCard)
+            .border(0.5.dp, colors.line, shape)
             .padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(width = 34.dp, height = 30.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .size(width = 28.dp, height = 24.dp)
+                .clip(RoundedCornerShape(5.dp))
                 .clickable(enabled = value > 0) { onChange((value - 2).coerceIn(0, 24)) },
             contentAlignment = Alignment.Center
         ) {
             Text(
                 "−",
-                fontSize = AppText.Title,
+                fontSize = AppText.Primary,
                 fontWeight = FontWeight.Medium,
                 color = if (value > 0) colors.text1 else colors.text4
             )
         }
         Box(
-            modifier = Modifier.width(30.dp),
+            modifier = Modifier.width(24.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 value.toString(),
-                style = AppTnum.primary,
+                style = AppTnum.secondary,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.text1
             )
         }
         Box(
             modifier = Modifier
-                .size(width = 34.dp, height = 30.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .size(width = 28.dp, height = 24.dp)
+                .clip(RoundedCornerShape(5.dp))
                 .clickable(enabled = value < 24) { onChange((value + 2).coerceIn(0, 24)) },
             contentAlignment = Alignment.Center
         ) {
             Text(
                 "+",
-                fontSize = AppText.Title,
+                fontSize = AppText.Primary,
                 fontWeight = FontWeight.Medium,
                 color = if (value < 24) colors.text1 else colors.text4
             )
         }
     }
 }
-
-private val redPinCache = HashMap<String, BitmapDescriptor?>()
-
-/**
- * 大号经典高德风格红色水滴定位针：带柔和投影、白边描边与内部白色圆心，指向底部尖端。
- */
-private fun redPinMarkerIcon(wPx: Int, hPx: Int): BitmapDescriptor? =
-    redPinCache.getOrPut("$wPx|$hPx") {
-        runCatching {
-            if (wPx <= 0 || hPx <= 0) return@runCatching null
-            val out = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
-            val c = Canvas(out)
-            val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            val cx = wPx / 2f
-            val r = wPx * 0.39f
-            val cy = r + wPx * 0.08f
-            val tipY = hPx * 0.94f
-
-            // 针尖淡阴影
-            p.style = Paint.Style.FILL
-            p.color = 0x33000000
-            c.drawOval(RectF(cx - wPx * 0.18f, tipY - hPx * 0.04f, cx + wPx * 0.18f, tipY + hPx * 0.05f), p)
-
-            // 水滴轮廓（圆头平滑收束到底部针尖）
-            val body = Path().apply {
-                moveTo(cx, tipY)
-                cubicTo(
-                    cx - wPx * 0.22f, tipY - hPx * 0.20f,
-                    cx - r, cy + r * 0.65f,
-                    cx - r, cy
-                )
-                arcTo(RectF(cx - r, cy - r, cx + r, cy + r), 180f, 180f, false)
-                cubicTo(
-                    cx + r, cy + r * 0.65f,
-                    cx + wPx * 0.22f, tipY - hPx * 0.20f,
-                    cx, tipY
-                )
-                close()
-            }
-            p.style = Paint.Style.FILL
-            p.color = 0xFFE53935.toInt()
-            c.drawPath(body, p)
-
-            p.style = Paint.Style.STROKE
-            p.strokeWidth = (wPx * 0.065f).coerceAtLeast(2f)
-            p.strokeJoin = Paint.Join.ROUND
-            p.color = 0xFFFFFFFF.toInt()
-            c.drawPath(body, p)
-
-            // 中心纯白圆孔
-            p.style = Paint.Style.FILL
-            p.color = 0xFFFFFFFF.toInt()
-            c.drawCircle(cx, cy, r * 0.36f, p)
-
-            BitmapDescriptorFactory.fromBitmap(out)
-        }.getOrNull()
-    }
 
 /** 外部地图：优先用已经装了的那家，一家都没装才退回网页 */
 private fun openExternal(ctx: Context, pin: MapPin) {
@@ -1823,22 +1769,20 @@ private fun openExternal(ctx: Context, pin: MapPin) {
 
 // ------------------------------------------------------------------ 缩略图针
 
-/** 参考照片缩略图针的边长（dp）。缩略图只标参考点，压到 40dp 也不容易互相盖住 */
-private const val MARKER_DP = 40
-private const val CONTEXT_MARKER_DP = 32
+/** 核心与外围参考照片缩略图针均与底栏缩略图保持一致（44dp），以白边/浅灰边区分角色 */
+private const val MARKER_DP = 44
+private const val CONTEXT_MARKER_DP = 44
 private const val ARROW_DP = 22
-private const val RED_PIN_W_DP = 34
-private const val RED_PIN_H_DP = 44
 
-/** 缩略图解码目标长边（像素）。40dp 在 xxxhdpi 上约 160px，取 192 够用又不占内存 */
+/** 缩略图解码目标长边（像素）。44dp 在 xxxhdpi 上约 176px，取 192 够用又不占内存 */
 private const val MARKER_THUMB_PX = 192
 
 /** 足迹空判定：null 或者一张带坐标的照片都没有 */
 private fun TrailTrack.Track?.none(): Boolean = this == null || this.isEmpty
 
-/** 核心参考照片白边、外围参考照片灰蓝边 */
+/** 核心参考照片纯白边框、外围参考照片浅灰边框 */
 private val RING_REF = 0xFFFFFFFF.toInt()
-private val RING_CONTEXT = 0xFFD0D6E0.toInt()
+private val RING_CONTEXT = 0xFFBFC6D2.toInt()
 
 // ------------------------------------------------------------------ 地图足迹
 
@@ -2009,14 +1953,14 @@ private fun photoMarkerIcon(
         if (sizePx <= 0) return@runCatching null
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            isFakeBoldText = true
-            textSize = sizePx * if (isPrimary) 0.28f else 0.31f
+            isFakeBoldText = false
+            textSize = sizePx * 0.25f
         }
         val hasTime = timeText.isNotEmpty()
-        val gapPx = if (hasTime) (sizePx * 0.08f).toInt().coerceAtLeast(2) else 0
-        val pillH = if (hasTime) (textPaint.fontSpacing * 1.15f).toInt().coerceAtLeast(14) else 0
+        val gapPx = if (hasTime) (sizePx * 0.07f).toInt().coerceAtLeast(2) else 0
+        val pillH = if (hasTime) (textPaint.fontSpacing * 1.12f).toInt().coerceAtLeast(13) else 0
         val pillW = if (hasTime) {
-            (textPaint.measureText(timeText) + sizePx * 0.34f).toInt().coerceAtLeast(sizePx)
+            (textPaint.measureText(timeText) + sizePx * 0.30f).toInt().coerceAtLeast((sizePx * 0.85f).toInt())
         } else 0
         val totalW = maxOf(sizePx, pillW)
         val totalH = sizePx + gapPx + pillH
@@ -2027,14 +1971,14 @@ private fun photoMarkerIcon(
         p.style = Paint.Style.FILL
 
         val thumbLeft = (totalW - sizePx) / 2f
-        val radius = sizePx * 0.26f
+        val radius = sizePx * 0.24f
         p.color = ring
         c.drawRoundRect(
             RectF(thumbLeft, 0f, thumbLeft + sizePx, sizePx.toFloat()),
             radius, radius, p
         )
 
-        val inset = sizePx * 0.07f
+        val inset = sizePx * 0.085f
         val inner = RectF(
             thumbLeft + inset,
             inset,
@@ -2050,14 +1994,12 @@ private fun photoMarkerIcon(
         }
         c.save()
         c.clipPath(clip)
-        if (!isPrimary) p.alpha = 230
         c.drawBitmap(scaled, inner.left, inner.top, p)
-        p.alpha = 255
         c.restore()
 
         // 多张合并张数角标改到右上角，避免和下方时刻胶囊碰撞
         if (badge > 1) {
-            val r = sizePx * 0.26f
+            val r = sizePx * 0.24f
             val cx = thumbLeft + sizePx - r
             val cy = r
             p.color = ring
@@ -2075,16 +2017,14 @@ private fun photoMarkerIcon(
             val pillLeft = (totalW - pillW) / 2f
             val pillRect = RectF(pillLeft, pillTop, pillLeft + pillW, pillTop + pillH)
             val pillR = pillH / 2f
-            p.color = if (isPrimary) 0xE614161A.toInt() else 0xCC4A5568.toInt()
+            p.color = if (isPrimary) 0xEBFFFFFF.toInt() else 0xE0F4F5F7.toInt()
             c.drawRoundRect(pillRect, pillR, pillR, p)
-            if (!isPrimary) {
-                p.style = Paint.Style.STROKE
-                p.strokeWidth = 1.5f
-                p.color = 0x99FFFFFF.toInt()
-                c.drawRoundRect(pillRect, pillR, pillR, p)
-                p.style = Paint.Style.FILL
-            }
-            textPaint.color = 0xFFFFFFFF.toInt()
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 1.2f
+            p.color = if (isPrimary) 0xFFD0D5DD.toInt() else 0xFFC5CCD6.toInt()
+            c.drawRoundRect(pillRect, pillR, pillR, p)
+            p.style = Paint.Style.FILL
+            textPaint.color = if (isPrimary) 0xFF3A414E.toInt() else 0xFF6B7280.toInt()
             val textBase = pillTop + pillH / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
             c.drawText(timeText, totalW / 2f, textBase, textPaint)
         }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -31,6 +32,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.LinearProgressIndicator
@@ -221,6 +223,39 @@ fun MiniAction(text: String, active: Boolean = false, onClick: () -> Unit) {
             fontSize = AppText.Label,
             color = if (active) colors.primary else colors.onSurfaceVariant
         )
+    }
+}
+
+/**
+ * 多选标记：20dp 圆点。
+ *
+ * 未选中是白底 + 1.5px 描边，选中是主色实心 + 白勾。
+ * 抽出来是为了让「逐条预览」这种列表页也能有一致的多选反馈，
+ * 不用各自画一个 Checkbox。
+ */
+@Composable
+fun SelectionBadge(selected: Boolean, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier
+            .size(20.dp)
+            .clip(CircleShape)
+            .background(if (selected) colors.primary else colors.surface)
+            .border(
+                1.5.dp,
+                if (selected) colors.primary else colors.outline,
+                CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Icon(
+                Icons.Filled.Check,
+                contentDescription = null,
+                tint = colors.onPrimary,
+                modifier = Modifier.size(13.dp)
+            )
+        }
     }
 }
 

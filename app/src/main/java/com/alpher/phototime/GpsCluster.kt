@@ -181,8 +181,8 @@ object GpsCluster {
         val edgeWindowSeconds: Long = 15 * 60,
         /** 误差超过它就算「低置信」，默认不写（米） */
         val lowAccuracyMeters: Double = 3_000.0,
-        /** 空档内相隔不超过它就共用一个落点，不再沿直线排开（秒）。默认 3 分钟 = 连拍 */
-        val burstSeconds: Long = 3 * 60,
+        /** 空档内相隔不超过它就共用一个落点，不再沿直线排开（秒）。默认 90 秒 = 连拍 */
+        val burstSeconds: Long = 90,
         /** 是否把低置信结果也写进去 */
         val writeLowConfidence: Boolean = false
     )

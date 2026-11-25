@@ -765,6 +765,14 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      */
     val gpsOverrides = remember { mutableStateMapOf<String, GeoPoint>() }
     /**
+     * 逐条预览里多选出来、准备设成同一地点的那一批。
+     *
+     * 非 null 时地图选点页改走「批量」模式：不再显示单张的依据，确认后把同一个坐标
+     * 写给这一批。放在这里而不是预览页内部，是因为选点页是另一个 route ——
+     * 预览页一离开组合，它自己的状态就没了。
+     */
+    var positionBatch by remember { mutableStateOf<List<PhotoItem>?>(null) }
+    /**
      * 逐条预览当前停在哪一组（全部 / 会写入 / 低置信 / 不写）。
      *
      * 提到这里而不是留在预览页内部：点开一张照片会把预览页关掉，
@@ -960,9 +968,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 key = item.path,
                 // 只信 EXIF 时间。mediaModify 可能是导入那一刻，拿它排时间轴会把顺序彻底搞乱
                 time = item.exifTime,
-                geo = if (item.params.lat != null && item.params.lon != null) {
-                    GeoPoint(item.params.lat!!, item.params.lon!!)
-                } else null
+                // 坐标来源按可信度排：地图上手动点过但还没写盘的 > 文件里已有的
+                //（原图自带 / 之前手动选过）。刚确认一张就退回补全面板时，
+                // 它必须立刻成为锚点，而不是等下一次重扫文件。
+                geo = gpsOverrides[item.path]
+                    ?: if (item.params.lat != null && item.params.lon != null) {
+                        GeoPoint(item.params.lat!!, item.params.lon!!)
+                    } else null
             )
         }
     }
@@ -1251,6 +1263,63 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     /**
+     * 给一批照片写**同一个**坐标。
+     *
+     * 用途是逐条预览里把识别成连拍的那几张一次设成一处：逐张点开地图选同一个点太蠢了。
+     * 走 [GpsFixer.writeOne] 而不是批量 apply —— 批量接口的 marker 由 `Fix.source` 决定，
+     * 而这里要的是明确的手动标记 `MANUAL_PICK`，语义不能被推断来源污染。
+     */
+    fun writeBatchLocation(items: List<PhotoItem>, geo: GeoPoint) {
+        if (gpsWorking) return
+        val list = items.filter { !it.isVideo }
+        if (list.isEmpty()) {
+            message = "视频不支持写 GPS 位置"
+            return
+        }
+        gpsWorking = true
+        progressTitle = "正在设置同一位置"
+        progressDone = 0
+        progressTotal = list.size
+        scope.launch {
+            var ok = 0
+            var firstError: String? = null
+            for ((i, item) in list.withIndex()) {
+                val r = withContext(Dispatchers.IO) {
+                    GpsFixer.writeOne(ctx, item.path, item.isVideo, geo, "MANUAL_PICK")
+                }
+                if (r.ok) {
+                    ok++
+                    val idx = photos.indexOfFirst { it.path == item.path }
+                    if (idx >= 0) {
+                        photos[idx] = photos[idx].copy(
+                            hasGps = true,
+                            params = photos[idx].params.copy(
+                                lat = geo.lat,
+                                lon = geo.lon,
+                                gpsSource = "MANUAL_PICK"
+                            )
+                        )
+                    }
+                    // 手动值已经落盘，地图上那份临时调整作废，免得覆盖回旧点
+                    gpsOverrides.remove(item.path)
+                } else if (firstError == null) {
+                    firstError = r.error
+                }
+                progressDone = i + 1
+            }
+            gpsWorking = false
+            positionBatch = null
+            refreshGpsPlan()
+            saveCache()
+            message = when {
+                ok == list.size -> "已为 $ok 张设置同一位置"
+                ok == 0 -> "写入失败：${firstError ?: "未知原因"}"
+                else -> "已设置 $ok / ${list.size} 张，其余失败"
+            }
+        }
+    }
+
+    /**
      * 清空一张照片的位置。
      *
      * 只清**本 app 写进去的**（推断 / 手动）：原图坐标是相机记录的事实，删了没法恢复。
@@ -1459,6 +1528,35 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      *
      * 返回回哪儿不用记：从详情页按进来就回详情页，从预览按进来就回预览。
      */
+    /**
+     * 从逐条预览多选进来：给这一批在地图上选一处。
+     *
+     * 初始视野按「这一批第一张的推断落点 → 已有坐标 → 这一趟任意锚点」退让，
+     * 所以多数情况打开就是在正确区域，点一下确认即可。
+     */
+    fun openBatchPick(items: List<PhotoItem>) {
+        val list = items.filter { !it.isVideo }
+        if (list.isEmpty()) {
+            toast("视频不支持写 GPS 位置")
+            return
+        }
+        val plan = gpsPlan ?: buildGpsPlan(gpsParams)
+        val start = list.firstNotNullOfOrNull { plan.byKey[it.path]?.geo?.takeIf { g -> g.isValid } }
+            ?: list.firstNotNullOfOrNull { item ->
+                item.params.lat?.let { la ->
+                    item.params.lon?.let { lo -> GeoPoint(la, lo) }
+                }
+            }
+            ?: gpsSamples().firstNotNullOfOrNull { it.geo }
+        positionTarget = null
+        gpsEvidence = null
+        positionBatch = list
+        positionAuto = start
+        positionDraft = start
+        positionHint = start
+        go(AppRoute.PICK)
+    }
+
     fun openPickPosition(item: PhotoItem) {
         if (item.isVideo) {
             toast("视频不参与位置推断")
@@ -2244,13 +2342,44 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             onDispose {
                                 if (AppRoute.PICK !in backStack) {
                                     positionTarget = null
+                                    positionBatch = null
                                     gpsEvidence = null
                                     MapCameraMemo.clear()
                                 }
                             }
                         }
                         val target = positionTarget
-                        if (target == null) {
+                        val batch = positionBatch
+                        if (batch != null) {
+                            // 批量模式：从逐条预览多选进来，给这一批选**同一处**。
+                            // 不开 evidence —— 那张图是"这一张凭什么这么推"的依据，
+                            // 对一批照片没有意义，叠上去只会干扰选点。
+                            MapStage(
+                                pin = null,
+                                onClose = { if (backStack.last() == AppRoute.PICK) back() },
+                                picking = PickState(
+                                    name = "已选 ${batch.size} 张",
+                                    timeText = batch.firstNotNullOfOrNull { it.exifTime }
+                                        ?.format(PICK_TIME_FMT) ?: "同一地点",
+                                    photoPath = null,
+                                    current = positionDraft,
+                                    auto = positionAuto,
+                                    hint = positionHint,
+                                    onPoint = { positionDraft = it },
+                                    onReset = { positionDraft = positionAuto },
+                                    onConfirm = {
+                                        val g = positionDraft
+                                        if (g == null) {
+                                            toast("还没选位置")
+                                        } else {
+                                            // 先出栈：离场那一帧还要显示这张地图
+                                            if (backStack.last() == AppRoute.PICK) back()
+                                            writeBatchLocation(batch, g)
+                                        }
+                                    }
+                                )
+                            )
+                        } else if (target == null) {
                             // 「确认 / 关闭」都是先清目标再出栈。可栈里可能还压着**另一层** PICK：
                             // 地图里点参考缩略图 → 详情页 → 再「设置位置」会再压一层，
                             // 返回时就会落到这个没有目标的空壳上。以前这里什么都不画 —— 白屏卡住。
@@ -2354,7 +2483,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 }
                             },
                             // 逐张核对：地图再压一层，关掉回到预览页
-                            onEvidence = { item -> openPickPosition(item) }
+                            onEvidence = { item -> openPickPosition(item) },
+                            // 多选后「设为同一地点」：交给地图选点页，确认后一起写
+                            onSetSameLocation = { list -> openBatchPick(list) }
                         )
                     }
 

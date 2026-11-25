@@ -1,8 +1,11 @@
 package com.alpher.phototime.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -24,15 +27,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -200,7 +208,9 @@ fun GpsPreviewScreen(
     listState: LazyListState,
     onClose: () -> Unit,
     onOpen: (List<PhotoItem>, PhotoItem) -> Unit,
-    onEvidence: (PhotoItem) -> Unit
+    onEvidence: (PhotoItem) -> Unit,
+    /** 多选之后「设为同一地点」：把这几张交给地图选点页，确认后一起写 */
+    onSetSameLocation: (List<PhotoItem>) -> Unit
 ) {
     // 只列「缺坐标」的：原图坐标不需要预览，它不会变
     val rows = remember(plan, items, writeLow) {
@@ -218,7 +228,18 @@ fun GpsPreviewScreen(
     val browsing = remember(rows, section, writeLow) {
         browsingItems(rows, section, writeLow)
     }
-    androidx.activity.compose.BackHandler { onClose() }
+    // ---- 多选 ----
+    // 连拍识别出来后，最常用的操作就是「这几张本来就该是同一个地方」，
+    // 所以这里复用相册那套「长按进入 → 勾选 → 底部操作条」的交互。
+    var selecting by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(emptySet<String>()) }
+    fun exitSelection() {
+        selecting = false
+        selected = emptySet()
+    }
+    androidx.activity.compose.BackHandler {
+        if (selecting) exitSelection() else onClose()
+    }
 
     Column(
         Modifier
@@ -230,15 +251,48 @@ fun GpsPreviewScreen(
         // 分组 chip 上的数字是同一件事，删掉
         AppTopBar(
             navigationIcon = {
-                IconButton(onClick = onClose) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "返回"
-                    )
+                if (selecting) {
+                    IconButton(onClick = { exitSelection() }) {
+                        Icon(Icons.Filled.Close, contentDescription = "退出多选")
+                    }
+                } else {
+                    IconButton(onClick = onClose) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回"
+                        )
+                    }
                 }
             },
             title = {
-                Text("逐条预览", fontSize = AppText.Title, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (selecting) "已选 ${selected.size} 项" else "逐条预览",
+                    fontSize = AppText.Title,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            actions = {
+                if (selecting) {
+                    val allShown = shown.isNotEmpty() && shown.all { it.first.path in selected }
+                    TextButton(onClick = {
+                        selected = if (allShown) {
+                            // 全选态再点一次 = 只清掉当前组，别的组保留
+                            selected - shown.map { it.first.path }.toSet()
+                        } else {
+                            selected + shown.map { it.first.path }
+                        }
+                    }) {
+                        Text(
+                            if (allShown) "取消全选" else "全选",
+                            fontSize = AppText.Body,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                } else {
+                    TextButton(onClick = { selecting = true }) {
+                        Text("选择", fontSize = AppText.Body)
+                    }
+                }
             }
         )
 
@@ -270,45 +324,106 @@ fun GpsPreviewScreen(
         Spacer(Modifier.height(4.dp))
         HorizontalDivider()
 
-        if (shown.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    "这一组没有内容",
-                    fontSize = AppText.Body,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (shown.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "这一组没有内容",
+                        fontSize = AppText.Body,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    // 底部操作条是浮层，给列表多留一条，免得最后一行被压住
+                    contentPadding = PaddingValues(bottom = if (selecting) 84.dp else 12.dp)
+                ) {
+                    items(shown, key = { it.first.path }) { (item, fix) ->
+                        PreviewRow(
+                            item = item,
+                            fix = fix,
+                            writeLow = writeLow,
+                            selecting = selecting,
+                            selected = item.path in selected,
+                            // 带上这一组的完整列表：详情页左右滑就只在这一组里翻
+                            onOpen = { picked -> onOpen(browsing, picked) },
+                            onEvidence = onEvidence,
+                            onToggle = {
+                                selected = if (item.path in selected) selected - item.path
+                                else selected + item.path
+                            },
+                            onEnterSelection = {
+                                selecting = true
+                                selected = selected + item.path
+                            }
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                        )
+                    }
+                }
             }
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 12.dp)
-            ) {
-                items(shown, key = { it.first.path }) { (item, fix) ->
-                    PreviewRow(
-                        item = item,
-                        fix = fix,
-                        writeLow = writeLow,
-                        // 带上这一组的完整列表：详情页左右滑就只在这一组里翻
-                        onOpen = { picked -> onOpen(browsing, picked) },
-                        onEvidence = onEvidence
-                    )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                    )
+
+            // 底部操作条：只有真的选中了才出现
+            if (selecting && selected.isNotEmpty()) {
+                val chosen = rows.filter { it.first.path in selected }.map { it.first }
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    shape = RoundedCornerShape(AppRadius.card),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shadowElevation = 4.dp
+                ) {
+                    Row(
+                        Modifier.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "已选 ${chosen.size} 项",
+                                fontSize = AppText.Body,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "确认后这几张会写成同一个位置",
+                                fontSize = AppText.Label,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        AppButton(
+                            text = "设为同一地点",
+                            onClick = {
+                                // 先退多选，再跳地图：回来时列表是干净的
+                                exitSelection()
+                                onSetSameLocation(chosen)
+                            },
+                            enabled = chosen.isNotEmpty()
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PreviewRow(
     item: PhotoItem,
     fix: GpsCluster.Fix,
     writeLow: Boolean,
+    selecting: Boolean,
+    selected: Boolean,
     onOpen: (PhotoItem) -> Unit,
-    onEvidence: (PhotoItem) -> Unit
+    onEvidence: (PhotoItem) -> Unit,
+    onToggle: () -> Unit,
+    onEnterSelection: () -> Unit
 ) {
     val willWrite = fix.willWrite(writeLow)
     val (pillText, pillColor) = when {
@@ -321,10 +436,14 @@ private fun PreviewRow(
     Column(
         Modifier
             .fillMaxWidth()
-            .clickable { onOpen(item) }
+            // 多选态：点一下勾选/取消；常态：点开详情、长按进入多选
+            .combinedClickable(
+                onClick = { if (selecting) onToggle() else onOpen(item) },
+                onLongClick = { if (selecting) onToggle() else onEnterSelection() }
+            )
             .padding(horizontal = 14.dp, vertical = 11.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.Top) {
             // 文件名左边放这张照片的缩略图，一眼就能认出是哪张；
             // rememberImage 按 path 缓存、只解码列表可见的那些，不会一次把整组都读进来
             val thumb = rememberImage(item.path, ImageLoader.THUMB_PX)
@@ -345,59 +464,71 @@ private fun PreviewRow(
                 }
             }
             Spacer(Modifier.width(10.dp))
-            Text(
-                // 主信息换成拍摄日期：这一页是逐条核对"哪天哪张"，文件名只做兜底
-                item.exifTime?.format(PREVIEW_DATE) ?: item.name,
-                fontSize = AppText.Body,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = if (willWrite) MaterialTheme.colorScheme.onSurface else Color(0xFF8A909C),
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                pillText,
-                fontSize = AppText.Label,
-                color = pillColor,
-                modifier = Modifier
-                    .background(pillColor.copy(alpha = 0.10f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 5.dp, vertical = 2.dp)
-            )
-            fix.accuracyMeters?.let { acc ->
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    "±${GpsCluster.describeDistance(acc)}",
-                    fontSize = AppText.Label,
-                    fontFamily = FontFamily.Monospace,
-                    color = if (willWrite) MaterialTheme.colorScheme.onSurfaceVariant
-                    else Color(0xFF8A909C)
-                )
+            // 日期 / 时分 / 依据都排在同一列：都在缩略图右侧，左边一条竖线对齐
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        // 主信息换成拍摄日期：这一页是逐条核对"哪天哪张"，文件名只做兜底
+                        item.exifTime?.format(PREVIEW_DATE) ?: item.name,
+                        fontSize = AppText.Body,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (willWrite) MaterialTheme.colorScheme.onSurface
+                        else Color(0xFF8A909C),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        pillText,
+                        fontSize = AppText.Label,
+                        color = pillColor,
+                        modifier = Modifier
+                            .background(pillColor.copy(alpha = 0.10f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 只显示时分：经纬度对"哪天、几点、写不写"这件事没有帮助，只会把行撑满
+                    Text(
+                        item.exifTime?.format(PREVIEW_TIME) ?: "无时间",
+                        fontSize = AppText.Body,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    fix.accuracyMeters?.let { acc ->
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "±${GpsCluster.describeDistance(acc)}",
+                            fontSize = AppText.Label,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (willWrite) MaterialTheme.colorScheme.onSurfaceVariant
+                            else Color(0xFF8A909C)
+                        )
+                    }
+                }
+                fix.detail?.let { d ->
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        d,
+                        fontSize = AppText.Label,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (selecting) {
+                Spacer(Modifier.width(8.dp))
+                SelectionBadge(selected)
             }
         }
-        Spacer(Modifier.height(5.dp))
-        Row {
-            // 只显示时分：经纬度对"哪天、几点、写不写"这件事没有帮助，只会把行撑满
-            Text(
-                item.exifTime?.format(PREVIEW_TIME) ?: "无时间",
-                fontSize = AppText.Body,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        fix.detail?.let { d ->
-            Spacer(Modifier.height(3.dp))
-            Text(
-                d,
-                fontSize = AppText.Label,
-                lineHeight = 17.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+
         // 逐张核对：地图只画「这一张」参考的几张照片 + 推出来的落点。
         // 整行点击仍是打开照片详情，这个按钮单独走地图，两者不混。
-        Row(
+        // 多选时不摆它：这一行正处于"被勾成一批"的状态，单独给一张选点会打断批量操作。
+        if (!selecting) Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End
         ) {

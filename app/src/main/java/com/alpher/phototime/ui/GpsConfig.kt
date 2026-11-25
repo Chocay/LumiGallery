@@ -265,6 +265,23 @@ fun GpsConfigScreen(
             )
         }
 
+        // ---- 分组 5：地图辅助参考 ----
+        ParamGroupCard(
+            title = "地图辅助参考",
+            subtitle = "统一控制「位置选点」与「拍摄位置」地图周边展示数量"
+        ) {
+            ParamSliderRow(
+                label = "前后邻近参考上限",
+                hint = "分别取目标拍摄时间之前与之后各最多 X 张带坐标照片",
+                valueText = "各最多 ${params.nearbyContextMaxEachSide} 张",
+                value = params.nearbyContextMaxEachSide.toFloat().coerceIn(0f, 12f),
+                valueRange = 0f..12f,
+                onValueChange = { v ->
+                    onParams(params.copy(nearbyContextMaxEachSide = v.roundToInt().coerceIn(0, 12)))
+                }
+            )
+        }
+
         Spacer(Modifier.height(10.dp))
     }
 }

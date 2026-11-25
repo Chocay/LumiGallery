@@ -154,43 +154,17 @@ object GpsEvidence {
         val contextRefs: List<RefPoint> = if (
             fix.source != GpsCluster.Source.ORIGINAL && minAnchorEpoch != null && maxAnchorEpoch != null
         ) {
-            val windowSecs = maxOf(params.tBreakSeconds, 6 * 3600L)
-            val candidates = samples.asSequence()
-                .filter { s ->
-                    s.key != targetKey &&
-                        s.key !in coreKeys &&
-                        s.isAnchorCandidate &&
-                        s.time != null
-                }
-                .mapNotNull { s ->
-                    val g = plan.byKey[s.key]?.geo ?: s.geo ?: return@mapNotNull null
-                    if (!g.isValid) return@mapNotNull null
-                    val epoch = GpsCluster.epochSecondOf(s.time, s.offset) ?: return@mapNotNull null
-                    s to epoch
-                }
-                .toList()
-            val before = candidates.asSequence()
-                .filter { (_, ep) -> ep <= minAnchorEpoch && (minAnchorEpoch - ep) <= windowSecs }
-                .sortedByDescending { it.second }
-                .take(4)
-                .toList()
-                .asReversed()
-            val after = candidates.asSequence()
-                .filter { (_, ep) -> ep >= maxAnchorEpoch && (ep - maxAnchorEpoch) <= windowSecs }
-                .sortedBy { it.second }
-                .take(4)
-                .toList()
-            (before + after).distinctBy { it.first.key }.map { (s, ep) ->
-                val g = plan.byKey[s.key]?.geo ?: s.geo!!
-                RefPoint(
-                    key = s.key,
-                    wgs = g,
-                    title = "外围参考照片",
-                    snippet = "${timeLabel(s.time)} · ${Geo.format(g)}",
-                    timeText = s.time?.format(CLOCK_FMT).orEmpty(),
-                    epochSeconds = ep
-                )
-            }
+            nearbyAround(
+                targetKey = targetKey,
+                minEpoch = minAnchorEpoch,
+                maxEpoch = maxAnchorEpoch,
+                candidates = samples.filter { it.isAnchorCandidate },
+                excludedKeys = coreKeys,
+                maxEachSide = params.nearbyContextMaxEachSide,
+                maxWindowSeconds = maxOf(params.tBreakSeconds, 6 * 3600L),
+                geoOf = { s -> plan.byKey[s.key]?.geo ?: s.geo },
+                title = "外围参考照片"
+            )
         } else {
             emptyList()
         }
@@ -342,6 +316,80 @@ object GpsEvidence {
 
     private fun timeLabel(t: LocalDateTime?): String =
         t?.format(TIME_FMT) ?: "无时间"
+
+    /**
+     * 按时间轴收集 [minEpoch] 之前与 [maxEpoch] 之后各最多 [maxEachSide] 张带坐标的邻近参考点。
+     * 「位置选点」的外围参考与「拍摄位置」的周边照片共用同一条检索逻辑。
+     */
+    fun nearbyAround(
+        targetKey: String,
+        minEpoch: Long,
+        maxEpoch: Long,
+        candidates: List<GpsCluster.Sample>,
+        excludedKeys: Set<String> = emptySet(),
+        maxEachSide: Int = 4,
+        maxWindowSeconds: Long? = null,
+        geoOf: (GpsCluster.Sample) -> GeoPoint? = { it.geo },
+        title: String = "外围参考照片"
+    ): List<RefPoint> {
+        val limitEach = maxEachSide.coerceAtLeast(0)
+        if (limitEach == 0) return emptyList()
+        val timed = candidates.asSequence()
+            .filter { s -> s.key != targetKey && s.key !in excludedKeys && s.time != null }
+            .mapNotNull { s ->
+                val g = geoOf(s)?.takeIf { it.isValid } ?: return@mapNotNull null
+                val ep = GpsCluster.epochSecondOf(s.time, s.offset) ?: return@mapNotNull null
+                Triple(s, g, ep)
+            }
+            .toList()
+        val before = timed.asSequence()
+            .filter { (_, _, ep) ->
+                ep <= minEpoch && (maxWindowSeconds == null || (minEpoch - ep) <= maxWindowSeconds)
+            }
+            .sortedByDescending { it.third }
+            .take(limitEach)
+            .toList()
+            .asReversed()
+        val after = timed.asSequence()
+            .filter { (_, _, ep) ->
+                ep >= maxEpoch && (maxWindowSeconds == null || (ep - maxEpoch) <= maxWindowSeconds)
+            }
+            .sortedBy { it.third }
+            .take(limitEach)
+            .toList()
+        return (before + after).distinctBy { it.first.key }.map { (s, g, ep) ->
+            RefPoint(
+                key = s.key,
+                wgs = g,
+                title = title,
+                snippet = "${timeLabel(s.time)} · ${Geo.format(g)}",
+                timeText = s.time?.format(CLOCK_FMT).orEmpty(),
+                epochSeconds = ep
+            )
+        }
+    }
+
+    /**
+     * 为「拍摄位置」单张查看模式收集前后各最多 [maxEachSide] 张带坐标的照片。
+     */
+    fun nearbyForPin(
+        targetKey: String,
+        targetTime: LocalDateTime?,
+        targetOffset: String?,
+        samples: List<GpsCluster.Sample>,
+        maxEachSide: Int = 4
+    ): List<RefPoint> {
+        val ep = GpsCluster.epochSecondOf(targetTime, targetOffset) ?: return emptyList()
+        return nearbyAround(
+            targetKey = targetKey,
+            minEpoch = ep,
+            maxEpoch = ep,
+            candidates = samples,
+            maxEachSide = maxEachSide,
+            maxWindowSeconds = null,
+            title = "邻近照片"
+        )
+    }
 
     private fun seconds(a: LocalDateTime?, b: LocalDateTime?): Long {
         if (a == null || b == null) return 0L

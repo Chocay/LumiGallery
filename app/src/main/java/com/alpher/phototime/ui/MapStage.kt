@@ -103,7 +103,9 @@ data class MapPin(
     /** 底部显示的补充说明，比如拍摄时间 */
     val subtitle: String? = null,
     /** 这张照片的路径：非 null 时底栏放缩略图，点它可返回详情页看这张 */
-    val path: String? = null
+    val path: String? = null,
+    /** 拍摄时间前后邻近的其他带坐标照片（用于在「拍摄位置」开关开启时一并显示在地图上） */
+    val nearby: List<GpsEvidence.RefPoint> = emptyList()
 )
 
 /**
@@ -218,7 +220,10 @@ fun MapStage(
      * 镜头先对到位（建框 + `moveCamera`，很便宜），线点等这一页停稳后再画。
      * 这样转场那 300ms 里用户看到的是"已经在加载的正确区域"，而不是一块空白。
      */
-    overlayMs: Long = 0L
+    overlayMs: Long = 0L,
+    /** 地图前后邻近参考张数上限 X（由外层持有，位置选点与拍摄位置共用） */
+    nearbyMaxEachSide: Int? = null,
+    onNearbyMaxChange: ((Int) -> Unit)? = null
 ) {
     val ctx = LocalContext.current
     val activity = remember(ctx) { ctx.findActivity() }
@@ -316,6 +321,8 @@ fun MapStage(
      * 默认不藏（依据先给全），需要时一键收起来。
      */
     var hideRefs by rememberSaveable { mutableStateOf(false) }
+    /** 「拍摄位置」模式是否叠加显示该照片前后邻近的照片，默认关闭按需开启 */
+    var showNearby by rememberSaveable(pin?.path) { mutableStateOf(false) }
     // marker → 照片路径。高德 Marker 没有可靠的扩展字段，用 identity map 记最稳：
     // 键是 addMarker 返回的那个对象本身，不依赖 equals 实现。
     val markerKeys = remember { IdentityHashMap<Marker, String>() }
@@ -329,6 +336,9 @@ fun MapStage(
     }
     val contextRefClusters = remember(evidence) {
         clusterRefs(evidence?.contextRefs ?: emptyList())
+    }
+    val pinNearbyClusters = remember(pin?.nearby) {
+        clusterRefs(pin?.nearby ?: emptyList())
     }
     // 上一次画图时的「指纹」。缩略图到齐后要重画一遍（针换成图），
     // 又不能让每次重组都重画 —— 那会把用户的平移和缩放拽回初始视野。
@@ -353,7 +363,13 @@ fun MapStage(
     // 缩略图：逐张核对时是「目标照片 + 它参考的每一张」；选点页/拍摄位置页是「这一张」。
     // 目标照片自己的缩略图必须**总是**加载 —— 底栏那张是「我在看哪张照片」，跟有没有参考图无关。
     // 像素只要够 46dp 的针/底栏缩略图用，别按详情页的规格解。
-    LaunchedEffect(evidence?.targetKey, pin?.path, picking?.photoPath) {
+    LaunchedEffect(
+        evidence?.targetKey,
+        evidence?.contextRefs?.size,
+        pin?.path,
+        pin?.nearby?.size,
+        picking?.photoPath
+    ) {
         val ev = evidence
         val keys = buildList {
             // 目标照片：选点页从 photoPath 拿（evidence 可能为空），其余从 evidence / pin。
@@ -364,6 +380,7 @@ fun MapStage(
                 ev.contextRefs.forEach { add(it.key) }
             }
             pin?.path?.let { add(it) }
+            pin?.nearby?.forEach { add(it.key) }
         }.distinct()
         if (keys.isEmpty()) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
@@ -475,6 +492,12 @@ fun MapStage(
                         text = if (hideRefs) "显示参考" else "隐藏参考",
                         color = if (hideRefs) appColors.primary else appColors.text2,
                         onClick = { hideRefs = !hideRefs }
+                    )
+                } else if (pin != null && (pin.nearby.isNotEmpty() || onNearbyMaxChange != null)) {
+                    AppTopBarTextAction(
+                        text = if (showNearby) "隐藏周边" else "显示周边",
+                        color = if (showNearby) appColors.primary else appColors.text2,
+                        onClick = { showNearby = !showNearby }
                     )
                 }
                 if (MapConfig.keyReady && consented && !crashedBefore) {
@@ -597,7 +620,7 @@ fun MapStage(
                             // 「这一页在画什么」。回来后靠它判断：同一张就复原镜头，
                             // 换了一张才重新 fit。
                             val camKey = when {
-                                pin != null -> "pin:${pin.label}"
+                                pin != null -> "pin:${pin.label}:$showNearby"
                                 !trail.none() -> "trail:${trail?.photos?.size}:${trail?.stops?.size}"
                                 !dots.isNullOrEmpty() -> "dots:${dots.size}"
                                 evidence != null || picking != null ->
@@ -609,6 +632,8 @@ fun MapStage(
                             // 是为了缩略图异步回来后能重画一次，同时不打断用户的平移缩放。
                             val print = buildString {
                                 append(pin?.label ?: "-").append('|')
+                                append(pin?.nearby?.size ?: 0).append('|')
+                                append(if (showNearby) "nb" else "solo").append('|')
                                 append(dots?.size ?: -1).append('|')
                                 append(trail?.photos?.size ?: -1).append('|')
                                 append(evidence?.targetKey ?: "-").append('|')
@@ -1072,11 +1097,6 @@ fun MapStage(
                                         }
 
                                         else -> {
-                                            if (!restored) {
-                                                map.moveCamera(
-                                                    CameraUpdateFactory.newLatLngZoom(target, 16f)
-                                                )
-                                            }
                                             if (pickingMode) {
                                                 // 选点模式：点哪取哪。取下来的仍是 GCJ-02，出去之前要转回 WGS-84
                                                 map.setOnMapClickListener { ll ->
@@ -1099,13 +1119,75 @@ fun MapStage(
                                                 // 同一个 MapView 一直复用，POI 监听不清就会留着上一页的回调
                                                 map.setOnPOIClickListener(null)
                                             }
+                                            if (onOpenPhoto != null && showNearby && !pickingMode) {
+                                                map.setOnMarkerClickListener { marker ->
+                                                    val key = markerKeys[marker]
+                                                    if (key != null) {
+                                                        onOpenPhoto.invoke(key)
+                                                        true
+                                                    } else {
+                                                        false
+                                                    }
+                                                }
+                                            }
+                                            val b = LatLngBounds.Builder()
+                                            b.include(target)
+                                            if (showNearby && pin != null && pinNearbyClusters.isNotEmpty()) {
+                                                pinNearbyClusters.forEach { cl ->
+                                                    val gc = Geo.wgs84ToGcj02(cl.wgs)
+                                                    val pos = LatLng(gc.lat, gc.lon)
+                                                    if (Geo.distanceMeters(start, cl.wgs) <= 5_000.0) {
+                                                        b.include(pos)
+                                                    }
+                                                    val first = cl.refs.first()
+                                                    val iconPair = thumbs[first.key]?.let { src ->
+                                                        photoMarkerIcon(
+                                                            src = src,
+                                                            sizePx = contextMarkerPx,
+                                                            ring = RING_CONTEXT,
+                                                            badge = cl.refs.size,
+                                                            timeText = first.timeText,
+                                                            isPrimary = false
+                                                        )
+                                                    }
+                                                    val opts = MarkerOptions()
+                                                        .position(pos)
+                                                        .title(
+                                                            if (cl.refs.size > 1) "${cl.refs.size} 张邻近照片"
+                                                            else "邻近照片"
+                                                        )
+                                                        .snippet(first.snippet)
+                                                        .zIndex(1f)
+                                                    if (iconPair != null) {
+                                                        opts.icon(iconPair.first).anchor(0.5f, iconPair.second)
+                                                    } else {
+                                                        opts.anchor(0.5f, 0.5f).icon(
+                                                            BitmapDescriptorFactory.defaultMarker(
+                                                                BitmapDescriptorFactory.HUE_AZURE
+                                                            )
+                                                        )
+                                                    }
+                                                    val nm = map.addMarker(opts)
+                                                    if (nm != null) markerKeys[nm] = first.key
+                                                }
+                                            }
                                             val m = map.addMarker(
                                                 MarkerOptions()
                                                     .position(target)
                                                     .title(pin?.label ?: "推测位置")
                                                     .snippet(Geo.format(start))
+                                                    .zIndex(2f)
                                             )
                                             if (pickingMode) markerObj = m
+                                            if (!restored) {
+                                                if (showNearby && pinNearbyClusters.isNotEmpty()) {
+                                                    fitOrZoom(map, b, target)
+                                                } else {
+                                                    map.moveCamera(
+                                                        CameraUpdateFactory.newLatLngZoom(target, 16f)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }.onFailure {
@@ -1268,21 +1350,36 @@ fun MapStage(
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     mainTime,
-                                    style = AppTnum.primary,
-                                    fontWeight = FontWeight.Medium,
+                                    fontSize = AppText.Primary,
+                                    lineHeight = AppText.PrimaryLine,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = AppTnum.style,
                                     color = appColors.text1,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    if (ev.contextRefs.isNotEmpty()) {
-                                        "核心参考 ${ev.refCount} 张 · 外围参考 ${ev.contextRefs.size} 张"
-                                    } else {
-                                        "参考照片 ${ev.refCount} 张"
-                                    },
-                                    style = AppTnum.secondary,
-                                    color = appColors.text3
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        if (ev.contextRefs.isNotEmpty()) {
+                                            "核心参考 ${ev.refCount} 张 · 外围参考 ${ev.contextRefs.size} 张"
+                                        } else {
+                                            "参考照片 ${ev.refCount} 张"
+                                        },
+                                        style = AppTnum.secondary,
+                                        color = appColors.text3,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (nearbyMaxEachSide != null && onNearbyMaxChange != null) {
+                                        Spacer(Modifier.width(8.dp))
+                                        NearbyLimitStepper(
+                                            value = nearbyMaxEachSide,
+                                            onChange = onNearbyMaxChange
+                                        )
+                                    }
+                                }
                             }
                         }
                         Spacer(Modifier.height(8.dp))
@@ -1292,20 +1389,6 @@ fun MapStage(
                             lineHeight = AppText.SecondaryLine,
                             color = appColors.text2
                         )
-                        ev.inferred?.biasLabel?.let { label ->
-                            Text(
-                                label,
-                                style = AppTnum.secondary,
-                                color = appColors.text3
-                            )
-                        }
-                        ev.corridor?.let { c ->
-                            Text(
-                                c.label,
-                                style = AppTnum.secondary,
-                                color = appColors.text3
-                            )
-                        }
                         if (ev.refTruncated) {
                             Text(
                                 "只显示前 ${ev.refs.size} 张",
@@ -1367,8 +1450,10 @@ fun MapStage(
                                 p.subtitle?.let {
                                     Text(
                                         it,
-                                        style = AppTnum.primary,
-                                        fontWeight = FontWeight.Medium,
+                                        fontSize = AppText.Primary,
+                                        lineHeight = AppText.PrimaryLine,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = AppTnum.style,
                                         color = appColors.text1,
                                         maxLines = 1,
                                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
@@ -1381,6 +1466,23 @@ fun MapStage(
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
+                                if (showNearby) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            "前后邻近 ${p.nearby.size} 张",
+                                            style = AppTnum.micro,
+                                            color = appColors.text3
+                                        )
+                                        if (nearbyMaxEachSide != null && onNearbyMaxChange != null) {
+                                            Spacer(Modifier.width(8.dp))
+                                            NearbyLimitStepper(
+                                                value = nearbyMaxEachSide,
+                                                onChange = onNearbyMaxChange
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             Spacer(Modifier.width(8.dp))
                             AppTextLink(
@@ -1589,6 +1691,53 @@ private fun Context.findActivity(): ComponentActivity? {
         c = c.baseContext
     }
     return null
+}
+
+/** 地图底栏用的紧凑「前后各 X 张」调节器（1..12 或 0..12，与推算配置共用同一个上限） */
+@Composable
+private fun NearbyLimitStepper(
+    value: Int,
+    onChange: (Int) -> Unit
+) {
+    val colors = AppColor.colors
+    val shape = RoundedCornerShape(6.dp)
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(colors.surfaceChrome)
+            .padding(horizontal = 2.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "−",
+            fontSize = AppText.Secondary,
+            lineHeight = AppText.SecondaryLine,
+            fontWeight = FontWeight.Medium,
+            color = if (value > 0) colors.text1 else colors.text4,
+            modifier = Modifier
+                .clip(RoundedCornerShape(4.dp))
+                .clickable(enabled = value > 0) { onChange((value - 1).coerceIn(0, 12)) }
+                .padding(horizontal = 6.dp, vertical = 1.dp)
+        )
+        Text(
+            "±$value",
+            style = AppTnum.micro,
+            fontWeight = FontWeight.Medium,
+            color = colors.text2,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+        Text(
+            "+",
+            fontSize = AppText.Secondary,
+            lineHeight = AppText.SecondaryLine,
+            fontWeight = FontWeight.Medium,
+            color = if (value < 12) colors.text1 else colors.text4,
+            modifier = Modifier
+                .clip(RoundedCornerShape(4.dp))
+                .clickable(enabled = value < 12) { onChange((value + 1).coerceIn(0, 12)) }
+                .padding(horizontal = 6.dp, vertical = 1.dp)
+        )
+    }
 }
 
 /** 外部地图：优先用已经装了的那家，一家都没装才退回网页 */

@@ -784,7 +784,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      *
      * 提到这里而不是留在预览页内部：点开一张照片再返回时，刚选好的筛选与排序保持原样。
      */
-    var previewFilters by remember { mutableStateOf<Set<PreviewFilter>>(emptySet()) }
+    var previewFilters by remember { mutableStateOf(PreviewFilterState()) }
     var previewSort by remember { mutableStateOf(PreviewSort.TIME) }
     var previewSortDesc by remember { mutableStateOf(PreviewSort.TIME.descFirst) }
     var previewReturnAnchor by remember { mutableStateOf<PreviewReturnAnchor?>(null) }
@@ -839,6 +839,32 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         }
     }
 
+    /** 为「拍摄位置」收集目标照片前后各最多 X 张带有效位置的照片 */
+    fun buildPinNearby(item: PhotoItem, maxEachSide: Int): List<GpsEvidence.RefPoint> {
+        val samples = photos.asSequence()
+            .filter { !it.isVideo && it.exifTime != null }
+            .mapNotNull { p ->
+                val ov = gpsOverrides[p.path]
+                val gp = ov ?: p.params.lat?.let { la -> p.params.lon?.let { lo -> GeoPoint(la, lo) } }
+                val validGeo = gp?.takeIf { it.isValid } ?: return@mapNotNull null
+                GpsCluster.Sample(
+                    key = p.path,
+                    time = p.exifTime,
+                    geo = validGeo,
+                    offset = p.params.offsetOriginal,
+                    isAnchorCandidate = true
+                )
+            }
+            .toList()
+        return GpsEvidence.nearbyForPin(
+            targetKey = item.path,
+            targetTime = item.exifTime ?: item.displayTime,
+            targetOffset = item.params.offsetOriginal,
+            samples = samples,
+            maxEachSide = maxEachSide
+        )
+    }
+
     /**
      * 把详情页的坐标交给地图。
      *
@@ -857,7 +883,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             label = item.name,
             wgs = g,
             subtitle = item.displayTime?.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),
-            path = item.path
+            path = item.path,
+            nearby = buildPinNearby(item, gpsParams.nearbyContextMaxEachSide)
         )
         go(AppRoute.MAP_PIN)
     }
@@ -2592,9 +2619,23 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 when (route) {
 
                     AppRoute.MAP_PIN -> {
+                        val curPin = mapPin
                         MapStage(
-                            pin = mapPin,
-                            onClose = { back() }
+                            pin = curPin,
+                            onClose = { back() },
+                            onOpenPhoto = { key -> openPhotoFromEvidence(key) },
+                            nearbyMaxEachSide = gpsParams.nearbyContextMaxEachSide,
+                            onNearbyMaxChange = { nextX ->
+                                gpsParams = gpsParams.copy(nearbyContextMaxEachSide = nextX)
+                                val pPath = curPin?.path
+                                val src = if (pPath != null) {
+                                    photos.firstOrNull { it.path == pPath }
+                                        ?: albumPhotos.firstOrNull { it.path == pPath }
+                                } else null
+                                if (curPin != null && src != null) {
+                                    mapPin = curPin.copy(nearby = buildPinNearby(src, nextX))
+                                }
+                            }
                         )
                     }
 
@@ -2701,6 +2742,23 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             },
                             evidence = evidence,
                             onOpenPhoto = { key -> openPhotoFromEvidence(key) },
+                            nearbyMaxEachSide = if (evidence != null) gpsParams.nearbyContextMaxEachSide else null,
+                            onNearbyMaxChange = if (evidence != null) {
+                                { nextX ->
+                                    val nextParams = gpsParams.copy(nearbyContextMaxEachSide = nextX)
+                                    gpsParams = nextParams
+                                    val plan = gpsPlan ?: buildGpsPlan(nextParams)
+                                    gpsEvidence = GpsEvidence.of(
+                                        targetKey = target.path,
+                                        name = target.name,
+                                        samples = gpsSamples(),
+                                        plan = plan,
+                                        params = nextParams,
+                                        writeLow = false,
+                                        override = gpsOverrides[target.path]
+                                    )
+                                }
+                            } else null,
                             picking = PickState(
                                 name = target.name,
                                 timeText = target.displayTime?.format(PICK_TIME_FMT) ?: "无时间",
@@ -4035,42 +4093,52 @@ private fun FilterBar(
     val colors = AppColor.colors
     val timeFilters = remember { PhotoFilter.entries.filter { it.group == PhotoFilterGroup.TIME } }
     val locFilters = remember { PhotoFilter.entries.filter { it.group == PhotoFilterGroup.LOCATION } }
-    Row(
+    // 两排全量留在屏内，绝不把筛选项与激活态藏到横向滚动的屏幕外边
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
             .padding(horizontal = AppSize.pageMargin, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        timeFilters.forEach { f ->
-            AppChip(
-                selected = f in filters,
-                onClick = { onToggle(f) }
-            ) {
-                Text("${f.label} ${counts[f] ?: 0}", maxLines = 1, softWrap = false)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            timeFilters.forEach { f ->
+                AppChip(
+                    selected = f in filters,
+                    onClick = { onToggle(f) }
+                ) {
+                    Text("${f.label} ${counts[f] ?: 0}", maxLines = 1, softWrap = false)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            if (filters.isNotEmpty()) {
+                Text(
+                    "清空(${filters.size})",
+                    style = AppTnum.secondary,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onClear)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
             }
         }
-        Box(
-            Modifier
-                .width(1.dp)
-                .height(16.dp)
-                .background(colors.line)
-        )
-        locFilters.forEach { f ->
-            AppChip(
-                selected = f in filters,
-                onClick = { onToggle(f) }
-            ) {
-                Text("${f.label} ${counts[f] ?: 0}", maxLines = 1, softWrap = false)
-            }
-        }
-        if (filters.isNotEmpty()) {
-            AppChip(
-                selected = false,
-                onClick = onClear
-            ) {
-                Text("清空", color = colors.primary, maxLines = 1, softWrap = false)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            locFilters.forEach { f ->
+                AppChip(
+                    selected = f in filters,
+                    onClick = { onToggle(f) }
+                ) {
+                    Text("${f.label} ${counts[f] ?: 0}", maxLines = 1, softWrap = false)
+                }
             }
         }
     }

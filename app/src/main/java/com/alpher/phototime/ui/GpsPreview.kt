@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -68,58 +69,80 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 /**
- * 逐条预览筛选条件的分组维度：同组内 OR、跨组之间 AND；未选中任何条件时直接展示全量。
+ * 逐条预览筛选条件（组内互斥三选一，可再次点击取消；组间可自由组合）：
+ * - [PreviewStatusFilter]：自动推断 / 低置信推断 / 无法推断
+ * - [PreviewMethodFilter]：停留簇共享 / 移动段插值 / 单侧外推
  */
-enum class PreviewFilterGroup {
-    STATUS,
-    METHOD
-}
-
-enum class PreviewFilter(val label: String, val group: PreviewFilterGroup) {
-    AUTO("自动推断", PreviewFilterGroup.STATUS),
-    LOW("低置信推断", PreviewFilterGroup.STATUS),
-    SKIP("无法推断", PreviewFilterGroup.STATUS),
-    STAY("停留簇共享", PreviewFilterGroup.METHOD),
-    INTERP("移动段插值", PreviewFilterGroup.METHOD),
-    EDGE("单侧外推", PreviewFilterGroup.METHOD);
+enum class PreviewStatusFilter(val label: String, val shortLabel: String) {
+    AUTO("自动推断", "自动"),
+    LOW("低置信推断", "低置信"),
+    SKIP("无法推断", "无法推断");
 
     fun matches(fix: GpsCluster.Fix): Boolean = when (this) {
         AUTO -> fix.willWrite()
         LOW -> fix.source.isLow
         SKIP -> fix.source == GpsCluster.Source.NONE
+    }
+}
+
+enum class PreviewMethodFilter(val label: String, val shortLabel: String) {
+    STAY("停留簇共享", "停留共享"),
+    INTERP("移动段插值", "移动插值"),
+    EDGE("单侧外推", "单侧外推");
+
+    fun matches(fix: GpsCluster.Fix): Boolean = when (this) {
         STAY -> fix.source == GpsCluster.Source.STAY
         INTERP -> fix.source == GpsCluster.Source.INTERP || fix.source == GpsCluster.Source.INTERP_LOW
         EDGE -> fix.source == GpsCluster.Source.EDGE || fix.source == GpsCluster.Source.EDGE_LOW
     }
+}
 
-    companion object {
-        fun matchesFilters(fix: GpsCluster.Fix, filters: Set<PreviewFilter>): Boolean {
-            if (filters.isEmpty()) return true
-            val statusFilters = filters.filter { it.group == PreviewFilterGroup.STATUS }
-            val methodFilters = filters.filter { it.group == PreviewFilterGroup.METHOD }
-            val statusOk = statusFilters.isEmpty() || statusFilters.any { it.matches(fix) }
-            val methodOk = methodFilters.isEmpty() || methodFilters.any { it.matches(fix) }
-            return statusOk && methodOk
-        }
+data class PreviewFilterState(
+    val status: PreviewStatusFilter? = null,
+    val method: PreviewMethodFilter? = null
+) {
+    val isActive: Boolean get() = status != null || method != null
 
-        /** 分面计数：统计某组各标签数量时保留另一组已选条件 */
-        fun countsFor(
-            fixes: List<GpsCluster.Fix>,
-            active: Set<PreviewFilter>
-        ): Map<PreviewFilter, Int> {
-            val activeStatus = active.filter { it.group == PreviewFilterGroup.STATUS }
-            val activeMethod = active.filter { it.group == PreviewFilterGroup.METHOD }
-            val counts = IntArray(entries.size)
-            for (fix in fixes) {
-                val otherMethodOk = activeMethod.isEmpty() || activeMethod.any { it.matches(fix) }
-                val otherStatusOk = activeStatus.isEmpty() || activeStatus.any { it.matches(fix) }
-                for ((idx, f) in entries.withIndex()) {
-                    val groupOk = if (f.group == PreviewFilterGroup.STATUS) otherMethodOk else otherStatusOk
-                    if (groupOk && f.matches(fix)) counts[idx]++
-                }
+    fun matches(fix: GpsCluster.Fix): Boolean =
+        (status == null || status.matches(fix)) &&
+            (method == null || method.matches(fix))
+
+    /** 状态组三选一切换：再次点击当前项则取消；切到「无法推断」时自动清除不兼容的推断方式 */
+    fun toggleStatus(s: PreviewStatusFilter): PreviewFilterState = when {
+        status == s -> copy(status = null)
+        s == PreviewStatusFilter.SKIP -> PreviewFilterState(status = s, method = null)
+        else -> copy(status = s)
+    }
+
+    /** 方式组三选一切换：再次点击当前项则取消；若此前选了「无法推断」则自动退出该互斥状态 */
+    fun toggleMethod(m: PreviewMethodFilter): PreviewFilterState = when {
+        method == m -> copy(method = null)
+        status == PreviewStatusFilter.SKIP -> PreviewFilterState(status = null, method = m)
+        else -> copy(method = m)
+    }
+
+    fun statusCounts(fixes: List<GpsCluster.Fix>): Map<PreviewStatusFilter, Int> {
+        val m = method
+        val counts = IntArray(PreviewStatusFilter.entries.size)
+        for (fix in fixes) {
+            if (m != null && !m.matches(fix)) continue
+            for ((idx, s) in PreviewStatusFilter.entries.withIndex()) {
+                if (s.matches(fix)) counts[idx]++
             }
-            return entries.indices.associate { entries[it] to counts[it] }
         }
+        return PreviewStatusFilter.entries.indices.associate { PreviewStatusFilter.entries[it] to counts[it] }
+    }
+
+    fun methodCounts(fixes: List<GpsCluster.Fix>): Map<PreviewMethodFilter, Int> {
+        val s = status
+        val counts = IntArray(PreviewMethodFilter.entries.size)
+        for (fix in fixes) {
+            if (s != null && !s.matches(fix)) continue
+            for ((idx, m) in PreviewMethodFilter.entries.withIndex()) {
+                if (m.matches(fix)) counts[idx]++
+            }
+        }
+        return PreviewMethodFilter.entries.indices.associate { PreviewMethodFilter.entries[it] to counts[it] }
     }
 }
 
@@ -227,11 +250,11 @@ fun resolvePreviewScroll(
 
 fun previewRows(
     rows: List<Pair<PhotoItem, GpsCluster.Fix>>,
-    filters: Set<PreviewFilter>,
+    filters: PreviewFilterState = PreviewFilterState(),
     sort: PreviewSort = PreviewSort.TIME,
     sortDesc: Boolean = true
 ): List<Pair<PhotoItem, GpsCluster.Fix>> =
-    rows.filter { (_, fix) -> PreviewFilter.matchesFilters(fix, filters) }
+    rows.filter { (_, fix) -> filters.matches(fix) }
         .sortedWith(sort.comparator(sortDesc))
 
 /**
@@ -239,7 +262,7 @@ fun previewRows(
  */
 fun browsingItems(
     rows: List<Pair<PhotoItem, GpsCluster.Fix>>,
-    filters: Set<PreviewFilter>,
+    filters: PreviewFilterState = PreviewFilterState(),
     sort: PreviewSort = PreviewSort.TIME,
     sortDesc: Boolean = true
 ): List<PhotoItem> = previewRows(rows, filters, sort, sortDesc).map { it.first }
@@ -328,8 +351,8 @@ private val PREVIEW_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm
 fun GpsPreviewScreen(
     plan: GpsCluster.Plan,
     items: List<PhotoItem>,
-    filters: Set<PreviewFilter>,
-    onFilters: (Set<PreviewFilter>) -> Unit,
+    filters: PreviewFilterState,
+    onFilters: (PreviewFilterState) -> Unit,
     sort: PreviewSort,
     sortDesc: Boolean,
     onSort: (PreviewSort, Boolean) -> Unit,
@@ -354,8 +377,11 @@ fun GpsPreviewScreen(
             item to fix
         }
     }
-    val facetCounts = remember(rows, filters) {
-        PreviewFilter.countsFor(rows.map { it.second }, filters)
+    val statusCounts = remember(rows, filters) {
+        filters.statusCounts(rows.map { it.second })
+    }
+    val methodCounts = remember(rows, filters) {
+        filters.methodCounts(rows.map { it.second })
     }
     val shown = remember(rows, filters, sort, sortDesc) {
         previewRows(rows, filters, sort, sortDesc)
@@ -492,74 +518,76 @@ fun GpsPreviewScreen(
             }
         )
 
-        // 双排紧凑多条件筛选栏：第一排推断结论，第二排推断方式（无「全部」，未选即展示全量）
-        val statusEntries = remember { PreviewFilter.entries.filter { it.group == PreviewFilterGroup.STATUS } }
-        val methodEntries = remember { PreviewFilter.entries.filter { it.group == PreviewFilterGroup.METHOD } }
+        // 等宽三选一分组分段控件：全选项永久留在屏内，互斥关系直观，不横向滚出屏幕
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = AppSize.pageMargin, vertical = 8.dp)
+                .clip(RoundedCornerShape(AppRadius.card))
+                .background(colors.surfaceCard)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = AppSize.pageMargin),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                statusEntries.forEach { f ->
-                    AppChip(
-                        selected = f in filters,
-                        onClick = {
-                            val next = if (f in filters) filters - f else filters + f
-                            onFilters(next)
-                        }
-                    ) {
-                        Text(
-                            "${f.label} ${facetCounts[f] ?: 0}",
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
+                Text(
+                    "状态",
+                    fontSize = AppText.Micro,
+                    lineHeight = AppText.MicroLine,
+                    color = colors.text3,
+                    modifier = Modifier.width(34.dp)
+                )
+                PreviewSegmentTrack(
+                    items = PreviewStatusFilter.entries,
+                    selected = filters.status,
+                    labelOf = { "${it.shortLabel} ${statusCounts[it] ?: 0}" },
+                    onSelect = { onFilters(filters.toggleStatus(it)) },
+                    modifier = Modifier.weight(1f)
+                )
             }
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = AppSize.pageMargin),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                methodEntries.forEach { f ->
-                    AppChip(
-                        selected = f in filters,
-                        onClick = {
-                            val next = if (f in filters) filters - f else filters + f
-                            onFilters(next)
-                        }
-                    ) {
-                        Text(
-                            "${f.label} ${facetCounts[f] ?: 0}",
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-                if (filters.isNotEmpty()) {
-                    AppChip(
-                        selected = false,
-                        onClick = { onFilters(emptySet()) }
-                    ) {
-                        Text(
-                            "清空",
-                            color = colors.primary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                Text(
+                    "方式",
+                    fontSize = AppText.Micro,
+                    lineHeight = AppText.MicroLine,
+                    color = colors.text3,
+                    modifier = Modifier.width(34.dp)
+                )
+                PreviewSegmentTrack(
+                    items = PreviewMethodFilter.entries,
+                    selected = filters.method,
+                    labelOf = { "${it.shortLabel} ${methodCounts[it] ?: 0}" },
+                    onSelect = { onFilters(filters.toggleMethod(it)) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (filters.isActive) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "命中 ${shown.size} / ${rows.size} 条",
+                        style = AppTnum.micro,
+                        color = colors.text3,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "清空筛选",
+                        fontSize = AppText.Micro,
+                        lineHeight = AppText.MicroLine,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onFilters(PreviewFilterState()) }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
                 }
             }
         }
@@ -568,7 +596,7 @@ fun GpsPreviewScreen(
             if (shown.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        if (filters.isNotEmpty()) "当前筛选条件下暂无内容" else "暂无可预览的条目",
+                        if (filters.isActive) "当前筛选条件下暂无内容" else "暂无可预览的条目",
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
                         color = colors.text3
@@ -676,6 +704,56 @@ fun GpsPreviewScreen(
 }
 
 private val CompactEase = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+
+@Composable
+private fun <T> PreviewSegmentTrack(
+    items: List<T>,
+    selected: T?,
+    labelOf: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = AppColor.colors
+    val trackShape = RoundedCornerShape(AppRadius.icon)
+    val itemShape = RoundedCornerShape(6.dp)
+    Row(
+        modifier = modifier
+            .height(32.dp)
+            .clip(trackShape)
+            .background(colors.surfaceChrome)
+            .border(0.5.dp, colors.line, trackShape)
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        items.forEach { entry ->
+            val isSelected = selected == entry
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(itemShape)
+                    .background(if (isSelected) colors.primarySoftBg else colors.surfaceChrome)
+                    .then(
+                        if (isSelected) Modifier.border(1.dp, colors.primarySoftBorder, itemShape)
+                        else Modifier
+                    )
+                    .clickable { onSelect(entry) }
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = labelOf(entry),
+                    style = AppTnum.micro,
+                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                    color = if (isSelected) colors.primary else colors.text2,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

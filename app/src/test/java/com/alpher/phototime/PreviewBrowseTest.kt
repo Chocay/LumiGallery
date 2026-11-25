@@ -1,8 +1,10 @@
 package com.alpher.phototime
 
-import com.alpher.phototime.ui.PreviewFilter
+import com.alpher.phototime.ui.PreviewFilterState
+import com.alpher.phototime.ui.PreviewMethodFilter
 import com.alpher.phototime.ui.PreviewReturnAnchor
 import com.alpher.phototime.ui.PreviewSort
+import com.alpher.phototime.ui.PreviewStatusFilter
 import com.alpher.phototime.ui.browsingItems
 import com.alpher.phototime.ui.resolvePreviewScroll
 import org.junit.Assert.assertEquals
@@ -50,18 +52,9 @@ class PreviewBrowseTest {
         pairs.map { (name, source) -> item(name) to fix(name, source) }
 
     @Test
-    fun 空筛选展示全部且不存在全部枚举项() {
-        assertFalse(PreviewFilter.entries.any { it.label == "全部" })
-        val r = rows(
-            "a.jpg" to GpsCluster.Source.INTERP,
-            "b.jpg" to GpsCluster.Source.INTERP_LOW,
-            "c.jpg" to GpsCluster.Source.NONE
-        )
-        assertEquals(3, browsingItems(r, emptySet()).size)
-    }
-
-    @Test
-    fun 状态与方式支持跨组交集与同组并集() {
+    fun 空筛选展示全部且状态与方式各自三选一互斥组合() {
+        assertEquals(3, PreviewStatusFilter.entries.size)
+        assertEquals(3, PreviewMethodFilter.entries.size)
         val r = rows(
             "a_interp.jpg" to GpsCluster.Source.INTERP,
             "b_interp_low.jpg" to GpsCluster.Source.INTERP_LOW,
@@ -69,18 +62,21 @@ class PreviewBrowseTest {
             "d_stay.jpg" to GpsCluster.Source.STAY,
             "e_none.jpg" to GpsCluster.Source.NONE
         )
+        assertEquals(5, browsingItems(r, PreviewFilterState()).size)
         // 低置信 ∩ 移动段插值
         assertEquals(
             listOf("b_interp_low.jpg"),
-            browsingItems(r, setOf(PreviewFilter.LOW, PreviewFilter.INTERP)).map { it.name }
-        )
-        // (自动推断 ∪ 低置信) ∩ (移动段插值 ∪ 单侧外推)
-        assertEquals(
-            listOf("a_interp.jpg", "b_interp_low.jpg", "c_edge_low.jpg"),
             browsingItems(
                 r,
-                setOf(PreviewFilter.AUTO, PreviewFilter.LOW, PreviewFilter.INTERP, PreviewFilter.EDGE)
+                PreviewFilterState(PreviewStatusFilter.LOW, PreviewMethodFilter.INTERP)
             ).map { it.name }
+        )
+        // 同组互斥切换：从移动段插值切换到单侧外推
+        val switched = PreviewFilterState(PreviewStatusFilter.LOW, PreviewMethodFilter.INTERP)
+            .toggleMethod(PreviewMethodFilter.EDGE)
+        assertEquals(
+            listOf("c_edge_low.jpg"),
+            browsingItems(r, switched).map { it.name }
         )
     }
 
@@ -98,23 +94,23 @@ class PreviewBrowseTest {
         )
         assertEquals(
             listOf("big.jpg", "edge.jpg", "small.jpg", "notime.jpg"),
-            browsingItems(r, emptySet(), PreviewSort.ACCURACY, sortDesc = true).map { it.name }
+            browsingItems(r, PreviewFilterState(), PreviewSort.ACCURACY, sortDesc = true).map { it.name }
         )
         assertEquals(
             listOf("big.jpg", "edge.jpg", "small.jpg", "notime.jpg"),
-            browsingItems(r, emptySet(), PreviewSort.GAP_TIME, sortDesc = true).map { it.name }
+            browsingItems(r, PreviewFilterState(), PreviewSort.GAP_TIME, sortDesc = true).map { it.name }
         )
         assertEquals(
             listOf("small.jpg", "edge.jpg", "big.jpg", "notime.jpg"),
-            browsingItems(r, emptySet(), PreviewSort.GAP_TIME, sortDesc = false).map { it.name }
+            browsingItems(r, PreviewFilterState(), PreviewSort.GAP_TIME, sortDesc = false).map { it.name }
         )
         assertEquals(
             listOf("big.jpg", "small.jpg", "edge.jpg", "notime.jpg"),
-            browsingItems(r, emptySet(), PreviewSort.GAP_DISTANCE, sortDesc = true).map { it.name }
+            browsingItems(r, PreviewFilterState(), PreviewSort.GAP_DISTANCE, sortDesc = true).map { it.name }
         )
         assertEquals(
             listOf("edge.jpg", "big.jpg", "small.jpg", "notime.jpg"),
-            browsingItems(r, emptySet(), PreviewSort.TIME, sortDesc = true).map { it.name }
+            browsingItems(r, PreviewFilterState(), PreviewSort.TIME, sortDesc = true).map { it.name }
         )
     }
 
@@ -156,6 +152,6 @@ class PreviewBrowseTest {
 
     @Test
     fun 空集合不崩() {
-        assertTrue(browsingItems(emptyList(), setOf(PreviewFilter.AUTO)).isEmpty())
+        assertTrue(browsingItems(emptyList(), PreviewFilterState(PreviewStatusFilter.AUTO)).isEmpty())
     }
 }

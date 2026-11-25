@@ -1,7 +1,9 @@
 package com.alpher.phototime
 
 import com.alpher.phototime.ui.GpsDots
-import com.alpher.phototime.ui.PreviewFilter
+import com.alpher.phototime.ui.PreviewFilterState
+import com.alpher.phototime.ui.PreviewMethodFilter
+import com.alpher.phototime.ui.PreviewStatusFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -156,47 +158,54 @@ class GpsDotsTest {
         assertTrue(GpsDots.of(emptyList(), writeLow = true).isEmpty())
     }
 
-    // ---------------------------------------------------------------- 预览多条件筛选
+    // ---------------------------------------------------------------- 预览分组互斥筛选
 
     @Test
     fun 分组语义_低置信只属于低置信筛选_不进自动推断也不进无法推断() {
         val low = fix("a", 31.23, 121.47, GpsCluster.Source.INTERP_LOW, 4_000.0)
-        assertTrue(PreviewFilter.matchesFilters(low, emptySet()))
-        assertTrue(PreviewFilter.LOW.matches(low))
-        assertTrue(PreviewFilter.INTERP.matches(low))
-        assertFalse(PreviewFilter.SKIP.matches(low))
-        assertFalse(PreviewFilter.AUTO.matches(low))
+        assertTrue(PreviewFilterState().matches(low))
+        assertTrue(PreviewStatusFilter.LOW.matches(low))
+        assertTrue(PreviewMethodFilter.INTERP.matches(low))
+        assertFalse(PreviewStatusFilter.SKIP.matches(low))
+        assertFalse(PreviewStatusFilter.AUTO.matches(low))
     }
 
     @Test
     fun 分组语义_推不出来的只在无法推断() {
         val none = GpsCluster.Fix("a", null, GpsCluster.Source.NONE)
-        assertTrue(PreviewFilter.SKIP.matches(none))
-        assertFalse(PreviewFilter.AUTO.matches(none))
-        assertFalse(PreviewFilter.LOW.matches(none))
-        assertFalse(PreviewFilter.STAY.matches(none))
+        assertTrue(PreviewStatusFilter.SKIP.matches(none))
+        assertFalse(PreviewStatusFilter.AUTO.matches(none))
+        assertFalse(PreviewStatusFilter.LOW.matches(none))
+        assertFalse(PreviewMethodFilter.STAY.matches(none))
     }
 
     @Test
-    fun 所有分组加起来覆盖全部行_三组状态互不相交且支持交叉计数() {
+    fun 三选一互斥切换与智能互斥清理正确() {
         val rows = listOf(
             fix("stay", 31.23, 121.47, GpsCluster.Source.STAY),
             fix("interp", 31.24, 121.47, GpsCluster.Source.INTERP),
             fix("low", 31.25, 121.47, GpsCluster.Source.INTERP_LOW),
             GpsCluster.Fix("none", null, GpsCluster.Source.NONE)
         )
-        assertEquals(4, rows.count { PreviewFilter.matchesFilters(it, emptySet()) })
-        val auto = rows.count { PreviewFilter.AUTO.matches(it) }
-        val low = rows.count { PreviewFilter.LOW.matches(it) }
-        val skip = rows.count { PreviewFilter.SKIP.matches(it) }
-        assertEquals(2, auto)
-        assertEquals(1, low)
-        assertEquals(1, skip)
-        assertEquals(4, auto + low + skip)
+        assertEquals(4, rows.count { PreviewFilterState().matches(it) })
+        // 状态组与方式组组内三选一互斥，再次点击取消
+        val s1 = PreviewFilterState().toggleStatus(PreviewStatusFilter.LOW)
+        assertEquals(PreviewStatusFilter.LOW, s1.status)
+        val s2 = s1.toggleMethod(PreviewMethodFilter.INTERP)
+        assertEquals(PreviewMethodFilter.INTERP, s2.method)
+        val sc = s2.statusCounts(rows)
+        val mc = s2.methodCounts(rows)
+        assertEquals(1, sc[PreviewStatusFilter.AUTO])
+        assertEquals(1, sc[PreviewStatusFilter.LOW])
+        assertEquals(0, sc[PreviewStatusFilter.SKIP])
+        assertEquals(0, mc[PreviewMethodFilter.STAY])
+        assertEquals(1, mc[PreviewMethodFilter.INTERP])
 
-        val counts = PreviewFilter.countsFor(rows, setOf(PreviewFilter.LOW))
-        assertEquals(0, counts[PreviewFilter.STAY])
-        assertEquals(1, counts[PreviewFilter.INTERP])
-        assertEquals(2, counts[PreviewFilter.AUTO])
+        // 切换到「无法推断」时自动清除方法；从「无法推断」选方式时自动退出无法推断
+        val skipState = s2.toggleStatus(PreviewStatusFilter.SKIP)
+        assertEquals(null, skipState.method)
+        val backToMethod = skipState.toggleMethod(PreviewMethodFilter.STAY)
+        assertEquals(null, backToMethod.status)
+        assertEquals(PreviewMethodFilter.STAY, backToMethod.method)
     }
 }

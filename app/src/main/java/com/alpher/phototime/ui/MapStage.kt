@@ -12,6 +12,7 @@ import android.util.Log
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,15 +34,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.core.Animatable
@@ -417,16 +413,17 @@ fun MapStage(
         }
     }
 
+    val appColors = AppColor.colors
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(appColors.surfaceChrome)
             .statusBarsPadding()
     ) {
-        // 和相册 / 面板 / 详情页共用同一个 AppTopBar：56dp、导航图标位、左右边距全一致
+        // 52dp 冷灰顶栏 + 0.5dp 分割线 + 44dp 图标热区 + 15sp 右侧文字操作
         AppTopBar(
             navigationIcon = {
-                IconButton(onClick = onClose) {
+                AppTopBarIconButton(onClick = onClose) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "返回"
@@ -444,11 +441,12 @@ fun MapStage(
                             else -> "拍摄位置"
                         },
                         fontSize = AppText.Title,
+                        lineHeight = AppText.TitleLine,
                         fontWeight = FontWeight.Medium,
+                        color = appColors.text1,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
-                    // 顶栏只放"这一页是干什么的"：帧数、参考张数、拍摄时间都移到下面
                     val sub = when {
                         pickingMode -> "点击地图取点"
                         dots != null -> "一处一个标记 · 点标记看时段"
@@ -457,29 +455,28 @@ fun MapStage(
                     sub?.let {
                         Text(
                             it,
-                            fontSize = AppText.Caption,
+                            fontSize = AppText.Micro,
+                            lineHeight = AppText.MicroLine,
                             maxLines = 1,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = appColors.text3
                         )
                     }
                 }
             },
             actions = {
                 if (evidence?.refs?.isNotEmpty() == true) {
-                    TextButton(onClick = { hideRefs = !hideRefs }) {
-                        Text(
-                            if (hideRefs) "显示参考" else "隐藏参考",
-                            // 与右侧「卫星图」同号，两个动作按钮视觉上才是一套
-                            fontSize = AppText.Body,
-                            color = if (hideRefs) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    AppTopBarTextAction(
+                        text = if (hideRefs) "显示参考" else "隐藏参考",
+                        color = if (hideRefs) appColors.primary else appColors.text2,
+                        onClick = { hideRefs = !hideRefs }
+                    )
                 }
                 if (MapConfig.keyReady && consented && !crashedBefore) {
-                    TextButton(onClick = { satellite = !satellite }) {
-                        Text(if (satellite) "普通图" else "卫星图", fontSize = AppText.Body)
-                    }
+                    AppTopBarTextAction(
+                        text = if (satellite) "普通图" else "卫星图",
+                        color = if (satellite) appColors.primary else appColors.text2,
+                        onClick = { satellite = !satellite }
+                    )
                 }
             }
         )
@@ -1073,214 +1070,111 @@ fun MapStage(
             }
         }
 
-        // 底部：选点模式换成「确认这个位置」，否则显示这一个点的坐标
+        // 底部：纯白容器 + 0.5dp 顶部分割线 + 14dp 水平边距 + navigationBarsPadding
         if (!trail.none()) {
-            // 足迹页：只说规模和起止时间。GPX 导出降到这一页里 ——
-            // 它原来是菜单里的一级动作，名字还叫「在地图上看足迹」，名不副实。
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = appColors.surfaceCard,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                // 左右布局：左边规模/起止时间，右边导出。竖着堆会把这一条底栏撑得很高，
-                // 而它本来只是一个信息条
-                Row(
-                    Modifier
-                        .navigationBarsPadding()
-                        .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            trail?.summary ?: "",
-                            fontSize = AppText.Label,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            trail?.spanText ?: "",
-                            fontSize = AppText.Caption,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (onExportGpx != null) {
-                        TextButton(onClick = onExportGpx) {
-                            Text("导出 GPX", fontSize = AppText.Label)
+                Column {
+                    AppDivider()
+                    Row(
+                        Modifier
+                            .navigationBarsPadding()
+                            .padding(horizontal = AppSize.cardPadH, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                trail?.summary ?: "",
+                                style = AppTnum.primary,
+                                fontWeight = FontWeight.Medium,
+                                color = appColors.text1
+                            )
+                            Text(
+                                trail?.spanText ?: "",
+                                style = AppTnum.micro,
+                                color = appColors.text3
+                            )
+                        }
+                        if (onExportGpx != null) {
+                            AppTextLink("导出 GPX", onClick = onExportGpx)
                         }
                     }
                 }
             }
         } else if (pickingMode) {
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = appColors.surfaceCard,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    Modifier
-                        .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Text(
-                        if (pickPoint == null) "在地图上点击，选出此照片的拍摄位置"
-                        else Geo.dms(pickPoint),
-                        fontSize = AppText.Label
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    AppButton(
-                        text = "用这个位置",
-                        onClick = { pickPoint?.let { onPick?.invoke(it) } },
-                        enabled = pickPoint != null,
-                        fillWidth = true
-                    )
+                Column {
+                    AppDivider()
+                    Column(
+                        Modifier
+                            .navigationBarsPadding()
+                            .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
+                    ) {
+                        Text(
+                            if (pickPoint == null) "在地图上点击，选出此照片的拍摄位置"
+                            else Geo.dms(pickPoint),
+                            style = AppTnum.secondary,
+                            color = appColors.text2
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        AppButton(
+                            text = "用这个位置",
+                            onClick = { pickPoint?.let { onPick?.invoke(it) } },
+                            enabled = pickPoint != null,
+                            fillWidth = true
+                        )
+                    }
                 }
             }
         } else if (!dots.isNullOrEmpty()) {
-            // 多落点模式：底部只说规模，不摆某一个点的坐标（那属于单点页面）
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = appColors.surfaceCard,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    Modifier
-                        .navigationBarsPadding()
-                        .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp)
-                ) {
-                    Text(
-                        "${dots.size} 处落点 · 覆盖 ${dots.sumOf { it.count }} 张",
-                        fontSize = AppText.Label,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        "只画会被写进去的坐标。点标记看这处对应的时间段。",
-                        fontSize = AppText.Caption,
-                        lineHeight = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Column {
+                    AppDivider()
+                    Column(
+                        Modifier
+                            .navigationBarsPadding()
+                            .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
+                    ) {
+                        Text(
+                            "${dots.size} 处落点 · 覆盖 ${dots.sumOf { it.count }} 张",
+                            style = AppTnum.primary,
+                            fontWeight = FontWeight.Medium,
+                            color = appColors.text1
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "只画会被写进去的坐标。点标记看这处对应的时间段。",
+                            fontSize = AppText.Micro,
+                            lineHeight = AppText.MicroLine,
+                            color = appColors.text3
+                        )
+                    }
                 }
             }
         } else if (picking != null || (evidence != null && !evidence.isEmpty)) {
             val ev = evidence ?: emptyEvidence(picking?.name)
-            // 逐张核对：底部把「这一张」的凭据写清楚，颜色才对得上
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = appColors.surfaceCard,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    Modifier
-                        .navigationBarsPadding()
-                        .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp)
-                ) {
-                    // 底部也放一张目标照片的缩略图：地图上的针被别的针压住时，
-                    // 至少在这里能确认「我现在核对的到底是哪一张」。
-                    // 这张是目标照片本身，跟有没有参考图无关 —— 空依据时也要拿 photoPath 解出来。
-                    val thumbKey = picking?.photoPath ?: ev.targetKey
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        thumbs[thumbKey]?.let { bmp ->
-                            val img = runCatching { bmp.asImageBitmap() }.getOrNull()
-                            if (img != null) {
-                                Image(
-                                    bitmap = img,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            onOpenPhoto?.invoke(thumbKey)
-                                        }
-                                )
-                                Spacer(Modifier.width(10.dp))
-                            }
-                        }
-                        // 证据为空（例如这张本来就有坐标）时也要有真实拍摄时间：
-                        // PickState 直接带了它，不用退化成「无时间」
-                        val mainTime = picking?.timeText?.takeIf { it.isNotEmpty() } ?: ev.timeText
-                        Column(Modifier.weight(1f)) {
-                            // 主信息只有两行：拍摄时间（大）+ 参考照片张数。
-                            // 文件名、会写入/原图坐标/不写入这些状态词全部不要 ——
-                            // 它们是"这次算出来什么"，不是"我在看哪一张"
-                            Text(
-                                mainTime,
-                                // 正文档 + 加粗：18sp 比顶栏标题还抢眼，Medium 又太轻
-                                fontSize = AppText.Body,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                            )
-                            Text(
-                                "参考照片 ${ev.refCount} 张",
-                                fontSize = AppText.Label,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    // 推断说明统一 13sp、同一级颜色，不再出现 11/12/13 混杂：
-                    // 之前每行字号都不一样，看着像一堆零碎备注
-                    Text(
-                        ev.reason,
-                        fontSize = AppText.Label,
-                        lineHeight = 17.sp
-                    )
-                    ev.inferred?.biasLabel?.let { label ->
-                        Text(
-                            label,
-                            fontSize = AppText.Label,
-                            lineHeight = 17.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    ev.corridor?.let { c ->
-                        Text(
-                            c.label,
-                            fontSize = AppText.Label,
-                            lineHeight = 17.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (ev.refTruncated) {
-                        Text(
-                            "只显示前 ${ev.refs.size} 张",
-                            fontSize = AppText.Label,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    // 选点状态靠「确认」能不能点来判断，不再写「还没选位置」或经纬度
-                    if (picking != null) {
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AppButton(
-                                text = "重置",
-                                onClick = picking.onReset,
-                                style = AppButtonStyle.Secondary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            AppButton(
-                                text = "确认",
-                                onClick = picking.onConfirm,
-                                enabled = picking.current != null,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            pin?.let { p ->
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    // 和位置选点底栏一致的布局：左边目标照片缩略图 + 时间/坐标，右边「外部地图」。
-                    // 「复制经纬度」去掉了 —— 度分秒摆在这里看就够了，多一个按钮只是噪音。
-                    Row(
+                Column {
+                    AppDivider()
+                    Column(
                         Modifier
                             .navigationBarsPadding()
-                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
                     ) {
-                        // 目标照片缩略图（只展示，不点击）
-                        p.path?.let { key ->
-                            thumbs[key]?.let { bmp ->
+                        val thumbKey = picking?.photoPath ?: ev.targetKey
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            thumbs[thumbKey]?.let { bmp ->
                                 val img = runCatching { bmp.asImageBitmap() }.getOrNull()
                                 if (img != null) {
                                     Image(
@@ -1289,35 +1183,134 @@ fun MapStage(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .size(44.dp)
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(AppRadius.icon))
+                                            .clickable {
+                                                onOpenPhoto?.invoke(thumbKey)
+                                            }
                                     )
                                     Spacer(Modifier.width(10.dp))
                                 }
                             }
-                        }
-                        Column(Modifier.weight(1f)) {
-                            // 时间是主信息，经纬度放它下面当次要信息：
-                            // 两者都按正常字号（Body）排，只靠粗细和颜色分层，
-                            // 不要再让时间用 18sp（比标题还大）、经纬度用 10sp（小而难认）
-                            p.subtitle?.let {
+                            val mainTime = picking?.timeText?.takeIf { it.isNotEmpty() } ?: ev.timeText
+                            Column(Modifier.weight(1f)) {
                                 Text(
-                                    it,
-                                    fontSize = AppText.Body,
-                                    fontWeight = FontWeight.SemiBold,
+                                    mainTime,
+                                    style = AppTnum.primary,
+                                    fontWeight = FontWeight.Medium,
+                                    color = appColors.text1,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "参考照片 ${ev.refCount} 张",
+                                    style = AppTnum.secondary,
+                                    color = appColors.text3
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            ev.reason,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
+                            color = appColors.text2
+                        )
+                        ev.inferred?.biasLabel?.let { label ->
+                            Text(
+                                label,
+                                style = AppTnum.secondary,
+                                color = appColors.text3
+                            )
+                        }
+                        ev.corridor?.let { c ->
+                            Text(
+                                c.label,
+                                style = AppTnum.secondary,
+                                color = appColors.text3
+                            )
+                        }
+                        if (ev.refTruncated) {
+                            Text(
+                                "只显示前 ${ev.refs.size} 张",
+                                style = AppTnum.secondary,
+                                color = appColors.text3
+                            )
+                        }
+                        if (picking != null) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                AppButton(
+                                    text = "重置",
+                                    onClick = picking.onReset,
+                                    style = AppButtonStyle.Secondary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AppButton(
+                                    text = "确认",
+                                    onClick = picking.onConfirm,
+                                    enabled = picking.current != null,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            pin?.let { p ->
+                Surface(
+                    color = appColors.surfaceCard,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        AppDivider()
+                        Row(
+                            Modifier
+                                .navigationBarsPadding()
+                                .padding(horizontal = AppSize.cardPadH, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            p.path?.let { key ->
+                                thumbs[key]?.let { bmp ->
+                                    val img = runCatching { bmp.asImageBitmap() }.getOrNull()
+                                    if (img != null) {
+                                        Image(
+                                            bitmap = img,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(AppRadius.icon))
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                    }
+                                }
+                            }
+                            Column(Modifier.weight(1f)) {
+                                p.subtitle?.let {
+                                    Text(
+                                        it,
+                                        style = AppTnum.primary,
+                                        fontWeight = FontWeight.Medium,
+                                        color = appColors.text1,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    Geo.dms(p.wgs),
+                                    style = AppTnum.coord,
+                                    color = appColors.text2,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                             }
-                            // 经纬度比正文小一档（Label 12）：它是辅助信息，
-                            // 和上面的时间差一档就够，用来分层而不是靠颜色
-                            Text(
-                                Geo.dms(p.wgs),
-                                fontSize = AppText.Label,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Spacer(Modifier.width(8.dp))
+                            AppTextLink(
+                                text = "外部地图",
+                                showChevron = true,
+                                onClick = { openExternal(ctx, p) }
                             )
-                        }
-                        TextButton(onClick = { openExternal(ctx, p) }) {
-                            Text("外部地图", fontSize = AppText.Body)
                         }
                     }
                 }
@@ -1326,39 +1319,36 @@ fun MapStage(
     }
 }
 
-/**
- * 上次进入这个页面把进程搞挂了，这一版就不再自动创建 MapView。
- *
- * 为什么不在 Java 层兜住：原生崩溃（JNI 里 SIGSEGV）根本不经过 Java 的异常机制，
- * 只能靠「上一次有没有正常收尾」这个外部标记来识别。有这个面板，
- * 至少不会变成「点一次闪退一次」的死循环。
- *
- * 面板上**不摆包名、SHA1、上次停在哪一步**：那些是排查用的内部信息，
- * 对用户只是噪音（要看签名指纹，Android Studio 的 Gradle 面板里就有）。
- */
 @Composable
 private fun CrashPane(
     onRetry: () -> Unit,
     onClose: () -> Unit
 ) {
+    val colors = AppColor.colors
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(22.dp)
     ) {
-        Text("内置地图上次没有正常打开", fontSize = AppText.Emphasis, fontWeight = FontWeight.SemiBold)
+        Text(
+            "内置地图上次没有正常打开",
+            fontSize = AppText.Primary,
+            lineHeight = AppText.PrimaryLine,
+            fontWeight = FontWeight.Medium,
+            color = colors.text1
+        )
         Spacer(Modifier.height(6.dp))
         Text(
             "为避免反复闪退，本次未自动加载地图。",
-            fontSize = AppText.Label,
-            lineHeight = 18.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            fontSize = AppText.Secondary,
+            lineHeight = AppText.SecondaryLine,
+            color = colors.text3
         )
         Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppButton("仍然加载", onClick = onRetry)
-            AppButton("先不用", onClick = onClose, style = AppButtonStyle.Secondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AppButton("仍然加载", onClick = onRetry, modifier = Modifier.weight(1f))
+            AppButton("先不用", onClick = onClose, style = AppButtonStyle.Secondary, modifier = Modifier.weight(1f))
         }
     }
 }
@@ -1368,82 +1358,76 @@ private fun CrashPane(
 private fun ConsentDialog(onAgree: () -> Unit, onCancel: () -> Unit) {
     AppAlertDialog(
         onDismissRequest = onCancel,
-        title = { Text("内置地图需要联网", fontSize = AppText.Title) },
+        title = { Text("内置地图需要联网") },
         text = {
-            Text(
-                "地图由高德提供。加载时需要联网，并向高德服务器请求当前视野的地图数据。",
-                fontSize = AppText.Body,
-                lineHeight = 20.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text("地图由高德提供。加载时需要联网，并向高德服务器请求当前视野的地图数据。")
         },
         confirmButton = {
-            TextButton(onClick = onAgree) { Text("同意并打开", fontSize = AppText.Emphasis) }
+            AppButton("同意并打开", onClick = onAgree, fillWidth = true)
         },
         dismissButton = {
-            TextButton(onClick = onCancel) { Text("取消", fontSize = AppText.Emphasis) }
+            AppButton("取消", onClick = onCancel, style = AppButtonStyle.Secondary, fillWidth = true)
         }
     )
 }
 
-/**
- * 没配 key 时的兜底页。
- *
- * 原来这里摆着包名、SHA1 和「去 local.properties 加一行 amap.key」的操作指引 ——
- * 那是给开发者看的，装到手机上只会让用户莫名其妙。这里只留一句「暂不可用」，
- * 排查信息改用 Android Studio 看。
- */
 @Composable
 private fun KeyHelp() {
+    val colors = AppColor.colors
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(22.dp)
     ) {
-        Text("内置地图暂不可用", fontSize = AppText.Emphasis, fontWeight = FontWeight.SemiBold)
+        Text(
+            "内置地图暂不可用",
+            fontSize = AppText.Primary,
+            lineHeight = AppText.PrimaryLine,
+            fontWeight = FontWeight.Medium,
+            color = colors.text1
+        )
         Spacer(Modifier.height(6.dp))
         Text(
             "地图服务未配置，请更新到最新版本后再试。",
-            fontSize = AppText.Label,
-            lineHeight = 18.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            fontSize = AppText.Secondary,
+            lineHeight = AppText.SecondaryLine,
+            color = colors.text3
         )
     }
 }
 
-/**
- * 地图迟迟不出图时的兜底提示。
- *
- * 这个分支存在的唯一理由：地图认证失败 / 网络不通时**没有任何用户可见的错误**，
- * 表现为「地图区域一片背景色」。以前这里摆着包名和签名指纹（给开发者核对 key 用），
- * 现在只留一句能看懂的说明 —— 排查用的东西不该出现在用户界面里。
- */
 @Composable
 private fun KeyMismatchHint(
     onHide: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = AppColor.colors
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp,
-        shadowElevation = 4.dp
+        shape = RoundedCornerShape(AppRadius.toast),
+        color = colors.surfaceCard,
+        border = BorderStroke(0.5.dp, colors.line),
+        tonalElevation = 0.dp,
+        shadowElevation = 6.dp
     ) {
-        Column(Modifier.padding(12.dp)) {
-            Text("地图加载失败", fontSize = AppText.Body, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Text(
+                "地图加载失败",
+                fontSize = AppText.Primary,
+                lineHeight = AppText.PrimaryLine,
+                fontWeight = FontWeight.Medium,
+                color = colors.text1
+            )
             Spacer(Modifier.height(4.dp))
             Text(
                 "地图服务暂时不可用，可能是网络问题。可稍后重试，或先关闭地图。",
-                fontSize = AppText.Label,
-                lineHeight = 16.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                fontSize = AppText.Secondary,
+                lineHeight = AppText.SecondaryLine,
+                color = colors.text3
             )
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onHide) { Text("知道了", fontSize = AppText.Label) }
-            }
+            Spacer(Modifier.height(6.dp))
+            AppTextLink("知道了", onClick = onHide)
         }
     }
 }

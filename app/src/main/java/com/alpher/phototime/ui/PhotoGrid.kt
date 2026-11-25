@@ -35,6 +35,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -814,9 +817,10 @@ private fun CollapsingHeader(groupKey: String) {
     ) {
         Text(
             groupTitle(groupKey),
-            fontSize = AppText.Emphasis,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = alpha),
+            fontSize = AppText.Primary,
+            lineHeight = AppText.PrimaryLine,
+            fontWeight = FontWeight.Medium,
+            color = AppColor.colors.text1.copy(alpha = alpha),
             modifier = Modifier.padding(start = 10.dp, bottom = 6.dp)
         )
     }
@@ -888,15 +892,16 @@ private fun GroupHeader(
         ) {
             Text(
                 groupTitle(key),
-                fontSize = AppText.Emphasis,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onBackground
+                fontSize = AppText.Primary,
+                lineHeight = AppText.PrimaryLine,
+                fontWeight = FontWeight.Medium,
+                color = AppColor.colors.text1
             )
             Spacer(Modifier.width(6.dp))
             Text(
                 "$count 张",
-                fontSize = AppText.Label,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = AppTnum.secondary,
+                color = AppColor.colors.text3
             )
         }
     }
@@ -975,7 +980,7 @@ private fun PhotoCell(
             if (showTags && item.durationMs > 0) {
                 Text(
                     formatDuration(item.durationMs),
-                    fontSize = AppText.Caption,
+                    style = AppTnum.micro,
                     color = CELL_TAG_COLOR,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -987,7 +992,8 @@ private fun PhotoCell(
         if (!item.isVideo && item.hasGps && !selectionMode && showTags) {
             Text(
                 "GPS",
-                fontSize = AppText.Caption,
+                fontSize = AppText.Micro,
+                lineHeight = AppText.MicroLine,
                 color = CELL_TAG_COLOR,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -1002,18 +1008,24 @@ private fun PhotoCell(
                     .padding(4.dp)
                     .size(20.dp)
                     .clip(CircleShape)
-                    .background(if (selected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.35f))
-                    .border(1.dp, Color.White.copy(alpha = 0.9f), CircleShape),
+                    .background(if (selected) AppColor.colors.primary else Color.Black.copy(alpha = 0.35f))
+                    .border(1.5.dp, if (selected) AppColor.colors.primary else Color.White.copy(alpha = 0.9f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                if (selected) Text("✓", fontSize = AppText.Label, color = Color.White)
+                if (selected) {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
             }
-            // 选中时压一层半透明，跟小米相册的选中反馈一致
             if (selected) {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                        .background(AppColor.colors.primary.copy(alpha = 0.16f))
                 )
             }
         }
@@ -1023,17 +1035,25 @@ private fun PhotoCell(
 /** 网格为空时的提示 */
 @Composable
 fun GridPlaceholder(title: String, detail: String) {
+    val colors = AppColor.colors
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 60.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(title, fontSize = AppText.Emphasis, fontWeight = FontWeight.Medium)
+        Text(
+            title,
+            fontSize = AppText.Primary,
+            lineHeight = AppText.PrimaryLine,
+            fontWeight = FontWeight.Medium,
+            color = colors.text1
+        )
         Text(
             detail,
-            fontSize = AppText.Label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = AppText.Secondary,
+            lineHeight = AppText.SecondaryLine,
+            color = colors.text3,
             modifier = Modifier.padding(top = 6.dp, start = 24.dp, end = 24.dp)
         )
     }

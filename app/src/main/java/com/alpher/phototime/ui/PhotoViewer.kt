@@ -7,10 +7,14 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -54,12 +58,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -80,8 +80,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -229,10 +233,9 @@ fun PhotoViewer(
     ) {
         // 灯箱底色：浅色白、深色黑。抽屉外面垫同一色，圆角两侧才不会露出另一种底色。
         val lightbox = if (isSystemInDarkTheme()) Color.Black else Color.White
-        // 抽屉与顶栏都用页面背景（和其他页面同一套配色），卡片用 surface：
-        // 本项目的 ColorScheme 没有定义 surfaceContainer* 那几档，
-        // 取它们会落到 Material 默认的紫灰底色上 —— 那正是"详情页颜色和别的页不一样"的原因。
-        val pageBg = MaterialTheme.colorScheme.background
+        // 抽屉与顶栏都用页面背景（#F4F5F7 / #0F1115），卡片用纯白 surfaceCard
+        val appColors = AppColor.colors
+        val pageBg = appColors.surfaceChrome
         val density = LocalDensity.current
         val fullPx = with(density) { maxHeight.toPx() }
         val widthPx = with(density) { maxWidth.toPx() }
@@ -306,114 +309,101 @@ fun PhotoViewer(
 
         Column(Modifier.fillMaxSize()) {
             // ---- 顶栏 ----
-            // 顶栏直接铺在页面背景上，和相册页 / 主界面完全一致
-            Box(Modifier.fillMaxWidth()) {
-                AppTopBar(
-                    modifier = Modifier.statusBarsPadding(),
-                    navigationIcon = {
-                        IconButton(onClick = onClose) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                        }
-                    },
-                    title = {
-                        // 正常字号 + 正常文字色，与相册页标题一致；页码那一条不再显示
-                        Text(
-                            current.name,
-                            fontSize = AppText.Filename,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+            // 52dp 冷灰顶栏 + 0.5dp 底部极细分割线 + 中段截断文件名（15sp Medium，扩展名 42% 透明度）
+            AppTopBar(
+                modifier = Modifier.statusBarsPadding(),
+                navigationIcon = {
+                    AppTopBarIconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                title = {
+                    MiddleTruncatedFilename(
+                        filename = current.name,
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
+                },
+                actions = {
+                    if (applying) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = appColors.primary,
+                            modifier = Modifier.padding(end = 6.dp).size(16.dp)
                         )
-                    },
-                    actions = {
-                        if (applying) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.padding(end = 6.dp).size(16.dp)
+                    }
+                    Box {
+                        AppTopBarIconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "更多")
+                        }
+                        AppDropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false }
+                        ) {
+                            if (shownRotation != savedRotation) {
+                                AppDropdownMenuItem(
+                                    text = "保存旋转（${shownRotation}°）",
+                                    onClick = {
+                                        PhotoRotation.set(ctx, current.path, shownRotation)
+                                        pendingRotation.remove(current.path)
+                                        menuOpen = false
+                                        onMessage("已保存当前方向")
+                                    }
+                                )
+                                AppDropdownMenuItem(
+                                    text = "还原方向",
+                                    onClick = {
+                                        pendingRotation[current.path] = savedRotation
+                                        menuOpen = false
+                                    }
+                                )
+                                AppDropdownDivider()
+                            }
+                            AppDropdownMenuItem(
+                                text = "诊断信息",
+                                onClick = {
+                                    menuOpen = false
+                                    onDiagnose(current)
+                                }
+                            )
+                            AppDropdownMenuItem(
+                                text = "打开方式",
+                                onClick = {
+                                    menuOpen = false
+                                    val r = FileOpen.open(ctx, current.path)
+                                    if (!r.ok) onMessage(r.message ?: "无法打开此文件")
+                                }
+                            )
+                            if (current.params.gpsSourceLabel != null) {
+                                AppDropdownMenuItem(
+                                    text = "清除位置",
+                                    onClick = {
+                                        menuOpen = false
+                                        onClearLocation(current)
+                                    }
+                                )
+                            }
+                            if (hasBackup) {
+                                AppDropdownMenuItem(
+                                    text = "恢复原始数据",
+                                    onClick = {
+                                        menuOpen = false
+                                        onRestoreBackup(current)
+                                    }
+                                )
+                            }
+                            AppDropdownDivider()
+                            AppDropdownMenuItem(
+                                text = "删除",
+                                danger = true,
+                                onClick = {
+                                    menuOpen = false
+                                    onDelete(current)
+                                }
                             )
                         }
-                        Box {
-                            IconButton(onClick = { menuOpen = true }) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = "更多")
-                            }
-                            DropdownMenu(
-                                expanded = menuOpen,
-                                onDismissRequest = { menuOpen = false },
-                                shape = RoundedCornerShape(AppRadius.menu),
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                            ) {
-                                // 方向调整收进菜单：设计稿的抽屉里不带这一栏，但它不能不办事
-                                if (shownRotation != savedRotation) {
-                                    DropdownMenuItem(
-                                        text = { Text("保存旋转（${shownRotation}°）") },
-                                        onClick = {
-                                            PhotoRotation.set(ctx, current.path, shownRotation)
-                                            pendingRotation.remove(current.path)
-                                            menuOpen = false
-                                            onMessage("已保存当前方向")
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("还原方向") },
-                                        onClick = {
-                                            pendingRotation[current.path] = savedRotation
-                                            menuOpen = false
-                                        }
-                                    )
-                                    HorizontalDivider()
-                                }
-                                DropdownMenuItem(
-                                    text = { Text("诊断信息") },
-                                    onClick = {
-                                        menuOpen = false
-                                        onDiagnose(current)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("打开方式") },
-                                    onClick = {
-                                        menuOpen = false
-                                        val r = FileOpen.open(ctx, current.path)
-                                        if (!r.ok) onMessage(r.message ?: "无法打开此文件")
-                                    }
-                                )
-                                if (current.params.gpsSourceLabel != null) {
-                                    DropdownMenuItem(
-                                        text = { Text("清除位置") },
-                                        onClick = {
-                                            menuOpen = false
-                                            onClearLocation(current)
-                                        }
-                                    )
-                                }
-                                if (hasBackup) {
-                                    DropdownMenuItem(
-                                        text = { Text("恢复原始数据") },
-                                        onClick = {
-                                            menuOpen = false
-                                            onRestoreBackup(current)
-                                        }
-                                    )
-                                }
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = {
-                                        Text("删除", color = MaterialTheme.colorScheme.error)
-                                    },
-                                    onClick = {
-                                        menuOpen = false
-                                        onDelete(current)
-                                    }
-                                )
-                            }
-                        }
                     }
-                )
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
+                }
+            )
 
             // ---- 图 / 视频 ----
             Box(
@@ -455,13 +445,10 @@ fun PhotoViewer(
                     .fillMaxWidth()
                     .height(with(density) { sheetPx.toDp() }),
                 color = pageBg,
-                // 设计稿：齐平顶栏、上面一条发丝线 + 一层柔和的投影，不再是圆角卡片
-                shadowElevation = 8.dp
+                shadowElevation = 6.dp
             ) {
                 Column(Modifier.fillMaxSize()) {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outline
-                    )
+                    AppDivider()
                     // 拖拽把手：整条都是拖动区
                     Box(
                         modifier = Modifier
@@ -479,9 +466,7 @@ fun PhotoViewer(
                                 .padding(top = 6.dp)
                                 .size(width = 36.dp, height = 4.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.30f)
-                                )
+                                .background(appColors.grabber)
                         )
                     }
 
@@ -1097,13 +1082,14 @@ private fun gaugeCells(p: ShootingParams): List<GaugeCell> {
 /** 光圈 / 快门 / 感光度 / 焦距 —— 抽屉收到最低档时，露出来的就是这一张 */
 @Composable
 private fun GaugeCard(params: ShootingParams, modifier: Modifier = Modifier) {
+    val colors = AppColor.colors
     val cells = gaugeCells(params)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(SHEET_CARD_CORNER))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 6.dp, vertical = 11.dp),
+            .background(colors.surfaceCard)
+            .padding(horizontal = 6.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         cells.forEach { cell ->
@@ -1111,24 +1097,25 @@ private fun GaugeCard(params: ShootingParams, modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // 基线对齐：小字（f/、s、mm）和大数字坐在同一条基线上，
-                // 用 Bottom 对齐时小字会被自己字体的下缘抬高半行，看着像浮在中间。
                 Row {
                     if (cell.prefix.isNotEmpty()) {
                         Text(
                             cell.prefix,
-                            fontSize = AppText.Label,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = AppText.Micro,
+                            lineHeight = AppText.MicroLine,
+                            fontWeight = FontWeight.Medium,
+                            style = AppTnum.style,
+                            color = colors.text2,
                             modifier = Modifier.alignByBaseline()
                         )
                     }
                     Text(
                         cell.value,
-                        fontSize = AppText.Emphasis,
-                        // 数值是本页最该先读到的东西：加粗 + 正常前景色（不是灰的）
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine,
+                        fontWeight = FontWeight.Medium,
+                        style = AppTnum.style,
+                        color = colors.text1,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.alignByBaseline()
@@ -1136,9 +1123,11 @@ private fun GaugeCard(params: ShootingParams, modifier: Modifier = Modifier) {
                     if (cell.suffix.isNotEmpty()) {
                         Text(
                             cell.suffix,
-                            fontSize = AppText.Label,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = AppText.Micro,
+                            lineHeight = AppText.MicroLine,
+                            fontWeight = FontWeight.Medium,
+                            style = AppTnum.style,
+                            color = colors.text2,
                             modifier = Modifier.alignByBaseline()
                         )
                     }
@@ -1146,8 +1135,10 @@ private fun GaugeCard(params: ShootingParams, modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(3.dp))
                 Text(
                     cell.label,
-                    fontSize = AppText.Label,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = AppText.Micro,
+                    lineHeight = AppText.MicroLine,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.text3,
                     maxLines = 1
                 )
             }
@@ -1194,57 +1185,63 @@ private fun TimeTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val colors = AppColor.colors
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(SHEET_CARD_CORNER))
-            .background(MaterialTheme.colorScheme.surface)
-            .clickable(onClick = onClick)
-            // 左右留白和参数卡保持同一档（14dp/10dp）：几张小卡排在一起时，
-            // "拍摄时间""拍摄设备"这些标签的左边缘要在同一条竖线上
-            .padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 11.dp)
+            .background(if (pressed) colors.surfacePressed else colors.surfaceCard)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 label,
-                fontSize = AppText.Label,
-                color = muted,
+                fontSize = AppText.Micro,
+                lineHeight = AppText.MicroLine,
+                fontWeight = FontWeight.Medium,
+                color = colors.text3,
                 maxLines = 1,
                 modifier = Modifier.weight(1f)
             )
             Icon(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
-                tint = muted.copy(alpha = 0.55f),
-                modifier = Modifier.size(16.dp)
+                tint = colors.text3,
+                modifier = Modifier.size(14.dp)
             )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         if (old == null) {
-            // 没有时间就一个加粗的破折号，占一行高度、不推动布局；
-            // 写「未知」再加一行「→ 目标时间」会把卡片撑高，两张并排时高度还对不上
             Text(
                 "-",
-                fontSize = AppText.Body,
-                fontWeight = FontWeight.SemiBold,
-                color = muted
+                fontSize = AppText.Primary,
+                lineHeight = AppText.PrimaryLine,
+                style = AppTnum.style,
+                color = colors.text4
             )
         } else {
-            Row(verticalAlignment = Alignment.Bottom) {
-                // 年月日是"哪天"，加粗；时分是细节，常规字重
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     old.format(DATE_FMT),
-                    fontSize = AppText.Body,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = AppText.Primary,
+                    lineHeight = AppText.PrimaryLine,
+                    style = AppTnum.style,
+                    color = colors.text1,
                     maxLines = 1
                 )
-                Spacer(Modifier.width(5.dp))
-                // 时分同样加粗（和日期等重），但降一级颜色：日期是"哪天"，时分是补充
+                Spacer(Modifier.width(6.dp))
                 Text(
                     old.format(CLOCK_FMT),
-                    fontSize = AppText.Body,
-                    fontWeight = FontWeight.SemiBold,
-                    color = muted,
+                    fontSize = AppText.Primary,
+                    lineHeight = AppText.PrimaryLine,
+                    style = AppTnum.style,
+                    color = colors.text3,
                     maxLines = 1
                 )
             }
@@ -1263,20 +1260,26 @@ private fun LocationCard(
     val p = item.params
     val coord = p.gpsLabel
     val known = coord != null
-    val primary = MaterialTheme.colorScheme.primary
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val colors = AppColor.colors
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     InfoCard(Modifier.padding(top = SHEET_GAP)) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { if (known) onShowMap() else onSetLocation() }
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .background(if (pressed) colors.surfacePressed else colors.surfaceCard)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onClick = { if (known) onShowMap() else onSetLocation() }
+                )
+                .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     Icons.Filled.Place,
                     contentDescription = null,
-                    tint = if (known) primary else muted.copy(alpha = 0.6f),
+                    tint = if (known) colors.primary else colors.text4,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(Modifier.width(6.dp))
@@ -1284,32 +1287,34 @@ private fun LocationCard(
                     text = if (!known) "无位置信息"
                     else if (place.first) "查询中…"
                     else place.second ?: "未知地点",
-                    fontSize = AppText.Body,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (known) MaterialTheme.colorScheme.onSurface else muted,
+                    fontSize = AppText.Primary,
+                    lineHeight = AppText.PrimaryLine,
+                    fontWeight = FontWeight.Medium,
+                    color = if (known) colors.text1 else colors.text3,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 if (!known) {
-                    Text("添加位置", fontSize = AppText.Label, color = primary)
+                    Text(
+                        "添加位置",
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.primary
+                    )
                 }
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = muted.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(start = 4.dp).size(16.dp)
+                    tint = colors.text3,
+                    modifier = Modifier.padding(start = 4.dp).size(15.dp)
                 )
             }
             if (known) {
                 Spacer(Modifier.height(10.dp))
-                // 三格一行：经纬度（占大头）/ 海拔 / 来源。
-                // 来源以前单独一行、10sp 灰字，和其他两格既不同行也不同字号；
-                // 现在统一成「12sp 标签 + 14sp SemiBold 值」，只差列宽。
-                // 给经纬度更大的权重：它最长，先让它排得下，来源太长时自己省略。
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    GeoCell("经纬度", coord, Modifier.weight(1.6f))
-                    // 海拔缺失/为 0 时统一显示英文连字符，跟参数表里其它缺值一致
+                    GeoCell("经纬度", coord, Modifier.weight(1.6f), compactCoord = true)
                     GeoCell(
                         "海拔",
                         ParamsFormat.altitudeDisplay(p.altitude)?.takeIf { it != "—" } ?: "-"
@@ -1347,15 +1352,17 @@ private fun ParamCell(
         // 浮层离手指远一点：贴着格子边缘弹的话，正好被按压的那根手指挡住
         positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(TIP_GAP),
         tooltip = {
+            val colors = AppColor.colors
             Surface(
                 shape = RoundedCornerShape(AppRadius.toast),
-                color = MaterialTheme.colorScheme.inverseSurface,
-                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                color = colors.toastBg,
+                contentColor = colors.toastFg,
                 shadowElevation = 6.dp
             ) {
                 Text(
                     value,
-                    fontSize = AppText.Body,
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
@@ -1387,7 +1394,7 @@ private fun ParamCell(
     }
 }
 
-/** 一格的排版本体：上面小标签、下面单行值；[onValueLayout] 用来判断值有没有被截断 */
+/** 一格的排版本体：上面 12sp 微标签、下面 15sp 单行值（tnum） */
 @Composable
 private fun CellContent(
     label: String,
@@ -1395,19 +1402,23 @@ private fun CellContent(
     modifier: Modifier = Modifier,
     onValueLayout: (TextLayoutResult) -> Unit = {}
 ) {
+    val colors = AppColor.colors
     Column(modifier.fillMaxWidth().padding(vertical = 5.dp)) {
         Text(
             label,
-            fontSize = AppText.Label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = AppText.Micro,
+            lineHeight = AppText.MicroLine,
+            fontWeight = FontWeight.Medium,
+            color = colors.text3,
             maxLines = 1
         )
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(3.dp))
         Text(
             value,
-            fontSize = AppText.Body,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = AppText.Primary,
+            lineHeight = AppText.PrimaryLine,
+            style = AppTnum.style,
+            color = colors.text1,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = onValueLayout
@@ -1415,21 +1426,30 @@ private fun CellContent(
     }
 }
 
-/** 位置卡里的一小声「标签 + 值」 */
+/** 位置卡里的一小格「12sp 标签 + 15sp 值」 */
 @Composable
-private fun GeoCell(label: String, value: String, modifier: Modifier = Modifier) {
+private fun GeoCell(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    compactCoord: Boolean = false
+) {
+    val colors = AppColor.colors
     Column(modifier) {
         Text(
             label,
-            fontSize = AppText.Label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            fontSize = AppText.Micro,
+            lineHeight = AppText.MicroLine,
+            fontWeight = FontWeight.Medium,
+            color = colors.text3
         )
         Spacer(Modifier.height(3.dp))
         Text(
             value,
-            fontSize = AppText.Body,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = if (compactCoord) AppText.Secondary else AppText.Primary,
+            lineHeight = if (compactCoord) AppText.SecondaryLine else AppText.PrimaryLine,
+            style = if (compactCoord) AppTnum.coord else AppTnum.style,
+            color = colors.text1,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1444,23 +1464,23 @@ private fun GridCard(
 ) {
     if (rows.isEmpty()) return
     InfoCard(modifier) {
-        Column(Modifier.padding(horizontal = 14.dp).padding(top = 10.dp, bottom = 10.dp)) {
+        Column(Modifier.padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)) {
             ParamGrid(rows, tipKeys = setOf(ShootingParams.ROW_DEVICE))
         }
     }
 }
 
 /**
- * 两列等宽网格。
- *
- * 每一行**固定两个槽位**，而不是"有几个塞几个"：格子里的组件（尤其包了 TooltipBox 的那格）
- * 参与测量时不能反过来影响列宽，否则长名字那格会把右边那格挤掉，看着就像它单独占了一行。
+ * 两列等宽网格（12dp 垂直间距、16dp 水平间距）。
  */
 @Composable
 private fun ParamGrid(rows: List<Pair<String, String>>, tipKeys: Set<String> = emptySet()) {
     Column(Modifier.fillMaxWidth()) {
         rows.chunked(2).forEach { line ->
-            Row(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
                 repeat(2) { i ->
                     Box(Modifier.weight(1f)) {
                         line.getOrNull(i)?.let { row ->
@@ -1477,40 +1497,86 @@ private fun ParamGrid(rows: List<Pair<String, String>>, tipKeys: Set<String> = e
     }
 }
 
-/** 文件信息：格式/大小/分辨率/色彩空间 + 存储路径（右侧一个复制） */
+/** 文件信息：格式/大小/分辨率/色彩空间 + 存储路径（13sp Monospace + 右侧 34dp 复制按钮） */
 @Composable
 private fun FileCard(item: PhotoItem, onCopyPath: () -> Unit) {
+    val colors = AppColor.colors
     val rows = item.params.groups()
         .firstOrNull { it.title == ShootingParams.GROUP_IMAGE }?.rows
         .orEmpty()
     InfoCard(Modifier.padding(top = SHEET_GAP)) {
-        Column(Modifier.padding(horizontal = 14.dp).padding(top = 10.dp)) {
+        Column(Modifier.padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)) {
             ParamGrid(rows)
-        }
-        // 存储路径：不放"复制"按钮，整块长按复制（路径本身很长，按钮挤在右边只会让它更窄）
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp)
-                .padding(top = 2.dp, bottom = 10.dp)
-                .pointerInput(item.path) {
-                    detectTapGestures(onLongPress = { onCopyPath() })
+            Spacer(Modifier.height(10.dp))
+            AppDivider()
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(item.path) {
+                        detectTapGestures(onLongPress = { onCopyPath() })
+                    },
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "存储路径",
+                        fontSize = AppText.Micro,
+                        lineHeight = AppText.MicroLine,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.text3
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        item.path,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.text2
+                    )
                 }
-                .padding(vertical = 4.dp)
-        ) {
-            Text(
-                "存储路径",
-                fontSize = AppText.Label,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                item.path,
-                fontSize = AppText.Label,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = AppText.Emphasis
-            )
+                val copyInteraction = remember { MutableInteractionSource() }
+                val copyPressed by copyInteraction.collectIsPressedAsState()
+                val copyShape = RoundedCornerShape(AppRadius.icon)
+                Box(
+                    modifier = Modifier
+                        .padding(top = 14.dp)
+                        .size(34.dp)
+                        .clip(copyShape)
+                        .background(if (copyPressed) colors.surfacePressed else colors.surfaceCard)
+                        .border(0.5.dp, colors.line, copyShape)
+                        .clickable(
+                            interactionSource = copyInteraction,
+                            indication = null,
+                            onClick = onCopyPath
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(Modifier.size(14.dp)) {
+                        val s = size.minDimension
+                        val stroke = Stroke(width = s * 0.09f)
+                        drawRoundRect(
+                            color = colors.text2,
+                            topLeft = Offset(s * 0.34f, s * 0.34f),
+                            size = Size(s * 0.56f, s * 0.56f),
+                            cornerRadius = CornerRadius(s * 0.14f),
+                            style = stroke
+                        )
+                        val backPath = androidx.compose.ui.graphics.Path().apply {
+                            moveTo(s * 0.66f, s * 0.18f)
+                            lineTo(s * 0.24f, s * 0.18f)
+                            quadraticTo(s * 0.14f, s * 0.18f, s * 0.14f, s * 0.28f)
+                            lineTo(s * 0.14f, s * 0.68f)
+                        }
+                        drawPath(
+                            path = backPath,
+                            color = colors.text2,
+                            style = Stroke(width = s * 0.09f, cap = StrokeCap.Round)
+                        )
+                    }
+                }
+            }
         }
     }
 }

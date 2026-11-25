@@ -59,9 +59,14 @@ fun AlbumList(
         columns = GridCells.Fixed(2),
         state = state,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 16.dp + bottomInset),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            start = AppSize.pageMargin,
+            end = AppSize.pageMargin,
+            top = 8.dp,
+            bottom = 16.dp + bottomInset
+        ),
+        horizontalArrangement = Arrangement.spacedBy(AppSize.cardGap),
+        verticalArrangement = Arrangement.spacedBy(AppSize.cardGap)
     ) {
         items(albums, key = { it.key }) { album ->
             AlbumCard(album, onClick = { onOpen(album) })
@@ -71,6 +76,7 @@ fun AlbumList(
 
 @Composable
 private fun AlbumCard(album: AlbumEntry, onClick: () -> Unit) {
+    val colors = AppColor.colors
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(AppRadius.card))
@@ -81,12 +87,10 @@ private fun AlbumCard(album: AlbumEntry, onClick: () -> Unit) {
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .clip(RoundedCornerShape(AppRadius.card))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .background(colors.surfaceCard)
         ) {
             val cover = album.coverPath
             if (cover != null) {
-                // 封面格子一格约 555px，必须按 640 档取 —— 用网格那个 320 档会放大 1.7 倍，
-                // 一眼就是糊的（封面是相册页的脸面，这里不省）
                 val bmp = rememberImage(cover, ImageLoader.COVER_PX)
                 if (bmp != null) {
                     Image(
@@ -100,18 +104,18 @@ private fun AlbumCard(album: AlbumEntry, onClick: () -> Unit) {
                         CircularProgressIndicator(
                             strokeWidth = 1.5.dp,
                             modifier = Modifier.size(16.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            color = colors.text4
                         )
                     }
                 }
             } else {
-                // 「全部照片」这类虚拟相册没有封面
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
                         "全部",
                         fontSize = AppText.Title,
-                        fontWeight = FontWeight.Light,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        lineHeight = AppText.TitleLine,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.text3
                     )
                 }
             }
@@ -126,58 +130,69 @@ private fun AlbumCard(album: AlbumEntry, onClick: () -> Unit) {
                             listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
                         )
                     )
-                    .padding(start = 9.dp, end = 9.dp, top = 22.dp, bottom = 7.dp)
+                    .padding(start = 10.dp, end = 10.dp, top = 22.dp, bottom = 8.dp)
             ) {
                 Column {
                     Text(
                         album.name,
-                        fontSize = AppText.Label,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine,
+                        fontWeight = FontWeight.Medium,
                         color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         "${album.photoCount} 项",
-                        fontSize = AppText.Caption,
-                        color = Color.White.copy(alpha = 0.78f)
+                        style = AppTnum.micro,
+                        color = Color.White.copy(alpha = 0.80f)
                     )
                 }
             }
         }
 
         // 同名目录（DCIM/WeChat 与 Pictures/WeChat）靠这行区分
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(4.dp))
         if (album.subPath != album.name) {
             Text(
                 album.subPath,
-                fontSize = AppText.Caption,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = AppText.Micro,
+                lineHeight = AppText.MicroLine,
+                color = colors.text3,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 2.dp)
             )
         } else {
-            Spacer(Modifier.height(11.dp))
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
 
 /** 相册列表为空时 */
 @Composable
-fun AlbumEmptyState(title: String, detail: String, action: String?, onAction: () -> Unit) {    Column(
+fun AlbumEmptyState(title: String, detail: String, action: String?, onAction: () -> Unit) {
+    val colors = AppColor.colors
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(28.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(title, fontSize = AppText.Emphasis, fontWeight = FontWeight.SemiBold)
+        Text(
+            title,
+            fontSize = AppText.Primary,
+            lineHeight = AppText.PrimaryLine,
+            fontWeight = FontWeight.Medium,
+            color = colors.text1
+        )
         Spacer(Modifier.height(8.dp))
         Text(
             detail,
-            fontSize = AppText.Label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            fontSize = AppText.Secondary,
+            lineHeight = AppText.SecondaryLine,
+            color = colors.text3
         )
         if (action != null) {
             Spacer(Modifier.height(16.dp))
@@ -186,17 +201,12 @@ fun AlbumEmptyState(title: String, detail: String, action: String?, onAction: ()
     }
 }
 
-/**
- * 加载中的占位：只有一个转圈，**不摆任何文案**。
- *
- * 「正在读取…」「正在建立索引…」这类提示只会让人盯着等文字，
- * 而现在扫描是流式的 —— 读到几张就先显示几张，空白处自然会很快被填上。
- */
 @Composable
 fun LoadingPane() {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(
             strokeWidth = 2.5.dp,
+            color = AppColor.colors.primary,
             modifier = Modifier.size(28.dp)
         )
     }

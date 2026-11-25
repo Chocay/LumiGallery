@@ -18,8 +18,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,8 +53,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
@@ -62,24 +65,13 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -99,9 +91,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
+import androidx.compose.material3.Scaffold
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -804,17 +796,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         TimeResolver.resolve(p, 0L, followShot = false)
 
     /**
-     * 轻提示。
-     *
-     * 单张写入成功、清空成功这类「看一眼就够了」的反馈走这里：
-     * 弹窗要点一下才消失，而用户此时正看着刚改完的那张照片，多一次点击就是打断。
-     * 需要解释原因（失败、部分成功）的仍然用 [message] 弹窗 —— 那种信息量 toast 显示不下。
+     * 暗色悬浮 Toast（#14161A 92% 透明度，10dp 圆角，13sp 白字）。
      */
-    fun toast(text: String) {
-        // 长一点的信息（写失败原因、警告）给 LONG，否则 SHORT 还没看完就没了
-        val dur = if (text.length > 24) android.widget.Toast.LENGTH_LONG
-        else android.widget.Toast.LENGTH_SHORT
-        android.widget.Toast.makeText(ctx, text, dur).show()
+    var toastData by remember { mutableStateOf<AppToastData?>(null) }
+    var toastSeq by remember { mutableStateOf(0L) }
+    fun toast(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+        val dur = if (text.length > 24 || actionLabel != null) 3400L else 2600L
+        toastData = AppToastData(++toastSeq, text, actionLabel, onAction, dur)
     }
 
     /**
@@ -2279,6 +2267,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // 一万张的网格重新组合一次要重建一万条的 entries、再组合几十个格子，
     // 那一下正好压在返回动画的第一帧上 —— 现在它被压下去时只是停到屏幕外，回来时原地滑回。
     // 只保活这一页，是因为它没有地图（进程内只有一个 MapView，两页同时要会互相摘走）。
+    val appColors = AppColor.colors
+    Box(Modifier.fillMaxSize()) {
     SlideStack(
         state = currentRoute,
         forward = navForward,
@@ -2446,15 +2436,14 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     }
 
                     AppRoute.PREVIEW -> {
-                        // 逐条预览：从补全面板按进来，返回栈自己会把它送回去
                         val previewPlan = gpsPlan
                         if (previewPlan == null) {
-                            // 计划正在补算（见上面那个 LaunchedEffect）：别留白屏，给一句提示
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(
                                     "正在计算…",
-                                    fontSize = AppText.Label,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    fontSize = AppText.Secondary,
+                                    lineHeight = AppText.SecondaryLine,
+                                    color = appColors.text3
                                 )
                             }
                         } else GpsPreviewScreen(
@@ -2553,7 +2542,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         val plan = gpsPlan
                         if (plan == null) {
                             PanelScaffold(title = "补全位置", onBack = { back() }) {
-                                Text("正在计算…", fontSize = AppText.Label, modifier = Modifier.padding(24.dp))
+                                Text(
+                                    "正在计算…",
+                                    fontSize = AppText.Secondary,
+                                    lineHeight = AppText.SecondaryLine,
+                                    color = appColors.text3,
+                                    modifier = Modifier.padding(24.dp)
+                                )
                             }
                         } else {
                             // 统计只看当前列表：按钮上写多少张，就真改多少张
@@ -2709,13 +2704,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             // 手势条后面就只剩一块页面背景 —— 看着就是「底部多了条白条、没沉浸」。
                             contentWindowInsets = WindowInsets(0, 0, 0, 0),
                             topBar = {
-                                // 和其它页面共用 AppTopBar：统一 56dp 高、导航图标位、左右边距
                                 AppTopBar(
                                     modifier = Modifier
-                                        .background(MaterialTheme.colorScheme.background)
+                                        .background(appColors.surfaceChrome)
                                         .statusBarsPadding(),
-                                    // 首页（无相册、非多选）没有返回/叉图标，标题直接贴左，不留空图标位；
-                                    // 多选态是叉、相册内是返回箭头，这两种要保留 48dp 图标位
                                     navIconSpace = selectionMode || album != null,
                                     title = {
                                         Text(
@@ -2726,22 +2718,23 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                             },
                                             fontWeight = FontWeight.Medium,
                                             fontSize = AppText.Title,
+                                            lineHeight = AppText.TitleLine,
+                                            style = AppTnum.style,
+                                            color = appColors.text1,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     },
                                     navigationIcon = {
                                         when {
-                                            // 退出多选用一个叉，和其他页面的返回箭头区分开：
-                                            // 箭头是"回上一层"，叉是"结束当前这个临时状态"
-                                            selectionMode -> IconButton(onClick = { exitSelection() }) {
+                                            selectionMode -> AppTopBarIconButton(onClick = { exitSelection() }) {
                                                 Icon(
                                                     Icons.Filled.Close,
                                                     contentDescription = "退出多选"
                                                 )
                                             }
 
-                                            album != null -> IconButton(onClick = { backToAlbums() }) {
+                                            album != null -> AppTopBarIconButton(onClick = { backToAlbums() }) {
                                                 Icon(
                                                     Icons.AutoMirrored.Filled.ArrowBack,
                                                     contentDescription = "返回相册"
@@ -2753,85 +2746,58 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                     },
                                     actions = {
                                         if (selectionMode) {
-                                            // 批量动作统一放底栏，顶栏只留「选中范围 + 全选」。
-                                            // 图标本身就是状态：蓝色 = 已经全选，再点一下变回普通色 = 取消全选
                                             val allSelected = ordered.isNotEmpty() &&
                                                 ordered.all { it.path in selection }
-                                            IconButton(onClick = { selectAllVisible(!allSelected) }) {
+                                            AppTopBarIconButton(onClick = { selectAllVisible(!allSelected) }) {
                                                 ChecklistIcon(
                                                     allSelected = allSelected,
-                                                    tint = if (allSelected) MaterialTheme.colorScheme.primary
-                                                    else MaterialTheme.colorScheme.onSurface
+                                                    tint = if (allSelected) appColors.primary else appColors.text1
                                                 )
                                             }
                                         } else {
                                             if (album != null) {
-                                                // 看足迹、补位置、清推断位置都跟「位置」有关，合成一个菜单：
-                                                // 顶栏已经挤了，再拆开就放不下
                                                 Box {
-                                                    TextButton(
-                                                        onClick = { locMenuOpen = true },
+                                                    AppTopBarTextAction(
+                                                        text = "位置",
                                                         enabled = albumPhotos.isNotEmpty() && !applying && !renaming && !gpsWorking,
-                                                        // 文字不染主色：跟其他顶栏按钮一致，图标已经足够提示
-                                                        colors = ButtonDefaults.textButtonColors(
-                                                            contentColor = MaterialTheme.colorScheme.onSurface,
-                                                            disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                                                        ),
-                                                        contentPadding = PaddingValues(start = 6.dp, end = 8.dp)
-                                                    ) {
-                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        color = appColors.text1,
+                                                        leadingIcon = {
                                                             Icon(
                                                                 Icons.Filled.LocationOn,
                                                                 contentDescription = null,
-                                                                modifier = Modifier.size(18.dp)
+                                                                modifier = Modifier.size(16.dp)
                                                             )
-                                                            Spacer(Modifier.width(4.dp))
-                                                            Text("位置", fontSize = AppText.Body)
-                                                        }
-                                                    }
-                                                    DropdownMenu(
+                                                        },
+                                                        onClick = { locMenuOpen = true }
+                                                    )
+                                                    AppDropdownMenu(
                                                         expanded = locMenuOpen,
-                                                        onDismissRequest = { locMenuOpen = false },
-                                                        shape = RoundedCornerShape(AppRadius.menu),
-                                                        containerColor = MaterialTheme.colorScheme.surface,
-                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                                        onDismissRequest = { locMenuOpen = false }
                                                     ) {
-                                                        DropdownMenuItem(
-                                                            text = { Text("查看地图足迹", fontSize = AppText.Body) },
-                                                            // 一张带坐标的都没有时，连不成线
+                                                        AppDropdownMenuItem(
+                                                            text = "查看地图足迹",
                                                             enabled = albumPhotos.any { it.params.hasGps },
                                                             onClick = {
                                                                 locMenuOpen = false
                                                                 openTrail(
-                                                                    // 菜单是按「这个相册里有坐标」亮的；当前筛选
-                                                                    // 恰好把有坐标的都筛掉了就退回整个相册，
-                                                                    // 否则点进来只换来一句「没有带位置的照片」
                                                                     if (ordered.any { it.params.hasGps }) ordered
                                                                     else albumPhotos,
                                                                     (album?.name ?: "照片") + " 足迹"
                                                                 )
                                                             }
                                                         )
-                                                        DropdownMenuItem(
-                                                            text = { Text("补全拍摄位置", fontSize = AppText.Body) },
-                                                            // 没有锚点就推不出任何东西
+                                                        AppDropdownMenuItem(
+                                                            text = "补全拍摄位置",
                                                             enabled = albumPhotos.any { it.params.hasGps } && !gpsWorking,
                                                             onClick = {
                                                                 locMenuOpen = false
                                                                 openGpsSheet()
                                                             }
                                                         )
-                                                        HorizontalDivider()
-                                                        DropdownMenuItem(
-                                                            text = {
-                                                                Text(
-                                                                    "清除本相册的位置",
-                                                                    fontSize = AppText.Body,
-                                                                    color = MaterialTheme.colorScheme.error
-                                                                )
-                                                            },
-                                                            // 故意不禁用：没有可清项时也要点得动，
-                                                            // 否则用户只会觉得「按了没反应」
+                                                        AppDropdownDivider()
+                                                        AppDropdownMenuItem(
+                                                            text = "清除本相册的位置",
+                                                            danger = true,
                                                             enabled = !gpsWorking,
                                                             onClick = {
                                                                 locMenuOpen = false
@@ -2840,7 +2806,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                 if (inferred.isEmpty() && manual.isEmpty()) {
                                                                     toast("此相册没有可清除的位置")
                                                                 } else {
-                                                                    // 默认只清推断的：手动选点是人自己挑的，得单独勾
                                                                     clearPickInferred = inferred.isNotEmpty()
                                                                     clearPickManual = false
                                                                     clearAllPending = inferred + manual
@@ -2850,48 +2815,34 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                     }
                                                 }
                                             }
-                                            // 「多选」入口只剩长按（底栏右侧那句提示），顶栏不再摆同义按钮
                                             if (album != null) {
-                                                // 排序：按钮上的箭头是**当前**方向，点开是四种排序方式；
-                                                // 点当前那一项换方向，点别的项换方式。箭头只画在生效的那一行前面
                                                 Box {
-                                                    IconButton(onClick = { sortMenuOpen = true }) {
+                                                    AppTopBarIconButton(onClick = { sortMenuOpen = true }) {
                                                         Icon(
                                                             if (newestFirst) Icons.Filled.KeyboardArrowDown
                                                             else Icons.Filled.KeyboardArrowUp,
                                                             contentDescription = "排序方式：${sortKey.label}"
                                                         )
                                                     }
-                                                    DropdownMenu(
+                                                    AppDropdownMenu(
                                                         expanded = sortMenuOpen,
-                                                        onDismissRequest = { sortMenuOpen = false },
-                                                        shape = RoundedCornerShape(AppRadius.menu),
-                                                        containerColor = MaterialTheme.colorScheme.surface,
-                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                                        onDismissRequest = { sortMenuOpen = false }
                                                     ) {
                                                         SortKey.entries.forEach { k ->
                                                             val active = k == sortKey
-                                                            DropdownMenuItem(
-                                                                text = {
-                                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                                        // 只在当前项画箭头，其余留等宽空位，
-                                                                        // 四行文字才对得齐
-                                                                        Box(Modifier.width(22.dp)) {
-                                                                            if (active) {
-                                                                                Icon(
-                                                                                    if (newestFirst) Icons.Filled.KeyboardArrowDown
-                                                                                    else Icons.Filled.KeyboardArrowUp,
-                                                                                    contentDescription = null,
-                                                                                    tint = MaterialTheme.colorScheme.primary
-                                                                                )
-                                                                            }
+                                                            AppDropdownMenuItem(
+                                                                text = k.label,
+                                                                leading = {
+                                                                    Box(Modifier.width(20.dp)) {
+                                                                        if (active) {
+                                                                            Icon(
+                                                                                if (newestFirst) Icons.Filled.KeyboardArrowDown
+                                                                                else Icons.Filled.KeyboardArrowUp,
+                                                                                contentDescription = null,
+                                                                                tint = appColors.primary,
+                                                                                modifier = Modifier.size(18.dp)
+                                                                            )
                                                                         }
-                                                                        Text(
-                                                                            k.label,
-                                                                            fontSize = AppText.Body,
-                                                                            color = if (active) MaterialTheme.colorScheme.primary
-                                                                            else MaterialTheme.colorScheme.onSurface
-                                                                        )
                                                                     }
                                                                 },
                                                                 onClick = {
@@ -2903,9 +2854,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                     }
                                                 }
                                             } else {
-                                                // 「设置」只在首页有：相册里要的是看图/改图的动作，
-                                                // 设置是全局的，退出去再进更符合直觉
-                                                IconButton(onClick = { go(AppRoute.SETTINGS) }) {
+                                                AppTopBarIconButton(onClick = { go(AppRoute.SETTINGS) }) {
                                                     Icon(
                                                         Icons.Filled.Settings,
                                                         contentDescription = "设置"
@@ -2938,6 +2887,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         // 下拉刷新有它自己的转圈，再叠一条线只是多一处闪，所以让开
                                         if (indexing || loadingAlbum) {
                                             LinearProgressIndicator(
+                                                color = appColors.primary,
+                                                trackColor = appColors.line,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .height(3.dp)
@@ -3098,6 +3049,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 }
 
     }
+    AppToastHost(
+        toast = toastData,
+        onDismiss = { toastData = null },
+        modifier = Modifier.zIndex(99f)
+    )
+    }
 
     // 进度对话框只服务批量操作；单张（progressTotal 被清零）不弹
     if (gpsWorking && progressTotal > 0) {
@@ -3221,36 +3178,37 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             AppAlertDialog(
                 onDismissRequest = { outcome = null },
                 title = {
-                    Text(if (r.fail == 0) "时间已写入" else "部分写入失败", fontSize = AppText.Emphasis)
+                    Text(if (r.fail == 0) "时间已写入" else "部分写入失败")
                 },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                        // 正文统一 14sp：之前 13/12/13 混着，看着碎。
                         Text(
                             if (r.fail > 0) "已写入 ${r.ok} 项时间，${r.fail} 项失败"
                             else "已写入 ${r.ok} 项时间",
-                            fontSize = AppText.Body
+                            style = AppTnum.primary,
+                            color = appColors.text2
                         )
                         if (warned.isNotEmpty()) {
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 "${warned.size} 项只写入了一部分：",
-                                fontSize = AppText.Body,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = AppTnum.secondary,
+                                color = appColors.text3
                             )
                             warned.take(6).forEach {
                                 Text(
                                     "· ${it.name}：${it.warning}",
-                                    fontSize = AppText.Body,
-                                    color = Color(0xFFB26A00),
+                                    fontSize = AppText.Secondary,
+                                    lineHeight = AppText.SecondaryLine,
+                                    color = appColors.badgeWarnFg,
                                     modifier = Modifier.padding(top = 2.dp)
                                 )
                             }
                             if (warned.size > 6) {
                                 Text(
                                     "· 另有 ${warned.size - 6} 项同类情况",
-                                    fontSize = AppText.Body,
-                                    color = Color(0xFFB26A00),
+                                    style = AppTnum.secondary,
+                                    color = appColors.badgeWarnFg,
                                     modifier = Modifier.padding(top = 2.dp)
                                 )
                             }
@@ -3259,14 +3217,16 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 "写入失败：",
-                                fontSize = AppText.Body,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                fontSize = AppText.Secondary,
+                                lineHeight = AppText.SecondaryLine,
+                                color = appColors.text3
                             )
                             r.failedNames.take(6).forEach {
                                 Text(
                                     "· $it",
-                                    fontSize = AppText.Body,
-                                    color = MaterialTheme.colorScheme.error,
+                                    fontSize = AppText.Secondary,
+                                    lineHeight = AppText.SecondaryLine,
+                                    color = appColors.danger,
                                     modifier = Modifier.padding(top = 2.dp)
                                 )
                             }
@@ -3274,7 +3234,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { outcome = null }) { Text("知道了") }
+                    AppButton("知道了", onClick = { outcome = null }, fillWidth = true)
                 }
             )
         }
@@ -3290,13 +3250,14 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         }
         AppAlertDialog(
             onDismissRequest = { clearAllPending = null },
-            title = { Text("清除本相册的位置？", fontSize = AppText.Emphasis) },
+            title = { Text("清除本相册的位置？") },
             text = {
                 Column {
                     Text(
                         "原图自带的位置不在清除范围内，只清除本应用写入的位置信息。",
-                        fontSize = AppText.Label,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = appColors.text2
                     )
                     Spacer(Modifier.height(10.dp))
                     ClearPickRow(
@@ -3316,19 +3277,21 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(
+                AppButton(
+                    text = if (chosen.isEmpty()) "选择要清除的" else "清除 ${chosen.size} 张",
                     onClick = { runClearPositions(chosen) },
-                    enabled = chosen.isNotEmpty()
-                ) {
-                    Text(
-                        if (chosen.isEmpty()) "选择要清除的" else "清除 ${chosen.size} 张",
-                        color = if (chosen.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant
-                        else MaterialTheme.colorScheme.error
-                    )
-                }
+                    enabled = chosen.isNotEmpty(),
+                    style = AppButtonStyle.Danger,
+                    fillWidth = true
+                )
             },
             dismissButton = {
-                TextButton(onClick = { clearAllPending = null }) { Text("取消") }
+                AppButton(
+                    text = "取消",
+                    onClick = { clearAllPending = null },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
             }
         )
     }
@@ -3337,36 +3300,43 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     clearLocPending?.let { item ->
         AppAlertDialog(
             onDismissRequest = { clearLocPending = null },
-            title = { Text("清除此照片的位置？", fontSize = AppText.Emphasis) },
+            title = { Text("清除此照片的位置？") },
             text = {
                 Column {
                     Text(
                         item.name,
-                        fontSize = AppText.Label,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = appColors.text3
                     )
                     Spacer(Modifier.height(6.dp))
-                    Text(
-                        "会删掉文件里的经纬度和来源标记，恢复成没有位置。",
-                        fontSize = AppText.Label
-                    )
+                    Text("会删掉文件里的经纬度和来源标记，恢复成没有位置。")
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "现在的位置来源于「${item.params.gpsSourceLabel ?: "未知"}」。",
-                        fontSize = AppText.Label,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = appColors.text3
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { runClearLocation(item) }) {
-                    Text("清空", color = MaterialTheme.colorScheme.error)
-                }
+                AppButton(
+                    text = "清空",
+                    onClick = { runClearLocation(item) },
+                    style = AppButtonStyle.Danger,
+                    fillWidth = true
+                )
             },
             dismissButton = {
-                TextButton(onClick = { clearLocPending = null }) { Text("取消") }
+                AppButton(
+                    text = "取消",
+                    onClick = { clearLocPending = null },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
             }
         )
     }
@@ -3380,39 +3350,45 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         val moved = willWrite.count { gpsOverrides[it.first.path] != null }
         AppAlertDialog(
             onDismissRequest = { gpsWriteConfirm = false },
-            title = { Text("写入 ${willWrite.size} 张照片的位置？", fontSize = AppText.Emphasis) },
+            title = { Text("写入 ${willWrite.size} 张照片的位置？") },
             text = {
                 Column {
-                    Text(
-                        "只会改文件里的经纬度等位置信息",
-                        fontSize = AppText.Label
-                    )
+                    Text("只会改文件里的经纬度等位置信息")
                     if (low > 0) {
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "其中 $low 张是低置信结果（面板里启用了「也写入低置信结果」）。",
-                            fontSize = AppText.Label,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = AppTnum.secondary,
+                            color = appColors.text3
                         )
                     }
                     if (moved > 0) {
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "其中 $moved 张用的是地图上手动调整的位置。",
-                            fontSize = AppText.Label,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = AppTnum.secondary,
+                            color = appColors.text3
                         )
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    gpsWriteConfirm = false
-                    runGpsFill(ordered)
-                }) { Text("写入") }
+                AppButton(
+                    text = "写入",
+                    onClick = {
+                        gpsWriteConfirm = false
+                        runGpsFill(ordered)
+                    },
+                    fillWidth = true
+                )
             },
             dismissButton = {
-                TextButton(onClick = { gpsWriteConfirm = false }) { Text("取消") }
+                AppButton(
+                    text = "取消",
+                    onClick = { gpsWriteConfirm = false },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
             }
         )
     }
@@ -3423,66 +3399,76 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         val sample = list.firstOrNull()
         AppAlertDialog(
             onDismissRequest = { deletePending = null },
-            title = { Text(if (n == 1) "删除这 1 项？" else "删除 $n 项？", fontSize = AppText.Emphasis) },
+            title = { Text(if (n == 1) "删除这 1 项？" else "删除 $n 项？") },
             text = {
                 Column {
                     if (n == 1 && sample != null) {
                         Text(
                             sample.name,
-                            fontSize = AppText.Label,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = appColors.text3
                         )
                         Spacer(Modifier.height(6.dp))
                     }
-                    Text(
-                        "会移到回收站，可在 设置 → 回收站 恢复。",
-                        fontSize = AppText.Label
-                    )
+                    Text("会移到回收站，可在 设置 → 回收站 恢复。")
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "彻底删除才不可恢复。",
-                        fontSize = AppText.Label,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = appColors.text3
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { doDelete(list) }) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
-                }
+                AppButton(
+                    text = "删除",
+                    onClick = { doDelete(list) },
+                    style = AppButtonStyle.Danger,
+                    fillWidth = true
+                )
             },
             dismissButton = {
-                TextButton(onClick = { deletePending = null }) { Text("取消") }
+                AppButton(
+                    text = "取消",
+                    onClick = { deletePending = null },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
             }
         )
     }
 
-    // ---- 回收站里彻底删除的确认（删了就找不回来，必须问一次） ----
+    // ---- 回收站里彻底删除的确认 ----
     purgePending?.let { list ->
         AppAlertDialog(
             onDismissRequest = { purgePending = null },
             title = {
-                Text(
-                    if (list.size == 1) "彻底删除这 1 项？" else "彻底删除 ${list.size} 项？",
-                    fontSize = AppText.Emphasis
+                Text(if (list.size == 1) "彻底删除这 1 项？" else "彻底删除 ${list.size} 项？")
+            },
+            text = { Text("删除后无法找回") },
+            confirmButton = {
+                AppButton(
+                    text = "删除",
+                    onClick = { runTrashAction(TrashBin.Action.PURGE, list) },
+                    style = AppButtonStyle.Danger,
+                    fillWidth = true
                 )
             },
-            text = { Text("删除后无法找回", fontSize = AppText.Label) },
-            confirmButton = {
-                TextButton(onClick = { runTrashAction(TrashBin.Action.PURGE, list) }) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
-                }
-            },
             dismissButton = {
-                TextButton(onClick = { purgePending = null }) { Text("取消") }
+                AppButton(
+                    text = "取消",
+                    onClick = { purgePending = null },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
             }
         )
     }
 
-    // 「写完了 / 没写成」这类信息不再弹窗：读一眼就够，没必要再点一下「好」。
-    // 统一走 toast（长的走 LENGTH_LONG），操作完直接回到原来的界面。
     LaunchedEffect(message) {
         val m = message ?: return@LaunchedEffect
         message = null
@@ -3493,7 +3479,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     diagText?.let { t ->
         AppAlertDialog(
             onDismissRequest = { diagText = null },
-            title = { Text("诊断信息", fontSize = AppText.Emphasis) },
+            title = { Text("诊断信息") },
             text = {
                 Column(
                     Modifier
@@ -3503,25 +3489,34 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     SelectionContainer {
                         Text(
                             t,
-                            fontSize = AppText.Caption,
-                            lineHeight = 15.sp,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
                             fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = appColors.text2
                         )
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-                        as? android.content.ClipboardManager
-                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("诊断", t))
-                    diagText = null
-                    message = "已复制"
-                }) { Text("复制") }
+                AppButton(
+                    text = "复制",
+                    onClick = {
+                        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                            as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("诊断", t))
+                        diagText = null
+                        message = "已复制"
+                    },
+                    fillWidth = true
+                )
             },
             dismissButton = {
-                TextButton(onClick = { diagText = null }) { Text("关闭") }
+                AppButton(
+                    text = "关闭",
+                    onClick = { diagText = null },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
             }
         )
     }
@@ -3555,65 +3550,42 @@ private fun KeywordBar(
     total: Int,
     onKeyword: (String) -> Unit
 ) {
-    Row(
+    val colors = AppColor.colors
+    AppTextField(
+        value = keyword,
+        onValueChange = onKeyword,
+        placeholder = "按文件名搜索，空格分隔多个关键词",
+        textStyle = TextStyle(fontSize = AppText.Primary, lineHeight = AppText.PrimaryLine),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 10.dp, end = 10.dp, top = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        BasicTextField(
-            value = keyword,
-            onValueChange = onKeyword,
-            singleLine = true,
-            textStyle = TextStyle(fontSize = AppText.Body, color = MaterialTheme.colorScheme.onSurface),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            modifier = Modifier.weight(1f),
-            decorationBox = { inner ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(AppSize.field)
-                        .background(
-                            MaterialTheme.colorScheme.surfaceVariant,
-                            RoundedCornerShape(AppRadius.ctrl)
+            .padding(horizontal = AppSize.pageMargin, vertical = 6.dp),
+        trailing = if (keyword.isNotEmpty()) {
+            {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "$hits / $total",
+                        style = AppTnum.secondary,
+                        color = colors.text3
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .clickable { onKeyword("") },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "清空",
+                            tint = colors.text3,
+                            modifier = Modifier.size(16.dp)
                         )
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(Modifier.weight(1f)) {
-                        if (keyword.isEmpty()) {
-                            Text(
-                                "按文件名搜索，空格分隔多个关键词",
-                                fontSize = AppText.Label,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        inner()
-                    }
-                    if (keyword.isNotEmpty()) {
-                        Text(
-                            "$hits / $total",
-                            fontSize = AppText.Label,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Box(
-                            Modifier
-                                .clickable { onKeyword("") }
-                                .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
-                        ) {
-                            Text(
-                                "×",
-                                fontSize = AppText.Emphasis,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
                 }
             }
-        )
-    }
+        } else null
+    )
 }
 
 @Composable
@@ -3626,18 +3598,15 @@ private fun FilterBar(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = AppSize.pageMargin, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         PhotoFilter.entries.forEach { f ->
             AppChip(
                 selected = filter == f,
                 onClick = { onFilter(f) }
             ) {
-                Text(
-                    "${f.label} ${counts[f] ?: 0}",
-                    fontSize = AppText.Label
-                )
+                Text("${f.label} ${counts[f] ?: 0}", maxLines = 1, softWrap = false)
             }
         }
     }
@@ -3724,82 +3693,103 @@ private fun GalleryBottomBar(
     onSetTime: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val colors = AppColor.colors
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = AppSize.pageMargin)
             .navigationBarsPadding()
             .padding(bottom = 8.dp),
         shape = RoundedCornerShape(AppRadius.card),
-        // 浮在照片上的底栏：用白卡（不是半透明页面灰），照片从底下穿过时边界仍然干净
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        color = colors.surfaceCard.copy(alpha = 0.98f),
+        border = BorderStroke(0.5.dp, colors.line),
         shadowElevation = 2.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(BAR_HEIGHT)
-                .padding(start = 14.dp, end = 14.dp),
+                .padding(horizontal = AppSize.cardPadH),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 左边只留一行：这条 bar 不写「教程」，第二行小字全是噪音
             Text(
                 if (selectionMode) "已选 $selected / $total" else "共 $total 项",
-                fontSize = AppText.Body,
-                lineHeight = 18.sp,
+                style = AppTnum.primary,
                 fontWeight = FontWeight.Medium,
+                color = colors.text1,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
             if (selectionMode) {
-                // 删除放最左：它是唯一不可逆的动作，和「重命名 / 设置时间」这两个可再做一次的动作
-                // 拉开一点距离，误触的顺序也就从「顺手点第二个」变成「要点最边上那个」
-                TextButton(
-                    onClick = onDelete,
+                BottomBarAction(
+                    text = "删除",
+                    color = colors.danger,
                     enabled = willApply > 0 && !applying,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) { Text("删除", fontSize = AppText.Emphasis, color = MaterialTheme.colorScheme.error) }
-                TextButton(
-                    onClick = onRename,
+                    onClick = onDelete
+                )
+                Spacer(Modifier.width(4.dp))
+                BottomBarAction(
+                    text = "重命名",
+                    color = colors.text1,
                     enabled = willApply > 0 && !applying && !renaming,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) { Text("重命名", fontSize = AppText.Emphasis) }
-                Spacer(Modifier.width(2.dp))
-                // 主操作也不再是实心蓝按钮：这一条是浮在照片上的浅色卡片，
-                // 里面再扣一块饱和色的块，既跳又抢眼。改用文字按钮 + 主色来强调就够了
-                TextButton(
-                    onClick = onSetTime,
+                    onClick = onRename
+                )
+                Spacer(Modifier.width(4.dp))
+                BottomBarAction(
+                    text = if (applying) "处理中" else "设置时间",
+                    color = colors.primary,
                     enabled = willApply > 0 && !applying,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        if (applying) "处理中" else "设置时间",
-                        fontSize = AppText.Emphasis,
-                        color = if (willApply > 0 && !applying) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                    )
-                }
+                    onClick = onSetTime
+                )
             } else {
-                // 没进多选时把入口提示放右边；进了多选，那里是三个动作按钮，不再重复提示
                 Text(
                     "长按可多选",
-                    fontSize = AppText.Label,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = colors.text3
                 )
             }
         }
     }
 }
 
-/**
- * 全屏二级页的外壳：顶部一行「返回图标 + 标题」，下面交给内容。
- *
- * 为什么不用 ModalBottomSheet：抽屉在子界面（逐条预览、地图、系统文件选择器）返回时
- * 会重新进入组合，于是先播一遍收起动画、再播一遍弹出动画 —— 看起来就是「消失又弹出」。
- * 换成普通页面之后，它在整个来回过程中一直都在，不存在重新进场。
- */
+@Composable
+private fun BottomBarAction(
+    text: String,
+    color: Color,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = AppColor.colors
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val shape = RoundedCornerShape(AppRadius.icon)
+    Box(
+        modifier = Modifier
+            .height(36.dp)
+            .clip(shape)
+            .background(if (pressed && enabled) colors.surfacePressed else Color.Transparent)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            fontSize = AppText.Primary,
+            lineHeight = AppText.PrimaryLine,
+            fontWeight = FontWeight.Medium,
+            color = if (enabled) color else colors.text4,
+            maxLines = 1
+        )
+    }
+}
+
 @Composable
 private fun PanelScaffold(
     title: String,
@@ -3807,16 +3797,17 @@ private fun PanelScaffold(
     onBack: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val colors = AppColor.colors
     androidx.activity.compose.BackHandler(onBack = onBack)
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(colors.surfaceChrome)
             .statusBarsPadding()
     ) {
         AppTopBar(
             navigationIcon = {
-                IconButton(onClick = onBack) {
+                AppTopBarIconButton(onClick = onBack) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "返回"
@@ -3825,18 +3816,23 @@ private fun PanelScaffold(
             },
             title = {
                 Column {
-                    Text(title, fontSize = AppText.Title, fontWeight = FontWeight.Medium)
+                    Text(
+                        title,
+                        fontSize = AppText.Title,
+                        lineHeight = AppText.TitleLine,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.text1
+                    )
                     subtitle?.let {
                         Text(
                             it,
-                            fontSize = AppText.Caption,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = AppTnum.micro,
+                            color = colors.text3
                         )
                     }
                 }
             }
         )
-        HorizontalDivider()
         content()
     }
 }
@@ -3903,38 +3899,45 @@ private fun SettingsScreen(
     onShowCrash: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenAbout: () -> Unit,
-    /** 滚动位置由外层持有：从回收站返回时，设置页不该跳回顶部 */
     scroll: ScrollState,
     onBack: () -> Unit
 ) {
+    val colors = AppColor.colors
     PanelScaffold(title = "设置", onBack = onBack) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scroll)
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(top = 12.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = AppSize.pageMargin, vertical = AppSize.cardGap),
+            verticalArrangement = Arrangement.spacedBy(AppSize.cardGap)
         ) {
             if (!hasAccess) {
                 SectionCard(title = "权限") {
-                    Text("需要「所有文件访问」权限才能修改文件中的时间与位置", fontSize = AppText.Label)
-                    Spacer(Modifier.height(8.dp))
-                    AppButton("去授权", onClick = onRequestAccess)
+                    Text(
+                        "需要「所有文件访问」权限才能修改文件中的时间与位置",
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = colors.text2
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    AppButton("去授权", onClick = onRequestAccess, fillWidth = true)
                 }
             }
 
             SectionCard(title = "回收站") {
-                AppButton("打开回收站", onClick = onOpenTrash, fillWidth = true)
+                AppButton("打开回收站", onClick = onOpenTrash, style = AppButtonStyle.Secondary, fillWidth = true)
             }
 
             SectionCard(title = "自动规则") {
                 Text(
                     "只有「设置时间」里手动填了修改时间，文件修改时间才会变。",
-                    fontSize = AppText.Label,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = colors.text3
                 )
+                Spacer(Modifier.height(10.dp))
+                AppDivider()
                 Spacer(Modifier.height(8.dp))
                 SwitchRow(
                     "以文件名推断为准",
@@ -3947,117 +3950,135 @@ private fun SettingsScreen(
             SectionCard(title = "诊断") {
                 Text(
                     "闪退堆栈会记在本地，可复制出来反馈。",
-                    fontSize = AppText.Label,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = colors.text3
                 )
                 Spacer(Modifier.height(4.dp))
-                TextButton(
-                    onClick = onShowCrash,
-                    contentPadding = PaddingValues(horizontal = 0.dp)
-                ) { Text("查看上次崩溃日志", fontSize = AppText.Body) }
+                AppTextLink(
+                    text = "查看上次崩溃日志",
+                    showChevron = true,
+                    onClick = onShowCrash
+                )
             }
 
             SectionCard(title = "关于") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(AppRadius.icon))
                         .clickable(onClick = onOpenAbout)
                         .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("关于时光修复机", fontSize = AppText.Body, modifier = Modifier.weight(1f))
+                    Text(
+                        "关于时光修复机",
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine,
+                        color = colors.text1,
+                        modifier = Modifier.weight(1f)
+                    )
                     Text(
                         "v${BuildConfig.VERSION_NAME}",
-                        fontSize = AppText.Label,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = AppTnum.secondary,
+                        color = colors.text3
                     )
-                    Spacer(Modifier.width(4.dp))
-                    Text("›", fontSize = AppText.Emphasis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "›",
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine,
+                        color = colors.text3
+                    )
                 }
             }
         }
     }
 }
 
-/** 关于页：常规 app 的「关于」该有的都有——是什么、什么版本、用了谁的 SDK、数据去哪了 */
 @Composable
 private fun AboutScreen(scroll: ScrollState, onBack: () -> Unit) {
+    val colors = AppColor.colors
     PanelScaffold(title = "关于", onBack = onBack) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scroll)
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(top = 12.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = AppSize.pageMargin, vertical = AppSize.cardGap),
+            verticalArrangement = Arrangement.spacedBy(AppSize.cardGap)
         ) {
             SectionCard(title = "应用信息") {
                 InfoRow("名称", "时光修复机")
+                AppDivider(modifier = Modifier.padding(vertical = 6.dp))
                 InfoRow("版本", BuildConfig.VERSION_NAME)
             }
 
             SectionCard(title = "功能") {
                 Text(
                     "修复照片与视频的拍摄时间、文件修改时间等，并为缺少位置的照片补全位置信息。",
-                    fontSize = AppText.Label,
-                    lineHeight = 19.sp
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = colors.text2
                 )
             }
 
             SectionCard(title = "第三方组件") {
-                Text("高德地图 SDK", fontSize = AppText.Label)
+                Text(
+                    "高德地图 SDK",
+                    fontSize = AppText.Primary,
+                    lineHeight = AppText.PrimaryLine,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.text1
+                )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "用于内置地图显示与地名查询，加载时会联网并请求高德服务器。"
-                    + "把当前视野或坐标发送给高德服务器。",
-                    fontSize = AppText.Label,
-                    lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                        + "把当前视野或坐标发送给高德服务器。",
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = colors.text3
                 )
             }
 
             SectionCard(title = "隐私") {
                 Text(
                     "照片、视频与其元数据均在本机处理，应用不会收集或上传照片内容；"
-                    + "联网仅用于加载内置地图（由高德提供）。"
-                    + "应用不含统计、广告或账号体系。",
-                    fontSize = AppText.Label,
-                    lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                        + "联网仅用于加载内置地图（由高德提供）。"
+                        + "应用不含统计、广告或账号体系。",
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = colors.text3
                 )
             }
         }
     }
 }
 
-/** 关于页的一行：左标签、右值 */
 @Composable
 private fun InfoRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    val colors = AppColor.colors
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Text(
             label,
-            fontSize = AppText.Label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = AppText.Micro,
+            lineHeight = AppText.MicroLine,
+            fontWeight = FontWeight.Medium,
+            color = colors.text3,
             modifier = Modifier.width(64.dp)
         )
-        Text(value, fontSize = AppText.Label, modifier = Modifier.weight(1f))
+        Text(
+            value,
+            style = AppTnum.primary,
+            color = colors.text1,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
-/**
- * 回收站：系统「最近删除」里的照片和视频。
- *
- * 每行只有「恢复」「删除」两个动作，且都要经系统确认框 —— 这里不再叠一层 App 内确认，
- * 否则连可逆的恢复都要点两次。
- */
-/**
- * 回收站：缩略图网格 + 多选。
- *
- * 一屏看得到图才认得出是哪张 —— 只列文件名的话，「删错了要恢复」这件事根本没法做。
- * 点一下看大图，多选态下点一下是勾选，两个动作靠 [multi] 区分。
- */
 @Composable
 private fun TrashScreen(
     entries: List<TrashBin.Entry>,
@@ -4069,6 +4090,7 @@ private fun TrashScreen(
     onPurge: (List<TrashBin.Entry>) -> Unit,
     onEmpty: () -> Unit
 ) {
+    val colors = AppColor.colors
     var multi by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var preview by remember { mutableStateOf<TrashBin.Entry?>(null) }
@@ -4083,14 +4105,19 @@ private fun TrashScreen(
     ) {
         when {
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    color = colors.primary,
+                    modifier = Modifier.size(24.dp)
+                )
             }
 
             entries.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     "回收站是空的",
-                    fontSize = AppText.Label,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    fontSize = AppText.Primary,
+                    lineHeight = AppText.PrimaryLine,
+                    color = colors.text3
                 )
             }
 
@@ -4098,40 +4125,44 @@ private fun TrashScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 6.dp),
+                        .height(44.dp)
+                        .background(colors.surfaceCard)
+                        .padding(horizontal = AppSize.cardPadH),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        if (multi) "已选 ${selected.size}" else "共 ${entries.size} 项",
-                        fontSize = AppText.Label,
+                        if (multi) "已选 ${selected.size} 项" else "共 ${entries.size} 项",
+                        style = AppTnum.secondary,
+                        color = colors.text2,
                         modifier = Modifier.weight(1f)
                     )
-                    if (multi) {
-                        TextButton(
-                            onClick = { multi = false; selected = emptySet() },
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) { Text("完成", fontSize = AppText.Label) }
-                    } else {
-                        TextButton(
-                            onClick = { multi = true },
-                            contentPadding = PaddingValues(horizontal = 8.dp)
-                        ) { Text("多选", fontSize = AppText.Label) }
-                    }
-                    TextButton(
-                        onClick = onEmpty,
-                        enabled = !working,
-                        contentPadding = PaddingValues(horizontal = 8.dp)
-                    ) { Text("清空", fontSize = AppText.Label, color = MaterialTheme.colorScheme.error) }
+                    AppTextLink(
+                        text = if (multi) "完成" else "多选",
+                        onClick = {
+                            if (multi) {
+                                multi = false
+                                selected = emptySet()
+                            } else {
+                                multi = true
+                            }
+                        }
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    AppTextLink(
+                        text = "清空",
+                        color = if (working) colors.text4 else colors.danger,
+                        onClick = { if (!working) onEmpty() }
+                    )
                 }
-                HorizontalDivider()
+                AppDivider()
 
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     state = state,
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    contentPadding = PaddingValues(AppSize.pageMargin),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(entries, key = { keyOf(it) }) { e ->
                         TrashTile(
@@ -4151,12 +4182,14 @@ private fun TrashScreen(
                 }
 
                 if (multi) {
+                    AppDivider()
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .background(colors.surfaceCard)
                             .navigationBarsPadding()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = AppSize.pageMargin, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         AppButton(
                             text = "恢复 ${chosen.count { it.canRestore }}",
@@ -4178,7 +4211,6 @@ private fun TrashScreen(
         }
     }
 
-    // 大图：缩略图太小，判断「是不是这张」得看到原图
     preview?.let { p ->
         Dialog(
             onDismissRequest = { preview = null },
@@ -4207,7 +4239,8 @@ private fun TrashScreen(
                 }
                 Text(
                     p.name,
-                    fontSize = AppText.Label,
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
                     color = Color.White,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -4226,12 +4259,13 @@ private fun TrashTile(
     multi: Boolean,
     onClick: () -> Unit
 ) {
+    val colors = AppColor.colors
     val bmp = rememberImage(e.file.absolutePath, ImageLoader.THUMB_PX)
     Box(
         Modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clip(RoundedCornerShape(AppRadius.icon))
+            .background(colors.surfaceCard)
             .clickable(onClick = onClick)
     ) {
         if (bmp != null) {
@@ -4245,25 +4279,17 @@ private fun TrashTile(
         if (e.isVideo) {
             Text(
                 "▶",
-                fontSize = AppText.Emphasis,
+                fontSize = AppText.Primary,
                 color = Color.White,
                 modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
             )
         }
         if (selected) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)))
-            Text(
-                "✓",
-                fontSize = AppText.Title,
-                color = Color.White,
-                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-            )
-        } else if (multi) {
-            // 多选态给个空心圈，提示「这里可以点」
-            Text(
-                "○",
-                fontSize = AppText.Emphasis,
-                color = Color.White.copy(alpha = 0.85f),
+            Box(Modifier.fillMaxSize().background(colors.primary.copy(alpha = 0.28f)))
+        }
+        if (multi) {
+            SelectionBadge(
+                selected = selected,
                 modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
             )
         }
@@ -4273,16 +4299,6 @@ private fun TrashTile(
 private val TRASH_TIME_FMT: java.time.format.DateTimeFormatter =
     java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
-/**
- * 「清除本相册的位置」里的一行勾选。
- *
- * 复选框固定在行首、行高固定 —— 之前框放在右边、行高由文字和 48dp 触摸区一起决定，
- * 两行的框就落在一高一右一左，看着像没对齐。现在左边一个 40dp 的槽装框，
- * 右边是「标题 + 张数」，两行必然同高同起点。
- *
- * 没有对应项时整行置灰，但仍然显示「没有」—— 让用户看到分类是齐全的，
- * 而不是以为漏了一种。
- */
 @Composable
 private fun ClearPickRow(
     title: String,
@@ -4291,39 +4307,37 @@ private fun ClearPickRow(
     enabled: Boolean,
     onChange: (Boolean) -> Unit
 ) {
+    val colors = AppColor.colors
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .heightIn(min = 46.dp)
+            .clip(RoundedCornerShape(AppRadius.icon))
             .clickable(enabled = enabled) { onChange(!checked) }
-            .padding(end = 4.dp),
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
-            Checkbox(
-                checked = checked && enabled,
-                onCheckedChange = if (enabled) onChange else null,
-                enabled = enabled
-            )
+        Box(Modifier.width(34.dp), contentAlignment = Alignment.CenterStart) {
+            SelectionBadge(selected = checked && enabled)
         }
         Text(
             title,
-            fontSize = AppText.Body,
-            color = if (enabled) MaterialTheme.colorScheme.onSurface
-            else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = AppText.Primary,
+            lineHeight = AppText.PrimaryLine,
+            color = if (enabled) colors.text1 else colors.text4,
             modifier = Modifier.weight(1f)
         )
         Text(
             detail,
-            fontSize = AppText.Label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = AppTnum.secondary,
+            color = if (enabled) colors.text3 else colors.text4
         )
     }
 }
 
 @Composable
 private fun PermissionCard(onRequest: () -> Unit) {
+    val colors = AppColor.colors
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -4331,12 +4345,19 @@ private fun PermissionCard(onRequest: () -> Unit) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("需要「所有文件访问」权限", fontSize = AppText.Emphasis, fontWeight = FontWeight.SemiBold)
+        Text(
+            "需要「所有文件访问」权限",
+            fontSize = AppText.Primary,
+            lineHeight = AppText.PrimaryLine,
+            fontWeight = FontWeight.Medium,
+            color = colors.text1
+        )
         Spacer(Modifier.height(8.dp))
         Text(
             "请在系统设置找到「时光修复机」→ 打开「允许访问所有文件」→ 返回即可。",
-            fontSize = AppText.Label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            fontSize = AppText.Secondary,
+            lineHeight = AppText.SecondaryLine,
+            color = colors.text3
         )
         Spacer(Modifier.height(16.dp))
         AppButton("去授权", onClick = onRequest)

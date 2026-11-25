@@ -3,6 +3,7 @@ package com.alpher.phototime
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Locale
 import kotlin.math.abs
@@ -14,33 +15,39 @@ import kotlin.math.roundToInt
  * 位置推断：以真实定位照片为参考，按时间轴把坐标传播给缺少位置的同类照片。
  *
  * ## 核心规则
- * 1. **只用真实参考照片（无二级参考）**：仅原图 GPS（`ORIGINAL`）与用户手动选点
- *    作为参考锚点；此前自动推算写入的照片（`INFERRED_*`）保留自身坐标不被覆盖，
- *    但不参与传播推算，避免误判链式放大。
- * 2. **漂移与野点剔除**：先识别短时间内远距离跳变并迅速回落的漂移点，不让室内
- *    WiFi/基站漂移切碎停留簇或拉偏邻近插值（其自身原图坐标仍保持不变）。
- * 3. **二级局部停留聚合 + 双门/速度插值**：先按宏观断档切段，再按空间紧凑度切出
- *    局部停留簇；移动段与跨段按时间、距离、速度双档判定：
- *    - 严格步行范围（默认 ≤ 30 分钟、≤ 2 公里、速度 ≤ 3.0 m/s）且误差 ≤ [Params.lowAccuracyMeters]：高置信写入；
- *    - 放宽步行范围（默认 ≤ 60 分钟、≤ 4 公里）或快速移动（3.0..30.0 m/s）或误差超阈值：标为低置信，默认不写；
- *    - 同处长间隔（≤ [Params.stayDiameter]）：8 小时内高置信、8~12 小时低置信、超 12 小时放弃；
- *    - 单侧外推：10 分钟内高置信、10~15 分钟低置信、超 15 分钟放弃。
- * 4. **连拍时间中点聚合**：[Params.burstSeconds] 内的连拍共用连拍时间中点的一次落点。
- *
- * 全部是纯函数，不碰 Android API，可以直接单测。
+ * 1. **只用真实参考照片（无二级参考）**：仅原图相机 GPS（`ORIGINAL`）与用户手动选点
+ *    作为参考锚点；此前自动推算写入的坐标（`INFERRED_*`）保留自身位置不被覆盖，但不参与传播。
+ *    社交/截屏目录（如 `QQ`、`WeiXin`、`Screenshots`）默认不充当锚点，防止保存时间错位污染。
+ * 2. **异常漂移与冷启动跳变过滤**：剔除短时间内突跳后迅速回弹的漂移点（含 `≤ 30s` 跳离 `> 500m`
+ *    与 `≤ 30m` 跳离 `> 1km` 后回落原点）以及超高速孤立跳变。
+ * 3. **局部停留簇 + 分档置信判定**：
+ *    - **自动写入（高置信）**：
+ *      - 同一停留簇共享（直径 `≤ stayDiameter`，默认 400m）；
+ *      - 同地点双侧参考（`dd ≤ stayDiameter` 且 `dt ≤ certainStayMaxSeconds`，默认 8 小时）；
+ *      - 步行插值（`≤ 30 分钟`、`≤ 2 km`）与短距离慢走（`≤ 60 分钟`、`≤ 1 km`），速度 `≤ maxWalkSpeedMps`
+ *        且传播误差 `≤ lowAccuracyMeters`（默认 300m）；
+ *      - 单侧邻近外推或双向失败空档中的不对称单侧回退：单点 `≤ 10 分钟`，稳定停留簇 `≤ 15 分钟`。
+ *    - **低置信参考（绝不自动写入，仅逐条预览与地图选点建议）**：
+ *      - 同地点长间隔（默认 `8~24 小时`）；
+ *      - 双侧参考放宽窗口（默认 `≤ 4 小时`、`≤ 4 km`、`≤ 30 m/s`）及快移/大误差项；
+ *      - 单侧参考及不对称回退放宽至 `edgeWindowSeconds`（默认 `30 分钟`）。
+ * 4. **默认本机时区 + 连拍中点聚合**：缺失 `offset` 时按本机系统时区（如 `+08:00`）换算；
+ *    `burstSeconds` 内的连拍按首尾时间中点共享一个落点与误差。
  */
 object GpsCluster {
 
     /** 步行范围内「直线 vs 实际路线」的偏差系数 */
     const val WALK_KAPPA: Double = 0.30
 
-    /**
-     * 一个待推断的条目。
-     *
-     * [time] 为 EXIF 本地钟面时间（没有拍摄时间的传 null，不参与时间轴）。
-     * 若带有时区偏移 [offset]（如 `"+08:00"`），会在比较时间差与排序时换算为绝对时刻，
-     * 避免跨时区拍摄时多出或少算整小时；缺失偏移的照片沿用相册主时区偏移。
-     */
+    private val NON_ANCHOR_ALBUMS = setOf(
+        "qq", "weixin", "wechat", "screenshots", "screenshot",
+        "tim", "dingtalk", "download", "downloads", "weibo", "xhs", "rednote"
+    )
+
+    /** 社交保存与截屏目录通常改写了拍摄时间或位置不可靠，不作为全相册联动参考锚点 */
+    fun isNonAnchorAlbum(albumName: String): Boolean =
+        albumName.trim().lowercase() in NON_ANCHOR_ALBUMS
+
     data class Sample(
         val key: String,
         val time: LocalDateTime?,
@@ -50,50 +57,27 @@ object GpsCluster {
         val accuracyMeters: Double = 0.0
     )
 
-    /** 推断来源。tag 会被写进 EXIF 的 GPSProcessingMethod，用来事后溯源 */
     enum class Source(val tag: String, val label: String) {
-        /** 原图已有位置，不改写 */
         ORIGINAL("GPS", "原图"),
-
-        /** 同一停留地点共享坐标 —— 最可信的一档 */
         STAY("INFERRED_STAY", "停留簇共享"),
-
-        /** 前后参考之间按时间线性插值 —— 移动段 */
         INTERP("INFERRED_INTERP", "移动段插值"),
-
-        /** 同上，但置信度较低（误差大、速度较快或放宽范围）。默认不写 */
         INTERP_LOW("INFERRED_INTERP_LOW", "移动段插值（低置信）"),
-
-        /** 只有一侧有参考，短时间窗口内沿用最近坐标 */
         EDGE("INFERRED_EDGE", "单侧外推"),
-
-        /** 单侧外推但相隔较久，置信度较低。默认不写 */
         EDGE_LOW("INFERRED_EDGE_LOW", "单侧外推（低置信）"),
-
-        /** 无法推断 */
         NONE("NONE", "无法推断");
 
         val isInferred: Boolean get() = this != ORIGINAL && this != NONE
         val isLow: Boolean get() = this == INTERP_LOW || this == EDGE_LOW
     }
 
-    /**
-     * 严格步行范围的判定结果。
-     */
     enum class GapVerdict {
-        /** 两端几乎贴着，位于同一处 */
         CERTAIN,
-        /** 在步行范围内，按时间比例插值 */
         WALK,
-        /** 时间跨度超出步行范围 */
         TOO_LONG,
-        /** 直线距离超出步行范围 */
         TOO_FAR
     }
 
-    /**
-     * 双门判定：判断两张参考照片之间是否满足严格步行范围。
-     */
+    /** 严格双门判定（用于公开语义与走廊归类） */
     fun verdictOf(dtSeconds: Long, ddMeters: Double, p: Params): GapVerdict = when {
         ddMeters <= p.stayDiameter -> GapVerdict.CERTAIN
         dtSeconds > p.interpMaxSeconds -> GapVerdict.TOO_LONG
@@ -101,59 +85,59 @@ object GpsCluster {
         else -> GapVerdict.WALK
     }
 
-    /** 一张照片的推断结果 */
     data class Fix(
         val key: String,
         val geo: GeoPoint?,
         val source: Source,
-        /** 所属段号，-1 表示未归属 */
         val cluster: Int = -1,
-        /** 给人看的推算依据 */
         val detail: String? = null,
-        /** 误差半径（米） */
         val accuracyMeters: Double? = null,
-        /** 推断时实际参考的照片 key 列表 */
         val refs: List<String> = emptyList(),
-        /** 双门判定结果；停留簇 / 单侧外推 / 原图为 null */
         val verdict: GapVerdict? = null
     ) {
+        /** 仅高置信结果会自动写入；低置信只保留在预览与位置选点中作人工参考 */
         fun willWrite(writeLow: Boolean = false): Boolean =
             source.isInferred && geo != null && !source.isLow
     }
 
-    /** 推断参数 */
+    /** 推断算法可调参数 */
     data class Params(
-        /** 严格步行范围：两端参考最长相隔多久（秒） */
+        /** 高置信步行范围：两端参考最长相隔多久（秒，默认 30 分钟） */
         val interpMaxSeconds: Long = 30 * 60,
-        /** 严格步行范围：两端参考最远相距多少（米） */
+        /** 高置信步行范围：两端参考最远相距多少（米，默认 2 公里） */
         val interpMaxMeters: Double = 2_000.0,
-        /** 停留簇直径上限：小于等于它视为同一地点（米） */
+        /** 短距离慢走高置信：直线距离上限（米，默认 1 公里） */
+        val slowWalkMaxMeters: Double = 1_000.0,
+        /** 短距离慢走高置信：时间上限（秒，默认 60 分钟） */
+        val slowWalkMaxSeconds: Long = 60 * 60,
+        /** 停留簇直径上限（米，默认 400 米） */
         val stayDiameter: Double = 400.0,
-        /** 宏观分段的最大时间断档（秒） */
+        /** 宏观分段的最大时间断档（秒，默认 6 小时） */
         val tBreakSeconds: Long = 6 * 3600,
-        /** 单侧外推的最大时间窗口（秒） */
-        val edgeWindowSeconds: Long = 15 * 60,
-        /** 高置信插值的最大允许误差半径（米） */
+        /** 单侧外推及失败回退的最大参考窗口（秒，默认 30 分钟；超出高置信部分为低置信） */
+        val edgeWindowSeconds: Long = 30 * 60,
+        /** 高置信插值的最大允许误差半径（米，默认 300 米） */
         val lowAccuracyMeters: Double = 300.0,
-        /** 连拍聚合窗口（秒） */
+        /** 连拍聚合窗口（秒，默认 90 秒） */
         val burstSeconds: Long = 90,
-        /** 低置信放宽系数：时间（默认 2 倍 -> 60 分钟） */
-        val relaxSecondsFactor: Double = 2.0,
-        /** 低置信放宽系数：距离（默认 2 倍 -> 4 公里） */
-        val relaxMetersFactor: Double = 2.0,
-        /** 高置信步行速度上限（m/s，约 10.8 km/h） */
+        /** 低置信双侧参考最长时间（秒，默认 4 小时） */
+        val lowMaxSeconds: Long = 4 * 3600,
+        /** 低置信双侧参考最远距离（米，默认 4 公里） */
+        val lowMaxMeters: Double = 4_000.0,
+        /** 高置信步行速度上限（m/s，默认 3.0 m/s） */
         val maxWalkSpeedMps: Double = 3.0,
-        /** 合理位移速度上限（m/s，约 108 km/h，超出视为跳变或超高速） */
+        /** 合理移动速度上限（m/s，默认 30.0 m/s，超出拒绝） */
         val maxTransitSpeedMps: Double = 30.0,
         /** 同地点（<= stayDiameter）高置信最大时间跨度（秒，默认 8 小时） */
         val certainStayMaxSeconds: Long = 8 * 3600,
-        /** 同地点（<= stayDiameter）低置信最大时间跨度（秒，默认 12 小时） */
-        val certainLowMaxSeconds: Long = 12 * 3600,
-        /** 单侧外推高置信窗口（秒，默认 10 分钟） */
-        val edgeConfidentSeconds: Long = 10 * 60
+        /** 同地点（<= stayDiameter）低置信最大时间跨度（秒，默认 24 小时） */
+        val certainLowMaxSeconds: Long = 24 * 3600,
+        /** 单点参考单侧高置信窗口（秒，默认 10 分钟） */
+        val edgeConfidentSeconds: Long = 10 * 60,
+        /** 稳定停留簇端点单侧高置信窗口（秒，默认 15 分钟） */
+        val stayEdgeConfidentSeconds: Long = 15 * 60
     )
 
-    /** 聚出来的一个段 */
     data class Segment(
         val cluster: Int,
         val isStay: Boolean,
@@ -165,7 +149,6 @@ object GpsCluster {
         val end: LocalDateTime
     )
 
-    /** 一次完整的推断计划 */
     data class Plan(
         val fixes: List<Fix>,
         val segments: List<Segment>,
@@ -189,14 +172,18 @@ object GpsCluster {
         }
     }
 
-    /** 主入口 */
-    fun plan(samples: List<Sample>, params: Params = Params()): Plan {
+    /** 主入口；缺省时区默认取手机本机系统时区（如 +08:00） */
+    fun plan(
+        samples: List<Sample>,
+        params: Params = Params(),
+        defaultZone: ZoneId = ZoneId.systemDefault()
+    ): Plan {
         if (samples.isEmpty()) return empty()
 
         val timed = samples.filter { it.time != null }
         val untimedKeys = samples.filter { it.time == null }.mapTo(HashSet()) { it.key }
 
-        val result = planTimed(timed, params)
+        val result = planTimed(timed, params, defaultZone)
         if (untimedKeys.isEmpty()) return result
 
         val fixes = samples.map { s ->
@@ -215,27 +202,24 @@ object GpsCluster {
 
     private fun empty(): Plan = Plan(emptyList(), emptyList(), 0, 0, 0, 0, 0, 0, 0, 0)
 
-    private fun planTimed(timed: List<Sample>, params: Params): Plan {
+    private fun planTimed(timed: List<Sample>, params: Params, defaultZone: ZoneId): Plan {
         val n = timed.size
         if (n == 0) return empty()
 
-        // 统计主时区偏移，让缺少 OffsetTimeOriginal 的照片在同一基准下参与排序与时间差计算
-        val defaultOffset = dominantOffset(timed)
-        val timedWithEpoch = timed.map { it to effectiveEpochSecond(it, defaultOffset) }
+        // 统一按各自 EXIF 偏移或手机系统默认时区（+08:00）换算到绝对时刻
+        val timedWithEpoch = timed.map { it to effectiveEpochSecond(it, defaultZone) }
         val sortedPairs = timedWithEpoch.sortedWith(compareBy({ it.second }, { it.first.key }))
         val sorted = sortedPairs.map { it.first }
         val epochSecs = LongArray(n) { sortedPairs[it].second }
 
-        // ---- 1) 区分「已有坐标」和「可作参考锚点」----
-        // hasGeo：原图或此前推算已带有效坐标，保留自身位置不被覆盖
-        // isCandidate：仅真实 GPS / 手动选点可作为参考，不采用二级推算结果
+        // ---- 1) 区分「已有坐标」与「可作参考锚点」----
         val hasGeo = BooleanArray(n) { sorted[it].geo?.isValid == true }
         val isCandidate = BooleanArray(n) { hasGeo[it] && sorted[it].isAnchorCandidate }
         val outliers = detectOutliers(sorted, epochSecs, isCandidate, params)
         val isAnchor = BooleanArray(n) { isCandidate[it] && !outliers[it] }
         val anchorIdx = (0 until n).filter { isAnchor[it] }
 
-        // ---- 2) 二级聚类：先宏观断档切段，再按局部停留紧凑度切出独立停留簇 ----
+        // ---- 2) 二级局部停留聚类 ----
         val macroRuns = ArrayList<MutableList<Int>>()
         for (idx in anchorIdx) {
             if (macroRuns.isEmpty()) {
@@ -254,7 +238,7 @@ object GpsCluster {
         val clusterOf = IntArray(n) { -1 }
         groups.forEachIndexed { i, g -> g.forEach { clusterOf[it] = i } }
 
-        // ---- 3) 前后真实参考指针（O(n)）----
+        // ---- 3) 前后真实参考指针 ----
         val prevAnchor = IntArray(n) { -1 }
         var last = -1
         for (i in 0 until n) {
@@ -268,10 +252,8 @@ object GpsCluster {
             if (isAnchor[i]) nxt = i
         }
 
-        // ---- 4) 每段算出直径与中心坐标 ----
+        // ---- 4) 段统计 ----
         val rawSegments = groups.mapIndexed { i, g -> buildSegment(i, g, sorted, params) }
-
-        // ---- 5) 段内成员数统计 ----
         val memberCounts = IntArray(groups.size)
         for (i in 0 until n) {
             val c = when {
@@ -297,7 +279,7 @@ object GpsCluster {
         }
         val segments = rawSegments.map { it.copy(memberCount = memberCounts[it.cluster]) }
 
-        // ---- 6) 逐张推断（含连拍时间中点聚合）----
+        // ---- 5) 逐张推断 ----
         val resultByIdx = arrayOfNulls<Fix>(n)
         var original = 0
         var stay = 0
@@ -306,6 +288,15 @@ object GpsCluster {
         var edge = 0
         var edgeLow = 0
         var none = 0
+
+        fun edgeWindowForAnchor(anchorPos: Int): Long {
+            val seg = segments.getOrNull(clusterOf[anchorPos])
+            return if (seg != null && seg.isStay && seg.anchorCount >= 2) {
+                params.stayEdgeConfidentSeconds
+            } else {
+                params.edgeConfidentSeconds
+            }
+        }
 
         var i = 0
         while (i < n) {
@@ -346,7 +337,7 @@ object GpsCluster {
                         continue
                     }
 
-                    // 收集同一空档内的连续连拍组（与组首照片相隔 <= burstSeconds 且同处相同前后参考对）
+                    // 收集同一空档内的连续连拍组
                     var end = i
                     while (end + 1 < n) {
                         val nx = end + 1
@@ -360,23 +351,57 @@ object GpsCluster {
                     val d = decideGap(sorted[l], epochSecs[l], sorted[r], epochSecs[r], midEpoch, params)
                     val refs = listOf(sorted[l].key, sorted[r].key)
 
-                    for (k in i..end) {
-                        val sk = sorted[k]
-                        if (d.source == Source.NONE) {
-                            none++
-                            resultByIdx[k] = Fix(
-                                sk.key, null, Source.NONE, cr, d.detail,
-                                refs = refs,
-                                verdict = d.verdict
-                            )
-                        } else {
+                    if (d.source != Source.NONE) {
+                        for (k in i..end) {
                             if (d.source.isLow) interpLow++ else interp++
                             val detail = if (k == i) d.detail else "与上一张连拍共用位置"
                             resultByIdx[k] = Fix(
-                                sk.key, d.geo, d.source, cr, detail, d.accuracy,
+                                sorted[k].key, d.geo, d.source, cr, detail, d.accuracy,
                                 refs = refs,
                                 verdict = d.verdict
                             )
+                        }
+                    } else {
+                        // 双向均超出范围时：若目标明显贴近其中一侧参考（非快速行程正中间），退回单侧邻近外推
+                        val gapL = abs(midEpoch - epochSecs[l])
+                        val gapR = abs(epochSecs[r] - midEpoch)
+                        val near = if (gapL <= gapR) l else r
+                        val nearGap = min(gapL, gapR)
+                        val farGap = max(gapL, gapR)
+                        val nearSample = sorted[near]
+                        val nearGeo = nearSample.geo
+                        val allowEdgeFallback = nearGap <= params.edgeWindowSeconds &&
+                            farGap >= max(nearGap * 3L, 30 * 60L)
+
+                        if (allowEdgeFallback && nearGeo != null) {
+                            val acc = edgeAccuracy(nearSample.accuracyMeters, nearGap, params)
+                            val confLimit = edgeWindowForAnchor(near)
+                            val low = nearGap > confLimit
+                            val src = if (low) Source.EDGE_LOW else Source.EDGE
+                            val firstDetail = if (low) {
+                                "贴近一侧位置参考（相隔 ${describeGap(nearGap)}），仅作手动选点建议"
+                            } else {
+                                "贴近一侧位置参考（相隔 ${describeGap(nearGap)}）"
+                            }
+                            val nearRefs = listOf(nearSample.key)
+                            for (k in i..end) {
+                                if (low) edgeLow++ else edge++
+                                resultByIdx[k] = Fix(
+                                    sorted[k].key, nearGeo, src, clusterOf[near],
+                                    if (k == i) firstDetail else "与上一张连拍共用位置",
+                                    accuracyMeters = acc,
+                                    refs = nearRefs
+                                )
+                            }
+                        } else {
+                            for (k in i..end) {
+                                none++
+                                resultByIdx[k] = Fix(
+                                    sorted[k].key, null, Source.NONE, cr, d.detail,
+                                    refs = refs,
+                                    verdict = d.verdict
+                                )
+                            }
                         }
                     }
                     i = end + 1
@@ -401,28 +426,21 @@ object GpsCluster {
                     val nearGeo = nearSample.geo
 
                     if (gap <= params.edgeWindowSeconds && nearGeo != null) {
-                        val window = params.interpMaxSeconds.coerceAtLeast(1L)
-                        val acc = nearSample.accuracyMeters + max(
-                            250.0,
-                            min(
-                                params.interpMaxMeters,
-                                gap.toDouble() / window * params.interpMaxMeters
-                            )
-                        )
-                        val low = gap > params.edgeConfidentSeconds
+                        val acc = edgeAccuracy(nearSample.accuracyMeters, gap, params)
+                        val confLimit = edgeWindowForAnchor(near)
+                        val low = gap > confLimit
                         val src = if (low) Source.EDGE_LOW else Source.EDGE
                         val firstDetail = if (low) {
-                            "仅单侧有位置参考（相隔 ${describeGap(gap)}），误差可能较大"
+                            "仅单侧有位置参考（相隔 ${describeGap(gap)}），仅作手动选点建议"
                         } else {
                             "仅单侧有位置参考（相隔 ${describeGap(gap)}）"
                         }
                         val refs = listOf(nearSample.key)
 
                         for (k in i..end) {
-                            val sk = sorted[k]
                             if (low) edgeLow++ else edge++
                             resultByIdx[k] = Fix(
-                                sk.key, nearGeo, src, clusterOf[near],
+                                sorted[k].key, nearGeo, src, clusterOf[near],
                                 if (k == i) firstDetail else "与上一张连拍共用位置",
                                 accuracyMeters = acc,
                                 refs = refs
@@ -450,7 +468,6 @@ object GpsCluster {
             }
         }
 
-        // 输出顺序还原成输入顺序
         val byKey = HashMap<String, Fix>(n * 2)
         for (idx in 0 until n) {
             resultByIdx[idx]?.let { byKey[sorted[idx].key] = it }
@@ -471,11 +488,19 @@ object GpsCluster {
         )
     }
 
+    private fun edgeAccuracy(nearAcc: Double, gapSeconds: Long, p: Params): Double {
+        val window = p.interpMaxSeconds.coerceAtLeast(1L)
+        return nearAcc + max(
+            250.0,
+            min(p.interpMaxMeters, gapSeconds.toDouble() / window * p.interpMaxMeters)
+        )
+    }
+
     /**
-     * 漂移与异常跳变检测。
-     *
-     * 仅标记“短时间内跳离 > 1km 后又回到原位置附近”，或“瞬间不可能的高速孤立跳变”
-     * 的参考点，使其不参与停留聚合和邻近插值（其自身原图坐标仍保持不变）。
+     * 漂移与异常跳变检测：
+     * 1. 大尺度回弹：`<= 30 分钟` 跳离 `> 1 km` 后迅速回到出发地附近；
+     * 2. 冷启动秒级回弹：`<= 30 秒` 内突然跳离 `> 500 m` 且 `<= 2 分钟` 内回到原点；
+     * 3. 瞬间孤立超高速跳变：`<= 60 秒` 跳离 `> max(1.5km, maxTransitSpeedMps * dt)` 且连续剧烈跳离。
      */
     private fun detectOutliers(
         sorted: List<Sample>,
@@ -501,7 +526,6 @@ object GpsCluster {
                 continue
             }
 
-            // 检查未来最多 2 个点，看是否构成「离开 > 1km 后迅速回到出发地附近」的抖动回弹
             var matchedBounceEnd = -1
             val maxLook = min(candIdx.lastIndex, k + 2)
             for (j in (k + 1)..maxLook) {
@@ -510,12 +534,20 @@ object GpsCluster {
                 if (dtEnds > bounceMaxDt) break
                 val dEnds = Geo.distanceMeters(sorted[lastValidPos].geo!!, sorted[endIdx].geo!!)
                 if (dEnds <= returnDiam) {
-                    val allFar = (k until j).all { m ->
+                    val farWideBounce = (k until j).all { m ->
                         val midGeo = sorted[candIdx[m]].geo!!
                         Geo.distanceMeters(sorted[lastValidPos].geo!!, midGeo) > 1_000.0 &&
                             Geo.distanceMeters(midGeo, sorted[endIdx].geo!!) > 1_000.0
                     }
-                    if (allFar) {
+                    val coldStartQuickBounce = dtEnds <= 120L && (k until j).all { m ->
+                        val midIdx = candIdx[m]
+                        val dtMid = abs(epochSecs[midIdx] - epochSecs[lastValidPos])
+                        val midGeo = sorted[midIdx].geo!!
+                        dtMid <= 30L &&
+                            Geo.distanceMeters(sorted[lastValidPos].geo!!, midGeo) > 500.0 &&
+                            Geo.distanceMeters(midGeo, sorted[endIdx].geo!!) > 500.0
+                    }
+                    if (farWideBounce || coldStartQuickBounce) {
                         matchedBounceEnd = j
                         break
                     }
@@ -531,7 +563,6 @@ object GpsCluster {
                 continue
             }
 
-            // 瞬间孤立跳变检查：<= 60 秒突跳 > 1.5km 且与下一张继续剧烈跳离
             if (k + 1 < candIdx.size) {
                 val nextIdx = candIdx[k + 1]
                 val dtPrev = abs(epochSecs[cur] - epochSecs[lastValidPos])
@@ -550,12 +581,6 @@ object GpsCluster {
         return outlier
     }
 
-    /**
-     * 在宏观连续段内部按局部停留紧凑度细分。
-     *
-     * 保留「停留 A -> 步行 800m -> 停留 B」为两个独立停留簇，避免整段撑大成大移动段；
-     * 同时把多点停留簇末尾或单次的轻度 GPS 漂移（<= 1.5 × stayDiameter）吸收进当前簇。
-     */
     private fun splitLocalStayClusters(
         macroRuns: List<List<Int>>,
         sorted: List<Sample>,
@@ -585,8 +610,6 @@ object GpsCluster {
                     distToCenter <= p.stayDiameter * 0.5 && candDiam <= p.stayDiameter
                 }
 
-                // 孤立单次轻微漂移：当前已是成熟停留簇（>= 2 点且直径达标），
-                // 偏离 <= 1.5 倍停留直径且紧接没有锚点或下一张立刻回到原地
                 val nextReturns = idxPos + 1 >= run.size ||
                     Geo.distanceMeters(curCenter, sorted[run[idxPos + 1]].geo!!) <= p.stayDiameter * 0.65
                 val driftAbsorb = cur.size >= 2 &&
@@ -617,13 +640,6 @@ object GpsCluster {
     private fun refused(reason: String, verdict: GapVerdict) =
         GapDecision(Source.NONE, null, null, reason, verdict)
 
-    /**
-     * 两端参考照片之间的推算判定：
-     * - 同处贴近（<= stayDiameter）：8h 内高置信、8..12h 低置信、超 12h 拒绝；
-     * - 严格步行范围（<= interpMaxSeconds 且 <= interpMaxMeters）：按速度和传播误差判定高/低置信；
-     * - 放宽步行范围（默认 2 倍上限内）且速度合理（<= maxTransitSpeedMps）：降级低置信插值；
-     * - 超出上限或瞬间高速跳变：拒绝并说明原因。
-     */
     private fun decideGap(
         from: Sample,
         fromEpoch: Long,
@@ -664,21 +680,23 @@ object GpsCluster {
         }
 
         val speed = if (dt > 0L) dd / dt.toDouble() else Double.POSITIVE_INFINITY
-        if (dt > 0L && speed > p.maxTransitSpeedMps && baseVerdict == GapVerdict.WALK) {
-            return refused(
-                "前后相隔 ${describeGap(dt)} 却相距 ${describeDistance(dd)}，超出合理移动范围",
-                GapVerdict.TOO_FAR
-            )
-        }
+        val strictWalk = baseVerdict == GapVerdict.WALK
+        val slowWalk = dd <= p.slowWalkMaxMeters && dt <= p.slowWalkMaxSeconds
 
-        if (baseVerdict == GapVerdict.WALK) {
+        if (strictWalk || slowWalk) {
+            if (dt > 0L && speed > p.maxTransitSpeedMps) {
+                return refused(
+                    "前后相隔 ${describeGap(dt)} 却相距 ${describeDistance(dd)}，超出合理移动范围",
+                    GapVerdict.TOO_FAR
+                )
+            }
             val acc = anchorAcc + max(30.0, min(alpha, 1.0 - alpha) * dd * WALK_KAPPA)
             val fast = dt > 0L && speed > p.maxWalkSpeedMps
             val low = fast || acc > p.lowAccuracyMeters
-            val detail = if (fast) {
-                "移动较快（相距 ${describeDistance(dd)}，相隔 ${describeGap(dt)}），建议核对"
-            } else {
-                "步行范围 · 前后相距 ${describeDistance(dd)}，相隔 ${describeGap(dt)}"
+            val detail = when {
+                fast -> "移动较快（相距 ${describeDistance(dd)}，相隔 ${describeGap(dt)}），建议核对"
+                !strictWalk -> "慢行步行范围 · 前后相距 ${describeDistance(dd)}，相隔 ${describeGap(dt)}"
+                else -> "步行范围 · 前后相距 ${describeDistance(dd)}，相隔 ${describeGap(dt)}"
             }
             return GapDecision(
                 if (low) Source.INTERP_LOW else Source.INTERP,
@@ -689,20 +707,17 @@ object GpsCluster {
             )
         }
 
-        // 放宽步行范围（仅在未超合理交通速度上限、且在放宽倍数范围内时提供低置信）
-        val relaxMaxSeconds = (p.interpMaxSeconds * p.relaxSecondsFactor).toLong()
-        val relaxMaxMeters = p.interpMaxMeters * p.relaxMetersFactor
-        val withinRelax = dt <= relaxMaxSeconds && dd <= relaxMaxMeters &&
+        val withinLow = dt <= p.lowMaxSeconds && dd <= p.lowMaxMeters &&
             (dt <= 0L || speed <= p.maxTransitSpeedMps) &&
-            (relaxMaxSeconds > p.interpMaxSeconds || relaxMaxMeters > p.interpMaxMeters)
+            (p.lowMaxSeconds > p.interpMaxSeconds || p.lowMaxMeters > p.interpMaxMeters)
 
-        if (withinRelax) {
+        if (withinLow) {
             val acc = anchorAcc + max(30.0, min(alpha, 1.0 - alpha) * dd * WALK_KAPPA)
             return GapDecision(
                 Source.INTERP_LOW,
                 lerp(a, b, alpha),
                 acc,
-                "接近步行范围上限 · 前后相距 ${describeDistance(dd)}，相隔 ${describeGap(dt)}",
+                "放宽步行范围 · 前后相距 ${describeDistance(dd)}，相隔 ${describeGap(dt)}",
                 baseVerdict
             )
         }
@@ -792,38 +807,27 @@ object GpsCluster {
         return runCatching { ZoneOffset.of(s) }.getOrNull()
     }
 
-    private fun dominantOffset(samples: List<Sample>): ZoneOffset {
-        val counts = HashMap<ZoneOffset, Int>()
-        for (s in samples) {
-            val z = parseOffset(s.offset) ?: continue
-            counts[z] = (counts[z] ?: 0) + 1
-        }
-        return counts.maxByOrNull { it.value }?.key ?: ZoneOffset.UTC
-    }
-
-    private fun effectiveEpochSecond(s: Sample, defaultOffset: ZoneOffset): Long {
+    private fun effectiveEpochSecond(s: Sample, defaultZone: ZoneId): Long {
         val t = s.time ?: return 0L
-        val z = parseOffset(s.offset) ?: defaultOffset
-        return OffsetDateTime.of(t, z).toEpochSecond()
+        val z = parseOffset(s.offset)
+        return if (z != null) {
+            OffsetDateTime.of(t, z).toEpochSecond()
+        } else {
+            t.atZone(defaultZone).toEpochSecond()
+        }
     }
 
-    /** 时区感知的时间差（秒）；当两端均无时区偏移时退回本地钟面差 */
-    fun gapSeconds(a: Sample, b: Sample): Long {
+    /** 时区感知的时间差（秒）；缺省偏移按手机本机系统时区（如 +08:00）换算 */
+    fun gapSeconds(
+        a: Sample,
+        b: Sample,
+        defaultZone: ZoneId = ZoneId.systemDefault()
+    ): Long {
         val ta = a.time ?: return 0L
         val tb = b.time ?: return 0L
-        val oa = parseOffset(a.offset)
-        val ob = parseOffset(b.offset)
-        return if (oa != null && ob != null) {
-            Duration.between(
-                OffsetDateTime.of(ta, oa).toInstant(),
-                OffsetDateTime.of(tb, ob).toInstant()
-            ).seconds
-        } else {
-            Duration.between(ta, tb).seconds
-        }
+        return effectiveEpochSecond(b, defaultZone) - effectiveEpochSecond(a, defaultZone)
     }
 
-    /** 把秒数说成人话：`3 小时 20 分` */
     fun describeGap(seconds: Long): String {
         val s = abs(seconds)
         if (s < 60) return "$s 秒"
@@ -833,7 +837,6 @@ object GpsCluster {
         return if (m == 0L) "$h 小时" else "$h 小时 $m 分"
     }
 
-    /** 把米数说成人话：`850 米` / `3.2 km` */
     fun describeDistance(meters: Double): String {
         if (!meters.isFinite()) return "无限远"
         return if (meters < 1000) "${meters.roundToInt()} 米"

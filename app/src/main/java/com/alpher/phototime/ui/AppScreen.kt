@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -658,6 +659,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     val settingsScroll = rememberScrollState()
     val aboutScroll = rememberScrollState()
     val gpsScroll = rememberScrollState()
+    val gpsConfigScroll = rememberScrollState()
     val trashGridState = rememberLazyGridState()
     var viewerIndex by remember { mutableStateOf<Int?>(null) }
     /** 内置地图页要打的点；null = 不显示地图 */
@@ -685,10 +687,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     /**
      * 推断时参照哪些照片。
      *
-     * 默认只用当前相册 —— 跨相册的照片可能根本不在同一趟行程里，混进来会把
-     * 相隔千里的两张按时间插成一条直线。用户明确选「全部相册」才扩大范围。
+     * 默认使用「全部相册」联合锚点（例如主摄+手机互补），同时自动屏蔽截屏与社交下载目录。
      */
-    var gpsScope by remember { mutableStateOf(GpsScope.ALBUM) }
+    var gpsScope by remember { mutableStateOf(GpsScope.ALL) }
     var gpsPlan by remember { mutableStateOf<GpsCluster.Plan?>(null) }
     /** 恢复原始数据后自增：详情页靠它重读「有没有备份」，把菜单项撤掉 */
     var backupEpoch by remember { mutableStateOf(0) }
@@ -979,9 +980,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 ?: if (item.params.lat != null && item.params.lon != null) {
                     GeoPoint(item.params.lat!!, item.params.lon!!)
                 } else null
-            // 仅原图 GPS 与手动选点参与传播参考；此前自动推算写入的坐标（INFERRED_*）保留自身位置不被覆盖，但不作参考锚点
+            // 仅原图 GPS 与手动选点参与传播参考；此前自动推算写入的坐标及截屏/社交目录不作参考锚点
+            val albumName = item.file.parentFile?.name.orEmpty()
             val isRealAnchor = geo?.isValid == true &&
-                (overrideGeo != null || !item.params.gpsIsInferred)
+                (overrideGeo != null || (!item.params.gpsIsInferred && !GpsCluster.isNonAnchorAlbum(albumName)))
             val anchorAcc = when {
                 !isRealAnchor -> 0.0
                 overrideGeo != null || item.params.gpsIsManual -> 15.0
@@ -1017,12 +1019,24 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     /**
-     * 计划被清掉时补算。
+     * 计划被清掉时补算；后台全量相册加载新增照片时同步刷新推算结果。
      */
     LaunchedEffect(currentRoute) {
-        if ((currentRoute == AppRoute.GPS || currentRoute == AppRoute.PREVIEW) && gpsPlan == null) {
+        val inGpsFlow = currentRoute == AppRoute.GPS ||
+            currentRoute == AppRoute.GPS_CONFIG ||
+            currentRoute == AppRoute.PREVIEW
+        if (inGpsFlow && gpsPlan == null) {
             gpsPlanJob?.cancel()
             gpsPlan = buildGpsPlan(gpsParams)
+        }
+    }
+
+    LaunchedEffect(photos.size, loadedAll, currentRoute) {
+        val inGpsFlow = currentRoute == AppRoute.GPS ||
+            currentRoute == AppRoute.GPS_CONFIG ||
+            currentRoute == AppRoute.PREVIEW
+        if (inGpsFlow && gpsPlan != null && gpsScope == GpsScope.ALL && !gpsWorking) {
+            recomputeGpsPlanAsync(gpsParams, debounceMs = 120L)
         }
     }
 
@@ -1043,6 +1057,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      * `loadAlbum` / `loadAllAlbums`，所以这里先留一个口子，定义好之后再填。
      */
     var reloadCurrent: (() -> Unit)? = null
+    var loadAllForGps: (() -> Unit)? = null
 
     fun reloadTrash() {
         trashLoading = true
@@ -1092,6 +1107,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         gpsPlanJob?.cancel()
         gpsPlan = buildGpsPlan(gpsParams)
         go(AppRoute.GPS)
+        if (gpsScope == GpsScope.ALL && !loadedAll) {
+            loadAllForGps?.invoke()
+        }
     }
 
     /**
@@ -2207,6 +2225,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     reloadCurrent = { refreshAlbum() }
+    loadAllForGps = {
+        val todo = albums.filter { it.path !in completedAlbums }
+        if (todo.isNotEmpty() && !loadingAlbum && activeAlbumPath == null) {
+            syncAlbums(todo, markAllLoaded = true, silent = true)
+        }
+    }
 
     // ---------------------------------------------------------------- 写入
 
@@ -2841,7 +2865,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 plan = plan,
                                 summary = summary,
                                 params = gpsParams,
-                                onParams = { updateGpsParams(it) },
+                                onConfig = { go(AppRoute.GPS_CONFIG) },
                                 // 只预览「会被写进去」的那些，原图、低置信和推不出来的都跳过
                                 preview = gpsTargets(plan, ordered)
                                     .take(4)
@@ -2874,6 +2898,26 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 dotCount = dotCount,
                                 scroll = gpsScroll,
                                 onBack = { if (!gpsWorking) back() }
+                            )
+                        }
+                    }
+
+                    AppRoute.GPS_CONFIG -> {
+                        PanelScaffold(
+                            title = "推算参数",
+                            actions = {
+                                AppTopBarTextAction(
+                                    text = "恢复默认",
+                                    enabled = gpsParams != GpsCluster.Params(),
+                                    onClick = { updateGpsParams(GpsCluster.Params()) }
+                                )
+                            },
+                            onBack = { back() }
+                        ) {
+                            GpsConfigScreen(
+                                params = gpsParams,
+                                onParams = { updateGpsParams(it) },
+                                scroll = gpsConfigScroll
                             )
                         }
                     }
@@ -4136,6 +4180,7 @@ private fun BottomBarAction(
 private fun PanelScaffold(
     title: String,
     subtitle: String? = null,
+    actions: @Composable RowScope.() -> Unit = {},
     onBack: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -4173,7 +4218,8 @@ private fun PanelScaffold(
                         )
                     }
                 }
-            }
+            },
+            actions = actions
         )
         content()
     }
@@ -4185,7 +4231,7 @@ private fun GpsPanelScreen(
     plan: GpsCluster.Plan,
     summary: GpsSummary,
     params: GpsCluster.Params,
-    onParams: (GpsCluster.Params) -> Unit,
+    onConfig: () -> Unit,
     preview: List<GpsPreviewRow>,
     photoCount: Int,
     hasGpsCount: Int,
@@ -4213,7 +4259,7 @@ private fun GpsPanelScreen(
             plan = plan,
             summary = summary,
             params = params,
-            onParams = onParams,
+            onConfig = onConfig,
             preview = preview,
             photoCount = photoCount,
             hasGpsCount = hasGpsCount,

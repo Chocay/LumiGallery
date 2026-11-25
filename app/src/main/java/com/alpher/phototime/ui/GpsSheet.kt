@@ -2,6 +2,7 @@ package com.alpher.phototime.ui
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,10 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -25,8 +25,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.alpher.phototime.GpsCluster
 import java.time.LocalDateTime
-import java.util.Locale
-import kotlin.math.roundToInt
 
 /** 预览里的一行：这张会被补成什么、凭什么、误差多大 */
 data class GpsPreviewRow(
@@ -95,16 +93,6 @@ enum class GpsScope(val label: String) {
     ALL("全部相册")
 }
 
-@Composable
-private fun sliderColors(): androidx.compose.material3.SliderColors {
-    val colors = AppColor.colors
-    return SliderDefaults.colors(
-        thumbColor = colors.primary,
-        activeTrackColor = colors.primary,
-        inactiveTrackColor = colors.line
-    )
-}
-
 private fun sourceBadge(s: GpsCluster.Source): String = when (s) {
     GpsCluster.Source.STAY -> "共享"
     GpsCluster.Source.INTERP -> "插值"
@@ -123,7 +111,7 @@ fun GpsSheet(
     plan: GpsCluster.Plan,
     summary: GpsSummary,
     params: GpsCluster.Params,
-    onParams: (GpsCluster.Params) -> Unit,
+    onConfig: () -> Unit,
     preview: List<GpsPreviewRow>,
     photoCount: Int,
     hasGpsCount: Int,
@@ -190,7 +178,7 @@ fun GpsSheet(
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                if (scope == GpsScope.ALL) "参考照片更多，但跨相册可能不在同一趟行程内"
+                if (scope == GpsScope.ALL) "自动合并全部相册中的原图定位参考（截屏与社交目录除外）"
                 else "仅参考当前相册，避免跨相册误判",
                 fontSize = AppText.Micro,
                 lineHeight = AppText.MicroLine,
@@ -207,67 +195,47 @@ fun GpsSheet(
             )
         }
 
-        // ---- 卡片 2：参数滑块与低置信开关 ----
+        // ---- 卡片 2：推算参数配置入口 ----
+        val isDefaultParams = params == GpsCluster.Params()
         Column(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(AppRadius.card))
                 .background(colors.surfaceCard)
+                .clickable(enabled = !working, onClick = onConfig)
                 .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "空档最长时间",
+                    "推算参数",
                     fontSize = AppText.Primary,
                     lineHeight = AppText.PrimaryLine,
                     fontWeight = FontWeight.Medium,
-                    color = colors.text1
+                    color = colors.text1,
+                    modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.weight(1f))
                 Text(
-                    GpsCluster.describeGap(params.interpMaxSeconds),
-                    style = AppTnum.primary,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.text1
+                    if (isDefaultParams) "默认配置" else "已调整",
+                    style = AppTnum.secondary,
+                    color = if (isDefaultParams) colors.text3 else colors.primary
                 )
-            }
-            Slider(
-                value = (params.interpMaxSeconds / 60).toFloat().coerceIn(5f, 60f),
-                onValueChange = { v ->
-                    val minutes = (v / 5f).roundToInt() * 5f
-                    onParams(params.copy(interpMaxSeconds = minutes.toLong() * 60))
-                },
-                valueRange = 5f..60f,
-                steps = 0,
-                colors = sliderColors()
-            )
-
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(6.dp))
                 Text(
-                    "空档最远距离",
+                    "›",
                     fontSize = AppText.Primary,
                     lineHeight = AppText.PrimaryLine,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.text1
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    String.format(Locale.US, "%.1f km", params.interpMaxMeters / 1000),
-                    style = AppTnum.primary,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.text1
+                    color = colors.text3
                 )
             }
-            Slider(
-                value = (params.interpMaxMeters / 1000).toFloat().coerceIn(0.2f, 3f),
-                onValueChange = { v ->
-                    val km = (v * 10f).roundToInt() / 10f
-                    onParams(params.copy(interpMaxMeters = km.toDouble() * 1000))
-                },
-                valueRange = 0.2f..3f,
-                steps = 0,
-                colors = sliderColors()
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "步行 ≤ ${GpsCluster.describeGap(params.interpMaxSeconds)} / ${GpsCluster.describeDistance(params.interpMaxMeters)} · " +
+                    "慢走 ≤ ${GpsCluster.describeGap(params.slowWalkMaxSeconds)} · " +
+                    "低置信 ≤ ${GpsCluster.describeGap(params.lowMaxSeconds)}",
+                style = AppTnum.secondary,
+                color = colors.text3,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 

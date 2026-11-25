@@ -28,6 +28,7 @@ object AppRoute {
     const val PREVIEW = "preview"
     const val VIEWER = "viewer"
     const val GPS = "gps"
+    const val GPS_CONFIG = "gps/config"
     const val TRASH = "trash"
     const val SETTINGS = "settings"
     const val ABOUT = "about"

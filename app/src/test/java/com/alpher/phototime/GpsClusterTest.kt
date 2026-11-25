@@ -5,11 +5,13 @@ import com.alpher.phototime.GpsCluster.Params
 import com.alpher.phototime.GpsCluster.Sample
 import com.alpher.phototime.GpsCluster.Source
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
+import java.time.ZoneId
 
 /**
  * 时间轴上的一串照片 → 缺坐标的那些能不能补出合理位置。
@@ -242,11 +244,11 @@ class GpsClusterTest {
 
     @Test
     fun 时间跨度超出步行范围就拒绝_不再按速度降级() {
-        // 1.5 km 走了 97 分钟。旧实现会判「停过」然后拒绝，现在理由是超时，更直接
+        // 1.5 km 走了 300 分钟（5 小时），超过高置信与低置信双侧参考上限
         val p = plan(
             s("a", 0, base),
-            s("mid", 50),
-            s("b", 97, east(1_500.0))
+            s("mid", 150),
+            s("b", 300, east(1_500.0))
         )
         val fix = p.byKey.getValue("mid")
         assertEquals(Source.NONE, fix.source)
@@ -280,11 +282,11 @@ class GpsClusterTest {
 
     @Test
     fun 长时间空档一律拒绝_没有降级假设() {
-        // 50 km / 100 min 在旧实现是「车行档超时」，现在只是「时间超了」
+        // 超过低置信上限（300 分钟 / 1.5 km）一律拒绝
         val p = plan(
             s("a", 0, base),
-            s("mid", 50),
-            s("b", 100, east(1_500.0))
+            s("mid", 150),
+            s("b", 300, east(1_500.0))
         )
         assertEquals(Source.NONE, p.byKey.getValue("mid").source)
     }
@@ -381,13 +383,17 @@ class GpsClusterTest {
     }
 
     @Test
-    fun 单侧外推的时间窗口是十五分钟() {
-        // 10 分钟：还在窗口内
+    fun 单侧外推窗口_十分钟高置信_三十分钟内低置信_超限拒绝() {
+        // 单点参考 10 分钟内：高置信 EDGE
         val near = plan(s("early", 0), s("a", 10, base))
         assertEquals(Source.EDGE, near.byKey.getValue("early").source)
 
-        // 20 分钟：超出窗口，留空
-        val far = plan(s("early", 0), s("a", 20, base))
+        // 20 分钟：在 30 分钟参考窗内，仅作低置信 EDGE_LOW
+        val low = plan(s("early", 0), s("a", 20, base))
+        assertEquals(Source.EDGE_LOW, low.byKey.getValue("early").source)
+
+        // 40 分钟：超出单侧参考窗口，留空
+        val far = plan(s("early", 0), s("a", 40, base))
         assertEquals(Source.NONE, far.byKey.getValue("early").source)
     }
 
@@ -462,7 +468,7 @@ class GpsClusterTest {
             s("a", 0, base),
             s("lost1", 5),
             s("b", 10, east(200.0)),
-            s("lost2", 15),
+            s("lost2", 300),
             s("c", 600, east(60_000.0)),
             s("lost3", 605),
             s("d", 610, east(60_200.0))
@@ -471,8 +477,7 @@ class GpsClusterTest {
             p.edgeCount + p.edgeLowCount + p.noneCount
         assertEquals(7, sum)
         assertEquals(7, p.fixes.size)
-        // lost2 夹在 10 分钟和 600 分钟的两个地点之间：空档 590 分钟、60 km，
-        // 时间和距离都远超步行范围 —— 必须拒绝，不能拉直线
+        // lost2 居中于 10 分钟和 600 分钟两个地点之间（各隔 290 分钟、60 km），必须拒绝
         assertEquals(Source.NONE, p.byKey.getValue("lost2").source)
         assertEquals(2, p.stayCount)
         assertEquals(1, p.noneCount)
@@ -568,7 +573,7 @@ class GpsClusterTest {
         val near = plan(s("m", 0), s("a", 5, base)).byKey.getValue("m")
         assertEquals(listOf("a"), near.refs)
 
-        val far = plan(s("m", 0), s("a", 20, base)).byKey.getValue("m")
+        val far = plan(s("m", 0), s("a", 40, base)).byKey.getValue("m")
         assertEquals(Source.NONE, far.source)
         assertEquals(listOf("a"), far.refs)
     }
@@ -670,26 +675,36 @@ class GpsClusterTest {
         ).byKey.getValue("m")
         assertEquals(Source.INTERP_LOW, relaxedDist.source)
         assertNotNull(relaxedDist.geo)
+
+        // 300 分钟走 3.0 km（超过 4 小时低置信上限）-> NONE
+        val rejected = plan(
+            s("a", 0, base),
+            s("m", 150),
+            s("b", 300, east(3_000.0))
+        ).byKey.getValue("m")
+        assertEquals(Source.NONE, rejected.source)
+        assertNull(rejected.geo)
     }
 
     @Test
-    fun 距离近但时间很长_十小时低置信_十四小时拒绝() {
-        // 10 小时（600 分钟）只差 150 米 -> INTERP_LOW（可能曾离开后返回）
-        val p10 = plan(
-            s("a", 0, base),
-            s("m", 300),
-            s("b", 600, east(150.0))
-        ).byKey.getValue("m")
-        assertEquals(Source.INTERP_LOW, p10.source)
-
-        // 14 小时（840 分钟）-> NONE
+    fun 距离近但时间很长_二十四小时内低置信_超二十四小时拒绝() {
+        // 14 小时（840 分钟）只差 150 米 -> INTERP_LOW（同一地点可能离开后返回）
         val p14 = plan(
             s("a", 0, base),
             s("m", 420),
             s("b", 840, east(150.0))
         ).byKey.getValue("m")
-        assertEquals(Source.NONE, p14.source)
-        assertNull(p14.geo)
+        assertEquals(Source.INTERP_LOW, p14.source)
+        assertNotNull(p14.geo)
+
+        // 26 小时（1560 分钟）-> NONE
+        val p26 = plan(
+            s("a", 0, base),
+            s("m", 780),
+            s("b", 1_560, east(150.0))
+        ).byKey.getValue("m")
+        assertEquals(Source.NONE, p26.source)
+        assertNull(p26.geo)
     }
 
     @Test
@@ -728,5 +743,96 @@ class GpsClusterTest {
         val fix = p.byKey.getValue("m")
         // 225.0 + 25.0 = 250.0
         assertEquals(250.0, fix.accuracyMeters!!, 25.0)
+    }
+
+    @Test
+    fun 非真实定位来源的截屏和社交目录不作为锚点() {
+        assertTrue(GpsCluster.isNonAnchorAlbum("QQ"))
+        assertTrue(GpsCluster.isNonAnchorAlbum("WeiXin"))
+        assertTrue(GpsCluster.isNonAnchorAlbum("Screenshots"))
+        assertFalse(GpsCluster.isNonAnchorAlbum("EOSR10"))
+        assertFalse(GpsCluster.isNonAnchorAlbum("Camera2"))
+    }
+
+    @Test
+    fun 冷启动秒级跳变回弹被识别为漂移_不参与参考() {
+        val p = GpsCluster.plan(
+            listOf(
+                Sample("a", atSec(0), base),
+                Sample("drift", atSec(15), east(800.0)),
+                Sample("lost", atSec(25), null),
+                Sample("b", atSec(40), east(20.0))
+            )
+        )
+        assertEquals(Source.ORIGINAL, p.byKey.getValue("drift").source)
+        val lost = p.byKey.getValue("lost")
+        assertEquals(Source.STAY, lost.source)
+        assertEquals(listOf("a", "b"), lost.refs)
+        assertTrue(Geo.distanceMeters(base, lost.geo!!) < 100.0)
+    }
+
+    @Test
+    fun 短距离慢走六十分钟内一公里以内高置信自动插值() {
+        val p = plan(
+            s("a", 0, base),
+            s("mid", 22),
+            s("b", 45, east(700.0))
+        )
+        val fix = p.byKey.getValue("mid")
+        assertEquals(Source.INTERP, fix.source)
+        assertTrue("说明应体现慢行：${fix.detail}", fix.detail!!.contains("慢行"))
+        assertTrue("误差应不超过高置信阈值", fix.accuracyMeters!! <= Params().lowAccuracyMeters)
+    }
+
+    @Test
+    fun 失败空档极不对称时靠近端点的照片单侧回退_高速对称仍拒绝() {
+        val asym = plan(
+            s("a", 0, base),
+            s("near", 5),
+            s("b", 180, east(20_000.0))
+        )
+        val nearFix = asym.byKey.getValue("near")
+        assertEquals(Source.EDGE, nearFix.source)
+        assertEquals(0.0, Geo.distanceMeters(base, nearFix.geo!!), 1.0)
+
+        // 对称快速坐车移动（两边都只差 10 分钟）：不该误用单侧回退
+        val sym = plan(
+            s("a", 0, base),
+            s("mid", 10),
+            s("b", 20, east(8_000.0))
+        )
+        assertEquals(Source.NONE, sym.byKey.getValue("mid").source)
+    }
+
+    @Test
+    fun 稳定停留簇端点单侧外推高置信十五分钟_孤立单点十分钟() {
+        val clusterEnd = plan(
+            s("a", 0, base),
+            s("b", 5, east(50.0)),
+            s("m", 17)
+        )
+        assertEquals(Source.EDGE, clusterEnd.byKey.getValue("m").source)
+
+        val singlePoint = plan(
+            s("a", 5, base),
+            s("m", 17)
+        )
+        assertEquals(Source.EDGE_LOW, singlePoint.byKey.getValue("m").source)
+    }
+
+    @Test
+    fun 无offset照片按默认本地时区解析时间差() {
+        val p = GpsCluster.plan(
+            samples = listOf(
+                Sample("a", at(0), base, offset = null),
+                Sample("m", at(7), null, offset = null),
+                Sample("b", at(75), east(900.0), offset = "+09:00")
+            ),
+            defaultZone = ZoneId.of("+08:00")
+        )
+        val fix = p.byKey.getValue("m")
+        assertEquals(Source.INTERP, fix.source)
+        val travelled = Geo.distanceMeters(base, fix.geo!!)
+        assertEquals(420.0, travelled, 60.0)
     }
 }

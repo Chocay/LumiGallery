@@ -80,4 +80,37 @@ class PhotoSyncTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun 纯stat命中且无新增变动时不触发onHasWork() {
+        val dir = Files.createTempDirectory("ps_nowork").toFile()
+        try {
+            val f1 = tempFile(dir, "a.jpg")
+            val cached = itemFor(f1)
+            val mtimes = mapOf(f1.absolutePath to f1.lastModified())
+            val album = AlbumEntry(
+                folder = dir,
+                root = dir.parentFile ?: dir,
+                photoCount = 1,
+                coverPath = f1.absolutePath,
+                newestMtime = f1.lastModified()
+            )
+            var workCount = 0
+            val res = PhotoSync.syncSingleAlbum(
+                ctx = null,
+                album = album,
+                albumExisting = listOf(cached),
+                mtimes = mtimes,
+                preferFilename = false,
+                newestFirst = true,
+                onHasWork = { workCount = it }
+            )
+            assertTrue(res.completed)
+            assertEquals(0, workCount)
+            assertEquals(0, res.readCount)
+            assertEquals(1, res.keptCount)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

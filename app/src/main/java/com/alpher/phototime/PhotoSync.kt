@@ -48,7 +48,9 @@ object PhotoSync {
         preferFilename: Boolean,
         newestFirst: Boolean,
         onItems: (List<PhotoItem>) -> Unit = {},
-        shouldStop: () -> Boolean = { false }
+        shouldStop: () -> Boolean = { false },
+        /** 仅当确实有新增或改动文件需要读取 EXIF 时回调，避免纯 stat 对账闪烁进度条 */
+        onHasWork: (Int) -> Unit = {}
     ): AlbumSyncResult {
         if (shouldStop()) {
             return AlbumSyncResult(
@@ -80,6 +82,8 @@ object PhotoSync {
                 todo.add(f to ext)
             }
         }
+
+        if (todo.isNotEmpty()) onHasWork(todo.size)
 
         val fresh = PhotoScanner.scanFiles(
             ctx, todo, preferFilename,

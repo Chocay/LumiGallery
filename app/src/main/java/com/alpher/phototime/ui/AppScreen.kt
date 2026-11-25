@@ -579,8 +579,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     val pausedAlbumQueue = remember { ArrayList<AlbumEntry>() }
     /** 用户主动打开过「全部照片」且尚未全部加载完时为 true，切到单相册加载完后会自动续传剩余相册 */
     var wantLoadAll by remember { mutableStateOf(false) }
-    /** 当前正在 IO 加载的相册路径 */
+    /** 当前正在 IO 扫描的相册路径（包含静默 stat 对账） */
     var activeAlbumPath by remember { mutableStateOf<String?>(null) }
+    /** 需要展示顶部进度条的相册路径：已缓存相册仅静默 stat 时不置位，真正需要读 EXIF 或主动加载时才置位 */
+    var progressAlbumPath by remember { mutableStateOf<String?>(null) }
     /** 跨线程实时读取当前前台所在的相册（支持中途从静默后台切换为前台流式显示），并用 mutex 串行化 IO 防止新旧相册并发互相覆盖 */
     val syncCtrl = remember {
         object {
@@ -1777,7 +1779,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         syncJob?.cancel()
         val mySeq = syncSeq.incrementAndGet()
         val stale = { syncSeq.get() != mySeq }
-        activeAlbumPath = targets.firstOrNull { !it.isAll }?.path
+        val firstNonAll = targets.firstOrNull { !it.isAll }?.path
+        activeAlbumPath = firstNonAll
+        progressAlbumPath = if (firstNonAll != null && (!silent || firstNonAll !in completedAlbums)) {
+            firstNonAll
+        } else {
+            null
+        }
         activeIsAllSync = isAllTask
         if (!silent) loadingAlbum = true
 
@@ -1798,8 +1806,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         for (album in targets) {
                             if (stale()) break
                             val dir = album.path
+                            val showDirUpfront = !silent || dir !in completedAlbums
                             withContext(Dispatchers.Main.immediate) {
-                                if (!stale()) activeAlbumPath = dir
+                                if (!stale()) {
+                                    activeAlbumPath = dir
+                                    progressAlbumPath = if (showDirUpfront) dir else null
+                                }
                             }
                             val knownInDir = (byDir[dir].orEmpty()).mapTo(HashSet()) { it.path }
                             val res = PhotoSync.syncSingleAlbum(
@@ -1809,6 +1821,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 mtimes = stamps,
                                 preferFilename = preferFilename,
                                 newestFirst = newestFirst,
+                                onHasWork = {
+                                    if (!stale()) {
+                                        mainHandler.post {
+                                            if (!stale()) progressAlbumPath = dir
+                                        }
+                                    }
+                                },
                                 onItems = { batch ->
                                     val visibleNow = syncCtrl.fgIsAll || syncCtrl.fgAlbumPath == dir
                                     if (visibleNow && !stale()) {
@@ -1849,6 +1868,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
                 if (stale()) return@launch
                 activeAlbumPath = null
+                progressAlbumPath = null
                 activeIsAllSync = false
                 loadingAlbum = false
 
@@ -1894,6 +1914,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 if (syncSeq.get() == mySeq) {
                     loadingAlbum = false
                     activeAlbumPath = null
+                    progressAlbumPath = null
                     activeIsAllSync = false
                 }
             }
@@ -1944,6 +1965,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             syncSeq.incrementAndGet()
             syncJob?.cancel()
             activeAlbumPath = null
+            progressAlbumPath = null
             activeIsAllSync = false
             loadingAlbum = false
             wantLoadAll = false
@@ -2789,6 +2811,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 syncSeq.incrementAndGet()
                                 syncJob?.cancel()
                                 activeAlbumPath = null
+                                progressAlbumPath = null
                                 loadingAlbum = false
                                 completedAlbums.clear()
                                 pausedAlbumQueue.clear()
@@ -2845,13 +2868,23 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             val localKeys = remember(keyword) { Keyword.parse(keyword) }
                             val localGroupMode =
                                 if (sortKey.byMonth) groupModeOf(columns) else GroupMode.NONE
-                            // 离场那一页（切相册时的旧相册）才真的需要自己算一份
-                            val pageOrder = if (key == albumKey) order else rememberOrder(
+                            // 缓存活动态最后一次计算好的快照：返回/切出动画期间（key != albumKey）直接沿用该快照，
+                            // 避免外层 order 随 currentAlbum=null 清空，同时零重排成本不卡离场第一帧。
+                            val lastOrder = remember(key) { mutableStateOf<OrderSnapshot?>(null) }
+                            val lastTotal = remember(key) { mutableStateOf(0) }
+                            if (key == albumKey) {
+                                lastOrder.value = order
+                                lastTotal.value = albumPhotos.size
+                            }
+                            val pageOrder = if (key == albumKey) order else (lastOrder.value ?: rememberOrder(
                                 albumPhotos, localKeys, filter, sortKey, newestFirst, localGroupMode
-                            )
+                            ))
+                            val pageTotal = if (key == albumKey) albumPhotos.size else lastTotal.value.coerceAtLeast(albumPhotos.size)
                             val keywordBase = pageOrder.keywordBase
                             val ordered = pageOrder.ordered
                             val groups = pageOrder.groups
+                            val pageSelectedCount = if (selectionMode) ordered.count { it.path in selection } else 0
+                            val pageScopeCount = if (selectionMode) pageSelectedCount else ordered.size
                             val gridState = remember(album?.key) {
                                 if (album == null) LazyGridState()
                                 else albumGridStates.getOrPut(album.key) { LazyGridState() }
@@ -2872,7 +2905,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                     title = {
                                         Text(
                                             when {
-                                                selectionMode -> "已选 $selectedCount 项"
+                                                selectionMode -> "已选 $pageSelectedCount 项"
                                                 album == null -> "相册"
                                                 else -> album.name
                                             },
@@ -3037,9 +3070,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                     .padding(pad)
                             ) {
                                 val pageSyncing = when {
-                                    album == null -> indexing || activeAlbumPath != null
-                                    album.isAll -> activeAlbumPath != null
-                                    else -> activeAlbumPath == album.path
+                                    album == null -> indexing || progressAlbumPath != null
+                                    album.isAll -> progressAlbumPath != null
+                                    else -> progressAlbumPath == album.path
                                 }
                                 if (key == albumKey) {
                                     LaunchedEffect(pageSyncing) {
@@ -3123,7 +3156,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         KeywordBar(
                                                             keyword = keyword,
                                                             hits = keywordBase.size,
-                                                            total = albumPhotos.size,
+                                                            total = pageTotal,
                                                             onKeyword = { keyword = it }
                                                         )
                                                         FilterBar(
@@ -3138,8 +3171,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                     filter = f
                                                                 }
                                                             },
-                                                            // 数字来自同一份快照，和网格用的是同一份收窄结果
-                                                            counts = order.counts
+                                                            // 必须用 pageOrder.counts：离场动画期间外层 order 会因 currentAlbum=null 清零，用页面快照才不会闪成 0
+                                                            counts = pageOrder.counts
                                                         )
                                                         if (ordered.isEmpty()) {
                                                             GridPlaceholder(
@@ -3205,13 +3238,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
                                 // 底栏是浮在内容上的浮层：不占内容高度，也不参与「有/没有」的结构切换。
                                 // 下拉刷新、进出多选都只是它内部文字和按钮变，这层壳始终在 —— 界面不会再闪。
-                                if (album != null && albumPhotos.isNotEmpty()) {
+                                if (album != null && (albumPhotos.isNotEmpty() || lastOrder.value?.ordered?.isNotEmpty() == true)) {
                                     GalleryBottomBar(
                                         modifier = Modifier.align(Alignment.BottomCenter),
                                         selectionMode = selectionMode,
-                                        selected = selectedCount,
+                                        selected = pageSelectedCount,
                                         total = ordered.size,
-                                        willApply = scopeItems().size,
+                                        willApply = pageScopeCount,
                                         applying = applying,
                                         renaming = renaming,
                                         onRename = { renameOpen = true },

@@ -846,6 +846,6 @@ class GpsClusterTest {
         assertEquals("移动段插值", Source.INTERP_LOW.methodLabel)
         assertEquals("单侧外推", Source.EDGE.methodLabel)
         assertEquals("单侧外推", Source.EDGE_LOW.methodLabel)
-        assertEquals("无法推断", Source.NONE.methodLabel)
+        assertEquals("无法推算", Source.NONE.methodLabel)
     }
 }

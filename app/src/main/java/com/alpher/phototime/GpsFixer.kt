@@ -67,7 +67,7 @@ object GpsFixer {
             var written: String? = null
 
             if (geo == null) {
-                error = "推断结果里没有坐标"
+                error = "推算结果里没有坐标"
             } else if (item.isVideo) {
                 error = "视频不支持写 GPS 位置"
             } else {

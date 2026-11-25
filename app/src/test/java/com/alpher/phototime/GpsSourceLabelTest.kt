@@ -56,7 +56,7 @@ class GpsSourceLabelTest {
 
     @Test
     fun 未知的推断标记退化成通用文案() {
-        assertEquals("推断", labelOf("INFERRED_SOMETHING"))
+        assertEquals("推算", labelOf("INFERRED_SOMETHING"))
     }
 
     @Test

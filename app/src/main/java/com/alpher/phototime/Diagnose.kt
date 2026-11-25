@@ -55,7 +55,7 @@ object Diagnose {
             appendLine(
                 "判定：${
                     item.params.gpsSourceLabel
-                        ?: if (item.params.hasGps) "原图坐标（无推断标记）" else "没有坐标"
+                        ?: if (item.params.hasGps) "原图坐标（无推算标记）" else "没有坐标"
                 }"
             )
             appendLine()

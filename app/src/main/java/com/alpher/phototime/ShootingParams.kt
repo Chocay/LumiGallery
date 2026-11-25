@@ -66,7 +66,7 @@ data class ShootingParams(
                 m.contains("INFERRED_INTERP") -> "移动段插值"
                 m.contains("INFERRED_EDGE_LOW") -> "单侧外推（低置信）"
                 m.contains("INFERRED_EDGE") -> "单侧外推"
-                m.contains("INFERRED") -> "推断"
+                m.contains("INFERRED") -> "推算"
                 // 手动设的也算「不是原图坐标」，所以「非原图位置」筛选能一并捞出来
                 m.contains("MANUAL_PICK") -> "手动选点"
                 m.contains("MANUAL_INPUT") -> "输入坐标"

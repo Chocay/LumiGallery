@@ -208,4 +208,36 @@ class GpsDotsTest {
         assertEquals(null, backToMethod.status)
         assertEquals(PreviewMethodFilter.STAY, backToMethod.method)
     }
+
+    @Test
+    fun 设为相同地点_推算位置相距过大或混有无法推算时均需警告() {
+        val nearA = fix("a", 31.2300, 121.4700, GpsCluster.Source.INTERP)
+        val nearB = fix("b", 31.2305, 121.4705, GpsCluster.Source.INTERP_LOW)
+        val farC = fix("c", 31.2400, 121.4700, GpsCluster.Source.EDGE_LOW)
+        val noneD = GpsCluster.Fix("d", null, GpsCluster.Source.NONE)
+        val noneE = GpsCluster.Fix("e", null, GpsCluster.Source.NONE)
+
+        // 距离相近的一组推算（含低置信）：不警告
+        assertEquals(null, com.alpher.phototime.ui.assessSameLocationFixes(listOf(nearA, nearB)))
+        // 全是无法推算：不警告
+        assertEquals(null, com.alpher.phototime.ui.assessSameLocationFixes(listOf(noneD, noneE)))
+
+        // 推算位置（含低置信）之间相距超过阈值（~1.1 km > 400 m）：警告相差很大
+        val spreadWarn = com.alpher.phototime.ui.assessSameLocationFixes(listOf(nearA, farC))!!
+        assertEquals(2, spreadWarn.inferredCount)
+        assertEquals(0, spreadWarn.missingCount)
+        assertTrue((spreadWarn.maxSpreadMeters ?: 0.0) > 400.0)
+
+        // 有推算（含低置信）+ 无法推算混选：警告混合风险
+        val mixWarn = com.alpher.phototime.ui.assessSameLocationFixes(listOf(nearB, noneD))!!
+        assertEquals(1, mixWarn.inferredCount)
+        assertEquals(1, mixWarn.missingCount)
+        assertEquals(null, mixWarn.maxSpreadMeters)
+
+        // 两者同时命中：两个风险都会带出
+        val bothWarn = com.alpher.phototime.ui.assessSameLocationFixes(listOf(nearA, farC, noneD))!!
+        assertEquals(2, bothWarn.inferredCount)
+        assertEquals(1, bothWarn.missingCount)
+        assertTrue((bothWarn.maxSpreadMeters ?: 0.0) > 400.0)
+    }
 }

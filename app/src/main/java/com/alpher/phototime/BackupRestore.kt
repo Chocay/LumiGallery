@@ -38,7 +38,7 @@ object BackupRestore {
     suspend fun restore(ctx: Context, path: String, isVideo: Boolean): Result =
         withContext(Dispatchers.IO) {
             val d = PtBackup.read(path)
-                ?: return@withContext Result(false, null, "这张没有原始数据备份", emptyList())
+                ?: return@withContext Result(false, null, "这张没有元数据备份", emptyList())
             val src = File(path)
             if (!src.isFile) return@withContext Result(false, null, "文件已经不在了", emptyList())
             if (isVideo) {

@@ -353,7 +353,7 @@ object ExifOps {
         e.setAttribute(ExifInterface.TAG_USER_COMMENT, backup)
         e.saveAttributes()
         PtBackup.decode(readRaw(path, ExifInterface.TAG_USER_COMMENT))
-            ?: throw java.io.IOException("原始数据备份写入未生效")
+            ?: throw java.io.IOException("元数据备份写入未生效")
     }
 
     /** 读坐标；顺带把来源标记带出来（原图是 `GPS`，推断的是 `INFERRED_*`） */

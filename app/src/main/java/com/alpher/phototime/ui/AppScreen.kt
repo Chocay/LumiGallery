@@ -1204,7 +1204,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             if (r.notes.isEmpty()) backupEpoch++
 
             if (r.notes.isEmpty()) {
-                toast("已恢复原始数据")
+                toast("已恢复元数据")
             } else {
                 message = "已恢复，但有 ${r.notes.size} 项没成功：\n" +
                     r.notes.joinToString("\n") { "· $it" }
@@ -1636,7 +1636,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     fun openPickPosition(item: PhotoItem) {
         if (item.isVideo) {
-            toast("视频不参与位置推断")
+            toast("视频不参与位置推算")
             return
         }
         val plan = gpsPlan ?: buildGpsPlan(gpsParams)
@@ -3772,7 +3772,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     )
                     Spacer(Modifier.height(10.dp))
                     ClearPickRow(
-                        title = "推断选点",
+                        title = "推算选点",
                         detail = if (inferred.isEmpty()) "没有" else "${inferred.size} 张",
                         checked = clearPickInferred,
                         enabled = inferred.isNotEmpty(),
@@ -4413,7 +4413,7 @@ private fun SettingsScreen(
 
             SectionCard(title = "位置数据导出") {
                 Text(
-                    "仅导出所有带拍摄时间照片的时间、时区与位置坐标（CSV），不含照片本体与设备信息，可用于分析优化位置推断算法。",
+                    "仅导出所有带拍摄时间照片的时间、时区与位置坐标（CSV），不含照片本体与设备信息，可用于分析优化位置推算算法。",
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
                     color = colors.text3

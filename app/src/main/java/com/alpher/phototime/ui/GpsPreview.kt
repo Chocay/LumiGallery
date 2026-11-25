@@ -67,14 +67,14 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 /**
- * 逐条预览筛选条件（组内互斥三选一，可再次点击取消；组间可自由组合）：
- * - [PreviewStatusFilter]：自动推断 / 低置信推断 / 无法推断
+ * 位置修改筛选条件（组内互斥三选一，可再次点击取消；组间可自由组合）：
+ * - [PreviewStatusFilter]：自动推算 / 低置信推算 / 无法推算
  * - [PreviewMethodFilter]：停留簇共享 / 移动段插值 / 单侧外推
  */
 enum class PreviewStatusFilter(val label: String, val shortLabel: String) {
-    AUTO("自动推断", "自动推断"),
-    LOW("低置信推断", "低置信"),
-    SKIP("无法推断", "无法推断");
+    AUTO("自动推算", "自动推算"),
+    LOW("低置信推算", "低置信"),
+    SKIP("无法推算", "无法推算");
 
     fun matches(fix: GpsCluster.Fix): Boolean = when (this) {
         AUTO -> fix.willWrite()
@@ -419,6 +419,7 @@ fun GpsPreviewScreen(
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var eachConfirmPending by remember { mutableStateOf<Pair<List<PhotoItem>, Int>?>(null) }
+    var sameConfirmPending by remember { mutableStateOf<Pair<List<PhotoItem>, SameLocationWarning>?>(null) }
     fun exitSelection() {
         selecting = false
         selected = emptySet()
@@ -711,8 +712,15 @@ fun GpsPreviewScreen(
                                 enabled = chosen.isNotEmpty(),
                                 modifier = Modifier.weight(1f),
                                 onClick = {
-                                    exitSelection()
-                                    onSetSameLocation(chosen)
+                                    val warning = assessSameLocationFixes(
+                                        chosenRows.filter { !it.first.isVideo }.map { it.second }
+                                    )
+                                    if (warning != null) {
+                                        sameConfirmPending = chosen to warning
+                                    } else {
+                                        exitSelection()
+                                        onSetSameLocation(chosen)
+                                    }
                                 }
                             )
                             AppButton(
@@ -770,6 +778,92 @@ fun GpsPreviewScreen(
             }
         )
     }
+
+    sameConfirmPending?.let { (pendingItems, warning) ->
+        AppAlertDialog(
+            onDismissRequest = { sameConfirmPending = null },
+            title = { Text("可能并非同一拍摄地点") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    warning.maxSpreadMeters?.let { spread ->
+                        Text(
+                            "· 所选照片的推算位置之间最大相距 ${GpsCluster.describeDistance(spread)}，相差较大，可能不在同一位置。",
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
+                            color = colors.text2
+                        )
+                    }
+                    if (warning.inferredCount > 0 && warning.missingCount > 0) {
+                        Text(
+                            "· 所选项中同时包含 ${warning.inferredCount} 张有推算位置的照片和 ${warning.missingCount} 张无法推算位置的照片。",
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
+                            color = colors.text2
+                        )
+                    }
+                    Text(
+                        "是否仍要为这 ${pendingItems.size} 项设为相同地点？",
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = colors.text3
+                    )
+                }
+            },
+            confirmButton = {
+                AppButton(
+                    text = "继续选点",
+                    onClick = {
+                        sameConfirmPending = null
+                        exitSelection()
+                        onSetSameLocation(pendingItems)
+                    },
+                    style = AppButtonStyle.Primary,
+                    fillWidth = true
+                )
+            },
+            dismissButton = {
+                AppButton(
+                    text = "取消",
+                    onClick = { sameConfirmPending = null },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
+            }
+        )
+    }
+}
+
+internal const val SAME_LOCATION_WARN_SPREAD_METERS = 400.0
+
+internal data class SameLocationWarning(
+    val inferredCount: Int,
+    val missingCount: Int,
+    val maxSpreadMeters: Double?
+)
+
+internal fun assessSameLocationFixes(
+    fixes: List<GpsCluster.Fix>,
+    maxSpreadMetersLimit: Double = SAME_LOCATION_WARN_SPREAD_METERS
+): SameLocationWarning? {
+    val inferredPoints = fixes.mapNotNull { fix ->
+        if (fix.source.isInferred) fix.geo?.takeIf { it.isValid } else null
+    }
+    val missingCount = fixes.size - inferredPoints.size
+    var maxSpread = 0.0
+    for (i in 0 until inferredPoints.size) {
+        for (j in i + 1 until inferredPoints.size) {
+            val d = Geo.distanceMeters(inferredPoints[i], inferredPoints[j])
+            if (d > maxSpread) maxSpread = d
+        }
+    }
+    val largeSpread = inferredPoints.size >= 2 && maxSpread > maxSpreadMetersLimit
+    val mixedMissing = inferredPoints.isNotEmpty() && missingCount > 0
+    if (!largeSpread && !mixedMissing) return null
+    return SameLocationWarning(
+        inferredCount = inferredPoints.size,
+        missingCount = missingCount,
+        maxSpreadMeters = if (largeSpread) maxSpread else null
+    )
 }
 
 private val CompactEase = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
@@ -837,7 +931,7 @@ private fun PreviewRow(
     onEnterSelection: () -> Unit
 ) {
     val (pillText, pillKind) = when {
-        fix.source == GpsCluster.Source.NONE -> "无法推断" to BadgeKind.Neutral
+        fix.source == GpsCluster.Source.NONE -> "无法推算" to BadgeKind.Neutral
         fix.source.isLow -> fix.source.methodLabel to BadgeKind.Warn
         else -> fix.source.label to BadgeKind.Success
     }

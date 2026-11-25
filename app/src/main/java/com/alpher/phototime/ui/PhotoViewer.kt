@@ -384,7 +384,7 @@ fun PhotoViewer(
                             }
                             if (hasBackup) {
                                 AppDropdownMenuItem(
-                                    text = "恢复原始数据",
+                                    text = "恢复元数据",
                                     onClick = {
                                         menuOpen = false
                                         onRestoreBackup(current)

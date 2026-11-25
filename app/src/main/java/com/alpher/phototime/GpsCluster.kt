@@ -64,12 +64,12 @@ object GpsCluster {
         INTERP_LOW("INFERRED_INTERP_LOW", "移动段插值（低置信）"),
         EDGE("INFERRED_EDGE", "单侧外推"),
         EDGE_LOW("INFERRED_EDGE_LOW", "单侧外推（低置信）"),
-        NONE("NONE", "无法推断");
+        NONE("NONE", "无法推算");
 
         val isInferred: Boolean get() = this != ORIGINAL && this != NONE
         val isLow: Boolean get() = this == INTERP_LOW || this == EDGE_LOW
 
-        /** 逐条预览标签统一使用推断方法名称，仅靠标签颜色区分高/低置信 */
+        /** 逐条预览标签统一使用推算方法名称，仅靠标签颜色区分高/低置信 */
         val methodLabel: String
             get() = when (this) {
                 INTERP_LOW -> INTERP.label

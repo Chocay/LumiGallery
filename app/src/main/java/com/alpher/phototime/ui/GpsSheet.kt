@@ -209,9 +209,9 @@ fun GpsSheet(
             )
         }
 
-        // ---- 重组后的统计网格（2×2 独立白卡：自动推断 / 低置信建议 / 暂无参考 / 推算落点） ----
+        // ---- 重组后的统计网格（2×2 独立白卡：自动推算 / 低置信建议 / 暂无参考 / 推算落点） ----
         Row(horizontalArrangement = Arrangement.spacedBy(AppSize.cardGap), modifier = Modifier.fillMaxWidth()) {
-            Metric("自动推断", "${summary.confident}", "张", Modifier.weight(1f))
+            Metric("自动推算", "${summary.confident}", "张", Modifier.weight(1f))
             Metric("低置信建议", "${summary.low}", "张", Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(AppSize.cardGap), modifier = Modifier.fillMaxWidth()) {
@@ -219,7 +219,7 @@ fun GpsSheet(
             Metric("推算落点", "$dotCount", "处", Modifier.weight(1f))
         }
 
-        // ---- 卡片 3：轨迹分段与推断构成 ----
+        // ---- 卡片 3：轨迹分段与推算构成 ----
         Column(
             Modifier
                 .fillMaxWidth()
@@ -238,7 +238,7 @@ fun GpsSheet(
                 Text(
                     buildString {
                         if (summary.confident > 0) {
-                            append("自动推断包含：同地点共用 ${summary.stay} · 步行插值 ${summary.interp}")
+                            append("自动推算包含：同地点共用 ${summary.stay} · 步行插值 ${summary.interp}")
                             if (summary.edge > 0) append(" · 单侧外推 ${summary.edge}")
                         }
                         if (plan.untimedCount > 0) {

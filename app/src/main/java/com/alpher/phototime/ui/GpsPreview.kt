@@ -849,7 +849,7 @@ private fun PreviewRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(RoundedCornerShape(AppRadius.icon))
                         .background(colors.surfacePressed),
                     contentAlignment = Alignment.Center
@@ -863,7 +863,7 @@ private fun PreviewRow(
                         )
                     }
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     val clock = item.exifTime?.format(PREVIEW_TIME)
                     val dateStr = item.exifTime?.format(PREVIEW_DATE)
@@ -927,17 +927,18 @@ private fun PreviewRow(
                 }
             }
 
-            // 下半区：始终保持同一行高与布局占位；多选时仅隐藏「位置选点」而不撤掉占位，避免条目高度跳动
+            // 下半区（第三行解释说明文本）：统一用 12sp Micro + 6dp 间距，避免三行显散乱；多选时保留占位防跳动
             val detail = fix.detail
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(6.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     detail.orEmpty(),
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
+                    style = AppTnum.micro,
+                    fontSize = AppText.Micro,
+                    lineHeight = AppText.MicroLine,
                     color = colors.text3,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,

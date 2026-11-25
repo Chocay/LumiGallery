@@ -611,7 +611,14 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     val syncSeq = remember { AtomicLong(0) }
 
     // ---- 交互状态 ----
-    var filters by remember { mutableStateOf<Set<PhotoFilter>>(emptySet()) }
+    /** 各个相册各自维护筛选条件，切换相册互不串台 */
+    val filtersByAlbum = remember { mutableStateMapOf<String, Set<PhotoFilter>>() }
+    val filters: Set<PhotoFilter> = currentAlbum?.key?.let { filtersByAlbum[it] } ?: emptySet()
+    fun setAlbumFilters(albumKey: String?, next: Set<PhotoFilter>) {
+        if (albumKey.isNullOrEmpty()) return
+        if (next.isEmpty()) filtersByAlbum.remove(albumKey)
+        else filtersByAlbum[albumKey] = next
+    }
     /** 文件名关键词（空格分隔多个，AND 匹配）。空串 = 不过滤 */
     var keyword by remember { mutableStateOf("") }
     var selectionMode by remember { mutableStateOf(false) }
@@ -3192,8 +3199,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 lastOrder.value = order
                                 lastTotal.value = albumPhotos.size
                             }
+                            val pageFilters = key?.let { filtersByAlbum[it] } ?: emptySet()
                             val pageOrder = if (key == albumKey) order else (lastOrder.value ?: rememberOrder(
-                                albumPhotos, localKeys, filters, sortKey, newestFirst, localGroupMode
+                                albumPhotos, localKeys, pageFilters, sortKey, newestFirst, localGroupMode
                             ))
                             val pageTotal = if (key == albumKey) albumPhotos.size else lastTotal.value.coerceAtLeast(albumPhotos.size)
                             val keywordBase = pageOrder.keywordBase
@@ -3465,11 +3473,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
                                                     albumPhotos.isEmpty() -> {
                                                         FilterBar(
-                                                            filters = filters,
+                                                            filters = pageFilters,
                                                             onToggle = { f ->
-                                                                filters = if (f in filters) filters - f else filters + f
+                                                                val next = if (f in pageFilters) pageFilters - f else pageFilters + f
+                                                                setAlbumFilters(key, next)
                                                             },
-                                                            onClear = { filters = emptySet() },
+                                                            onClear = { setAlbumFilters(key, emptySet()) },
                                                             counts = emptyMap()
                                                         )
                                                         GridPlaceholder("此相册里没有可处理的照片或视频", "请切换其他相册")
@@ -3483,16 +3492,16 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                             onKeyword = { keyword = it }
                                                         )
                                                         FilterBar(
-                                                            filters = filters,
+                                                            filters = pageFilters,
                                                             onToggle = { f ->
-                                                                val next = if (f in filters) filters - f else filters + f
+                                                                val next = if (f in pageFilters) pageFilters - f else pageFilters + f
                                                                 // 先摘掉马上要隐藏的选中，再换筛选 —— 顺序反了 counts 就对不上
                                                                 pruneSelection(next)
-                                                                filters = next
+                                                                setAlbumFilters(key, next)
                                                             },
                                                             onClear = {
                                                                 pruneSelection(emptySet())
-                                                                filters = emptySet()
+                                                                setAlbumFilters(key, emptySet())
                                                             },
                                                             // 必须用 pageOrder.counts：离场动画期间外层 order 会因 currentAlbum=null 清零，用页面快照才不会闪成 0
                                                             counts = pageOrder.counts

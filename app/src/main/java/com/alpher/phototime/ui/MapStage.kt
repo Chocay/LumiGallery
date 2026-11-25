@@ -335,9 +335,9 @@ fun MapStage(
     var inferCircle by remember { mutableStateOf<Circle?>(null) }
     /** 推断针本身：点地图改位置时要把它挪过去，不能重画整张图（会跳视野） */
     var inferMarker by remember { mutableStateOf<Marker?>(null) }
-    /** 随地图缩放动态分布的方向尖角标记集合与当前激活的走廊配置 */
-    val corridorChevrons = remember { ArrayList<Marker>() }
-    val activeCorridorSpec = remember { arrayOfNulls<CorridorSpec>(1) }
+    /** 随地图缩放动态分布的方向尖角标记集合（支持双点插值走廊与停留簇多段时序连线） */
+    val activeCorridorSpecs = remember { ArrayList<CorridorSpec>() }
+    val corridorSegments = remember { ArrayList<CorridorSegmentState>() }
     val corridorTargetRef = remember { arrayOfNulls<LatLng>(1) }
     val lastChevronZoom = remember { FloatArray(1) { Float.NaN } }
     val latestMap = remember { arrayOfNulls<AMap>(1) }
@@ -363,78 +363,84 @@ fun MapStage(
     val redPinWPx = with(density) { RED_PIN_W_DP.dp.roundToPx() }
     val redPinHPx = with(density) { RED_PIN_H_DP.dp.roundToPx() }
     val corridorSolidPx = with(density) { 5.dp.toPx() }
-    val corridorDashedPx = with(density) { 3.5.dp.toPx() }
-    val stayLinePx = with(density) { 4.dp.toPx() }
     val chevronGapPx = with(density) { 88.dp.toPx() }
     val chevronEndMarginPx = with(density) { 30.dp.toPx() }
     val chevronPinClearPx = with(density) { 26.dp.toPx() }
     fun updateCorridorChevronFrame(map: AMap, phase: Float) {
-        if (corridorChevrons.isEmpty()) return
-        val spec = activeCorridorSpec[0] ?: return
+        if (corridorSegments.isEmpty()) return
         val proj = runCatching { map.projection }.getOrNull() ?: return
-        val pa = runCatching { proj.toScreenLocation(spec.from) }.getOrNull() ?: return
-        val pz = runCatching { proj.toScreenLocation(spec.to) }.getOrNull() ?: return
-        val dx = (pz.x - pa.x).toFloat()
-        val dy = (pz.y - pa.y).toFloat()
-        val distPx = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
-        if (distPx <= chevronEndMarginPx * 2f + 12f) {
-            corridorChevrons.forEach { runCatching { it.isVisible = false } }
-            return
-        }
         val pt = corridorTargetRef[0]?.let { runCatching { proj.toScreenLocation(it) }.getOrNull() }
-        val fStart = chevronEndMarginPx / distPx
-        val fEnd = 1f - fStart
-        val n = corridorChevrons.size
-        for (i in 0 until n) {
-            val m = corridorChevrons[i]
-            val u = ((i + phase) / n).coerceIn(0f, 1f)
-            val f = fStart + u * (fEnd - fStart)
-            val sx = pa.x + dx * f
-            val sy = pa.y + dy * f
-            val edgeAlpha = minOf((u / 0.14f).coerceIn(0f, 1f), ((1f - u) / 0.14f).coerceIn(0f, 1f))
-            val pinAlpha = if (pt == null) 1f else {
-                val d = kotlin.math.hypot((sx - pt.x).toDouble(), (sy - pt.y).toDouble()).toFloat()
-                ((d / chevronPinClearPx - 0.55f) / 0.45f).coerceIn(0f, 1f)
+        for (seg in corridorSegments) {
+            val markers = seg.chevrons
+            if (markers.isEmpty()) continue
+            val spec = seg.spec
+            val pa = runCatching { proj.toScreenLocation(spec.from) }.getOrNull() ?: continue
+            val pz = runCatching { proj.toScreenLocation(spec.to) }.getOrNull() ?: continue
+            val dx = (pz.x - pa.x).toFloat()
+            val dy = (pz.y - pa.y).toFloat()
+            val distPx = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+            if (distPx <= chevronEndMarginPx * 2f + 12f) {
+                markers.forEach { runCatching { it.isVisible = false } }
+                continue
             }
-            val a = (edgeAlpha * pinAlpha * 0.95f).coerceIn(0f, 1f)
-            runCatching {
-                m.position = LatLng(
-                    spec.from.latitude + (spec.to.latitude - spec.from.latitude) * f,
-                    spec.from.longitude + (spec.to.longitude - spec.from.longitude) * f
-                )
-                m.isVisible = a > 0.04f
-                m.alpha = a
+            val fStart = chevronEndMarginPx / distPx
+            val fEnd = 1f - fStart
+            val n = markers.size
+            for (i in 0 until n) {
+                val m = markers[i]
+                val u = ((i + phase) / n).coerceIn(0f, 1f)
+                val f = fStart + u * (fEnd - fStart)
+                val sx = pa.x + dx * f
+                val sy = pa.y + dy * f
+                val edgeAlpha = minOf((u / 0.14f).coerceIn(0f, 1f), ((1f - u) / 0.14f).coerceIn(0f, 1f))
+                val pinAlpha = if (pt == null) 1f else {
+                    val d = kotlin.math.hypot((sx - pt.x).toDouble(), (sy - pt.y).toDouble()).toFloat()
+                    ((d / chevronPinClearPx - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                }
+                val a = (edgeAlpha * pinAlpha * 0.95f).coerceIn(0f, 1f)
+                runCatching {
+                    m.position = LatLng(
+                        spec.from.latitude + (spec.to.latitude - spec.from.latitude) * f,
+                        spec.from.longitude + (spec.to.longitude - spec.from.longitude) * f
+                    )
+                    m.isVisible = a > 0.04f
+                    m.alpha = a
+                }
             }
         }
     }
 
     fun refreshCorridorChevrons(map: AMap) {
-        corridorChevrons.forEach { runCatching { it.remove() } }
-        corridorChevrons.clear()
-        val spec = activeCorridorSpec[0] ?: return
+        corridorSegments.forEach { seg -> seg.chevrons.forEach { runCatching { it.remove() } } }
+        corridorSegments.clear()
+        if (activeCorridorSpecs.isEmpty()) return
         val proj = runCatching { map.projection }.getOrNull() ?: return
-        val pa = runCatching { proj.toScreenLocation(spec.from) }.getOrNull() ?: return
-        val pz = runCatching { proj.toScreenLocation(spec.to) }.getOrNull() ?: return
-        val dx = (pz.x - pa.x).toFloat()
-        val dy = (pz.y - pa.y).toFloat()
-        val distPx = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
-        if (distPx < chevronEndMarginPx * 2f + 16f) return
-        val usablePx = distPx - chevronEndMarginPx * 2f
-        val count = (usablePx / chevronGapPx).toInt().coerceIn(2, 8)
-        val angleDeg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
-        val desc = arrowMarkerIcon(spec.kind, arrowPx, angleDeg) ?: return
-        repeat(count) {
-            map.addMarker(
-                MarkerOptions()
-                    .position(spec.from)
-                    .icon(desc)
-                    .anchor(0.5f, 0.5f)
-                    .setFlat(true)
-                    .zIndex(0.8f)
-            )?.let { m ->
-                runCatching { m.isClickable = false }
-                corridorChevrons.add(m)
+        for (spec in activeCorridorSpecs) {
+            val pa = runCatching { proj.toScreenLocation(spec.from) }.getOrNull() ?: continue
+            val pz = runCatching { proj.toScreenLocation(spec.to) }.getOrNull() ?: continue
+            val dx = (pz.x - pa.x).toFloat()
+            val dy = (pz.y - pa.y).toFloat()
+            val distPx = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+            if (distPx < chevronEndMarginPx * 2f + 16f) continue
+            val usablePx = distPx - chevronEndMarginPx * 2f
+            val count = (usablePx / chevronGapPx).toInt().coerceIn(2, 8)
+            val angleDeg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
+            val desc = arrowMarkerIcon(spec.kind, arrowPx, angleDeg) ?: continue
+            val list = ArrayList<Marker>(count)
+            repeat(count) {
+                map.addMarker(
+                    MarkerOptions()
+                        .position(spec.from)
+                        .icon(desc)
+                        .anchor(0.5f, 0.5f)
+                        .setFlat(true)
+                        .zIndex(0.8f)
+                )?.let { m ->
+                    runCatching { m.isClickable = false }
+                    list.add(m)
+                }
             }
+            corridorSegments.add(CorridorSegmentState(spec, list))
         }
         updateCorridorChevronFrame(map, chevronPhase[0])
     }
@@ -443,16 +449,18 @@ fun MapStage(
     val sat = satellite
     val pickPoint = picked
 
-    // 沿有向连线持续流动的动态尖角动画：仅在走廊可见且地图就绪时驱动
+    // 沿有向连线持续流动的动态尖角动画：仅在走廊或停留簇连线可见且地图就绪时驱动
     LaunchedEffect(
         settled,
         hideRefs,
         evidence?.targetKey,
         evidence?.corridor?.from,
         evidence?.corridor?.to,
-        evidence?.corridor?.kind
+        evidence?.corridor?.kind,
+        evidence?.refs?.size
     ) {
-        if (!settled || hideRefs || evidence?.corridor == null) return@LaunchedEffect
+        val hasDirectedLines = evidence?.corridor != null || (evidence?.refs?.size ?: 0) >= 2
+        if (!settled || hideRefs || !hasDirectedLines) return@LaunchedEffect
         var lastNs = 0L
         while (true) {
             withFrameNanos { now ->
@@ -462,7 +470,7 @@ fun MapStage(
                 }
                 lastNs = now
                 latestMap[0]?.let { m ->
-                    if (activeCorridorSpec[0] != null) {
+                    if (activeCorridorSpecs.isNotEmpty()) {
                         updateCorridorChevronFrame(m, chevronPhase[0])
                     }
                 }
@@ -803,7 +811,7 @@ fun MapStage(
                                         object : AMap.OnCameraChangeListener {
                                             override fun onCameraChange(p: CameraPosition?) {
                                                 val z = p?.zoom ?: return
-                                                if (activeCorridorSpec[0] != null &&
+                                                if (activeCorridorSpecs.isNotEmpty() &&
                                                     (lastChevronZoom[0].isNaN() || kotlin.math.abs(z - lastChevronZoom[0]) >= 0.35f)
                                                 ) {
                                                     lastChevronZoom[0] = z
@@ -816,7 +824,7 @@ fun MapStage(
                                                 MapCameraMemo.key = camKey
                                                 MapCameraMemo.center = c.target
                                                 MapCameraMemo.zoom = c.zoom
-                                                if (activeCorridorSpec[0] != null) {
+                                                if (activeCorridorSpecs.isNotEmpty()) {
                                                     lastChevronZoom[0] = c.zoom
                                                     refreshCorridorChevrons(map)
                                                 }
@@ -826,8 +834,8 @@ fun MapStage(
                                     // 复用同一个 MapView 时要清掉上一页留下的 marker 和点击回调
                                     map.clear()
                                     markerKeys.clear()
-                                    corridorChevrons.clear()
-                                    activeCorridorSpec[0] = null
+                                    corridorSegments.clear()
+                                    activeCorridorSpecs.clear()
                                     corridorTargetRef[0] = null
                                     lastChevronZoom[0] = Float.NaN
                                     inferCircle = null
@@ -1089,11 +1097,11 @@ fun MapStage(
                                                         .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
                                                         .zIndex(0.4f)
                                                     map.addPolyline(opts)
-                                                    activeCorridorSpec[0] = CorridorSpec(a, z, c.kind)
+                                                    activeCorridorSpecs.add(CorridorSpec(a, z, c.kind))
                                                     corridorTargetRef[0] = drawAt?.let { ll(it) }
                                                 }
                                             } else if (ev.refs.size >= 2 && !hideRefs) {
-                                                // 停留簇共享等有多张核心参考图时，按拍摄时间顺序用渐变连线串起来（不标箭头）
+                                                // 停留簇共享等有多张核心参考图时，统一采用移动段插值同款绿色渐变 + 动态方向流动连线
                                                 val ordered = ev.refs.sortedBy { it.epochSeconds ?: Long.MAX_VALUE }
                                                 val pts = ArrayList<LatLng>(ordered.size)
                                                 var lastWgs: GeoPoint? = null
@@ -1105,20 +1113,26 @@ fun MapStage(
                                                 }
                                                 if (pts.size >= 2) {
                                                     val grad = List(pts.size) { i ->
-                                                        val alpha = 0x66 + (0xDD - 0x66) * i / (pts.size - 1)
-                                                        (alpha shl 24) or 0x2F6BFF
+                                                        val alpha = 0x75 + (0xEE - 0x75) * i / (pts.size - 1)
+                                                        (alpha shl 24) or 0x16794B
                                                     }
                                                     map.addPolyline(
                                                         PolylineOptions()
                                                             .addAll(pts)
-                                                            .color(0xCC2F6BFF.toInt())
+                                                            .color(0xD816794B.toInt())
                                                             .colorValues(grad)
                                                             .useGradient(true)
-                                                            .width(stayLinePx)
+                                                            .width(corridorSolidPx)
                                                             .lineCapType(PolylineOptions.LineCapType.LineCapRound)
                                                             .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
-                                                            .zIndex(0.3f)
+                                                            .zIndex(0.4f)
                                                     )
+                                                    for (i in 0 until pts.lastIndex) {
+                                                        activeCorridorSpecs.add(
+                                                            CorridorSpec(pts[i], pts[i + 1], GpsEvidence.CorridorKind.AUTO)
+                                                        )
+                                                    }
+                                                    corridorTargetRef[0] = drawAt?.let { ll(it) }
                                                 }
                                             }
                                             // 外围参考图照常画在地图上，但不抢夺初始取景中心（视觉中心以核心参考图和目标点为主）
@@ -1527,7 +1541,7 @@ fun MapStage(
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
-                                            .size(44.dp)
+                                            .size(48.dp)
                                             .clip(RoundedCornerShape(AppRadius.icon))
                                             .clickable {
                                                 onOpenPhoto?.invoke(thumbKey)
@@ -1548,6 +1562,7 @@ fun MapStage(
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
+                                Spacer(Modifier.height(2.dp))
                                 Text(
                                     if (ev.contextRefs.isNotEmpty()) {
                                         "核心参考 ${ev.refCount} 张 · 外围 ${contextRefClusters.size} 个位置"
@@ -1555,7 +1570,7 @@ fun MapStage(
                                         "参考照片 ${ev.refCount} 张"
                                     },
                                     style = AppTnum.secondary,
-                                    color = appColors.text3,
+                                    color = appColors.text2,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
@@ -1568,17 +1583,19 @@ fun MapStage(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             ev.reason,
-                            fontSize = AppText.Secondary,
-                            lineHeight = AppText.SecondaryLine,
-                            color = appColors.text2
+                            style = AppTnum.micro,
+                            fontSize = AppText.Micro,
+                            lineHeight = AppText.MicroLine,
+                            color = appColors.text3
                         )
                         if (ev.refTruncated) {
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 "只显示前 ${ev.refs.size} 张",
-                                style = AppTnum.secondary,
+                                style = AppTnum.micro,
                                 color = appColors.text3
                             )
                         }
@@ -1625,7 +1642,7 @@ fun MapStage(
                                                 contentDescription = null,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier
-                                                    .size(44.dp)
+                                                    .size(48.dp)
                                                     .clip(RoundedCornerShape(AppRadius.icon))
                                             )
                                             Spacer(Modifier.width(10.dp))
@@ -1645,6 +1662,7 @@ fun MapStage(
                                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                         )
                                     }
+                                    Spacer(Modifier.height(2.dp))
                                     Text(
                                         Geo.dms(p.wgs),
                                         style = AppTnum.coord,
@@ -1662,7 +1680,7 @@ fun MapStage(
                                     onClick = { openExternal(ctx, p) }
                                 )
                             }
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(6.dp))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth()
@@ -1670,11 +1688,13 @@ fun MapStage(
                                 Text(
                                     when {
                                         !showNearby -> "点击显示周边可显示邻近位置照片"
-                                        pinNearbyClusters.isEmpty() -> "前后暂无邻近位置"
-                                        else -> "前后邻近 ${pinNearbyClusters.size} 个位置"
+                                        pinNearbyClusters.isEmpty() -> "拍摄时间前后暂无邻近位置"
+                                        else -> "拍摄时间前后邻近 ${pinNearbyClusters.size} 个位置"
                                     },
-                                    style = AppTnum.secondary,
-                                    color = if (showNearby) appColors.text2 else appColors.text3,
+                                    style = AppTnum.micro,
+                                    fontSize = AppText.Micro,
+                                    lineHeight = AppText.MicroLine,
+                                    color = appColors.text3,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -1976,9 +1996,9 @@ private fun openExternal(ctx: Context, pin: MapPin) {
 
 // ------------------------------------------------------------------ 缩略图针
 
-/** 核心与外围参考照片缩略图针均与底栏缩略图保持一致（44dp），以白边/浅灰边区分角色 */
-private const val MARKER_DP = 44
-private const val CONTEXT_MARKER_DP = 44
+/** 核心与外围参考照片缩略图针均与底栏缩略图保持一致（48dp），以白边/浅灰边区分角色 */
+private const val MARKER_DP = 48
+private const val CONTEXT_MARKER_DP = 48
 private const val ARROW_DP = 14
 private const val RED_PIN_W_DP = 28
 private const val RED_PIN_H_DP = 38
@@ -2108,6 +2128,11 @@ private data class CorridorSpec(
     val kind: GpsEvidence.CorridorKind
 )
 
+private data class CorridorSegmentState(
+    val spec: CorridorSpec,
+    val chevrons: MutableList<Marker>
+)
+
 private val redPinCache = HashMap<String, BitmapDescriptor?>()
 
 /** 高德风格红色定位针：比默认原生红针略饱满一点，带微白边与内圆孔，清晰又不抢缩略图焦点 */
@@ -2150,42 +2175,51 @@ private fun redPinIcon(wPx: Int, hPx: Int): BitmapDescriptor? =
 /**
  * 嵌入连线内部的路线流向尖角 `>`：紧贴带状线内部渲染，随地图缩放动态分布间距。
  */
+private val chevronIconCache = HashMap<String, BitmapDescriptor?>()
+
 private fun arrowMarkerIcon(
     kind: GpsEvidence.CorridorKind,
     sizePx: Int,
     angleDeg: Float
-): BitmapDescriptor? = runCatching {
-    if (sizePx <= 0) return@runCatching null
-    val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-    val c = Canvas(out)
-    val cx = sizePx / 2f
-    val cy = sizePx / 2f
-    c.save()
-    c.rotate(angleDeg, cx, cy)
-    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
+): BitmapDescriptor? {
+    if (sizePx <= 0) return null
+    val qDeg = kotlin.math.round(angleDeg).toInt()
+    val cacheKey = "$kind|$sizePx|$qDeg"
+    if (chevronIconCache.size > 128) chevronIconCache.clear()
+    return chevronIconCache.getOrPut(cacheKey) {
+        runCatching {
+            val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val c = Canvas(out)
+            val cx = sizePx / 2f
+            val cy = sizePx / 2f
+            c.save()
+            c.rotate(qDeg.toFloat(), cx, cy)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            val chevron = Path().apply {
+                moveTo(sizePx * 0.36f, sizePx * 0.32f)
+                lineTo(sizePx * 0.68f, cy)
+                lineTo(sizePx * 0.36f, sizePx * 0.68f)
+            }
+            val haloColor = when (kind) {
+                GpsEvidence.CorridorKind.AUTO -> 0x6616794B
+                GpsEvidence.CorridorKind.LOW -> 0x66B85D00
+                GpsEvidence.CorridorKind.NONE -> 0x666B7280
+            }
+            p.strokeWidth = (sizePx * 0.24f).coerceAtLeast(3.2f)
+            p.color = haloColor
+            c.drawPath(chevron, p)
+            p.strokeWidth = (sizePx * 0.14f).coerceAtLeast(1.9f)
+            p.color = 0xFAFFFFFF.toInt()
+            c.drawPath(chevron, p)
+            c.restore()
+            BitmapDescriptorFactory.fromBitmap(out)
+        }.getOrNull()
     }
-    val chevron = Path().apply {
-        moveTo(sizePx * 0.36f, sizePx * 0.32f)
-        lineTo(sizePx * 0.68f, cy)
-        lineTo(sizePx * 0.36f, sizePx * 0.68f)
-    }
-    val haloColor = when (kind) {
-        GpsEvidence.CorridorKind.AUTO -> 0x6616794B
-        GpsEvidence.CorridorKind.LOW -> 0x66B85D00
-        GpsEvidence.CorridorKind.NONE -> 0x666B7280
-    }
-    p.strokeWidth = (sizePx * 0.24f).coerceAtLeast(3.2f)
-    p.color = haloColor
-    c.drawPath(chevron, p)
-    p.strokeWidth = (sizePx * 0.14f).coerceAtLeast(1.9f)
-    p.color = 0xFAFFFFFF.toInt()
-    c.drawPath(chevron, p)
-    c.restore()
-    BitmapDescriptorFactory.fromBitmap(out)
-}.getOrNull()
+}
 
 /**
  * 把一张缩略图做成地图针：圆角方形 + 细描边 + 半透明「时:分」胶囊角标。

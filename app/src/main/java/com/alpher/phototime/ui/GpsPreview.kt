@@ -37,8 +37,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -453,7 +451,7 @@ fun GpsPreviewScreen(
             },
             title = {
                 Text(
-                    if (selecting) "已选 ${selected.size} 项" else "写入预览",
+                    if (selecting) "已选 ${selected.size} 项" else "位置修改",
                     fontSize = AppText.Title,
                     lineHeight = AppText.TitleLine,
                     fontWeight = FontWeight.Medium,
@@ -481,9 +479,9 @@ fun GpsPreviewScreen(
                     )
                     Box {
                         AppTopBarIconButton(onClick = { sortMenuOpen = true }) {
-                            Icon(
-                                if (sortDesc) Icons.Filled.KeyboardArrowDown
-                                else Icons.Filled.KeyboardArrowUp,
+                            SortDirectionIcon(
+                                desc = sortDesc,
+                                tint = colors.text1,
                                 contentDescription = "排序方式：${sort.label}"
                             )
                         }
@@ -498,10 +496,8 @@ fun GpsPreviewScreen(
                                     leading = {
                                         Box(Modifier.width(20.dp)) {
                                             if (active) {
-                                                Icon(
-                                                    if (sortDesc) Icons.Filled.KeyboardArrowDown
-                                                    else Icons.Filled.KeyboardArrowUp,
-                                                    contentDescription = null,
+                                                SortDirectionIcon(
+                                                    desc = sortDesc,
                                                     tint = colors.primary,
                                                     modifier = Modifier.size(18.dp)
                                                 )
@@ -691,9 +687,9 @@ fun GpsPreviewScreen(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 when {
-                                    ownCount == chosen.size -> "可写入各自对应位置或统一地点"
-                                    ownCount > 0 -> "其中 $ownCount 项有各自推断位置"
-                                    else -> "所选项暂无各自推断位置"
+                                    ownCount == chosen.size -> "可写入相同位置或各照片推算的对应位置"
+                                    ownCount > 0 -> "其中 $ownCount 项有各自推算位置"
+                                    else -> "所选项暂无各自推算位置"
                                 },
                                 fontSize = AppText.Secondary,
                                 lineHeight = AppText.SecondaryLine,
@@ -709,23 +705,23 @@ fun GpsPreviewScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             AppButton(
-                                text = "设为各自对应",
-                                style = AppButtonStyle.Secondary,
-                                enabled = ownCount > 0,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    exitSelection()
-                                    onSetEachLocation(chosen)
-                                }
-                            )
-                            AppButton(
                                 text = "设为相同地点",
-                                style = AppButtonStyle.Primary,
+                                style = AppButtonStyle.Secondary,
                                 enabled = chosen.isNotEmpty(),
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     exitSelection()
                                     onSetSameLocation(chosen)
+                                }
+                            )
+                            AppButton(
+                                text = "设为各自对应",
+                                style = AppButtonStyle.Primary,
+                                enabled = ownCount > 0,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    exitSelection()
+                                    onSetEachLocation(chosen)
                                 }
                             )
                         }

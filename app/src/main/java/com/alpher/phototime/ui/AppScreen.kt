@@ -68,8 +68,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -529,9 +527,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     // ---- 配置 ----
     var rootPath by remember { mutableStateOf(defaultRoot()) }
-    var preferFilename by remember { mutableStateOf(false) }
-    // 「修改时间跟随拍摄时间」自动规则已移除（v2.16）：
-    // 只有用户在「设置时间」里手动填/手动勾「跟随」时，文件 mtime 才允许变。
     var columns by remember { mutableStateOf(MIN_COLUMNS) }
     /** 排序方向：true = 从新到旧（也就等于「降序」）；具体按什么排看 [sortKey] */
     var newestFirst by remember { mutableStateOf(true) }
@@ -1188,7 +1183,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
             val fresh = withContext(Dispatchers.IO) {
                 val f = File(newPath)
-                PhotoScanner.scanFiles(ctx, listOf(f to f.extension), preferFilename).firstOrNull()
+                PhotoScanner.scanFiles(ctx, listOf(f to f.extension)).firstOrNull()
             }
             val idx = photos.indexOfFirst { it.path == item.path }
             if (idx >= 0 && fresh != null) {
@@ -1893,7 +1888,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 album = album,
                                 albumExisting = byDir[dir].orEmpty(),
                                 mtimes = stamps,
-                                preferFilename = preferFilename,
                                 newestFirst = newestFirst,
                                 onHasWork = {
                                     if (!stale()) {
@@ -2061,7 +2055,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 album = album,
                                 albumExisting = byDir[dir].orEmpty(),
                                 mtimes = stamps,
-                                preferFilename = preferFilename,
                                 newestFirst = newestFirst
                             )
                             withContext(NonCancellable + Dispatchers.Main.immediate) {
@@ -2948,7 +2941,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         // 换成普通页面，返回时它一直在，不存在重新进场。
                         val plan = gpsPlan
                         if (plan == null) {
-                            PanelScaffold(title = "推断位置", onBack = { back() }) {
+                            PanelScaffold(title = "推算位置", onBack = { back() }) {
                                 Text(
                                     "正在计算…",
                                     fontSize = AppText.Secondary,
@@ -3037,26 +3030,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         SettingsScreen(
                             hasAccess = hasAccess,
                             onRequestAccess = onRequestAccess,
-                            preferFilename = preferFilename,
                             exportingSamples = exportingSamples,
                             onExportSamples = { exportAllLocationSamples() },
-                            onPreferFilename = { on ->
-                                preferFilename = on
-                                // 这个开关直接决定「拍摄时间从哪来」，缓存里的时间、来源、备注全都作废。
-                                // 清掉重读一次当前相册，而不是等下次启动才发现对不上。
-                                syncSeq.incrementAndGet()
-                                syncJob?.cancel()
-                                activeAlbumPath = null
-                                progressAlbumPath = null
-                                loadingAlbum = false
-                                completedAlbums.clear()
-                                pausedAlbumQueue.clear()
-                                cacheMtime.clear()
-                                PhotoCache.clear(ctx)
-                                val a = currentAlbum
-                                photos.clear()
-                                if (a != null) syncAlbums(listOf(a))
-                            },
                             onShowCrash = {
                                 // 设置页留着，诊断弹窗浮在上面 —— 关掉弹窗还在设置页
                                 diagText = CrashLog.read(ctx) ?: "暂无崩溃记录"
@@ -3214,7 +3189,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                             }
                                                         )
                                                         AppDropdownMenuItem(
-                                                            text = "推断位置",
+                                                            text = "推算位置",
                                                             enabled = albumPhotos.any { !it.isVideo } && !gpsWorking,
                                                             onClick = {
                                                                 locMenuOpen = false
@@ -3245,9 +3220,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                             if (album != null) {
                                                 Box {
                                                     AppTopBarIconButton(onClick = { sortMenuOpen = true }) {
-                                                        Icon(
-                                                            if (newestFirst) Icons.Filled.KeyboardArrowDown
-                                                            else Icons.Filled.KeyboardArrowUp,
+                                                        SortDirectionIcon(
+                                                            desc = newestFirst,
+                                                            tint = appColors.text1,
                                                             contentDescription = "排序方式：${sortKey.label}"
                                                         )
                                                     }
@@ -3262,10 +3237,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                 leading = {
                                                                     Box(Modifier.width(20.dp)) {
                                                                         if (active) {
-                                                                            Icon(
-                                                                                if (newestFirst) Icons.Filled.KeyboardArrowDown
-                                                                                else Icons.Filled.KeyboardArrowUp,
-                                                                                contentDescription = null,
+                                                                            SortDirectionIcon(
+                                                                                desc = newestFirst,
                                                                                 tint = appColors.primary,
                                                                                 modifier = Modifier.size(18.dp)
                                                                             )
@@ -3586,7 +3559,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     TimeSource.MTIME -> "文件时间"
                     else -> item.guessSource.label
                 }
-                "时间推断自$where"
+                "时间推算自$where"
             } else null,
             // 这个格式写不了 EXIF：只在真要去改拍摄时间时提示一次
             warning = if (field != TimePart.MODIFY && !item.writable) {
@@ -4317,7 +4290,7 @@ private fun PanelScaffold(
     }
 }
 
-/** 「推断位置」全屏页：参考范围、参数配置、统计汇总与写入预览入口 */
+/** 「推算位置」全屏页：参考范围、参数配置、统计汇总与位置修改入口 */
 @Composable
 private fun GpsPanelScreen(
     plan: GpsCluster.Plan,
@@ -4339,7 +4312,7 @@ private fun GpsPanelScreen(
     onBack: () -> Unit
 ) {
     PanelScaffold(
-        title = "推断位置",
+        title = "推算位置",
         subtitle = null,
         onBack = onBack
     ) {
@@ -4368,10 +4341,8 @@ private fun GpsPanelScreen(
 private fun SettingsScreen(
     hasAccess: Boolean,
     onRequestAccess: () -> Unit,
-    preferFilename: Boolean,
     exportingSamples: Boolean,
     onExportSamples: () -> Unit,
-    onPreferFilename: (Boolean) -> Unit,
     onShowCrash: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenAbout: () -> Unit,
@@ -4405,24 +4376,6 @@ private fun SettingsScreen(
                 AppButton("打开回收站", onClick = onOpenTrash, style = AppButtonStyle.Secondary, fillWidth = true)
             }
 
-            SectionCard(title = "自动规则") {
-                Text(
-                    "仅在手动指定修改时间时更新文件修改时间。",
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
-                    color = colors.text3
-                )
-                Spacer(Modifier.height(10.dp))
-                AppDivider()
-                Spacer(Modifier.height(8.dp))
-                SwitchRow(
-                    "以文件名推断为准",
-                    "文件名包含日期时优先于 EXIF",
-                    preferFilename,
-                    onPreferFilename
-                )
-            }
-
             SectionCard(title = "位置数据导出") {
                 Text(
                     "仅导出所有带拍摄时间照片的时间、时区与位置坐标（CSV），不含照片本体与设备信息，可用于分析优化位置推断算法。",
@@ -4440,7 +4393,7 @@ private fun SettingsScreen(
                 )
             }
 
-            SectionCard(title = "诊断") {
+            SectionCard(title = "诊断日志") {
                 Text(
                     "崩溃日志仅保存在本地，可复制用于问题排查。",
                     fontSize = AppText.Secondary,
@@ -4465,7 +4418,7 @@ private fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "关于时光修复机",
+                        "关于光影空白",
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
                         color = colors.text1,
@@ -4502,7 +4455,7 @@ private fun AboutScreen(scroll: ScrollState, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(AppSize.cardGap)
         ) {
             SectionCard(title = "应用信息") {
-                InfoRow("名称", "时光修复机")
+                InfoRow("名称", "光影空白")
                 AppDivider(modifier = Modifier.padding(vertical = 6.dp))
                 InfoRow("版本", BuildConfig.VERSION_NAME)
             }
@@ -4847,7 +4800,7 @@ private fun PermissionCard(onRequest: () -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "请在系统设置找到「时光修复机」→ 打开「允许访问所有文件」→ 返回即可。",
+            "请在系统设置找到「光影空白」→ 打开「允许访问所有文件」→ 返回即可。",
             fontSize = AppText.Secondary,
             lineHeight = AppText.SecondaryLine,
             color = colors.text3

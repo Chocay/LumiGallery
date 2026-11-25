@@ -7,14 +7,14 @@ import android.os.Environment
 import android.provider.MediaStore
 
 /**
- * 把导出的文件写到「下载/时光修复机/」。
+ * 把导出的文件写到「下载/光影空白/」。
  *
  * 用 MediaStore 而不是拼 `/sdcard/Download/...` 路径：前者不需要额外目录写权限
  * （API 29+ 就能直接往 Downloads 写），文件管理器和分享面板也能直接识别。
  */
 object TrailFile {
 
-    private const val SUB_DIR = "时光修复机"
+    private const val SUB_DIR = "光影空白"
 
     data class Saved(
         val displayPath: String,

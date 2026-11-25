@@ -126,7 +126,7 @@ fun GpsConfigScreen(
         // ---- 分组 2：低置信选点参考 ----
         ParamGroupCard(
             title = "低置信选点参考",
-            subtitle = "绝不自动写入，仅在写入预览和地图选点时提供建议坐标"
+            subtitle = "绝不自动写入，仅在位置修改和地图选点时提供建议坐标"
         ) {
             ParamSliderRow(
                 label = "双侧参考最长时间",

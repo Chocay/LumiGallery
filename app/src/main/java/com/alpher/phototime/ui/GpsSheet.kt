@@ -209,14 +209,14 @@ fun GpsSheet(
             )
         }
 
-        // ---- 重组后的统计网格（2×2 独立白卡：待补全总量 + 三档分布） ----
+        // ---- 重组后的统计网格（2×2 独立白卡：自动推断 / 低置信建议 / 暂无参考 / 推算落点） ----
         Row(horizontalArrangement = Arrangement.spacedBy(AppSize.cardGap), modifier = Modifier.fillMaxWidth()) {
-            Metric("待补全合计", "$totalMissing", "张", Modifier.weight(1f))
             Metric("自动推断", "${summary.confident}", "张", Modifier.weight(1f))
+            Metric("低置信建议", "${summary.low}", "张", Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(AppSize.cardGap), modifier = Modifier.fillMaxWidth()) {
-            Metric("低置信建议", "${summary.low}", "张", Modifier.weight(1f))
             Metric("暂无参考", "${summary.none}", "张", Modifier.weight(1f))
+            Metric("推算落点", "$dotCount", "处", Modifier.weight(1f))
         }
 
         // ---- 卡片 3：轨迹分段与推断构成 ----
@@ -254,7 +254,7 @@ fun GpsSheet(
 
         // ---- 底部按钮 ----
         AppButton(
-            text = if (dotCount > 0) "看落点分布（$dotCount 处）" else "没有可预览的落点",
+            text = if (dotCount > 0) "落点分布（$dotCount 处）" else "没有可预览的落点",
             onClick = onDots,
             enabled = dotCount > 0 && !working,
             style = AppButtonStyle.Secondary,
@@ -262,7 +262,7 @@ fun GpsSheet(
         )
 
         AppButton(
-            text = if (totalMissing > 0) "写入预览（$totalMissing 张）" else "没有缺位置的照片",
+            text = if (totalMissing > 0) "位置修改（$totalMissing 张）" else "没有缺位置的照片",
             onClick = onPreview,
             enabled = totalMissing > 0 && !working,
             style = AppButtonStyle.Primary,

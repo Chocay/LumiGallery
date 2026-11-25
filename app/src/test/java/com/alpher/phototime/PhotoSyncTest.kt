@@ -69,7 +69,6 @@ class PhotoSyncTest {
                 album = album,
                 albumExisting = listOf(cached),
                 mtimes = mtimes,
-                preferFilename = false,
                 newestFirst = true,
                 shouldStop = { true }
             )
@@ -101,7 +100,6 @@ class PhotoSyncTest {
                 album = album,
                 albumExisting = listOf(cached),
                 mtimes = mtimes,
-                preferFilename = false,
                 newestFirst = true,
                 onHasWork = { workCount = it }
             )

@@ -45,7 +45,6 @@ object PhotoSync {
         album: AlbumEntry,
         albumExisting: List<PhotoItem>,
         mtimes: Map<String, Long>,
-        preferFilename: Boolean,
         newestFirst: Boolean,
         onItems: (List<PhotoItem>) -> Unit = {},
         shouldStop: () -> Boolean = { false },
@@ -86,7 +85,7 @@ object PhotoSync {
         if (todo.isNotEmpty()) onHasWork(todo.size)
 
         val fresh = PhotoScanner.scanFiles(
-            ctx, todo, preferFilename,
+            ctx, todo,
             onItems = { batch ->
                 onItems(
                     batch.map { item ->
@@ -119,7 +118,6 @@ object PhotoSync {
         albums: List<AlbumEntry>,
         existing: List<PhotoItem>,
         mtimes: Map<String, Long>,
-        preferFilename: Boolean,
         newestFirst: Boolean,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
         onItems: (List<PhotoItem>) -> Unit = {},
@@ -145,7 +143,7 @@ object PhotoSync {
             val dir = album.folder.absolutePath
             val res = syncSingleAlbum(
                 ctx, album, byDir[dir].orEmpty(), mtimes,
-                preferFilename, newestFirst, onItems, shouldStop
+                newestFirst, onItems, shouldStop
             )
             read += res.readCount
             kept += res.keptCount

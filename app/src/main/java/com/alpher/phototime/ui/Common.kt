@@ -83,6 +83,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -989,8 +991,8 @@ fun TimeEditorDialog(
                     onValueChange = { shotText = it },
                     enabled = guessFill != null || !useGuess,
                     isError = shotInvalid,
-                    placeholder = if (guessFill == null && useGuess) "使用推断时间" else "YYYY-MM-DD HH:MM",
-                    actionLabel = "使用推断时间",
+                    placeholder = if (guessFill == null && useGuess) "使用推算时间" else "YYYY-MM-DD HH:MM",
+                    actionLabel = "使用推算时间",
                     actionActive = if (guessFill != null) shotText == guessFill else useGuess,
                     onAction = {
                         if (guessFill != null) {
@@ -1602,4 +1604,72 @@ fun AppPullToRefreshBox(
         },
         content = content
     )
+}
+
+/**
+ * 极简线性排序图标：左侧三条长度递增/递减的水平圆头短线 + 右侧方向箭头。
+ * [desc] = true 表示降序（上宽下窄 + 向下箭头），false 表示升序（上窄下宽 + 向上箭头）。
+ */
+@Composable
+fun SortDirectionIcon(
+    desc: Boolean,
+    tint: Color,
+    contentDescription: String? = null,
+    modifier: Modifier = Modifier.size(20.dp)
+) {
+    val semMod = if (contentDescription != null) {
+        modifier.semantics { this.contentDescription = contentDescription }
+    } else {
+        modifier
+    }
+    Canvas(semMod) {
+        val s = size.minDimension
+        val ox = (size.width - s) / 2f
+        val oy = (size.height - s) / 2f
+        val sw = (s * 0.085f).coerceAtLeast(1.6f)
+        val cap = StrokeCap.Round
+        val join = StrokeJoin.Round
+
+        val leftX = ox + s * 0.14f
+        val barWidths = if (desc) {
+            floatArrayOf(0.42f, 0.30f, 0.18f)
+        } else {
+            floatArrayOf(0.18f, 0.30f, 0.42f)
+        }
+        val barYs = floatArrayOf(0.28f, 0.50f, 0.72f)
+        for (i in 0..2) {
+            val y = oy + s * barYs[i]
+            drawLine(
+                color = tint,
+                start = Offset(leftX, y),
+                end = Offset(leftX + s * barWidths[i], y),
+                strokeWidth = sw,
+                cap = cap
+            )
+        }
+
+        val arrowX = ox + s * 0.76f
+        val topY = oy + s * 0.24f
+        val botY = oy + s * 0.76f
+        val head = s * 0.14f
+        drawLine(
+            color = tint,
+            start = Offset(arrowX, topY),
+            end = Offset(arrowX, botY),
+            strokeWidth = sw,
+            cap = cap
+        )
+        val arrowHead = Path().apply {
+            if (desc) {
+                moveTo(arrowX - head, botY - head)
+                lineTo(arrowX, botY)
+                lineTo(arrowX + head, botY - head)
+            } else {
+                moveTo(arrowX - head, topY + head)
+                lineTo(arrowX, topY)
+                lineTo(arrowX + head, topY + head)
+            }
+        }
+        drawPath(arrowHead, color = tint, style = Stroke(width = sw, cap = cap, join = join))
+    }
 }

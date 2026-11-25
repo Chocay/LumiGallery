@@ -131,7 +131,6 @@ object PhotoScanner {
     fun scanAlbum(
         ctx: Context,
         album: AlbumEntry,
-        preferFilename: Boolean,
         newestFirst: Boolean,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
     ): List<PhotoItem> {
@@ -139,7 +138,7 @@ object PhotoScanner {
         if (files.isEmpty()) return emptyList()
 
         val out = scanFiles(
-            ctx, files, preferFilename,
+            ctx, files,
             onProgress = { d, total ->
                 // 每 20 张报一次，别把主线程刷爆
                 if (d % 20 == 0 || d == total) onProgress(d, total)
@@ -159,7 +158,6 @@ object PhotoScanner {
     fun scanFiles(
         ctx: Context?,
         files: List<Pair<File, String>>,
-        preferFilename: Boolean,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
         /** 边读边报：攒够一批（或攒够一段时间）就发一次，界面就能「读到多少显示多少」 */
         onItems: (List<PhotoItem>) -> Unit = {},
@@ -173,7 +171,7 @@ object PhotoScanner {
         var lastEmit = SystemClock.elapsedRealtime()
         for ((f, ext) in files) {
             if (shouldStop()) break
-            out.add(buildItem(ctx, f, ext, preferFilename))
+            out.add(buildItem(ctx, f, ext))
             // 首屏前 20 张（或 120ms）立刻推送，确保刚进/重进相册即刻出图；
             // 前 300 张小步快推（40 张或 120ms），后续放大批次（200 张或 350ms）兼顾流畅。
             val batchSize = when {
@@ -239,8 +237,7 @@ object PhotoScanner {
     private fun buildItem(
         ctx: Context?,
         f: File,
-        ext: String,
-        preferFilename: Boolean
+        ext: String
     ): PhotoItem {
         val video = MediaExt.isVideo(ext)
 
@@ -261,10 +258,6 @@ object PhotoScanner {
         var note: String? = null
 
         when {
-            preferFilename && hit != null -> {
-                time = hit.time; source = hit.source; note = hit.note
-            }
-
             shotInFile != null -> {
                 time = shotInFile
                 source = if (video) TimeSource.CONTAINER else TimeSource.EXIF

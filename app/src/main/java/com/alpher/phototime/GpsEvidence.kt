@@ -160,7 +160,7 @@ object GpsEvidence {
                 maxEpoch = maxAnchorEpoch,
                 candidates = samples.filter { it.isAnchorCandidate },
                 excludedKeys = coreKeys,
-                maxEachSide = params.nearbyContextMaxEachSide,
+                maxTotal = params.nearbyContextMaxTotal,
                 maxWindowSeconds = maxOf(params.tBreakSeconds, 6 * 3600L),
                 geoOf = { s -> plan.byKey[s.key]?.geo ?: s.geo },
                 title = "外围参考照片"
@@ -318,7 +318,7 @@ object GpsEvidence {
         t?.format(TIME_FMT) ?: "无时间"
 
     /**
-     * 按时间轴收集 [minEpoch] 之前与 [maxEpoch] 之后各最多 [maxEachSide] 张带坐标的邻近参考点。
+     * 按时间轴收集 [minEpoch] 之前与 [maxEpoch] 之后各占总数一半的带坐标邻近参考点（共最多 [maxTotal] 张）。
      * 「位置选点」的外围参考与「拍摄位置」的周边照片共用同一条检索逻辑。
      */
     fun nearbyAround(
@@ -327,12 +327,12 @@ object GpsEvidence {
         maxEpoch: Long,
         candidates: List<GpsCluster.Sample>,
         excludedKeys: Set<String> = emptySet(),
-        maxEachSide: Int = 4,
+        maxTotal: Int = 4,
         maxWindowSeconds: Long? = null,
         geoOf: (GpsCluster.Sample) -> GeoPoint? = { it.geo },
         title: String = "外围参考照片"
     ): List<RefPoint> {
-        val limitEach = maxEachSide.coerceAtLeast(0)
+        val limitEach = (maxTotal.coerceAtLeast(0)) / 2
         if (limitEach == 0) return emptyList()
         val timed = candidates.asSequence()
             .filter { s -> s.key != targetKey && s.key !in excludedKeys && s.time != null }
@@ -370,14 +370,14 @@ object GpsEvidence {
     }
 
     /**
-     * 为「拍摄位置」单张查看模式收集前后各最多 [maxEachSide] 张带坐标的照片。
+     * 为「拍摄位置」单张查看模式收集前后总共最多 [maxTotal] 张（前后各占一半）带坐标的照片。
      */
     fun nearbyForPin(
         targetKey: String,
         targetTime: LocalDateTime?,
         targetOffset: String?,
         samples: List<GpsCluster.Sample>,
-        maxEachSide: Int = 4
+        maxTotal: Int = 4
     ): List<RefPoint> {
         val ep = GpsCluster.epochSecondOf(targetTime, targetOffset) ?: return emptyList()
         return nearbyAround(
@@ -385,7 +385,7 @@ object GpsEvidence {
             minEpoch = ep,
             maxEpoch = ep,
             candidates = samples,
-            maxEachSide = maxEachSide,
+            maxTotal = maxTotal,
             maxWindowSeconds = null,
             title = "邻近照片"
         )

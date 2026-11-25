@@ -839,8 +839,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         }
     }
 
-    /** 为「拍摄位置」收集目标照片前后各最多 X 张带有效位置的照片 */
-    fun buildPinNearby(item: PhotoItem, maxEachSide: Int): List<GpsEvidence.RefPoint> {
+    /** 为「拍摄位置」收集目标照片前后总共最多 X 张（前后各占一半）带有效位置的照片 */
+    fun buildPinNearby(item: PhotoItem, maxTotal: Int): List<GpsEvidence.RefPoint> {
         val samples = photos.asSequence()
             .filter { !it.isVideo && it.exifTime != null }
             .mapNotNull { p ->
@@ -861,7 +861,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             targetTime = item.exifTime ?: item.displayTime,
             targetOffset = item.params.offsetOriginal,
             samples = samples,
-            maxEachSide = maxEachSide
+            maxTotal = maxTotal
         )
     }
 
@@ -884,7 +884,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             wgs = g,
             subtitle = item.displayTime?.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),
             path = item.path,
-            nearby = buildPinNearby(item, gpsParams.nearbyContextMaxEachSide)
+            nearby = buildPinNearby(item, gpsParams.nearbyContextMaxTotal)
         )
         go(AppRoute.MAP_PIN)
     }
@@ -2624,9 +2624,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             pin = curPin,
                             onClose = { back() },
                             onOpenPhoto = { key -> openPhotoFromEvidence(key) },
-                            nearbyMaxEachSide = gpsParams.nearbyContextMaxEachSide,
+                            nearbyMaxTotal = gpsParams.nearbyContextMaxTotal,
                             onNearbyMaxChange = { nextX ->
-                                gpsParams = gpsParams.copy(nearbyContextMaxEachSide = nextX)
+                                gpsParams = gpsParams.copy(nearbyContextMaxTotal = nextX)
                                 val pPath = curPin?.path
                                 val src = if (pPath != null) {
                                     photos.firstOrNull { it.path == pPath }
@@ -2742,10 +2742,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             },
                             evidence = evidence,
                             onOpenPhoto = { key -> openPhotoFromEvidence(key) },
-                            nearbyMaxEachSide = if (evidence != null) gpsParams.nearbyContextMaxEachSide else null,
+                            nearbyMaxTotal = if (evidence != null) gpsParams.nearbyContextMaxTotal else null,
                             onNearbyMaxChange = if (evidence != null) {
                                 { nextX ->
-                                    val nextParams = gpsParams.copy(nearbyContextMaxEachSide = nextX)
+                                    val nextParams = gpsParams.copy(nearbyContextMaxTotal = nextX)
                                     gpsParams = nextParams
                                     val plan = gpsPlan ?: buildGpsPlan(nextParams)
                                     gpsEvidence = GpsEvidence.of(

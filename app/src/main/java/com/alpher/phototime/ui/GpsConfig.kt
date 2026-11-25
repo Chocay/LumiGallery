@@ -272,12 +272,13 @@ fun GpsConfigScreen(
         ) {
             ParamSliderRow(
                 label = "前后邻近参考上限",
-                hint = "分别取目标拍摄时间之前与之后各最多 X 张带坐标照片",
-                valueText = "各最多 ${params.nearbyContextMaxEachSide} 张",
-                value = params.nearbyContextMaxEachSide.toFloat().coerceIn(0f, 12f),
-                valueRange = 0f..12f,
+                hint = "前后总共张数，前、后拍摄时间邻近照片各占一半（各最多 ${params.nearbyContextMaxTotal / 2} 张）",
+                valueText = "共最多 ${params.nearbyContextMaxTotal} 张",
+                value = params.nearbyContextMaxTotal.toFloat().coerceIn(0f, 24f),
+                valueRange = 0f..24f,
                 onValueChange = { v ->
-                    onParams(params.copy(nearbyContextMaxEachSide = v.roundToInt().coerceIn(0, 12)))
+                    val even = ((v / 2f).roundToInt() * 2).coerceIn(0, 24)
+                    onParams(params.copy(nearbyContextMaxTotal = even))
                 }
             )
         }

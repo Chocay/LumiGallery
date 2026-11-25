@@ -221,8 +221,8 @@ fun MapStage(
      * 这样转场那 300ms 里用户看到的是"已经在加载的正确区域"，而不是一块空白。
      */
     overlayMs: Long = 0L,
-    /** 地图前后邻近参考张数上限 X（由外层持有，位置选点与拍摄位置共用） */
-    nearbyMaxEachSide: Int? = null,
+    /** 地图前后邻近参考总张数上限（前后各占一半，由外层持有，位置选点与拍摄位置共用） */
+    nearbyMaxTotal: Int? = null,
     onNearbyMaxChange: ((Int) -> Unit)? = null
 ) {
     val ctx = LocalContext.current
@@ -346,6 +346,8 @@ fun MapStage(
     val markerPx = with(LocalDensity.current) { MARKER_DP.dp.roundToPx() }
     val contextMarkerPx = with(LocalDensity.current) { CONTEXT_MARKER_DP.dp.roundToPx() }
     val arrowPx = with(LocalDensity.current) { ARROW_DP.dp.roundToPx() }
+    val pinW = with(LocalDensity.current) { RED_PIN_W_DP.dp.roundToPx() }
+    val pinH = with(LocalDensity.current) { RED_PIN_H_DP.dp.roundToPx() }
     val stopMarkerPx = with(LocalDensity.current) { STOP_MARKER_DP.dp.roundToPx() }
 
     // 在 composable 作用域里读出来，update 回调才会跟着重组触发
@@ -1053,29 +1055,19 @@ fun MapStage(
                                                 // 同一小片区域，几个小图叠在一起谁也看不清。
                                                 // 这里用纯色坐标针，位置关系一眼就明；
                                                 // 缩略图只留给参考照片 —— 它们才是判断依据。
-                                                val hue = when {
-                                                    picking != null -> BitmapDescriptorFactory.HUE_GREEN
-                                                    inf != null && !inf.willWrite ->
-                                                        BitmapDescriptorFactory.HUE_VIOLET
-
-                                                    inf != null && inf.low ->
-                                                        BitmapDescriptorFactory.HUE_ORANGE
-
-                                                    else -> BitmapDescriptorFactory.HUE_GREEN
-                                                }
-                                                // 目标针可以拖：自动算出来的位置有时落在两条街之间，
-                                                // 用户对着参考照片一看就知道该往哪边挪
-                                                inferMarker = map.addMarker(
-                                                    MarkerOptions()
-                                                        .position(pos)
-                                                        .title(inf?.title ?: "手动选点")
-                                                        .snippet(inf?.snippet ?: Geo.format(drawAt))
-                                                        .draggable(picking != null || onInferredMoved != null)
-                                                        .icon(
-                                                            BitmapDescriptorFactory
-                                                                .defaultMarker(hue)
-                                                        )
+                                                // 目标定位针：采用大号高德经典红色水滴定位针，显眼且不与参考缩略图混淆
+                                                val redOpts = MarkerOptions()
+                                                    .position(pos)
+                                                    .title(inf?.title ?: "手动选点")
+                                                    .snippet(inf?.snippet ?: Geo.format(drawAt))
+                                                    .draggable(picking != null || onInferredMoved != null)
+                                                    .zIndex(3f)
+                                                redPinMarkerIcon(pinW, pinH)?.let {
+                                                    redOpts.icon(it).anchor(0.5f, 0.94f)
+                                                } ?: redOpts.icon(
+                                                    BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED)
                                                 )
+                                                inferMarker = map.addMarker(redOpts)
                                                 // 手动定了位置之后，「算法误差」这个概念就不适用了
                                                 val acc = if (picking != null) null else inf?.accuracyMeters
                                                 if (acc != null && acc > 0.0) {
@@ -1107,9 +1099,16 @@ fun MapStage(
                                                     val pos = LatLng(ll.latitude, ll.longitude)
                                                     val m = markerObj
                                                     if (m == null) {
-                                                        markerObj = map.addMarker(
-                                                            MarkerOptions().position(pos).title("选中的位置")
+                                                        val tapOpts = MarkerOptions()
+                                                            .position(pos)
+                                                            .title("选中的位置")
+                                                            .zIndex(3f)
+                                                        redPinMarkerIcon(pinW, pinH)?.let {
+                                                            tapOpts.icon(it).anchor(0.5f, 0.94f)
+                                                        } ?: tapOpts.icon(
+                                                            BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED)
                                                         )
+                                                        markerObj = map.addMarker(tapOpts)
                                                     } else {
                                                         m.position = pos
                                                     }
@@ -1171,13 +1170,17 @@ fun MapStage(
                                                     if (nm != null) markerKeys[nm] = first.key
                                                 }
                                             }
-                                            val m = map.addMarker(
-                                                MarkerOptions()
-                                                    .position(target)
-                                                    .title(pin?.label ?: "推测位置")
-                                                    .snippet(Geo.format(start))
-                                                    .zIndex(2f)
+                                            val pinOpts = MarkerOptions()
+                                                .position(target)
+                                                .title(pin?.label ?: "推测位置")
+                                                .snippet(Geo.format(start))
+                                                .zIndex(3f)
+                                            redPinMarkerIcon(pinW, pinH)?.let {
+                                                pinOpts.icon(it).anchor(0.5f, 0.94f)
+                                            } ?: pinOpts.icon(
+                                                BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED)
                                             )
+                                            val m = map.addMarker(pinOpts)
                                             if (pickingMode) markerObj = m
                                             if (!restored) {
                                                 if (showNearby && pinNearbyClusters.isNotEmpty()) {
@@ -1358,28 +1361,24 @@ fun MapStage(
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        if (ev.contextRefs.isNotEmpty()) {
-                                            "核心参考 ${ev.refCount} 张 · 外围参考 ${ev.contextRefs.size} 张"
-                                        } else {
-                                            "参考照片 ${ev.refCount} 张"
-                                        },
-                                        style = AppTnum.secondary,
-                                        color = appColors.text3,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (nearbyMaxEachSide != null && onNearbyMaxChange != null) {
-                                        Spacer(Modifier.width(8.dp))
-                                        NearbyLimitStepper(
-                                            value = nearbyMaxEachSide,
-                                            onChange = onNearbyMaxChange
-                                        )
-                                    }
-                                }
+                                Text(
+                                    if (ev.contextRefs.isNotEmpty()) {
+                                        "核心 ${ev.refCount} 张 · 外围 ${ev.contextRefs.size} 张"
+                                    } else {
+                                        "参考照片 ${ev.refCount} 张"
+                                    },
+                                    style = AppTnum.secondary,
+                                    color = appColors.text3,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            }
+                            if (nearbyMaxTotal != null && onNearbyMaxChange != null) {
+                                Spacer(Modifier.width(10.dp))
+                                NearbyLimitStepper(
+                                    value = nearbyMaxTotal,
+                                    onChange = onNearbyMaxChange
+                                )
                             }
                         }
                         Spacer(Modifier.height(8.dp))
@@ -1424,72 +1423,79 @@ fun MapStage(
                 ) {
                     Column {
                         AppDivider()
-                        Row(
+                        Column(
                             Modifier
                                 .navigationBarsPadding()
-                                .padding(horizontal = AppSize.cardPadH, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
                         ) {
-                            p.path?.let { key ->
-                                thumbs[key]?.let { bmp ->
-                                    val img = runCatching { bmp.asImageBitmap() }.getOrNull()
-                                    if (img != null) {
-                                        Image(
-                                            bitmap = img,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .clip(RoundedCornerShape(AppRadius.icon))
-                                        )
-                                        Spacer(Modifier.width(10.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                p.path?.let { key ->
+                                    thumbs[key]?.let { bmp ->
+                                        val img = runCatching { bmp.asImageBitmap() }.getOrNull()
+                                        if (img != null) {
+                                            Image(
+                                                bitmap = img,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(RoundedCornerShape(AppRadius.icon))
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                        }
                                     }
                                 }
-                            }
-                            Column(Modifier.weight(1f)) {
-                                p.subtitle?.let {
+                                Column(Modifier.weight(1f)) {
+                                    p.subtitle?.let {
+                                        Text(
+                                            it,
+                                            fontSize = AppText.Primary,
+                                            lineHeight = AppText.PrimaryLine,
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = AppTnum.style,
+                                            color = appColors.text1,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
+                                    }
                                     Text(
-                                        it,
-                                        fontSize = AppText.Primary,
-                                        lineHeight = AppText.PrimaryLine,
-                                        fontWeight = FontWeight.SemiBold,
-                                        style = AppTnum.style,
-                                        color = appColors.text1,
+                                        Geo.dms(p.wgs),
+                                        style = AppTnum.coord,
+                                        color = appColors.text2,
                                         maxLines = 1,
                                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                     )
                                 }
-                                Text(
-                                    Geo.dms(p.wgs),
-                                    style = AppTnum.coord,
-                                    color = appColors.text2,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                Spacer(Modifier.width(8.dp))
+                                AppTextLink(
+                                    text = "外部地图",
+                                    fontSize = AppText.Primary,
+                                    lineHeight = AppText.PrimaryLine,
+                                    showChevron = true,
+                                    onClick = { openExternal(ctx, p) }
                                 )
-                                if (showNearby) {
-                                    Spacer(Modifier.height(2.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            "前后邻近 ${p.nearby.size} 张",
-                                            style = AppTnum.micro,
-                                            color = appColors.text3
+                            }
+                            if (showNearby) {
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        "前后邻近 ${p.nearby.size} 张",
+                                        style = AppTnum.secondary,
+                                        color = appColors.text2,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (nearbyMaxTotal != null && onNearbyMaxChange != null) {
+                                        Spacer(Modifier.width(8.dp))
+                                        NearbyLimitStepper(
+                                            value = nearbyMaxTotal,
+                                            onChange = onNearbyMaxChange
                                         )
-                                        if (nearbyMaxEachSide != null && onNearbyMaxChange != null) {
-                                            Spacer(Modifier.width(8.dp))
-                                            NearbyLimitStepper(
-                                                value = nearbyMaxEachSide,
-                                                onChange = onNearbyMaxChange
-                                            )
-                                        }
                                     }
                                 }
                             }
-                            Spacer(Modifier.width(8.dp))
-                            AppTextLink(
-                                text = "外部地图",
-                                showChevron = true,
-                                onClick = { openExternal(ctx, p) }
-                            )
                         }
                     }
                 }
@@ -1693,52 +1699,120 @@ private fun Context.findActivity(): ComponentActivity? {
     return null
 }
 
-/** 地图底栏用的紧凑「前后各 X 张」调节器（1..12 或 0..12，与推算配置共用同一个上限） */
+/** 地图底栏用的大号步进器：展示前后总共的邻近参考照片上限（前后各占一半，步长 2，范围 0..24） */
 @Composable
 private fun NearbyLimitStepper(
     value: Int,
     onChange: (Int) -> Unit
 ) {
     val colors = AppColor.colors
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape(8.dp)
     Row(
         modifier = Modifier
+            .height(34.dp)
             .clip(shape)
             .background(colors.surfaceChrome)
-            .padding(horizontal = 2.dp, vertical = 1.dp),
+            .padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            "−",
-            fontSize = AppText.Secondary,
-            lineHeight = AppText.SecondaryLine,
-            fontWeight = FontWeight.Medium,
-            color = if (value > 0) colors.text1 else colors.text4,
+        Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(4.dp))
-                .clickable(enabled = value > 0) { onChange((value - 1).coerceIn(0, 12)) }
-                .padding(horizontal = 6.dp, vertical = 1.dp)
-        )
-        Text(
-            "±$value",
-            style = AppTnum.micro,
-            fontWeight = FontWeight.Medium,
-            color = colors.text2,
-            modifier = Modifier.padding(horizontal = 2.dp)
-        )
-        Text(
-            "+",
-            fontSize = AppText.Secondary,
-            lineHeight = AppText.SecondaryLine,
-            fontWeight = FontWeight.Medium,
-            color = if (value < 12) colors.text1 else colors.text4,
+                .size(width = 34.dp, height = 30.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(enabled = value > 0) { onChange((value - 2).coerceIn(0, 24)) },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "−",
+                fontSize = AppText.Title,
+                fontWeight = FontWeight.Medium,
+                color = if (value > 0) colors.text1 else colors.text4
+            )
+        }
+        Box(
+            modifier = Modifier.width(30.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                value.toString(),
+                style = AppTnum.primary,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.text1
+            )
+        }
+        Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(4.dp))
-                .clickable(enabled = value < 12) { onChange((value + 1).coerceIn(0, 12)) }
-                .padding(horizontal = 6.dp, vertical = 1.dp)
-        )
+                .size(width = 34.dp, height = 30.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(enabled = value < 24) { onChange((value + 2).coerceIn(0, 24)) },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "+",
+                fontSize = AppText.Title,
+                fontWeight = FontWeight.Medium,
+                color = if (value < 24) colors.text1 else colors.text4
+            )
+        }
     }
 }
+
+private val redPinCache = HashMap<String, BitmapDescriptor?>()
+
+/**
+ * 大号经典高德风格红色水滴定位针：带柔和投影、白边描边与内部白色圆心，指向底部尖端。
+ */
+private fun redPinMarkerIcon(wPx: Int, hPx: Int): BitmapDescriptor? =
+    redPinCache.getOrPut("$wPx|$hPx") {
+        runCatching {
+            if (wPx <= 0 || hPx <= 0) return@runCatching null
+            val out = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
+            val c = Canvas(out)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            val cx = wPx / 2f
+            val r = wPx * 0.39f
+            val cy = r + wPx * 0.08f
+            val tipY = hPx * 0.94f
+
+            // 针尖淡阴影
+            p.style = Paint.Style.FILL
+            p.color = 0x33000000
+            c.drawOval(RectF(cx - wPx * 0.18f, tipY - hPx * 0.04f, cx + wPx * 0.18f, tipY + hPx * 0.05f), p)
+
+            // 水滴轮廓（圆头平滑收束到底部针尖）
+            val body = Path().apply {
+                moveTo(cx, tipY)
+                cubicTo(
+                    cx - wPx * 0.22f, tipY - hPx * 0.20f,
+                    cx - r, cy + r * 0.65f,
+                    cx - r, cy
+                )
+                arcTo(RectF(cx - r, cy - r, cx + r, cy + r), 180f, 180f, false)
+                cubicTo(
+                    cx + r, cy + r * 0.65f,
+                    cx + wPx * 0.22f, tipY - hPx * 0.20f,
+                    cx, tipY
+                )
+                close()
+            }
+            p.style = Paint.Style.FILL
+            p.color = 0xFFE53935.toInt()
+            c.drawPath(body, p)
+
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = (wPx * 0.065f).coerceAtLeast(2f)
+            p.strokeJoin = Paint.Join.ROUND
+            p.color = 0xFFFFFFFF.toInt()
+            c.drawPath(body, p)
+
+            // 中心纯白圆孔
+            p.style = Paint.Style.FILL
+            p.color = 0xFFFFFFFF.toInt()
+            c.drawCircle(cx, cy, r * 0.36f, p)
+
+            BitmapDescriptorFactory.fromBitmap(out)
+        }.getOrNull()
+    }
 
 /** 外部地图：优先用已经装了的那家，一家都没装才退回网页 */
 private fun openExternal(ctx: Context, pin: MapPin) {
@@ -1753,6 +1827,8 @@ private fun openExternal(ctx: Context, pin: MapPin) {
 private const val MARKER_DP = 40
 private const val CONTEXT_MARKER_DP = 32
 private const val ARROW_DP = 22
+private const val RED_PIN_W_DP = 34
+private const val RED_PIN_H_DP = 44
 
 /** 缩略图解码目标长边（像素）。40dp 在 xxxhdpi 上约 160px，取 192 够用又不占内存 */
 private const val MARKER_THUMB_PX = 192

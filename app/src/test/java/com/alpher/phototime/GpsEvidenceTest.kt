@@ -213,15 +213,16 @@ class GpsEvidenceTest {
         )
         val e = evidence("m1", list = extended)!!
         assertEquals(listOf("a", "b"), e.refs.map { it.key })
+        // 默认共最多 4 张（前后各占一半即 2 张）
         assertEquals(listOf("prev2", "prev1", "next1", "next2"), e.contextRefs.map { it.key })
 
-        // 可调节上限 X=1（默认 4）：前后各最多保留 1 张
-        val capped = evidence("m1", p = Params(nearbyContextMaxEachSide = 1), list = extended)!!
+        // 可调节上限 X=2：前后各占一半即最多各 1 张
+        val capped = evidence("m1", p = Params(nearbyContextMaxTotal = 2), list = extended)!!
         assertEquals(listOf("prev1", "next1"), capped.contextRefs.map { it.key })
     }
 
     @Test
-    fun 拍摄位置邻近检索按前后各X张返回() {
+    fun 拍摄位置邻近检索按前后总共X张各占一半返回() {
         val list = listOf(
             Sample("p3", at(-120), east(-300.0)),
             Sample("p2", at(-60), east(-200.0)),
@@ -231,9 +232,9 @@ class GpsEvidenceTest {
             Sample("n2", at(45), east(200.0)),
             Sample("n3", at(90), east(300.0))
         )
-        val two = GpsEvidence.nearbyForPin("target", at(0), null, list, maxEachSide = 2)
-        assertEquals(listOf("p2", "p1", "n1", "n2"), two.map { it.key })
-        val zero = GpsEvidence.nearbyForPin("target", at(0), null, list, maxEachSide = 0)
+        val four = GpsEvidence.nearbyForPin("target", at(0), null, list, maxTotal = 4)
+        assertEquals(listOf("p2", "p1", "n1", "n2"), four.map { it.key })
+        val zero = GpsEvidence.nearbyForPin("target", at(0), null, list, maxTotal = 0)
         assertTrue(zero.isEmpty())
     }
 }

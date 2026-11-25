@@ -148,8 +148,8 @@ object GpsCluster {
         val edgeConfidentSeconds: Long = 10 * 60,
         /** 稳定停留簇端点单侧高置信窗口（秒，默认 15 分钟） */
         val stayEdgeConfidentSeconds: Long = 15 * 60,
-        /** 地图展示时目标照片前后每侧最多展示的外围/邻近参考张数（默认 4 张） */
-        val nearbyContextMaxEachSide: Int = 4
+        /** 地图展示时目标照片前后总共最多展示的外围/邻近参考张数（前后各占一半，默认 4 张） */
+        val nearbyContextMaxTotal: Int = 4
     )
 
     data class Segment(

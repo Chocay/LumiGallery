@@ -90,6 +90,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.alpher.phototime.RenameTemplate
@@ -592,6 +593,8 @@ fun AppTextLink(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     color: Color = AppColor.colors.primary,
+    fontSize: TextUnit = AppText.Secondary,
+    lineHeight: TextUnit = AppText.SecondaryLine,
     showChevron: Boolean = false
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -609,8 +612,8 @@ fun AppTextLink(
     ) {
         Text(
             text = text,
-            fontSize = AppText.Secondary,
-            lineHeight = AppText.SecondaryLine,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
             fontWeight = FontWeight.Medium,
             color = if (pressed) color.copy(alpha = 0.6f) else color,
             maxLines = 1

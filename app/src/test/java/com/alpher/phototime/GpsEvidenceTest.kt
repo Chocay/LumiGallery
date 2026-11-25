@@ -130,16 +130,15 @@ class GpsEvidenceTest {
     }
 
     @Test
-    fun 低置信开关改变落点会不会写() {
+    fun 低置信落点不自动写入_但保留坐标供手动选点() {
         val p = Params(lowAccuracyMeters = 100.0)   // m1 的误差 ≈225 米，会被判低置信
         val off = evidence("m1", p, writeLow = false)!!
         val on = evidence("m1", p, writeLow = true)!!
 
         assertFalse(off.willWrite)
-        assertNull("默认不写就不画误差圈", off.inferred!!.accuracyMeters)
-        assertTrue(on.willWrite)
-        assertTrue(on.inferred!!.low)
-        assertNotNull(on.inferred!!.accuracyMeters)
+        assertFalse(on.willWrite)
+        assertTrue(off.inferred!!.low)
+        assertNull("不自动写入就不画误差圈", off.inferred!!.accuracyMeters)
     }
 
     @Test

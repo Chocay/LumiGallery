@@ -165,13 +165,13 @@ object GpsEvidence {
             )
         } else null
 
-        val willWrite = fix.willWrite(writeLow)
+        val willWrite = fix.willWrite()
         val stateLabel = when {
             // 手动拖过的位置不归算法解释，状态直接说「手动调整」
             override != null -> "手动调整 · 会写入"
             !fix.source.isInferred -> "原图坐标"
-            willWrite -> if (fix.source.isLow) "低置信 · 会写入" else "会写入"
-            fix.source.isLow -> "低置信 · 默认不写"
+            willWrite -> "会写入"
+            fix.source.isLow -> "低置信 · 仅手动选点"
             else -> "不写入"
         }
         // 原图坐标不是「推出来的」，不该在这一页被画成推断落点
@@ -190,8 +190,11 @@ object GpsEvidence {
                 willWrite = willWrite,
                 low = fix.source.isLow,
                 accuracyMeters = if (willWrite && !manual) fix.accuracyMeters else null,
-                title = if (manual) "手动调整 · 会写入"
-                else "${fix.source.label} · ${if (willWrite) "会写入" else "不写入"}",
+                title = when {
+                    manual -> "手动调整 · 会写入"
+                    fix.source.isLow -> "${fix.source.label} · 仅手动选点"
+                    else -> "${fix.source.label} · ${if (willWrite) "会写入" else "不写入"}"
+                },
                 snippet = buildString {
                     append(Geo.format(g))
                     if (!manual) {

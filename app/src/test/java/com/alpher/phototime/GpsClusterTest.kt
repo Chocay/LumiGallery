@@ -338,8 +338,8 @@ class GpsClusterTest {
     // ---------------------------------------------------------------- 低置信
 
     @Test
-    fun 低置信默认不写_打开开关才写() {
-        // 把误差阈值压到 100 米，造出一张低置信结果（步行范围内正常情况下不会触发）
+    fun 低置信从不自动写入_仅保留落点供手动选点() {
+        // 把误差阈值压到 100 米，造出一张低置信结果
         val p = plan(
             s("a", 0, base),
             s("mid", 10),
@@ -348,13 +348,13 @@ class GpsClusterTest {
         )
         val fix = p.byKey.getValue("mid")
         assertEquals(Source.INTERP_LOW, fix.source)
-        // 坐标是有的，只是默认不落盘
+        // 坐标保留供地图选点参考，但不会自动写入
         assertNotNull(fix.geo)
         assertTrue(!fix.willWrite(writeLow = false))
-        assertTrue(fix.willWrite(writeLow = true))
+        assertTrue(!fix.willWrite(writeLow = true))
         assertEquals(0, p.plannedCount(writeLow = false))
-        assertEquals(1, p.plannedCount(writeLow = true))
-        // fillableCount 是「推得出来」，和写不写是两件事
+        assertEquals(0, p.plannedCount(writeLow = true))
+        // fillableCount 包含可推算参考（含低置信）
         assertEquals(1, p.fillableCount)
     }
 

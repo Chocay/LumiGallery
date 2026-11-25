@@ -234,16 +234,6 @@ private const val NAV_MS = 320
 private const val PARALLAX = 0.30f
 
 /**
- * 边读边显示的张数上限。
- *
- * 打开相册时"读到多少显示多少"是为了让用户立刻看到东西，但它每刷一次，
- * 界面就要重做一遍「过滤 → 排序 → 分组 → 重建网格表」。一千二百张以内这很划算；
- * 到了几千上万张，几十轮 O(n log n) 会实打实地堆在加载过程中 ——
- * 所以超过这个数就不再逐批刷新，安静读完，最后一次性贴上去。
- */
-private const val STREAM_LIMIT = 1_200
-
-/**
  * 被推走那一层的压暗强度（纯黑 25%）。
  *
  * 8% 在真机上几乎看不出来，两层"错开"的层次感就没了。
@@ -579,6 +569,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      * 增量对账只拿它跟磁盘比：一样就说明文件没动过，直接复用内存里的对象，不读 EXIF。
      */
     val cacheMtime = remember { HashMap<String, Long>() }
+    /** 已完整读完或来自磁盘完整缓存的相册目录（区别于中途暂停的部分进度） */
+    val completedAlbums = remember { HashSet<String>() }
+    /** 切换相册时被暂停的旧相册队列：当前相册完成后自动后台续传 */
+    val pausedAlbumQueue = remember { ArrayList<AlbumEntry>() }
+    /** 当前正在 IO 加载的相册路径 */
+    var activeAlbumPath by remember { mutableStateOf<String?>(null) }
     /** 写缓存的去抖 Job：连着改十张只写一次盘 */
     var cacheJob by remember { mutableStateOf<Job?>(null) }
     /** 对账 Job：同一时刻只跑一个，新的顶掉旧的（旧快照晚到会把新读到的条目冲掉） */
@@ -815,7 +811,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         cacheJob?.cancel()
         cacheJob = scope.launch {
             delay(800)
-            val snapshot = photos.toList()
+            // 仅落盘已完成扫描的相册，防止中途暂停的部分进度在下次冷启动被误判为已完整缓存
+            val doneDirs = completedAlbums.toHashSet()
+            val snapshot = photos.filter { it.dirPath in doneDirs }
             withContext(Dispatchers.IO) { PhotoCache.save(ctx, snapshot) }
         }
     }
@@ -1077,9 +1075,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      * 参数一改就异步重算：拖动滑块时防抖并放到后台线程，保持滑动顺畅且结果实时同步。
      */
     fun updateGpsParams(p: GpsCluster.Params) {
-        val onlyToggle = p.copy(writeLowConfidence = gpsParams.writeLowConfidence) == gpsParams
+        if (p == gpsParams) return
         gpsParams = p
-        if (!onlyToggle) recomputeGpsPlanAsync(p, debounceMs = 80L)
+        recomputeGpsPlanAsync(p, debounceMs = 80L)
     }
 
     /**
@@ -1093,27 +1091,20 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     /**
-     * 真正要写的那些 = 当前列表 ∩ 推断成功 ∩ 过了置信门槛。
-     *
-     * 聚类按整个相册算（锚点越全越准），但动手只动用户看得见的 ——
-     * 和全选、批量改时间是同一条规矩，否则又会出现「看到 3 张、改了 20 张」。
-     *
-     * 低置信的那批要用户自己打开开关才会进来，判断统一走 `Fix.willWrite`，
-     * 免得「按钮上写 117」和这里实际写的数量漂移。
+     * 真正会自动写入的那些 = 当前列表 ∩ 推断成功 ∩ 非低置信。
      */
     fun gpsTargets(
         plan: GpsCluster.Plan,
-        scopeItems: List<PhotoItem>,
-        writeLow: Boolean
+        scopeItems: List<PhotoItem>
     ): List<Pair<PhotoItem, GpsCluster.Fix>> = scopeItems.mapNotNull { item ->
         val fix = plan.byKey[item.path] ?: return@mapNotNull null
-        if (!fix.willWrite(writeLow)) return@mapNotNull null
+        if (!fix.willWrite()) return@mapNotNull null
         item to fix
     }
 
     fun runGpsFill(scopeItems: List<PhotoItem>) {
         val plan = gpsPlan ?: return
-        val targets = gpsTargets(plan, scopeItems, gpsParams.writeLowConfidence)
+        val targets = gpsTargets(plan, scopeItems)
             .map { (item, fix) ->
                 // 地图上手动拖过的位置优先 —— 那是用户对着参考照片看过的判断，
                 // 比按时间插出来的点可信；误差也就不再适用
@@ -1497,7 +1488,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             if (fix.source == GpsCluster.Source.ORIGINAL) return@mapNotNull null
             GpsDots.Entry(fix, item.exifTime)
         }
-        val dots = GpsDots.of(entries, gpsParams.writeLowConfidence)
+        val dots = GpsDots.of(entries)
         if (dots.isEmpty()) {
             toast("没有可预览的落点")
             return
@@ -1589,7 +1580,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 samples = samples,
                 plan = plan,
                 params = gpsParams,
-                writeLow = gpsParams.writeLowConfidence,
+                writeLow = false,
                 override = gpsOverrides[item.path]
             )
         } else {
@@ -1710,13 +1701,40 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     /**
-     * 按目录增量对账 —— 「缓存 + 增量」的核心。
-     *
-     * 只列目录、比 mtime/大小，**只有变过的文件才读 EXIF**；外部删除的条目直接消失。
-     * 结果一次性替换 [photos]（不先清空再等 IO），不会闪一下空相册。
-     *
-     * @param markAllLoaded 这次覆盖了全部相册（「全部照片」）
-     * @param silent 后台对账：不打下拉刷新的圈，也不改顶部统计文案
+     * 只替换 [dirPath] 这一本相册在内存列表与 mtime 表中的记录，绝不影响其它相册。
+     * 即使某本相册因用户切换而被中途暂停，已读取的条目与 mtime 仍安全落入内存。
+     */
+    fun mergeAlbumSlice(
+        dirPath: String,
+        newItems: List<PhotoItem>,
+        newMtimes: Map<String, Long>,
+        completed: Boolean
+    ) {
+        val newPaths = newItems.mapTo(HashSet(newItems.size * 2)) { it.path }
+        val it = photos.listIterator()
+        while (it.hasNext()) {
+            val p = it.next()
+            if (p.dirPath == dirPath && p.path !in newPaths) {
+                cacheMtime.remove(p.path)
+                it.remove()
+            }
+        }
+        val haveInDir = HashSet<String>(newItems.size * 2)
+        for (p in photos) {
+            if (p.dirPath == dirPath) haveInDir.add(p.path)
+        }
+        val missing = newItems.filter { it.path !in haveInDir }
+        if (missing.isNotEmpty()) photos.addAll(missing)
+        cacheMtime.putAll(newMtimes)
+        if (completed) {
+            completedAlbums.add(dirPath)
+            pausedAlbumQueue.removeAll { a -> a.path == dirPath }
+        }
+    }
+
+    /**
+     * 按目录增量对账：支持多相册切换时立即暂停旧相册、保留旧相册已读进度、
+     * 优先全速加载当前相册，并在完成后后台续传未完成的旧相册。
      */
     fun syncAlbums(
         targets: List<AlbumEntry>,
@@ -1724,74 +1742,127 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         silent: Boolean = false
     ) {
         if (targets.isEmpty()) return
-        // 新的顶掉旧的：用户在哪本相册，就只该读那本。旧的 job 先 cancel，
-        // 再用 seq 让它的 IO 循环尽快断掉、结果一律丢弃 ——
-        // 只 cancel 不生效：读文件是阻塞 IO，不检查标记会一直占着线程读完。
+
+        // 若旧相册仍在读且还没完整完成，记住它以便新相册读完后后台续传
+        val prevPath = activeAlbumPath
+        val targetPaths = targets.mapTo(HashSet()) { it.path }
+        if (syncJob?.isActive == true && prevPath != null &&
+            prevPath !in targetPaths && prevPath !in completedAlbums
+        ) {
+            val prevAlbum = albums.firstOrNull { it.path == prevPath } ?: albumMemo[prevPath]
+            if (prevAlbum != null && !prevAlbum.isAll) {
+                pausedAlbumQueue.removeAll { it.path == prevPath }
+                pausedAlbumQueue.add(0, prevAlbum)
+            }
+        }
+
         syncJob?.cancel()
         val mySeq = syncSeq.incrementAndGet()
         val stale = { syncSeq.get() != mySeq }
         syncJob = scope.launch {
-            // 标志在协程体内置位：被 cancel 且还没来得及开跑的那一轮，永远设不到 true，
-            // 也就不会出现「圈转着，但没人负责收」的死状态
             if (!silent) loadingAlbum = true
             try {
                 val snapshot = photos.toList()
                 val stamps = HashMap(cacheMtime)
-                val res = withContext(Dispatchers.IO) {
-                    PhotoSync.sync(
-                        ctx, targets, snapshot, stamps, preferFilename, newestFirst,
-                        // 首次进相册（非静默）：读到一批就往前塞一批，不等全部读完
-                        onItems = { batch ->
-                            // 见 [STREAM_LIMIT]：超过一两千张就不再逐批刷新
-                            if (!silent && !stale() && photos.size < STREAM_LIMIT) mainHandler.post {
-                                if (stale()) return@post
-                                val have = photos.mapTo(HashSet()) { it.path }
-                                val add = batch.filter { it.path !in have }
-                                if (add.isNotEmpty()) photos.addAll(add)
+                val syncedDirs = HashSet<String>(targets.size * 2)
+                var totalRead = 0
+                val isSingle = targets.size == 1 && !targets[0].isAll
+
+                withContext(Dispatchers.IO) {
+                    val byDir = snapshot.groupBy { it.dirPath }
+                    for (album in targets) {
+                        if (stale()) break
+                        val dir = album.path
+                        syncedDirs.add(dir)
+                        mainHandler.post { if (!stale()) activeAlbumPath = dir }
+                        val knownInDir = (byDir[dir].orEmpty()).mapTo(HashSet()) { it.path }
+                        val res = PhotoSync.syncSingleAlbum(
+                            ctx = ctx,
+                            album = album,
+                            albumExisting = byDir[dir].orEmpty(),
+                            mtimes = stamps,
+                            preferFilename = preferFilename,
+                            newestFirst = newestFirst,
+                            onItems = { batch ->
+                                if (!silent && !stale() && isSingle) {
+                                    val freshBatch = batch.filter { knownInDir.add(it.path) }
+                                    if (freshBatch.isNotEmpty()) {
+                                        mainHandler.post {
+                                            if (stale()) return@post
+                                            val curHave = HashSet<String>()
+                                            for (p in photos) {
+                                                if (p.dirPath == dir) curHave.add(p.path)
+                                            }
+                                            val add = freshBatch.filter { it.path !in curHave }
+                                            if (add.isNotEmpty()) {
+                                                photos.addAll(add)
+                                                add.forEach { item ->
+                                                    val m = runCatching { item.file.lastModified() }.getOrDefault(0L)
+                                                    if (m > 0L) cacheMtime[item.path] = m
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            shouldStop = stale
+                        )
+                        totalRead += res.readCount
+                        // 即使中途被切走叫停，也提交这一相册已读出的条目与 mtime，不浪费已解析的进度
+                        mainHandler.post {
+                            mergeAlbumSlice(dir, res.items, res.mtimes, res.completed)
+                            if (res.completed) {
+                                patchAlbumMeta(listOf(album), res.items, res.mtimes)
                             }
-                        },
-                        shouldStop = stale
-                    )
+                        }
+                        if (!res.completed) break
+                    }
                 }
-                // 已经被新相册顶掉了：这份结果不能往界面上贴，否则 B 相册里出现 A 的照片
                 if (stale()) return@launch
-                photos.clear()
-                photos.addAll(res.items)
-                cacheMtime.clear()
-                cacheMtime.putAll(res.mtimes)
-                // 首页的封面/张数跟着一起改，不然相册页已经刷新了、首页还是旧的
-                patchAlbumMeta(targets, res.items, res.mtimes)
+                if (activeAlbumPath in syncedDirs) activeAlbumPath = null
                 if (markAllLoaded) loadedAll = true
                 if (!silent) {
-                    indexInfo = "「${currentAlbum?.name ?: "全部照片"}」${res.items.size} 项"
-                    // 真读过就顺带报一句，让人知道「不是每次都在扫全量」
-                    if (res.readCount > 0) {
-                        indexInfo = "${res.items.size} 项（重读 ${res.readCount}）"
+                    val curCount = if (isSingle) {
+                        val p = targets[0].path
+                        photos.count { it.dirPath == p }
+                    } else {
+                        photos.size
+                    }
+                    indexInfo = if (totalRead > 0) {
+                        "$curCount 项（重读 $totalRead）"
+                    } else {
+                        "「${currentAlbum?.name ?: "全部照片"}」$curCount 项"
                     }
                 }
                 saveCache()
+
+                // 当前相册读完后，若队列里还有之前暂停的相册，静默续传
+                val resumeNext = pausedAlbumQueue.firstOrNull { it.path !in completedAlbums }
+                if (resumeNext != null) {
+                    pausedAlbumQueue.remove(resumeNext)
+                    syncAlbums(listOf(resumeNext), silent = true)
+                }
             } finally {
-                // 只有最新一轮收圈：静默对账顶掉了正在转圈的那一轮，也由它来收
-                if (syncSeq.get() == mySeq) loadingAlbum = false
+                if (syncSeq.get() == mySeq) {
+                    loadingAlbum = false
+                    if (activeAlbumPath != null && currentAlbum == null) {
+                        activeAlbumPath = null
+                    }
+                }
             }
         }
     }
 
     /**
      * 只重扫「目录 / 张数 / 封面」，不动已加载的照片、也不动当前相册。
-     *
-     * 首页那份摘要来自目录扫描，别处增删照片不会自己变；回到前台时扫一遍，
-     * 才不会出现「相册页已经是新照片了，首页封面还在上一张」。全程静默，不转圈。
      */
     fun refreshAlbumIndex() {
-        if (indexing || albumScanBusy) return
+        if (!hasAccess || indexing || albumScanBusy || loadingAlbum) return
         albumScanBusy = true
         scope.launch {
             try {
                 val root = File(rootPath.trim())
                 val res = withContext(Dispatchers.IO) { PhotoScanner.scanAlbums(root) }
-                // startIndex 期间由它写 albums，这里让开；没变化就不换实例，
-                // 否则每次回前台首页所有卡片都要重画一遍
                 if (!indexing && (albums.isEmpty() || res != albums)) albums = res
             } finally {
                 albumScanBusy = false
@@ -1823,6 +1894,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         }
         if (wipePhotos) {
             // 只在这一种情况下清：目录变了，旧条目一条都不该再用
+            syncSeq.incrementAndGet()
+            syncJob?.cancel()
+            activeAlbumPath = null
+            loadingAlbum = false
+            completedAlbums.clear()
+            pausedAlbumQueue.clear()
             photos.clear()
             cacheMtime.clear()
             ImageLoader.clear()
@@ -1895,16 +1972,19 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         // 而 5 列是"看清楚"的默认档，想密一点再自己捏。
         columns = MIN_COLUMNS
         currentAlbum = a
-        // 换相册回到顶部由下面那个 LaunchedEffect(album?.path) 负责，这里不再自己滚
+        // 若用户退到首页后后台正在加载 A，此时再次点进 A：不必重新打断重算，只需显示前台加载进度
+        if (!a.isAll && activeAlbumPath == a.path && syncJob?.isActive == true) {
+            loadingAlbum = true
+            return
+        }
         val cached = photos.any { it.dirPath == a.path }
-        // 不管上一本相册读没读完：用户现在要看的是 a，就立刻切过去读 a。
-        // 旧 job 由 syncAlbums 里的 seq 机制停掉并丢弃结果，不会串到这本相册里。
+        val completed = a.path in completedAlbums
         when {
             // 「全部照片」还没完整加载过：一次补齐（缓存过的只做 stat，不重读）
             a.isAll -> if (!loadedAll) syncAlbums(albums, markAllLoaded = true)
-            // 有缓存：先把上次的结果显示出来，同时后台对账（外部改动/删除在这一步被抓到）
-            cached -> syncAlbums(listOf(a), silent = true)
-            // 第一次进这个相册
+            // 已完整缓存：先把结果铺出来，后台静默对账增量变化
+            cached && completed -> syncAlbums(listOf(a), silent = true)
+            // 首次进入，或此前后台暂停仅缓存了部分进度：立刻前台优先流式补全剩余照片
             else -> syncAlbums(listOf(a))
         }
     }
@@ -2181,35 +2261,30 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
-            if (event != Lifecycle.Event.ON_RESUME || indexing) return@LifecycleEventObserver
+            if (event != Lifecycle.Event.ON_RESUME || !hasAccess || indexing) return@LifecycleEventObserver
+            // 初次授权返回时，由下面的 LaunchedEffect(hasAccess) 负责首次建索引，避免与 refreshAlbumIndex 抢占状态
+            if (!indexed) return@LifecycleEventObserver
             val a = currentAlbum
             when {
-                // 在首页：把每个相册的张数/封面重新扫一遍（只扫目录，不动照片、不转圈）
+                // 在首页：若后台有未完成的相册正在读，不重置、只在空闲时轻量核对封面摘要
                 a == null -> refreshAlbumIndex()
-                // 在相册里：对这一目录增量对账，顺手把首页那条摘要也修正
-                !loadingAlbum -> syncAlbums(listOf(a), silent = true)
+                // 在相册里：对这一目录增量对账
+                !loadingAlbum && activeAlbumPath == null -> syncAlbums(listOf(a), silent = true)
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    /**
-     * 启动：缓存既是照片的内容来源，也是相册封面的来源 —— 两者都立刻铺界面。
-     *
-     * 以前每次打开 app 都要先 `scanAlbums` 全量遍历文件夹，那段时间首页是
-     * 「正在建立相册索引…」空状态，用户得干等。现在：
-     * 1. 从缓存的照片按目录派生相册摘要（[AlbumEntry.fromCache]），封面/张数立刻显示；
-     * 2. 真正的目录扫描丢到后台静默跑（[startIndex] 的 silent 模式），扫完用真实结果替换；
-     * 3. 只有变化的文件才重读 EXIF（[PhotoSync] 的 mtime 对账）。
-     * 全程不挡界面：用户一进来就能看到上次的相册和照片，后台慢慢校正。
-     */
     LaunchedEffect(hasAccess) {
         if (!hasAccess || indexed || albums.isNotEmpty() || indexing) return@LaunchedEffect
         val cached = withContext(Dispatchers.IO) { PhotoCache.load(ctx) }
         val hasCache = cached.isNotEmpty() && photos.isEmpty()
         if (hasCache) {
-            cached.forEach { cacheMtime[it.item.path] = it.mtimeMs }
+            cached.forEach {
+                cacheMtime[it.item.path] = it.mtimeMs
+                completedAlbums.add(it.item.dirPath)
+            }
             photos.addAll(cached.map { it.item })
             // 关键：从缓存派生相册摘要立刻铺首页，不再等全量 scanAlbums
             albums = AlbumEntry.fromCache(
@@ -2219,8 +2294,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             indexed = true
             indexInfo = "缓存 ${photos.size} 项 · 正在后台核对"
         }
-        // 有缓存：后台静默重建，不清空、不转圈，扫完替换；
-        // 没缓存（首次安装）：正常扫描，显示「正在建立索引…」空状态
         startIndex(silent = hasCache)
     }
 
@@ -2430,11 +2503,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         val existing = target.params.lat?.let { la ->
                                             target.params.lon?.let { lo -> GeoPoint(la, lo) }
                                         }
-                                        val inferred = fix?.takeIf { it.source.isInferred }
+                                        // 仅高置信算法值未改写针时保留算法来源标记；低置信在位置选点确认写入视为手动选点（MANUAL_PICK）
+                                        val inferred = fix?.takeIf { it.source.isInferred && !it.source.isLow }
                                         val marker = when {
                                             // 原样确认一个已经存在的坐标：没变化，别把原图坐标改标成手动
                                             existing != null && g == existing -> null
-                                            // 指针没动，用的就是算法的落点
+                                            // 指针没动，用的就是高置信算法的落点
                                             inferred != null && positionAlgo != null && g == positionAlgo ->
                                                 inferred.source.tag +
                                                     (inferred.accuracyMeters?.let { ";ACC=" + it.roundToInt() } ?: "")
@@ -2464,7 +2538,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         } else GpsPreviewScreen(
                             plan = previewPlan,
                             items = ordered,
-                            writeLow = gpsParams.writeLowConfidence,
+                            writeLow = false,
                             section = previewSection,
                             onSection = { s ->
                                 if (s != previewSection) {
@@ -2569,25 +2643,22 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             // 统计只看当前列表：按钮上写多少张，就真改多少张
                             val visibleFixes = ordered.mapNotNull { plan.byKey[it.path] }
                             val summary = GpsSummary.of(visibleFixes)
-                            val writeLow = gpsParams.writeLowConfidence
-                            // 「N 张照片 / M 张带坐标」跟着参照范围走：选了「全部相册」就该显示全部的数字，
-                            // 否则用户会以为只用了当前相册
                             val sampleBase = if (gpsScope == GpsScope.ALL) photos else albumPhotos
-                            val dotCount = remember(plan, ordered, writeLow) {
+                            val dotCount = remember(plan, ordered) {
                                 val entries = ordered.mapNotNull { item ->
                                     val fix = plan.byKey[item.path] ?: return@mapNotNull null
                                     if (fix.source == GpsCluster.Source.ORIGINAL) return@mapNotNull null
                                     GpsDots.Entry(fix, item.exifTime)
                                 }
-                                GpsDots.of(entries, writeLow).size
+                                GpsDots.of(entries).size
                             }
                             GpsPanelScreen(
                                 plan = plan,
                                 summary = summary,
                                 params = gpsParams,
                                 onParams = { updateGpsParams(it) },
-                                // 只预览「会被写进去」的那些，原图和推不出来的都跳过
-                                preview = gpsTargets(plan, ordered, gpsParams.writeLowConfidence)
+                                // 只预览「会被写进去」的那些，原图、低置信和推不出来的都跳过
+                                preview = gpsTargets(plan, ordered)
                                     .take(4)
                                     .map { (item, fix) ->
                                         GpsPreviewRow(
@@ -2647,6 +2718,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 preferFilename = on
                                 // 这个开关直接决定「拍摄时间从哪来」，缓存里的时间、来源、备注全都作废。
                                 // 清掉重读一次当前相册，而不是等下次启动才发现对不上。
+                                syncSeq.incrementAndGet()
+                                syncJob?.cancel()
+                                activeAlbumPath = null
+                                loadingAlbum = false
+                                completedAlbums.clear()
+                                pausedAlbumQueue.clear()
                                 cacheMtime.clear()
                                 PhotoCache.clear(ctx)
                                 val a = currentAlbum
@@ -3360,8 +3437,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     if (gpsWriteConfirm) {
         val plan = gpsPlan
         val willWrite = if (plan == null) emptyList()
-        else gpsTargets(plan, ordered, gpsParams.writeLowConfidence)
-        val low = willWrite.count { it.second.source.isLow }
+        else gpsTargets(plan, ordered)
         val moved = willWrite.count { gpsOverrides[it.first.path] != null }
         AppAlertDialog(
             onDismissRequest = { gpsWriteConfirm = false },
@@ -3369,14 +3445,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             text = {
                 Column {
                     Text("仅更新文件中的位置信息，不修改拍摄与修改时间。")
-                    if (low > 0) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "其中 $low 张为低置信结果（已启用「也写入低置信结果」）。",
-                            style = AppTnum.secondary,
-                            color = appColors.text3
-                        )
-                    }
                     if (moved > 0) {
                         Spacer(Modifier.height(4.dp))
                         Text(

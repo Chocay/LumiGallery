@@ -117,8 +117,8 @@ object GpsCluster {
         /** 双门判定结果；停留簇 / 单侧外推 / 原图为 null */
         val verdict: GapVerdict? = null
     ) {
-        fun willWrite(writeLow: Boolean): Boolean =
-            source.isInferred && geo != null && (writeLow || !source.isLow)
+        fun willWrite(writeLow: Boolean = false): Boolean =
+            source.isInferred && geo != null && !source.isLow
     }
 
     /** 推断参数 */
@@ -137,8 +137,6 @@ object GpsCluster {
         val lowAccuracyMeters: Double = 300.0,
         /** 连拍聚合窗口（秒） */
         val burstSeconds: Long = 90,
-        /** 是否也将低置信结果写入文件 */
-        val writeLowConfidence: Boolean = false,
         /** 低置信放宽系数：时间（默认 2 倍 -> 60 分钟） */
         val relaxSecondsFactor: Double = 2.0,
         /** 低置信放宽系数：距离（默认 2 倍 -> 4 公里） */
@@ -184,7 +182,7 @@ object GpsCluster {
         val lowCount: Int get() = interpLowCount + edgeLowCount
         val fillableCount: Int get() = confidentCount + lowCount
 
-        fun plannedCount(writeLow: Boolean): Int = confidentCount + if (writeLow) lowCount else 0
+        fun plannedCount(writeLow: Boolean = false): Int = confidentCount
 
         val byKey: Map<String, Fix> by lazy(LazyThreadSafetyMode.NONE) {
             fixes.associateBy { it.key }

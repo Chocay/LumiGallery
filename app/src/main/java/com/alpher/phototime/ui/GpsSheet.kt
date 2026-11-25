@@ -60,8 +60,8 @@ data class GpsSummary(
     /** 低置信张数 */
     val low: Int get() = lowInterp + lowEdge
 
-    /** 打开/关闭「也写入低置信结果」后实际会写的张数 */
-    fun writeable(writeLow: Boolean): Int = confident + if (writeLow) low else 0
+    /** 实际会自动写入的张数（低置信仅作手动选点参考，不自动写入） */
+    fun writeable(): Int = confident
 
     companion object {
         fun of(fixes: List<GpsCluster.Fix>): GpsSummary {
@@ -142,8 +142,7 @@ fun GpsSheet(
     val colors = AppColor.colors
     val staySegments = plan.segments.count { it.isStay }
     val moveSegments = plan.segments.size - staySegments
-    val writeLow = params.writeLowConfidence
-    val toWrite = summary.writeable(writeLow)
+    val toWrite = summary.writeable()
 
     Column(
         Modifier
@@ -270,21 +269,12 @@ fun GpsSheet(
                 steps = 0,
                 colors = sliderColors()
             )
-
-            AppDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-            SwitchRow(
-                title = "也写入低置信结果",
-                subtitle = "误差超过 ${GpsCluster.describeDistance(params.lowAccuracyMeters)}、放宽范围或移动较快的结果也会写入，支持事后筛选撤回",
-                checked = writeLow,
-                onChange = { onParams(params.copy(writeLowConfidence = it)) }
-            )
         }
 
         // ---- 统计网格（2×2 独立白卡） ----
         Row(horizontalArrangement = Arrangement.spacedBy(AppSize.cardGap), modifier = Modifier.fillMaxWidth()) {
             Metric(
-                if (writeLow) "预计写入（含低置信）" else "预计写入",
+                "预计写入",
                 "$toWrite", "张", Modifier.weight(1f)
             )
             Metric("无法推算（保持为空）", "${summary.none}", "张", Modifier.weight(1f))
@@ -299,10 +289,7 @@ fun GpsSheet(
                 buildString {
                     if (summary.edge > 0) append("${summary.edge} 张仅单侧有参考")
                     if (summary.edge > 0 && summary.low > 0) append("；")
-                    if (summary.low > 0) {
-                        append("${summary.low} 张误差较大")
-                        append(if (writeLow) "（已计入写入数）" else "（默认不写入）")
-                    }
+                    if (summary.low > 0) append("${summary.low} 张低置信仅支持在逐条预览中手动选点")
                 },
                 style = AppTnum.secondary,
                 color = colors.text3,

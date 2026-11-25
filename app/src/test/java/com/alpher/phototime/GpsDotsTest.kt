@@ -72,13 +72,13 @@ class GpsDotsTest {
     }
 
     @Test
-    fun 低置信默认不画_打开开关才画() {
+    fun 低置信从不画进自动落点图() {
         val entries = listOf(
             entry("a", 31.23, 121.47, GpsCluster.Source.STAY, 0),
             entry("b", 31.24, 121.47, GpsCluster.Source.INTERP_LOW, 10, acc = 4_000.0)
         )
         assertEquals(1, GpsDots.of(entries, writeLow = false).size)
-        assertEquals(2, GpsDots.of(entries, writeLow = true).size)
+        assertEquals(1, GpsDots.of(entries, writeLow = true).size)
     }
 
     @Test
@@ -158,22 +158,17 @@ class GpsDotsTest {
     // ---------------------------------------------------------------- 预览分组
 
     @Test
-    fun 分组语义_低置信开开关后同时属于会写入() {
+    fun 分组语义_低置信只属于低置信筛选_不进自动推断也不进无法推断() {
         val low = fix("a", 31.23, 121.47, GpsCluster.Source.INTERP_LOW, 4_000.0)
-        // 关着：只在「全部」和「低置信」里
         assertTrue(PreviewSection.ALL.matches(low, writeLow = false))
         assertTrue(PreviewSection.LOW.matches(low, writeLow = false))
-        assertTrue(PreviewSection.SKIP.matches(low, writeLow = false))
+        assertEquals(false, PreviewSection.SKIP.matches(low, writeLow = false))
         assertEquals(false, PreviewSection.WRITE.matches(low, writeLow = false))
-
-        // 打开：进「会写入」，同时仍然是「低置信」—— 这是两件不同的事
-        assertTrue(PreviewSection.WRITE.matches(low, writeLow = true))
-        assertTrue(PreviewSection.LOW.matches(low, writeLow = true))
-        assertEquals(false, PreviewSection.SKIP.matches(low, writeLow = true))
+        assertEquals(false, PreviewSection.WRITE.matches(low, writeLow = true))
     }
 
     @Test
-    fun 分组语义_推不出来的永远不写() {
+    fun 分组语义_推不出来的只在无法推断() {
         val none = GpsCluster.Fix("a", null, GpsCluster.Source.NONE)
         assertTrue(PreviewSection.SKIP.matches(none, writeLow = true))
         assertEquals(false, PreviewSection.WRITE.matches(none, writeLow = true))
@@ -181,18 +176,20 @@ class GpsDotsTest {
     }
 
     @Test
-    fun 所有分组加起来覆盖全部行() {
+    fun 所有分组加起来覆盖全部行_三组互不相交() {
         val rows = listOf(
             fix("stay", 31.23, 121.47, GpsCluster.Source.STAY),
             fix("interp", 31.24, 121.47, GpsCluster.Source.INTERP),
             fix("low", 31.25, 121.47, GpsCluster.Source.INTERP_LOW),
             GpsCluster.Fix("none", null, GpsCluster.Source.NONE)
         )
-        // 「全部」必须一条不落 —— 否则分组标签上的数字会小于实际列表
         assertEquals(4, rows.count { PreviewSection.ALL.matches(it, false) })
-        // 「会写入 + 不写」正好是全集，两者不相交
         val write = rows.count { PreviewSection.WRITE.matches(it, false) }
+        val low = rows.count { PreviewSection.LOW.matches(it, false) }
         val skip = rows.count { PreviewSection.SKIP.matches(it, false) }
-        assertEquals(4, write + skip)
+        assertEquals(2, write)
+        assertEquals(1, low)
+        assertEquals(1, skip)
+        assertEquals(4, write + low + skip)
     }
 }

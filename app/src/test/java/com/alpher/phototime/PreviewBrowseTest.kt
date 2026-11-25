@@ -50,52 +50,31 @@ class PreviewBrowseTest {
     }
 
     @Test
-    fun 会写入组不含低置信和推不出来的() {
+    fun 自动推断组从不含低置信和无法推断() {
         val r = rows(
             "a.jpg" to GpsCluster.Source.INTERP,
             "b.jpg" to GpsCluster.Source.INTERP_LOW,
             "c.jpg" to GpsCluster.Source.NONE
         )
-        val names = browsingItems(r, PreviewSection.WRITE, writeLow = false).map { it.name }
-        assertEquals(listOf("a.jpg"), names)
+        assertEquals(listOf("a.jpg"), browsingItems(r, PreviewSection.WRITE, writeLow = false).map { it.name })
+        assertEquals(listOf("a.jpg"), browsingItems(r, PreviewSection.WRITE, writeLow = true).map { it.name })
     }
 
     @Test
-    fun 打开低置信开关后低置信也进会写入组() {
-        val r = rows(
-            "a.jpg" to GpsCluster.Source.INTERP,
-            "b.jpg" to GpsCluster.Source.INTERP_LOW
-        )
-        val names = browsingItems(r, PreviewSection.WRITE, writeLow = true).map { it.name }
-        assertEquals(listOf("a.jpg", "b.jpg"), names)
-    }
-
-    @Test
-    fun 低置信组只看标记不看开关() {
+    fun 低置信组只含低置信_不出现在无法推断组() {
         val r = rows(
             "a.jpg" to GpsCluster.Source.STAY,
-            "b.jpg" to GpsCluster.Source.INTERP_LOW
+            "b.jpg" to GpsCluster.Source.INTERP_LOW,
+            "c.jpg" to GpsCluster.Source.NONE
         )
-        // 开关只影响「写不写」，不该影响这一组的内容 —— 否则用户一开开关，
-        // 正在看的这一组就变了，等于找不到刚才那张
         assertEquals(
             listOf("b.jpg"),
             browsingItems(r, PreviewSection.LOW, writeLow = false).map { it.name }
         )
         assertEquals(
-            listOf("b.jpg"),
-            browsingItems(r, PreviewSection.LOW, writeLow = true).map { it.name }
+            listOf("c.jpg"),
+            browsingItems(r, PreviewSection.SKIP, writeLow = false).map { it.name }
         )
-    }
-
-    @Test
-    fun 不写组是会写入的补集() {
-        val r = rows(
-            "a.jpg" to GpsCluster.Source.INTERP,
-            "b.jpg" to GpsCluster.Source.NONE
-        )
-        val skip = browsingItems(r, PreviewSection.SKIP, writeLow = false).map { it.name }
-        assertEquals(listOf("b.jpg"), skip)
     }
 
     @Test

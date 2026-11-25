@@ -79,33 +79,24 @@ enum class PreviewSection(val label: String) {
     /**
      * 这一条属于哪几组。
      *
-     * 一条记录可能同时属于「全部 / 低置信 / 会写入」—— 打开低置信开关之后，
-     * 低置信的就既在「低置信」里也在「会写入」里，这是对的，不是重复计数。
+     * 自动推断（高置信）、低置信推断、无法推断三者互斥且覆盖全集：
+     * 低置信不自动写入，只在「低置信推断」供用户手动选点，不出现在「无法推断」中。
      */
-    fun matches(fix: GpsCluster.Fix, writeLow: Boolean): Boolean {
-        val willWrite = fix.willWrite(writeLow)
-        return when (this) {
-            ALL -> true
-            WRITE -> willWrite
-            LOW -> fix.source.isLow
-            SKIP -> !willWrite
-        }
+    fun matches(fix: GpsCluster.Fix, writeLow: Boolean = false): Boolean = when (this) {
+        ALL -> true
+        WRITE -> fix.willWrite()
+        LOW -> fix.source.isLow
+        SKIP -> fix.source == GpsCluster.Source.NONE
     }
 }
 
 /**
  * 从某个分组点开照片时，详情页该浏览的那一批。
- *
- * 必须是**当前分组**里看得见的那些，不能是整本相册 —— 从「会写入」点进去、
- * 左右滑却翻到「不写」的那些，等于把用户刚筛掉的东西又塞回来。
- * 这条规则容易写错，而且错了在界面上一眼看不出来，所以抽成纯函数单独测。
- *
- * @param rows 逐条预览的全部行（已排除原图坐标），顺序即时间轴顺序
  */
 fun browsingItems(
     rows: List<Pair<PhotoItem, GpsCluster.Fix>>,
     section: PreviewSection,
-    writeLow: Boolean
+    writeLow: Boolean = false
 ): List<PhotoItem> = rows.filter { (_, fix) -> section.matches(fix, writeLow) }
     .map { it.first }
 
@@ -144,7 +135,7 @@ object GpsDots {
      */
     fun of(
         entries: List<Entry>,
-        writeLow: Boolean,
+        writeLow: Boolean = false,
         cell: Double = CELL,
         limit: Int = 300
     ): List<Dot> {
@@ -153,7 +144,7 @@ object GpsDots {
         val buckets = HashMap<Long, MutableList<Entry>>(entries.size)
         entries.forEach { e ->
             val geo = e.fix.geo ?: return@forEach
-            if (!e.fix.willWrite(writeLow)) return@forEach
+            if (!e.fix.willWrite()) return@forEach
             // 用两个整型网格坐标拼成一个 key，避免字符串拼接的分配
             val gx = (geo.lat / step).roundToInt()
             val gy = (geo.lon / step).roundToInt()
@@ -444,11 +435,11 @@ private fun PreviewRow(
     onToggle: () -> Unit,
     onEnterSelection: () -> Unit
 ) {
-    val willWrite = fix.willWrite(writeLow)
+    val willWrite = fix.willWrite()
+    val hasCandidate = fix.geo?.takeIf { it.isValid } != null
     val (pillText, pillKind) = when {
-        !willWrite && fix.source == GpsCluster.Source.NONE -> "无法推断" to BadgeKind.Neutral
-        !willWrite -> "低置信 · 不写" to BadgeKind.Warn
-        fix.source.isLow -> fix.source.label to BadgeKind.Warn
+        fix.source == GpsCluster.Source.NONE -> "无法推断" to BadgeKind.Neutral
+        fix.source.isLow -> "低置信 · 待选点" to BadgeKind.Warn
         else -> fix.source.label to BadgeKind.Success
     }
     val colors = AppColor.colors
@@ -527,7 +518,7 @@ private fun PreviewRow(
                                 style = AppTnum.style,
                                 maxLines = 1,
                                 softWrap = false,
-                                color = if (willWrite) colors.text1 else colors.text4
+                                color = if (hasCandidate) colors.text1 else colors.text4
                             )
                         } else {
                             Text(
@@ -538,7 +529,7 @@ private fun PreviewRow(
                                 style = AppTnum.style,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                color = if (willWrite) colors.text1 else colors.text4,
+                                color = if (hasCandidate) colors.text1 else colors.text4,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                         }
@@ -550,7 +541,7 @@ private fun PreviewRow(
                                 lineHeight = AppText.PrimaryLine,
                                 fontWeight = FontWeight.SemiBold,
                                 style = AppTnum.style,
-                                color = if (willWrite) colors.text3 else colors.text4,
+                                color = if (hasCandidate) colors.text3 else colors.text4,
                                 maxLines = 1,
                                 softWrap = false
                             )

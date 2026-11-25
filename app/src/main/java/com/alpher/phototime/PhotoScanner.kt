@@ -168,28 +168,26 @@ object PhotoScanner {
     ): List<PhotoItem> {
         if (files.isEmpty()) return emptyList()
 
-        // 视频在 MediaStore.Video 表里，照片在 Images 表里，得分开批量查
-        val videoPaths = files.filter { MediaExt.isVideo(it.second) }.map { it.first.absolutePath }
-        val stored = MediaRefresh.loadAll(ctx, files.map { it.first.absolutePath }, videoPaths)
-
         val out = ArrayList<PhotoItem>(files.size)
         var emitted = 0
         var lastEmit = SystemClock.elapsedRealtime()
         for ((f, ext) in files) {
             if (shouldStop()) break
-            out.add(buildItem(f, ext, preferFilename, stored[f.absolutePath]))
-            // 批次大小直接决定界面的重组次数：每 24 张发一次的话，一万张就是四百多轮，
-            // 而每一轮界面都要重做「过滤 + 排序 + 分组 + 重建网格」——
-            // 一万张时这才是卡顿的主因。改成「攒够 60 张，或攒够 120ms」发一次，
-            // 更新次数降到十分之一以下，"边读边显示"的手感还在。
+            out.add(buildItem(ctx, f, ext, preferFilename))
+            // 前 300 张小步快推（40 张或 120ms），首装进相册首屏秒出；
+            // 后续放大批次（200 张或 350ms），兼顾大相册持续反馈与主线程流畅。
+            val batchSize = if (out.size < 300) 40 else 200
+            val intervalMs = if (out.size < 300) 120L else 350L
             val now = SystemClock.elapsedRealtime()
-            if (out.size - emitted >= 60 || now - lastEmit >= 120L) {
+            if (!shouldStop() && (out.size - emitted >= batchSize || now - lastEmit >= intervalMs)) {
                 onItems(ArrayList(out.subList(emitted, out.size)))
                 emitted = out.size
                 lastEmit = now
             }
         }
-        if (out.size > emitted) onItems(ArrayList(out.subList(emitted, out.size)))
+        if (!shouldStop() && out.size > emitted) {
+            onItems(ArrayList(out.subList(emitted, out.size)))
+        }
         onProgress(out.size, files.size)
         return out
     }
@@ -235,10 +233,10 @@ object PhotoScanner {
     // ------------------------------------------------------------ 单个文件
 
     private fun buildItem(
+        ctx: Context,
         f: File,
         ext: String,
-        preferFilename: Boolean,
-        stored: MediaRefresh.Stored?
+        preferFilename: Boolean
     ): PhotoItem {
         val video = MediaExt.isVideo(ext)
 
@@ -250,8 +248,9 @@ object PhotoScanner {
         val hit = TimeInfer.infer(f.nameWithoutExtension)
 
         val fileMtime = f.lastModified().takeIf { it > 0L }?.toLocalDateTime()
-        // 修改时间以文件系统为准（相册排序依据）；读不到才退回媒体库记录
-        val modifyTime = fileMtime ?: stored?.dateModified?.toLocalDateTime()
+        // 仅在文件系统取不到 mtime 时才回查媒体库单行，避免全量目录先卡在批量 SQL 查询上
+        val modifyTime = fileMtime ?: MediaRefresh.storedOf(ctx, f.absolutePath, video)
+            ?.dateModified?.toLocalDateTime()
 
         var time: LocalDateTime? = null
         var source = TimeSource.NONE

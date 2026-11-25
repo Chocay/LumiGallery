@@ -8,6 +8,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -33,6 +34,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -47,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -302,7 +305,7 @@ fun GpsPreviewScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = AppSize.pageMargin, vertical = 10.dp),
+                .padding(horizontal = AppSize.pageMargin, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             PreviewSection.entries.forEach { s ->
@@ -369,7 +372,7 @@ fun GpsPreviewScreen(
                                 }
                             )
                             if (idx < shown.lastIndex) {
-                                AppDivider(startIndent = 14.dp, endIndent = 14.dp)
+                                AppDivider(startIndent = 12.dp, endIndent = 12.dp)
                             }
                         }
                     }
@@ -454,7 +457,7 @@ private fun PreviewRow(
     val thumb = rememberImage(item.path, ImageLoader.THUMB_PX)
     val coord = fix.geo?.takeIf { it.isValid }?.let { Geo.formatHemi(it) }
     val chkSlotWidth by animateDpAsState(
-        targetValue = if (selecting) 30.dp else 0.dp,
+        targetValue = if (selecting) 28.dp else 0.dp,
         animationSpec = tween(durationMillis = 200, easing = CompactEase),
         label = "previewChkSlot"
     )
@@ -475,14 +478,14 @@ private fun PreviewRow(
                 onClick = { if (selecting) onToggle() else onOpen(item) },
                 onLongClick = { if (selecting) onToggle() else onEnterSelection() }
             )
-            .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.Top
     ) {
         if (chkSlotWidth > 0.dp) {
             Box(
                 modifier = Modifier
                     .width(chkSlotWidth)
-                    .padding(top = 12.dp),
+                    .padding(top = 10.dp),
                 contentAlignment = Alignment.TopStart
             ) {
                 SelectionBadge(selected)
@@ -492,7 +495,7 @@ private fun PreviewRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(40.dp)
                         .clip(RoundedCornerShape(AppRadius.icon))
                         .background(colors.surfacePressed),
                     contentAlignment = Alignment.Center
@@ -506,40 +509,56 @@ private fun PreviewRow(
                         )
                     }
                 }
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
+                    val dateStr = item.exifTime?.format(PREVIEW_DATE)
+                    val clock = item.exifTime?.format(PREVIEW_TIME).orEmpty()
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            item.exifTime?.format(PREVIEW_DATE) ?: item.name,
-                            fontSize = AppText.Primary,
-                            lineHeight = AppText.PrimaryLine,
-                            fontWeight = FontWeight.Medium,
-                            style = AppTnum.style,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = if (willWrite) colors.text1 else colors.text4,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        val clock = item.exifTime?.format(PREVIEW_TIME).orEmpty()
-                        if (clock.isNotEmpty()) {
-                            Spacer(Modifier.width(6.dp))
+                        if (dateStr != null) {
+                            // 年月日固定完整显示，绝不因右侧徽章或进入多选而被省略号截断
                             Text(
-                                clock,
+                                dateStr,
                                 fontSize = AppText.Primary,
                                 lineHeight = AppText.PrimaryLine,
+                                fontWeight = FontWeight.Medium,
+                                style = AppTnum.style,
+                                maxLines = 1,
+                                softWrap = false,
+                                color = if (willWrite) colors.text1 else colors.text4
+                            )
+                        } else {
+                            Text(
+                                item.name,
+                                fontSize = AppText.Primary,
+                                lineHeight = AppText.PrimaryLine,
+                                fontWeight = FontWeight.Medium,
+                                style = AppTnum.style,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (willWrite) colors.text1 else colors.text4,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
+                        if (clock.isNotEmpty()) {
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                clock,
+                                fontSize = AppText.Secondary,
+                                lineHeight = AppText.SecondaryLine,
                                 style = AppTnum.style,
                                 color = colors.text3,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                         Spacer(Modifier.weight(1f))
                         Spacer(Modifier.width(6.dp))
                         AppBadge(pillText, pillKind)
                     }
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         if (coord != null) {
                             val acc = fix.accuracyMeters
@@ -555,31 +574,51 @@ private fun PreviewRow(
                 }
             }
 
-            // 下半区：从条目最左侧开始对齐，左 13sp 理由 + 右 13sp「位置选点 ›」
+            // 下半区：始终保持同一行高与布局占位；多选时仅隐藏「位置选点」而不撤掉占位，避免条目高度跳动
             val detail = fix.detail
-            if (detail != null || !selecting) {
-                Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(5.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    detail.orEmpty(),
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = colors.text3,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .graphicsLayer { alpha = if (selecting) 0f else 1f }
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(
+                            enabled = !selecting,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onEvidence(item) }
+                        ),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        detail.orEmpty(),
+                        text = "位置选点",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
-                        color = colors.text3,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        fontWeight = FontWeight.Medium,
+                        color = colors.primary,
+                        maxLines = 1,
+                        softWrap = false
                     )
-                    if (!selecting) {
-                        Spacer(Modifier.width(12.dp))
-                        AppTextLink(
-                            text = "位置选点",
-                            showChevron = true,
-                            onClick = { onEvidence(item) }
-                        )
-                    }
+                    Spacer(Modifier.width(1.dp))
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
         }

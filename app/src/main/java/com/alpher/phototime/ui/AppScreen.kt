@@ -72,7 +72,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -151,8 +150,11 @@ import kotlin.math.roundToInt
 import com.alpher.phototime.ui.nav.AppRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
@@ -551,9 +553,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      */
     var pullIndex by remember { mutableStateOf(false) }
     var pullAlbum by remember { mutableStateOf(false) }
-    // 加载结束就收起下拉圈
+    // 加载结束就收起下拉圈（无论前后台哪一种结束信号）
     LaunchedEffect(indexing) { if (!indexing) pullIndex = false }
-    LaunchedEffect(loadingAlbum) { if (!loadingAlbum) pullAlbum = false }
+    LaunchedEffect(loadingAlbum, currentAlbum?.path) {
+        if (!loadingAlbum) pullAlbum = false
+    }
     var loadedAll by remember { mutableStateOf(false) }
     /** 轻量重扫相册目录（只为了首页的封面/张数）在跑，别和 startIndex 抢着写 albums */
     var albumScanBusy by remember { mutableStateOf(false) }
@@ -573,8 +577,20 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     val completedAlbums = remember { HashSet<String>() }
     /** 切换相册时被暂停的旧相册队列：当前相册完成后自动后台续传 */
     val pausedAlbumQueue = remember { ArrayList<AlbumEntry>() }
+    /** 用户主动打开过「全部照片」且尚未全部加载完时为 true，切到单相册加载完后会自动续传剩余相册 */
+    var wantLoadAll by remember { mutableStateOf(false) }
     /** 当前正在 IO 加载的相册路径 */
     var activeAlbumPath by remember { mutableStateOf<String?>(null) }
+    /** 跨线程实时读取当前前台所在的相册（支持中途从静默后台切换为前台流式显示），并用 mutex 串行化 IO 防止新旧相册并发互相覆盖 */
+    val syncCtrl = remember {
+        object {
+            @Volatile var fgAlbumPath: String? = null
+            @Volatile var fgIsAll: Boolean = false
+            val mutex = Mutex()
+        }
+    }
+    /** 当前对账任务是否属于「全部照片」整批任务 */
+    var activeIsAllSync by remember { mutableStateOf(false) }
     /** 写缓存的去抖 Job：连着改十张只写一次盘 */
     var cacheJob by remember { mutableStateOf<Job?>(null) }
     /** 对账 Job：同一时刻只跑一个，新的顶掉旧的（旧快照晚到会把新读到的条目冲掉） */
@@ -1733,17 +1749,19 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     /**
-     * 按目录增量对账：支持多相册切换时立即暂停旧相册、保留旧相册已读进度、
-     * 优先全速加载当前相册，并在完成后后台续传未完成的旧相册。
+     * 按目录增量对账：
+     * - 通过 [syncCtrl.mutex] + `NonCancellable` 串行收尾，切换相册时先完整保留旧相册已读进度并入队，再立即启动新相册；
+     * - 流式回调实时读取 [syncCtrl.fgAlbumPath] / [syncCtrl.fgIsAll]，即使旧相册曾转为后台静默加载，用户切回它时也会立刻恢复前台流式出图；
+     * - 当前相册加载完后，自动在后台续传 [pausedAlbumQueue] 及「全部照片」剩余未加载目录，且不点亮已加载完相册自己的顶栏进度条。
      */
     fun syncAlbums(
         targets: List<AlbumEntry>,
         markAllLoaded: Boolean = false,
-        silent: Boolean = false
+        silent: Boolean = false,
+        isAllTask: Boolean = false
     ) {
         if (targets.isEmpty()) return
 
-        // 若旧相册仍在读且还没完整完成，记住它以便新相册读完后后台续传
         val prevPath = activeAlbumPath
         val targetPaths = targets.mapTo(HashSet()) { it.path }
         if (syncJob?.isActive == true && prevPath != null &&
@@ -1759,68 +1777,86 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         syncJob?.cancel()
         val mySeq = syncSeq.incrementAndGet()
         val stale = { syncSeq.get() != mySeq }
+        activeAlbumPath = targets.firstOrNull { !it.isAll }?.path
+        activeIsAllSync = isAllTask
+        if (!silent) loadingAlbum = true
+
         syncJob = scope.launch {
-            if (!silent) loadingAlbum = true
             try {
-                val snapshot = photos.toList()
-                val stamps = HashMap(cacheMtime)
-                val syncedDirs = HashSet<String>(targets.size * 2)
                 var totalRead = 0
                 val isSingle = targets.size == 1 && !targets[0].isAll
 
                 withContext(Dispatchers.IO) {
-                    val byDir = snapshot.groupBy { it.dirPath }
-                    for (album in targets) {
-                        if (stale()) break
-                        val dir = album.path
-                        syncedDirs.add(dir)
-                        mainHandler.post { if (!stale()) activeAlbumPath = dir }
-                        val knownInDir = (byDir[dir].orEmpty()).mapTo(HashSet()) { it.path }
-                        val res = PhotoSync.syncSingleAlbum(
-                            ctx = ctx,
-                            album = album,
-                            albumExisting = byDir[dir].orEmpty(),
-                            mtimes = stamps,
-                            preferFilename = preferFilename,
-                            newestFirst = newestFirst,
-                            onItems = { batch ->
-                                if (!silent && !stale() && isSingle) {
-                                    val freshBatch = batch.filter { knownInDir.add(it.path) }
-                                    if (freshBatch.isNotEmpty()) {
-                                        mainHandler.post {
-                                            if (stale()) return@post
-                                            val curHave = HashSet<String>()
-                                            for (p in photos) {
-                                                if (p.dirPath == dir) curHave.add(p.path)
-                                            }
-                                            val add = freshBatch.filter { it.path !in curHave }
-                                            if (add.isNotEmpty()) {
-                                                photos.addAll(add)
-                                                add.forEach { item ->
-                                                    val m = runCatching { item.file.lastModified() }.getOrDefault(0L)
-                                                    if (m > 0L) cacheMtime[item.path] = m
+                    syncCtrl.mutex.withLock {
+                        if (stale()) return@withLock
+                        // 在上一轮彻底提交完部分进度并释放 mutex 后，再采集最新内存快照
+                        val (snapshot, stamps) = withContext(Dispatchers.Main.immediate) {
+                            photos.toList() to HashMap(cacheMtime)
+                        }
+                        val byDir = snapshot.groupBy { it.dirPath }
+
+                        for (album in targets) {
+                            if (stale()) break
+                            val dir = album.path
+                            withContext(Dispatchers.Main.immediate) {
+                                if (!stale()) activeAlbumPath = dir
+                            }
+                            val knownInDir = (byDir[dir].orEmpty()).mapTo(HashSet()) { it.path }
+                            val res = PhotoSync.syncSingleAlbum(
+                                ctx = ctx,
+                                album = album,
+                                albumExisting = byDir[dir].orEmpty(),
+                                mtimes = stamps,
+                                preferFilename = preferFilename,
+                                newestFirst = newestFirst,
+                                onItems = { batch ->
+                                    val visibleNow = syncCtrl.fgIsAll || syncCtrl.fgAlbumPath == dir
+                                    if (visibleNow && !stale()) {
+                                        val freshBatch = batch.filter { knownInDir.add(it.path) }
+                                        if (freshBatch.isNotEmpty()) {
+                                            mainHandler.post {
+                                                if (stale()) return@post
+                                                val curHave = HashSet<String>()
+                                                for (p in photos) {
+                                                    if (p.dirPath == dir) curHave.add(p.path)
+                                                }
+                                                val add = freshBatch.filter { it.path !in curHave }
+                                                if (add.isNotEmpty()) {
+                                                    photos.addAll(add)
+                                                    add.forEach { item ->
+                                                        val m = runCatching { item.file.lastModified() }.getOrDefault(0L)
+                                                        if (m > 0L) cacheMtime[item.path] = m
+                                                    }
                                                 }
                                             }
                                         }
                                     }
+                                },
+                                shouldStop = stale
+                            )
+                            totalRead += res.readCount
+                            // 必须用 NonCancellable 等待提交完成后才释放 mutex，保证下一轮立即可见全部已读进度
+                            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                                mergeAlbumSlice(dir, res.items, res.mtimes, res.completed)
+                                if (res.completed) {
+                                    patchAlbumMeta(listOf(album), res.items, res.mtimes)
                                 }
-                            },
-                            shouldStop = stale
-                        )
-                        totalRead += res.readCount
-                        // 即使中途被切走叫停，也提交这一相册已读出的条目与 mtime，不浪费已解析的进度
-                        mainHandler.post {
-                            mergeAlbumSlice(dir, res.items, res.mtimes, res.completed)
-                            if (res.completed) {
-                                patchAlbumMeta(listOf(album), res.items, res.mtimes)
                             }
+                            if (!res.completed) break
                         }
-                        if (!res.completed) break
                     }
                 }
+
                 if (stale()) return@launch
-                if (activeAlbumPath in syncedDirs) activeAlbumPath = null
-                if (markAllLoaded) loadedAll = true
+                activeAlbumPath = null
+                activeIsAllSync = false
+                loadingAlbum = false
+
+                val allDone = albums.isNotEmpty() && albums.all { it.path in completedAlbums }
+                if (markAllLoaded || allDone) {
+                    loadedAll = true
+                    wantLoadAll = false
+                }
                 if (!silent) {
                     val curCount = if (isSingle) {
                         val p = targets[0].path
@@ -1836,18 +1872,29 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 }
                 saveCache()
 
-                // 当前相册读完后，若队列里还有之前暂停的相册，静默续传
-                val resumeNext = pausedAlbumQueue.firstOrNull { it.path !in completedAlbums }
-                if (resumeNext != null) {
-                    pausedAlbumQueue.remove(resumeNext)
-                    syncAlbums(listOf(resumeNext), silent = true)
+                // 优先后台续传之前被切换打断的相册；若曾开启过「全部照片」，接着补齐剩余未加载相册
+                pausedAlbumQueue.removeAll { it.path in completedAlbums }
+                val resumeSingle = pausedAlbumQueue.firstOrNull()
+                when {
+                    resumeSingle != null -> {
+                        pausedAlbumQueue.remove(resumeSingle)
+                        syncAlbums(listOf(resumeSingle), silent = true)
+                    }
+                    wantLoadAll && !loadedAll -> {
+                        val remaining = albums.filter { it.path !in completedAlbums }
+                        if (remaining.isNotEmpty()) {
+                            syncAlbums(remaining, markAllLoaded = true, silent = true, isAllTask = true)
+                        } else {
+                            loadedAll = true
+                            wantLoadAll = false
+                        }
+                    }
                 }
             } finally {
                 if (syncSeq.get() == mySeq) {
                     loadingAlbum = false
-                    if (activeAlbumPath != null && currentAlbum == null) {
-                        activeAlbumPath = null
-                    }
+                    activeAlbumPath = null
+                    activeIsAllSync = false
                 }
             }
         }
@@ -1857,7 +1904,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      * 只重扫「目录 / 张数 / 封面」，不动已加载的照片、也不动当前相册。
      */
     fun refreshAlbumIndex() {
-        if (!hasAccess || indexing || albumScanBusy || loadingAlbum) return
+        if (!hasAccess || indexing || albumScanBusy || activeAlbumPath != null) return
         albumScanBusy = true
         scope.launch {
             try {
@@ -1897,7 +1944,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             syncSeq.incrementAndGet()
             syncJob?.cancel()
             activeAlbumPath = null
+            activeIsAllSync = false
             loadingAlbum = false
+            wantLoadAll = false
+            syncCtrl.fgAlbumPath = null
+            syncCtrl.fgIsAll = false
             completedAlbums.clear()
             pausedAlbumQueue.clear()
             photos.clear()
@@ -1957,6 +2008,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     /** 回相册列表：方向是"返回"，入场动画从左边进来 */
     fun backToAlbums() {
         navForward = false
+        syncCtrl.fgAlbumPath = null
+        syncCtrl.fgIsAll = false
         currentAlbum = null
     }
 
@@ -1964,24 +2017,38 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         if (selectionMode) exitSelection()
         // 进相册是"往里走"：相册内容从右边切入
         navForward = true
-        // 进另一个相册就清掉关键词：上一个相册的搜索词带过来只会让人看到一片空白。
-        // 筛选条件保留 —— 逐个相册处理「缺 GPS」是常见流程，别打断。
         if (keyword.isNotEmpty()) keyword = ""
-        // 每次从封面进相册都回到 5 列。
-        // 沿用上次的 16 列的话，一进来就要同时解码一屏上百张小图，正是最卡的场景；
-        // 而 5 列是"看清楚"的默认档，想密一点再自己捏。
         columns = MIN_COLUMNS
         currentAlbum = a
-        // 若用户退到首页后后台正在加载 A，此时再次点进 A：不必重新打断重算，只需显示前台加载进度
-        if (!a.isAll && activeAlbumPath == a.path && syncJob?.isActive == true) {
+        syncCtrl.fgAlbumPath = a.path
+        syncCtrl.fgIsAll = a.isAll
+
+        if (a.isAll) {
+            val allDone = albums.isNotEmpty() && albums.all { it.path in completedAlbums }
+            if (allDone) {
+                loadedAll = true
+                wantLoadAll = false
+                return
+            }
+            wantLoadAll = true
+            // 后台已经在跑「全部照片」整批任务：只需开启前台流式显示即可，不要打断重来
+            if (activeIsAllSync && syncJob?.isActive == true) {
+                loadingAlbum = true
+                return
+            }
+            val todo = albums.filter { it.path !in completedAlbums }.ifEmpty { albums }
+            syncAlbums(todo, markAllLoaded = true, isAllTask = true)
+            return
+        }
+
+        // 若用户退到首页后后台正在加载 A，此时再次点进 A：不必打断重来，fgAlbumPath 已切回 A，后续批次会立即流式入网格
+        if (activeAlbumPath == a.path && syncJob?.isActive == true) {
             loadingAlbum = true
             return
         }
         val cached = photos.any { it.dirPath == a.path }
         val completed = a.path in completedAlbums
         when {
-            // 「全部照片」还没完整加载过：一次补齐（缓存过的只做 stat，不重读）
-            a.isAll -> if (!loadedAll) syncAlbums(albums, markAllLoaded = true)
             // 已完整缓存：先把结果铺出来，后台静默对账增量变化
             cached && completed -> syncAlbums(listOf(a), silent = true)
             // 首次进入，或此前后台暂停仅缓存了部分进度：立刻前台优先流式补全剩余照片
@@ -2016,8 +2083,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      */
     fun refreshAlbum() {
         val a = currentAlbum ?: return
-        if (loadingAlbum) return
-        if (a.isAll) syncAlbums(albums, markAllLoaded = true)
+        val thisSyncing = if (a.isAll) activeAlbumPath != null else activeAlbumPath == a.path
+        if (thisSyncing) return
+        if (a.isAll) syncAlbums(albums, markAllLoaded = true, isAllTask = true)
         else syncAlbums(listOf(a))
     }
 
@@ -2968,16 +3036,24 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                     .fillMaxSize()
                                     .padding(pad)
                             ) {
+                                val pageSyncing = when {
+                                    album == null -> indexing || activeAlbumPath != null
+                                    album.isAll -> activeAlbumPath != null
+                                    else -> activeAlbumPath == album.path
+                                }
+                                if (key == albumKey) {
+                                    LaunchedEffect(pageSyncing) {
+                                        if (!pageSyncing) pullAlbum = false
+                                    }
+                                }
                                 Column(Modifier.fillMaxSize()) {
-                                    // 固定 3dp 的进度槽，而不是「要显示就往 Column 里插一条」：
-                                    // 插/抽一次，下面的列表就整体上下跳 3dp。槽一直在，只是里面有时有东西。
+                                    // 固定 3dp 的进度槽：首页有任意后台任务即显示；相册内仅当前相册（或「全部照片」包含的任意相册）加载时才显示
                                     Box(
                                         Modifier
                                             .fillMaxWidth()
                                             .height(3.dp)
                                     ) {
-                                        // 下拉刷新有它自己的转圈，再叠一条线只是多一处闪，所以让开
-                                        if (indexing || loadingAlbum) {
+                                        if (pageSyncing) {
                                             LinearProgressIndicator(
                                                 color = appColors.primary,
                                                 trackColor = appColors.line,
@@ -3002,9 +3078,14 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                 val total = albums.sumOf { it.photoCount }
                                                 when {
                                                     // 扫到相册就直接摆出来，边扫边补；不再用「正在建立索引」挡界面
-                                                    albums.isNotEmpty() -> PullToRefreshBox(
+                                                    albums.isNotEmpty() -> AppPullToRefreshBox(
                                                         isRefreshing = indexing && pullIndex,
-                                                        onRefresh = { pullIndex = true; startIndex() },
+                                                        onRefresh = {
+                                                            if (!indexing && !albumScanBusy) {
+                                                                pullIndex = true
+                                                                startIndex()
+                                                            }
+                                                        },
                                                         modifier = Modifier.fillMaxSize()
                                                     ) {
                                                         AlbumList(
@@ -3031,7 +3112,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                             else -> {
                                                 when {
                                                     // 首次进相册：读到多少就画多少，没读到的位置留给进度条
-                                                    albumPhotos.isEmpty() && loadingAlbum -> LoadingPane()
+                                                    albumPhotos.isEmpty() && pageSyncing -> LoadingPane()
 
                                                     albumPhotos.isEmpty() -> {
                                                         FilterBar(filter, { filter = it }, emptyMap())
@@ -3068,9 +3149,16 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         } else {
                                                             // 下拉刷新：只重扫这一目录，别把补全计划、勾选状态一起清掉。
                                                             // 转圈只在用户主动下拉时出现，首次进相册由中间的 LoadingPane 负责
-                                                            PullToRefreshBox(
-                                                                isRefreshing = loadingAlbum && pullAlbum,
-                                                                onRefresh = { pullAlbum = true; refreshAlbum() },
+                                                            AppPullToRefreshBox(
+                                                                isRefreshing = pageSyncing && pullAlbum,
+                                                                onRefresh = {
+                                                                    val a = currentAlbum
+                                                                    val busy = a == null || (if (a.isAll) activeAlbumPath != null else activeAlbumPath == a.path)
+                                                                    if (!busy) {
+                                                                        pullAlbum = true
+                                                                        refreshAlbum()
+                                                                    }
+                                                                },
                                                                 modifier = Modifier.fillMaxSize()
                                                             ) {
                                                                 // 每次重组把回调刷新到最新（实例不变，网格因此能在重组时被跳过）。

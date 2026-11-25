@@ -41,7 +41,7 @@ object PhotoSync {
      * 由上层增量合入缓存，防止已读进度作废。
      */
     fun syncSingleAlbum(
-        ctx: Context,
+        ctx: Context?,
         album: AlbumEntry,
         albumExisting: List<PhotoItem>,
         mtimes: Map<String, Long>,

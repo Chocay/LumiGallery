@@ -157,7 +157,7 @@ object PhotoScanner {
      * 那些需要重读，其余直接用缓存里的对象。
      */
     fun scanFiles(
-        ctx: Context,
+        ctx: Context?,
         files: List<Pair<File, String>>,
         preferFilename: Boolean,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
@@ -174,9 +174,13 @@ object PhotoScanner {
         for ((f, ext) in files) {
             if (shouldStop()) break
             out.add(buildItem(ctx, f, ext, preferFilename))
-            // 前 300 张小步快推（40 张或 120ms），首装进相册首屏秒出；
-            // 后续放大批次（200 张或 350ms），兼顾大相册持续反馈与主线程流畅。
-            val batchSize = if (out.size < 300) 40 else 200
+            // 首屏前 20 张（或 120ms）立刻推送，确保刚进/重进相册即刻出图；
+            // 前 300 张小步快推（40 张或 120ms），后续放大批次（200 张或 350ms）兼顾流畅。
+            val batchSize = when {
+                emitted == 0 -> 20
+                out.size < 300 -> 40
+                else -> 200
+            }
             val intervalMs = if (out.size < 300) 120L else 350L
             val now = SystemClock.elapsedRealtime()
             if (!shouldStop() && (out.size - emitted >= batchSize || now - lastEmit >= intervalMs)) {
@@ -233,7 +237,7 @@ object PhotoScanner {
     // ------------------------------------------------------------ 单个文件
 
     private fun buildItem(
-        ctx: Context,
+        ctx: Context?,
         f: File,
         ext: String,
         preferFilename: Boolean
@@ -249,7 +253,7 @@ object PhotoScanner {
 
         val fileMtime = f.lastModified().takeIf { it > 0L }?.toLocalDateTime()
         // 仅在文件系统取不到 mtime 时才回查媒体库单行，避免全量目录先卡在批量 SQL 查询上
-        val modifyTime = fileMtime ?: MediaRefresh.storedOf(ctx, f.absolutePath, video)
+        val modifyTime = fileMtime ?: ctx?.let { MediaRefresh.storedOf(it, f.absolutePath, video) }
             ?.dateModified?.toLocalDateTime()
 
         var time: LocalDateTime? = null

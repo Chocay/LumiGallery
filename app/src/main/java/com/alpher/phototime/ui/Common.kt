@@ -3,7 +3,11 @@ package com.alpher.phototime.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,6 +22,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -54,6 +59,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -74,6 +81,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -1502,5 +1510,93 @@ fun RenameDialog(
                 fillWidth = true
             )
         }
+    )
+}
+
+/**
+ * 极简风格下拉刷新容器：
+ * - 自定义纯净白卡圆环指示器（surfaceCard + 0.5dp line 描边 + primary 弧线），
+ *   下拉时随手势比例伸展弧长，触发后平顺旋转，取代原生大阴影实心球；
+ * - 内置状态回弹兜底：刷新结束或未触发有效刷新时强制回到隐藏位，杜绝指示圈卡在顶部。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppPullToRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val colors = AppColor.colors
+    val state = rememberPullToRefreshState()
+
+    LaunchedEffect(isRefreshing, state.isAnimating) {
+        if (!isRefreshing && !state.isAnimating && state.distanceFraction > 0.01f) {
+            state.animateToHidden()
+        }
+    }
+
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = modifier,
+        state = state,
+        indicator = {
+            val fraction = state.distanceFraction.coerceIn(0f, 1.35f)
+            if (isRefreshing || fraction > 0.02f) {
+                val visibleFrac = if (isRefreshing) 1f else fraction.coerceIn(0f, 1f)
+                val rot by rememberInfiniteTransition(label = "ptrSpin").animateFloat(
+                    initialValue = 0f,
+                    targetValue = 360f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 820, easing = LinearEasing)
+                    ),
+                    label = "ptrAngle"
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .graphicsLayer {
+                            val pullPx = if (isRefreshing) 54.dp.toPx() else (fraction * 54.dp.toPx())
+                            translationY = pullPx - 38.dp.toPx()
+                            alpha = visibleFrac
+                            val scale = 0.72f + 0.28f * visibleFrac
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                ) {
+                    Surface(
+                        modifier = Modifier.size(36.dp),
+                        shape = CircleShape,
+                        color = colors.surfaceCard,
+                        border = BorderStroke(0.5.dp, colors.line),
+                        shadowElevation = 3.dp
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Canvas(Modifier.size(16.dp)) {
+                                val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                                drawArc(
+                                    color = colors.line,
+                                    startAngle = 0f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    style = stroke
+                                )
+                                val start = if (isRefreshing) rot else -90f + fraction * 90f
+                                val sweep = if (isRefreshing) 240f else (30f + 260f * visibleFrac)
+                                drawArc(
+                                    color = colors.primary,
+                                    startAngle = start,
+                                    sweepAngle = sweep,
+                                    useCenter = false,
+                                    style = stroke
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        content = content
     )
 }

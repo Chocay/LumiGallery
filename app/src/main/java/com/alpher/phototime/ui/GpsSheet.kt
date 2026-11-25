@@ -230,7 +230,7 @@ fun GpsSheet(
             Text(
                 GpsCluster.describeGap(params.interpMaxSeconds),
                 fontSize = AppText.Body,
-                fontFamily = FontFamily.Monospace
+                style = AppTnum.style
             )
         }
         Slider(
@@ -254,7 +254,7 @@ fun GpsSheet(
             Text(
                 String.format(Locale.US, "%.1f km", params.interpMaxMeters / 1000),
                 fontSize = AppText.Body,
-                fontFamily = FontFamily.Monospace
+                style = AppTnum.style
             )
         }
         Slider(
@@ -352,7 +352,7 @@ fun GpsSheet(
                     Column(Modifier.weight(1f)) {
                         Text(
                             row.name,
-                            fontSize = AppText.Label,
+                            fontSize = AppText.Body,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -368,20 +368,20 @@ fun GpsSheet(
                         Text(
                             "±${GpsCluster.describeDistance(acc)}",
                             fontSize = AppText.Caption,
-                            fontFamily = FontFamily.Monospace,
+                            style = AppTnum.style,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(end = 6.dp)
                         )
                     }
-                    Text(
+                    // 和逐条预览用同一套徽章：浅底深字，按来源分四色
+                    AppBadge(
                         sourceBadge(row.source),
-                        fontSize = AppText.Caption,
-                        modifier = Modifier
-                            .background(
-                                MaterialTheme.colorScheme.surfaceVariant,
-                                RoundedCornerShape(4.dp)
-                            )
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                        when {
+                            row.source.isLow -> BadgeKind.Warn
+                            row.source == GpsCluster.Source.NONE ||
+                                row.source == GpsCluster.Source.ORIGINAL -> BadgeKind.Neutral
+                            else -> BadgeKind.Success
+                        }
                     )
                 }
                 Spacer(Modifier.height(6.dp))
@@ -436,10 +436,10 @@ private fun Metric(label: String, value: String, unit: String, modifier: Modifie
     Column(
         modifier
             .background(
-                MaterialTheme.colorScheme.surfaceVariant,
-                RoundedCornerShape(8.dp)
+                MaterialTheme.colorScheme.surface,
+                RoundedCornerShape(AppRadius.card)
             )
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Text(
             label,

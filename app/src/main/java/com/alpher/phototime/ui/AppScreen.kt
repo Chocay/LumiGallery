@@ -2724,7 +2724,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                 album == null -> "相册"
                                                 else -> album.name
                                             },
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontWeight = FontWeight.Medium,
                                             fontSize = AppText.Title,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -3572,11 +3572,12 @@ private fun KeywordBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(AppSize.field)
                         .background(
                             MaterialTheme.colorScheme.surfaceVariant,
                             RoundedCornerShape(AppRadius.ctrl)
                         )
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(Modifier.weight(1f)) {
@@ -3690,7 +3691,7 @@ private fun ChecklistIcon(allSelected: Boolean, tint: Color) {
 }
 
 /** 浮层底栏的内容高度：常态和多选态用同一个值，进多选时不会突然长高 */
-private val BAR_HEIGHT = 64.dp
+private val BAR_HEIGHT = 66.dp
 
 /** 底栏本体 + 它离手势条那条缝：网格底部要让出的总高度 */
 private val BAR_SPACE = BAR_HEIGHT + 8.dp
@@ -3759,12 +3760,12 @@ private fun GalleryBottomBar(
                     onClick = onDelete,
                     enabled = willApply > 0 && !applying,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) { Text("删除", fontSize = AppText.Body, color = MaterialTheme.colorScheme.error) }
+                ) { Text("删除", fontSize = AppText.Emphasis, color = MaterialTheme.colorScheme.error) }
                 TextButton(
                     onClick = onRename,
                     enabled = willApply > 0 && !applying && !renaming,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) { Text("重命名", fontSize = AppText.Body) }
+                ) { Text("重命名", fontSize = AppText.Emphasis) }
                 Spacer(Modifier.width(2.dp))
                 // 主操作也不再是实心蓝按钮：这一条是浮在照片上的浅色卡片，
                 // 里面再扣一块饱和色的块，既跳又抢眼。改用文字按钮 + 主色来强调就够了
@@ -3775,7 +3776,7 @@ private fun GalleryBottomBar(
                 ) {
                     Text(
                         if (applying) "处理中" else "设置时间",
-                        fontSize = AppText.Body,
+                        fontSize = AppText.Emphasis,
                         color = if (willApply > 0 && !applying) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                     )
@@ -3824,7 +3825,7 @@ private fun PanelScaffold(
             },
             title = {
                 Column {
-                    Text(title, fontSize = AppText.Title, fontWeight = FontWeight.SemiBold)
+                    Text(title, fontSize = AppText.Title, fontWeight = FontWeight.Medium)
                     subtitle?.let {
                         Text(
                             it,

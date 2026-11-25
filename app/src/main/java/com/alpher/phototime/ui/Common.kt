@@ -3,6 +3,7 @@ package com.alpher.phototime.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -117,12 +119,72 @@ fun SectionCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         shape = RoundedCornerShape(AppRadius.card)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold, fontSize = AppText.Emphasis)
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Text(title, fontWeight = FontWeight.Medium, fontSize = AppText.Emphasis)
             Spacer(Modifier.height(10.dp))
             content()
         }
     }
+}
+
+/** 状态标签的四种语义：成功/自动、警告/低置信、信息/手动、中性/无效 */
+enum class BadgeKind { Success, Warn, Info, Neutral }
+
+/**
+ * 紧凑状态徽章：12sp Medium、6dp 圆角、浅底深字。
+ *
+ * 不用高饱和实心块 —— 列表里一排徽章，实心块会盖过真正要看的数据。
+ * 深色模式换成「同色相低透明底 + 提亮字」，浅色底在深色页面上会跳出来。
+ */
+@Composable
+fun AppBadge(text: String, kind: BadgeKind, modifier: Modifier = Modifier) {
+    val dark = isSystemInDarkTheme()
+    val bg = when (kind) {
+        BadgeKind.Success -> if (dark) AppColor.successBgDark else AppColor.successBg
+        BadgeKind.Warn -> if (dark) AppColor.warnBgDark else AppColor.warnBg
+        BadgeKind.Info -> if (dark) AppColor.infoBgDark else AppColor.infoBg
+        BadgeKind.Neutral -> if (dark) AppColor.neutralBgDark else AppColor.neutralBg
+    }
+    val fg = when (kind) {
+        BadgeKind.Success -> if (dark) AppColor.successFgDark else AppColor.successFg
+        BadgeKind.Warn -> if (dark) AppColor.warnFgDark else AppColor.warnFg
+        BadgeKind.Info -> if (dark) AppColor.infoFgDark else AppColor.infoFg
+        BadgeKind.Neutral -> if (dark) AppColor.neutralFgDark else AppColor.neutralFg
+    }
+    Box(
+        modifier
+            .background(bg, RoundedCornerShape(AppRadius.badge))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text,
+            fontSize = AppText.Caption,
+            fontWeight = FontWeight.Medium,
+            color = fg,
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * 0.5dp 极细分隔线。
+ *
+ * 规范里分层靠「冷灰底 + 纯白卡 + 发丝线」，不用阴影；Material 的
+ * `HorizontalDivider` 默认 1dp、颜色也偏重，直接用它整页会显得脏。
+ */
+@Composable
+fun AppDivider(
+    modifier: Modifier = Modifier,
+    startIndent: Dp = 0.dp,
+    color: Color = MaterialTheme.colorScheme.outline
+) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .padding(start = startIndent)
+            .height(0.5.dp)
+            .background(color)
+    )
 }
 
 /**
@@ -756,7 +818,7 @@ fun AppButton(
     ) {
         Text(
             text,
-            fontSize = AppText.Body,
+            fontSize = AppText.Emphasis,
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

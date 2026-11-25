@@ -444,7 +444,7 @@ fun MapStage(
                             else -> "拍摄位置"
                         },
                         fontSize = AppText.Title,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )

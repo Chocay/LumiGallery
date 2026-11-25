@@ -78,20 +78,57 @@ private val DarkColors = darkColorScheme(
  * 卡片 14 / 控件 12 / 面板与对话框 16 / 菜单 12 / Toast 10 / 图标块 8。
  */
 object AppRadius {
+    val sheet = 16.dp
     val card = 14.dp
     val ctrl = 12.dp
-    val sheet = 16.dp
     val menu = 12.dp
     val toast = 10.dp
+    /** 筛选标签、缩略图 */
     val icon = 8.dp
+    /** 紧凑状态徽章 */
+    val badge = 6.dp
 }
 
-/** 控件高度：按钮 42、输入框 44、chip 32、图标按钮 36 */
+/** 控件高度：按钮 46、输入框 46、chip 32、图标按钮热区 44 */
 object AppSize {
-    val button = 42.dp
-    val field = 44.dp
+    val button = 46.dp
+    val field = 46.dp
     val chip = 32.dp
-    val iconButton = 36.dp
+    val iconButton = 44.dp
+}
+
+/**
+ * 规范里点名、但 Material 的 ColorScheme 没有对应槽位的几个颜色。
+ *
+ * 状态标签只用**浅底 + 深字**，不用高饱和实心块 —— 一排徽章摆在列表里时，
+ * 实心块会盖过真正要看的数据。
+ */
+object AppColor {
+    /** 三级辅助文字：字段标签、时间戳 */
+    val text3 = Color(0xFF6B7280)
+
+    /** 四级弱提示：空状态、禁用文字 */
+    val text4 = Color(0xFF8A9099)
+
+    // 浅色模式的状态标签底色/字色
+    val successBg = Color(0xFFE8F7EF)
+    val successFg = Color(0xFF16794B)
+    val warnBg = Color(0xFFFFF4E5)
+    val warnFg = Color(0xFFB85D00)
+    val infoBg = Color(0xFFEDF3FF)
+    val infoFg = Color(0xFF2F6BFF)
+    val neutralBg = Color(0xFFF0F2F5)
+    val neutralFg = Color(0xFF6B7280)
+
+    // 深色模式用「同色相低透明度底 + 提亮字」，浅底在深色上会跳出来
+    val successBgDark = Color(0x2E22C55E)
+    val successFgDark = Color(0xFF4ADE80)
+    val warnBgDark = Color(0x2EF59E0B)
+    val warnFgDark = Color(0xFFFBBF24)
+    val infoBgDark = Color(0x2E4D82FF)
+    val infoFgDark = Color(0xFF8FB4FF)
+    val neutralBgDark = Color(0x299CA3AF)
+    val neutralFgDark = Color(0xFF9CA3AF)
 }
 
 private val AppShapes = Shapes(

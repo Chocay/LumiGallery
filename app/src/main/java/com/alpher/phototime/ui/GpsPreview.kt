@@ -269,7 +269,7 @@ fun GpsPreviewScreen(
                 Text(
                     if (selecting) "已选 ${selected.size} 项" else "逐条预览",
                     fontSize = AppText.Title,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Medium
                 )
             },
             actions = {
@@ -360,9 +360,7 @@ fun GpsPreviewScreen(
                                 selected = selected + item.path
                             }
                         )
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                        )
+                        AppDivider(startIndent = 14.dp)
                     }
                 }
             }
@@ -387,7 +385,7 @@ fun GpsPreviewScreen(
                         Column(Modifier.weight(1f)) {
                             Text(
                                 "已选 ${chosen.size} 项",
-                                fontSize = AppText.Body,
+                                fontSize = AppText.Emphasis,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -427,13 +425,14 @@ private fun PreviewRow(
     onEnterSelection: () -> Unit
 ) {
     val willWrite = fix.willWrite(writeLow)
-    val (pillText, pillColor) = when {
-        !willWrite && fix.source == GpsCluster.Source.NONE -> "不写" to Color(0xFF6B7280)
-        !willWrite -> "低置信 · 不写" to Color(0xFFB26A00)
-        fix.source.isLow -> fix.source.label to Color(0xFFB26A00)
-        else -> fix.source.label to Color(0xFF1B7F4B)
+    // 徽章按语义分四类，颜色全部走 AppBadge 的浅底深字，不再各自调色
+    val (pillText, pillKind) = when {
+        !willWrite && fix.source == GpsCluster.Source.NONE -> "不写" to BadgeKind.Neutral
+        !willWrite -> "低置信 · 不写" to BadgeKind.Warn
+        fix.source.isLow -> fix.source.label to BadgeKind.Warn
+        else -> fix.source.label to BadgeKind.Success
     }
-    val muted = Color(0xFF8A909C)
+    val muted = AppColor.text4
     val colors = MaterialTheme.colorScheme
     // 缩略图：remember 必须无条件调用，不能塞进 if (selecting) 分支里
     val thumb = rememberImage(item.path, ImageLoader.THUMB_PX)
@@ -484,8 +483,9 @@ private fun PreviewRow(
                     Text(
                         // 没有拍摄时间就退回文件名，免得这一行只剩一个空日期
                         item.exifTime?.format(PREVIEW_DATE) ?: item.name,
-                        fontSize = AppText.Body,
+                        fontSize = AppText.Emphasis,
                         fontWeight = FontWeight.SemiBold,
+                        style = AppTnum.style,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = if (willWrite) colors.onSurface else muted
@@ -495,22 +495,15 @@ private fun PreviewRow(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             clock,
-                            fontSize = AppText.Body,
+                            fontSize = AppText.Aux,
                             fontWeight = FontWeight.SemiBold,
+                            style = AppTnum.style,
                             // 加粗但降一级颜色：日期是「哪天」，时分是补充
                             color = colors.onSurfaceVariant
                         )
                     }
                     Spacer(Modifier.weight(1f))
-                    Text(
-                        pillText,
-                        fontSize = AppText.Label,
-                        color = pillColor,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .background(pillColor.copy(alpha = 0.10f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
-                    )
+                    AppBadge(pillText, pillKind)
                 }
                 Spacer(Modifier.height(4.dp))
                 // ---- 第二行：完整经纬度 + 精度（十进制度 + 半球后缀） ----
@@ -521,7 +514,10 @@ private fun PreviewRow(
                     } else {
                         "暂无位置参考"
                     },
-                    fontSize = AppText.Label,
+                    fontSize = AppText.Aux,
+                    style = AppTnum.style,
+                    // 长串坐标在小屏上容易顶边，负字距换一点宽度
+                    letterSpacing = (-0.2).sp,
                     color = if (coord != null) colors.onSurfaceVariant else muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -539,7 +535,7 @@ private fun PreviewRow(
             ) {
                 Text(
                     detail.orEmpty(),
-                    fontSize = AppText.Label,
+                    fontSize = AppText.Aux,
                     lineHeight = 17.sp,
                     color = colors.onSurfaceVariant,
                     maxLines = 2,

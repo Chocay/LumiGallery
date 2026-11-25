@@ -53,7 +53,7 @@ fun AppTopBar(
     ) {
         if (navIconSpace) {
             // 二级页固定 48dp 图标位；首页不需要，见 navIconSpace 说明
-            Box(Modifier.size(48.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.size(AppSize.iconButton), contentAlignment = Alignment.CenterStart) {
                 navigationIcon()
             }
         } else {

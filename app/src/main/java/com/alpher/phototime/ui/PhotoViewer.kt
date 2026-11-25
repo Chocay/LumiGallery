@@ -319,7 +319,7 @@ fun PhotoViewer(
                         // 正常字号 + 正常文字色，与相册页标题一致；页码那一条不再显示
                         Text(
                             current.name,
-                            fontSize = AppText.Body,
+                            fontSize = AppText.Filename,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

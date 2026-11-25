@@ -30,7 +30,10 @@ object GpsEvidence {
         val key: String,
         val wgs: GeoPoint,
         val title: String,
-        val snippet: String
+        val snippet: String,
+        /** 仅时分（HH:mm），用于在地图缩略图下标出时刻 */
+        val timeText: String = "",
+        val epochSeconds: Long? = null
     )
 
     /** 两个参考锚点之间的插值走廊。实线=会插，虚线=被两道门挡下 */
@@ -96,9 +99,11 @@ object GpsEvidence {
          * 底栏要拿它当主标题；`subtitle` 里混了「会写入 / 原图坐标」这类状态词，
          * 直接从那里切字符串太脆，所以单独给一份。
          */
-        val timeText: String = "无时间"
+        val timeText: String = "无时间",
+        /** 前后时间范围内的外围参考照片（不直接参与双点/单侧公式计算，用于辅助人工选点判断） */
+        val contextRefs: List<RefPoint> = emptyList()
     ) {
-        val isEmpty: Boolean get() = refs.isEmpty() && inferred == null
+        val isEmpty: Boolean get() = refs.isEmpty() && contextRefs.isEmpty() && inferred == null
     }
 
     /**
@@ -132,16 +137,73 @@ object GpsEvidence {
                 key = key,
                 wgs = g,
                 title = "参考照片",
-                snippet = "${timeLabel(s.time)} · ${Geo.format(g)}"
+                snippet = "${timeLabel(s.time)} · ${Geo.format(g)}",
+                timeText = s.time?.format(CLOCK_FMT).orEmpty(),
+                epochSeconds = GpsCluster.epochSecondOf(s.time, s.offset)
             )
         }
         val limit = maxRefs.coerceAtLeast(1)
         val refs = allRefs.take(limit)
 
+        // 外围参考照片：取目标前后时间窗（默认 max(tBreakSeconds, 6h)）内未进入核心 refs 的真实定位样本
+        val coreKeys = allRefs.mapTo(HashSet()) { it.key }
+        val targetEpoch = GpsCluster.epochSecondOf(targetSample?.time, targetSample?.offset)
+        val anchorEpochs = allRefs.mapNotNull { it.epochSeconds }
+        val minAnchorEpoch = anchorEpochs.minOrNull() ?: targetEpoch
+        val maxAnchorEpoch = anchorEpochs.maxOrNull() ?: targetEpoch
+        val contextRefs: List<RefPoint> = if (
+            fix.source != GpsCluster.Source.ORIGINAL && minAnchorEpoch != null && maxAnchorEpoch != null
+        ) {
+            val windowSecs = maxOf(params.tBreakSeconds, 6 * 3600L)
+            val candidates = samples.asSequence()
+                .filter { s ->
+                    s.key != targetKey &&
+                        s.key !in coreKeys &&
+                        s.isAnchorCandidate &&
+                        s.time != null
+                }
+                .mapNotNull { s ->
+                    val g = plan.byKey[s.key]?.geo ?: s.geo ?: return@mapNotNull null
+                    if (!g.isValid) return@mapNotNull null
+                    val epoch = GpsCluster.epochSecondOf(s.time, s.offset) ?: return@mapNotNull null
+                    s to epoch
+                }
+                .toList()
+            val before = candidates.asSequence()
+                .filter { (_, ep) -> ep <= minAnchorEpoch && (minAnchorEpoch - ep) <= windowSecs }
+                .sortedByDescending { it.second }
+                .take(4)
+                .toList()
+                .asReversed()
+            val after = candidates.asSequence()
+                .filter { (_, ep) -> ep >= maxAnchorEpoch && (ep - maxAnchorEpoch) <= windowSecs }
+                .sortedBy { it.second }
+                .take(4)
+                .toList()
+            (before + after).distinctBy { it.first.key }.map { (s, ep) ->
+                val g = plan.byKey[s.key]?.geo ?: s.geo!!
+                RefPoint(
+                    key = s.key,
+                    wgs = g,
+                    title = "外围参考照片",
+                    snippet = "${timeLabel(s.time)} · ${Geo.format(g)}",
+                    timeText = s.time?.format(CLOCK_FMT).orEmpty(),
+                    epochSeconds = ep
+                )
+            }
+        } else {
+            emptyList()
+        }
+
         val verdict = fix.verdict
         val corridor = if (allRefs.size >= 2 && verdict != null) {
-            val a = allRefs.first()
-            val b = allRefs.last()
+            val firstRef = allRefs.first()
+            val lastRef = allRefs.last()
+            val (a, b) = if ((firstRef.epochSeconds ?: Long.MIN_VALUE) <= (lastRef.epochSeconds ?: Long.MAX_VALUE)) {
+                firstRef to lastRef
+            } else {
+                lastRef to firstRef
+            }
             val dd = Geo.distanceMeters(a.wgs, b.wgs)
             val sa = byKey[a.key]
             val sb = byKey[b.key]
@@ -228,7 +290,8 @@ object GpsEvidence {
             detail = fix.detail,
             refCount = allRefs.size,
             timeText = timeLabel(targetSample?.time),
-            refTruncated = allRefs.size > refs.size
+            refTruncated = allRefs.size > refs.size,
+            contextRefs = contextRefs
         )
     }
 
@@ -286,4 +349,5 @@ object GpsEvidence {
     }
 
     private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+    private val CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 }

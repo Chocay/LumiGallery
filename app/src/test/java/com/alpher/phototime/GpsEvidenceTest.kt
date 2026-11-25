@@ -191,4 +191,28 @@ class GpsEvidenceTest {
         assertNull(GpsEvidence.biasOf(a, null, a))
         assertNull(GpsEvidence.biasOf(a, a, a))
     }
+
+    @Test
+    fun 参考点只标注时分_走廊从较小时间指向较大时间() {
+        val e = evidence("m1")!!
+        assertEquals(listOf("12:00", "12:20"), e.refs.map { it.timeText })
+        assertEquals(base.lat, e.corridor!!.from.lat, 1e-6)
+        assertEquals(east(1_500.0).lon, e.corridor!!.to.lon, 1e-6)
+    }
+
+    @Test
+    fun 收集前后外围参考图辅助判断_且不混入核心refs() {
+        val extended = listOf(
+            Sample("prev2", at(-90), east(-2_000.0)),
+            Sample("prev1", at(-40), east(-800.0)),
+            Sample("a", at(0), base),
+            Sample("m1", at(10), null),
+            Sample("b", at(20), east(1_500.0)),
+            Sample("next1", at(55), east(2_600.0)),
+            Sample("next2", at(120), east(4_000.0))
+        )
+        val e = evidence("m1", list = extended)!!
+        assertEquals(listOf("a", "b"), e.refs.map { it.key })
+        assertEquals(listOf("prev2", "prev1", "next1", "next2"), e.contextRefs.map { it.key })
+    }
 }

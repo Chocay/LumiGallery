@@ -101,7 +101,11 @@ object GpsCluster {
         val detail: String? = null,
         val accuracyMeters: Double? = null,
         val refs: List<String> = emptyList(),
-        val verdict: GapVerdict? = null
+        val verdict: GapVerdict? = null,
+        /** 参考跨度时间（秒）：双侧参考为两端相隔时长，单侧参考为距该侧锚点时长 */
+        val gapSeconds: Long? = null,
+        /** 双侧参考锚点之间的直线距离（米），单侧或无参考时为 null */
+        val gapMeters: Double? = null
     ) {
         /** 仅高置信结果会自动写入；低置信只保留在预览与位置选点中作人工参考 */
         fun willWrite(writeLow: Boolean = false): Boolean =
@@ -335,11 +339,15 @@ object GpsCluster {
 
                     if (cl == cr && seg != null && seg.isStay) {
                         stay++
+                        val gapSecs = abs(epochSecs[r] - epochSecs[l])
+                        val gapDist = Geo.distanceMeters(sorted[l].geo!!, sorted[r].geo!!)
                         resultByIdx[i] = Fix(
                             s.key, seg.anchor, Source.STAY, cl,
                             "同一地点 ${seg.anchorCount} 张照片共用位置",
                             accuracyMeters = seg.diameter / 2 + 30,
-                            refs = groups[cl].map { sorted[it].key }
+                            refs = groups[cl].map { sorted[it].key },
+                            gapSeconds = gapSecs,
+                            gapMeters = gapDist
                         )
                         i++
                         continue
@@ -358,15 +366,20 @@ object GpsCluster {
                     val midEpoch = (epochSecs[i] + epochSecs[end]) / 2L
                     val d = decideGap(sorted[l], epochSecs[l], sorted[r], epochSecs[r], midEpoch, params)
                     val refs = listOf(sorted[l].key, sorted[r].key)
+                    val gapSecs = abs(epochSecs[r] - epochSecs[l])
+                    val gapDist = Geo.distanceMeters(sorted[l].geo!!, sorted[r].geo!!)
+                    val burstDetail = "同组连拍（共 ${end - i + 1} 张）共用位置"
 
                     if (d.source != Source.NONE) {
                         for (k in i..end) {
                             if (d.source.isLow) interpLow++ else interp++
-                            val detail = if (k == i) d.detail else "与上一张连拍共用位置"
+                            val detail = if (k == i) d.detail else burstDetail
                             resultByIdx[k] = Fix(
                                 sorted[k].key, d.geo, d.source, cr, detail, d.accuracy,
                                 refs = refs,
-                                verdict = d.verdict
+                                verdict = d.verdict,
+                                gapSeconds = gapSecs,
+                                gapMeters = gapDist
                             )
                         }
                     } else {
@@ -396,9 +409,10 @@ object GpsCluster {
                                 if (low) edgeLow++ else edge++
                                 resultByIdx[k] = Fix(
                                     sorted[k].key, nearGeo, src, clusterOf[near],
-                                    if (k == i) firstDetail else "与上一张连拍共用位置",
+                                    if (k == i) firstDetail else burstDetail,
                                     accuracyMeters = acc,
-                                    refs = nearRefs
+                                    refs = nearRefs,
+                                    gapSeconds = nearGap
                                 )
                             }
                         } else {
@@ -407,7 +421,9 @@ object GpsCluster {
                                 resultByIdx[k] = Fix(
                                     sorted[k].key, null, Source.NONE, cr, d.detail,
                                     refs = refs,
-                                    verdict = d.verdict
+                                    verdict = d.verdict,
+                                    gapSeconds = gapSecs,
+                                    gapMeters = gapDist
                                 )
                             }
                         }
@@ -432,6 +448,7 @@ object GpsCluster {
                     val gap = abs(epochSecs[near] - midEpoch)
                     val nearSample = sorted[near]
                     val nearGeo = nearSample.geo
+                    val burstDetail = "同组连拍（共 ${end - i + 1} 张）共用位置"
 
                     if (gap <= params.edgeWindowSeconds && nearGeo != null) {
                         val acc = edgeAccuracy(nearSample.accuracyMeters, gap, params)
@@ -449,9 +466,10 @@ object GpsCluster {
                             if (low) edgeLow++ else edge++
                             resultByIdx[k] = Fix(
                                 sorted[k].key, nearGeo, src, clusterOf[near],
-                                if (k == i) firstDetail else "与上一张连拍共用位置",
+                                if (k == i) firstDetail else burstDetail,
                                 accuracyMeters = acc,
-                                refs = refs
+                                refs = refs,
+                                gapSeconds = gap
                             )
                         }
                     } else {
@@ -461,7 +479,8 @@ object GpsCluster {
                             resultByIdx[k] = Fix(
                                 sorted[k].key, null, Source.NONE, -1,
                                 "仅单侧有位置参考，相隔 ${describeGap(gap)} 超出可信范围",
-                                refs = refs
+                                refs = refs,
+                                gapSeconds = gap
                             )
                         }
                     }
@@ -815,9 +834,17 @@ object GpsCluster {
         return runCatching { ZoneOffset.of(s) }.getOrNull()
     }
 
-    private fun effectiveEpochSecond(s: Sample, defaultZone: ZoneId): Long {
-        val t = s.time ?: return 0L
-        val z = parseOffset(s.offset)
+    private fun effectiveEpochSecond(s: Sample, defaultZone: ZoneId): Long =
+        epochSecondOf(s.time, s.offset, defaultZone) ?: 0L
+
+    /** 时区感知时间戳（秒）；缺省偏移按手机本机系统时区换算 */
+    fun epochSecondOf(
+        time: LocalDateTime?,
+        offset: String?,
+        defaultZone: ZoneId = ZoneId.systemDefault()
+    ): Long? {
+        val t = time ?: return null
+        val z = parseOffset(offset)
         return if (z != null) {
             OffsetDateTime.of(t, z).toEpochSecond()
         } else {

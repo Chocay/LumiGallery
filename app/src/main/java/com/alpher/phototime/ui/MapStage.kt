@@ -327,10 +327,15 @@ fun MapStage(
     val refClusters = remember(evidence) {
         clusterRefs(evidence?.refs ?: emptyList())
     }
+    val contextRefClusters = remember(evidence) {
+        clusterRefs(evidence?.contextRefs ?: emptyList())
+    }
     // 上一次画图时的「指纹」。缩略图到齐后要重画一遍（针换成图），
     // 又不能让每次重组都重画 —— 那会把用户的平移和缩放拽回初始视野。
     var drawnKey by remember { mutableStateOf<String?>(null) }
     val markerPx = with(LocalDensity.current) { MARKER_DP.dp.roundToPx() }
+    val contextMarkerPx = with(LocalDensity.current) { CONTEXT_MARKER_DP.dp.roundToPx() }
+    val arrowPx = with(LocalDensity.current) { ARROW_DP.dp.roundToPx() }
     val stopMarkerPx = with(LocalDensity.current) { STOP_MARKER_DP.dp.roundToPx() }
 
     // 在 composable 作用域里读出来，update 回调才会跟着重组触发
@@ -356,6 +361,7 @@ fun MapStage(
             if (ev != null) {
                 add(ev.targetKey)
                 ev.refs.forEach { add(it.key) }
+                ev.contextRefs.forEach { add(it.key) }
             }
             pin?.path?.let { add(it) }
         }.distinct()
@@ -464,7 +470,7 @@ fun MapStage(
                 }
             },
             actions = {
-                if (evidence?.refs?.isNotEmpty() == true) {
+                if (evidence?.refs?.isNotEmpty() == true || evidence?.contextRefs?.isNotEmpty() == true) {
                     AppTopBarTextAction(
                         text = if (hideRefs) "显示参考" else "隐藏参考",
                         color = if (hideRefs) appColors.primary else appColors.text2,
@@ -584,6 +590,7 @@ fun MapStage(
                                 ?: evidence?.inferred?.wgs
                                 ?: evidence?.refs?.firstOrNull()?.wgs
                                 ?: evidence?.corridor?.from
+                                ?: evidence?.contextRefs?.firstOrNull()?.wgs
                                 ?: DEFAULT_CENTER
                             val gcj = Geo.wgs84ToGcj02(start)
                             val target = LatLng(gcj.lat, gcj.lon)
@@ -605,6 +612,7 @@ fun MapStage(
                                 append(dots?.size ?: -1).append('|')
                                 append(trail?.photos?.size ?: -1).append('|')
                                 append(evidence?.targetKey ?: "-").append('|')
+                                append(evidence?.contextRefs?.size ?: 0).append('|')
                                 append(if (picking?.current == null) "none" else "has").append('|')
                                 append(if (hideRefs) "hide" else "show").append('|')
                                 append(thumbs.size).append('|')
@@ -886,6 +894,8 @@ fun MapStage(
                                             if (c != null) {
                                                 val a = ll(c.from)
                                                 val z = ll(c.to)
+                                                val lineColor = if (c.accepted) 0xFF1B7F4B.toInt()
+                                                else 0xFFB26A00.toInt()
                                                 // 藏参考照片时也把走廊收起来（端点都看不见了，线留着只会乱），
                                                 // 但照样算进视野：来回切开关，镜头不会跳
                                                 b.include(a)
@@ -894,32 +904,95 @@ fun MapStage(
                                                     map.addPolyline(
                                                         PolylineOptions()
                                                             .add(a).add(z)
-                                                            .color(
-                                                                if (c.accepted) 0xFF1B7F4B.toInt()
-                                                                else 0xFFB26A00.toInt()
-                                                            )
+                                                            .color(lineColor)
                                                             .width(if (c.accepted) 9f else 5f)
                                                             .setDottedLine(!c.accepted)
                                                     )
-                                                    // 走廊端点之间不再放标记：那个针落在几何中点上，
-                                                    // 既不是照片位置也不是推断结果，看着像多了个坐标点。
-                                                    // 这段插不插值，靠线本身（实线/虚线）+ 底栏文字说明。
+                                                    // 方向箭头：从较小时间指向较大时间（中长段放在 32%/68% 处避开中点目标针）
+                                                    val corridorMeters = Geo.distanceMeters(c.from, c.to)
+                                                    if (corridorMeters >= 15.0) {
+                                                        val dx = (z.longitude - a.longitude) *
+                                                            kotlin.math.cos(Math.toRadians((a.latitude + z.latitude) / 2.0))
+                                                        val dy = z.latitude - a.latitude
+                                                        val angleDeg = Math.toDegrees(kotlin.math.atan2(-dy, dx)).toFloat()
+                                                        arrowMarkerIcon(lineColor, arrowPx, angleDeg)?.let { arrowDesc ->
+                                                            val fracs = if (corridorMeters >= 250.0) listOf(0.32, 0.68)
+                                                            else listOf(0.5)
+                                                            for (f in fracs) {
+                                                                val pos = LatLng(
+                                                                    a.latitude + (z.latitude - a.latitude) * f,
+                                                                    a.longitude + (z.longitude - a.longitude) * f
+                                                                )
+                                                                map.addMarker(
+                                                                    MarkerOptions()
+                                                                        .position(pos)
+                                                                        .icon(arrowDesc)
+                                                                        .anchor(0.5f, 0.5f)
+                                                                        .setFlat(true)
+                                                                        .zIndex(0.5f)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
+                                            // 先画外围参考图（较小尺寸 + 灰蓝外框，层级低于核心参考图），再画核心参考图
+                                            val focusAnchorWgs: GeoPoint? = picking?.current
+                                                ?: ev.inferred?.wgs
+                                                ?: ev.refs.firstOrNull()?.wgs
+                                            contextRefClusters.forEach { cl ->
+                                                val pos = ll(cl.wgs)
+                                                val withinLocalView = focusAnchorWgs == null ||
+                                                    Geo.distanceMeters(focusAnchorWgs, cl.wgs) <= 5_000.0
+                                                if (withinLocalView) b.include(pos)
+                                                if (hideRefs) return@forEach
+                                                val first = cl.refs.first()
+                                                val iconPair = thumbs[first.key]?.let { src ->
+                                                    photoMarkerIcon(
+                                                        src = src,
+                                                        sizePx = contextMarkerPx,
+                                                        ring = RING_CONTEXT,
+                                                        badge = cl.refs.size,
+                                                        timeText = first.timeText,
+                                                        isPrimary = false
+                                                    )
+                                                }
+                                                val opts = MarkerOptions()
+                                                    .position(pos)
+                                                    .title(
+                                                        if (cl.refs.size > 1) "${cl.refs.size} 张外围参考"
+                                                        else "外围参考照片"
+                                                    )
+                                                    .snippet(first.snippet)
+                                                    .zIndex(1f)
+                                                if (iconPair != null) {
+                                                    opts.icon(iconPair.first).anchor(0.5f, iconPair.second)
+                                                } else {
+                                                    opts.anchor(0.5f, 0.5f).icon(
+                                                        BitmapDescriptorFactory.defaultMarker(
+                                                            BitmapDescriptorFactory.HUE_AZURE
+                                                        )
+                                                    )
+                                                }
+                                                val m = map.addMarker(opts)
+                                                if (m != null) markerKeys[m] = first.key
+                                            }
                                             // 参考点多的时候（同一个地点几十张）会互相盖住，
-                                            // 先按 ~30 米合并，一格只画一个针 + 张数角标
+                                            // 先按 ~30 米合并，一格只画一个针 + 张数角标 + 时刻标签
                                             refClusters.forEach { cl ->
                                                 val pos = ll(cl.wgs)
                                                 // 视野照算：藏起来只是为了看清落点，不是换一片地图
                                                 b.include(pos)
                                                 if (hideRefs) return@forEach
                                                 val first = cl.refs.first()
-                                                val icon = thumbs[first.key]?.let { src ->
+                                                val iconPair = thumbs[first.key]?.let { src ->
                                                     photoMarkerIcon(
-                                                        src,
-                                                        markerPx,
-                                                        RING_REF,
-                                                        cl.refs.size
+                                                        src = src,
+                                                        sizePx = markerPx,
+                                                        ring = RING_REF,
+                                                        badge = cl.refs.size,
+                                                        timeText = first.timeText,
+                                                        isPrimary = true
                                                     )
                                                 }
                                                 val opts = MarkerOptions()
@@ -929,11 +1002,11 @@ fun MapStage(
                                                         else "参考照片"
                                                     )
                                                     .snippet(first.snippet)
-                                                    .anchor(0.5f, 0.5f)
-                                                if (icon != null) {
-                                                    opts.icon(icon)
+                                                    .zIndex(2f)
+                                                if (iconPair != null) {
+                                                    opts.icon(iconPair.first).anchor(0.5f, iconPair.second)
                                                 } else {
-                                                    opts.icon(
+                                                    opts.anchor(0.5f, 0.5f).icon(
                                                         BitmapDescriptorFactory.defaultMarker(
                                                             BitmapDescriptorFactory.HUE_BLUE
                                                         )
@@ -1202,7 +1275,11 @@ fun MapStage(
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    "参考照片 ${ev.refCount} 张",
+                                    if (ev.contextRefs.isNotEmpty()) {
+                                        "核心参考 ${ev.refCount} 张 · 外围参考 ${ev.contextRefs.size} 张"
+                                    } else {
+                                        "参考照片 ${ev.refCount} 张"
+                                    },
                                     style = AppTnum.secondary,
                                     color = appColors.text3
                                 )
@@ -1525,6 +1602,8 @@ private fun openExternal(ctx: Context, pin: MapPin) {
 
 /** 参考照片缩略图针的边长（dp）。缩略图只标参考点，压到 40dp 也不容易互相盖住 */
 private const val MARKER_DP = 40
+private const val CONTEXT_MARKER_DP = 32
+private const val ARROW_DP = 22
 
 /** 缩略图解码目标长边（像素）。40dp 在 xxxhdpi 上约 160px，取 192 够用又不占内存 */
 private const val MARKER_THUMB_PX = 192
@@ -1532,8 +1611,9 @@ private const val MARKER_THUMB_PX = 192
 /** 足迹空判定：null 或者一张带坐标的照片都没有 */
 private fun TrailTrack.Track?.none(): Boolean = this == null || this.isEmpty
 
-/** 参考照片的描边：白色，和地图底图拉开对比 */
+/** 核心参考照片白边、外围参考照片灰蓝边 */
 private val RING_REF = 0xFFFFFFFF.toInt()
+private val RING_CONTEXT = 0xFFD0D6E0.toInt()
 
 // ------------------------------------------------------------------ 地图足迹
 
@@ -1655,31 +1735,87 @@ internal fun clusterRefs(
  * 最容易出现「点了没反应」或「点了弹两次」。直接把图画进 marker 的 icon，
  * 点击统一由 `setOnMarkerClickListener` 接管 —— 一份状态、一条代码路径。
  */
+private fun arrowMarkerIcon(
+    color: Int,
+    sizePx: Int,
+    angleDeg: Float
+): BitmapDescriptor? = runCatching {
+    if (sizePx <= 0) return@runCatching null
+    val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val c = Canvas(out)
+    val cx = sizePx / 2f
+    val cy = sizePx / 2f
+    c.save()
+    c.rotate(angleDeg, cx, cy)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    val arrow = Path().apply {
+        moveTo(sizePx * 0.88f, cy)
+        lineTo(sizePx * 0.22f, sizePx * 0.18f)
+        lineTo(sizePx * 0.38f, cy)
+        lineTo(sizePx * 0.22f, sizePx * 0.82f)
+        close()
+    }
+    p.style = Paint.Style.STROKE
+    p.strokeWidth = sizePx * 0.14f
+    p.strokeJoin = Paint.Join.ROUND
+    p.color = 0xFFFFFFFF.toInt()
+    c.drawPath(arrow, p)
+    p.style = Paint.Style.FILL
+    p.color = color
+    c.drawPath(arrow, p)
+    c.restore()
+    BitmapDescriptorFactory.fromBitmap(out)
+}.getOrNull()
+
+/**
+ * 把一张缩略图做成地图针：圆角方形 + 描边 + 可选「时:分」胶囊角标。
+ *
+ * 锚点落在缩略图本身的几何中心（而非含文字胶囊的总高中心），确保落点坐标对齐图片中心。
+ */
 private fun photoMarkerIcon(
     src: Bitmap,
     sizePx: Int,
     ring: Int,
-    /** 同一处合并了几张：>1 时右下角画个小角标，否则只看得到一张图、不知道还有别的 */
-    badge: Int = 0
-): BitmapDescriptor? =
+    badge: Int = 0,
+    timeText: String = "",
+    isPrimary: Boolean = true
+): Pair<BitmapDescriptor, Float>? =
     runCatching {
         if (sizePx <= 0) return@runCatching null
-        val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            isFakeBoldText = true
+            textSize = sizePx * if (isPrimary) 0.28f else 0.31f
+        }
+        val hasTime = timeText.isNotEmpty()
+        val gapPx = if (hasTime) (sizePx * 0.08f).toInt().coerceAtLeast(2) else 0
+        val pillH = if (hasTime) (textPaint.fontSpacing * 1.15f).toInt().coerceAtLeast(14) else 0
+        val pillW = if (hasTime) {
+            (textPaint.measureText(timeText) + sizePx * 0.34f).toInt().coerceAtLeast(sizePx)
+        } else 0
+        val totalW = maxOf(sizePx, pillW)
+        val totalH = sizePx + gapPx + pillH
+
+        val out = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.style = Paint.Style.FILL
 
-        // 外层描边：把照片从花花绿绿的地图上拎出来
+        val thumbLeft = (totalW - sizePx) / 2f
         val radius = sizePx * 0.26f
         p.color = ring
         c.drawRoundRect(
-            RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat()),
+            RectF(thumbLeft, 0f, thumbLeft + sizePx, sizePx.toFloat()),
             radius, radius, p
         )
 
-        // 内层照片：留 7% 的边，再按圆角裁一次，免得四角漏出描边色
         val inset = sizePx * 0.07f
-        val inner = RectF(inset, inset, sizePx - inset, sizePx - inset)
+        val inner = RectF(
+            thumbLeft + inset,
+            inset,
+            thumbLeft + sizePx - inset,
+            sizePx - inset
+        )
         val side = inner.width().toInt().coerceAtLeast(1)
         val square = centerSquare(src)
         val scaled = if (square.width == side && square.height == side) square
@@ -1689,25 +1825,47 @@ private fun photoMarkerIcon(
         }
         c.save()
         c.clipPath(clip)
+        if (!isPrimary) p.alpha = 230
         c.drawBitmap(scaled, inner.left, inner.top, p)
+        p.alpha = 255
         c.restore()
 
+        // 多张合并张数角标改到右上角，避免和下方时刻胶囊碰撞
         if (badge > 1) {
-            val r = sizePx * 0.30f
-            val cx = sizePx - r
-            val cy = sizePx - r
+            val r = sizePx * 0.26f
+            val cx = thumbLeft + sizePx - r
+            val cy = r
             p.color = ring
             c.drawCircle(cx, cy, r, p)
             p.color = 0xFF1B1B1B.toInt()
             p.textAlign = Paint.Align.CENTER
             p.textSize = r * 1.2f
             p.isFakeBoldText = true
-            // 垂直居中：把基线从圆心往下挪半个字高
             val baseline = cy - (p.descent() + p.ascent()) / 2f
             c.drawText(badge.toString(), cx, baseline, p)
         }
 
-        BitmapDescriptorFactory.fromBitmap(out)
+        if (hasTime) {
+            val pillTop = (sizePx + gapPx).toFloat()
+            val pillLeft = (totalW - pillW) / 2f
+            val pillRect = RectF(pillLeft, pillTop, pillLeft + pillW, pillTop + pillH)
+            val pillR = pillH / 2f
+            p.color = if (isPrimary) 0xE614161A.toInt() else 0xCC4A5568.toInt()
+            c.drawRoundRect(pillRect, pillR, pillR, p)
+            if (!isPrimary) {
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 1.5f
+                p.color = 0x99FFFFFF.toInt()
+                c.drawRoundRect(pillRect, pillR, pillR, p)
+                p.style = Paint.Style.FILL
+            }
+            textPaint.color = 0xFFFFFFFF.toInt()
+            val textBase = pillTop + pillH / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
+            c.drawText(timeText, totalW / 2f, textBase, textPaint)
+        }
+
+        val anchorY = (sizePx / 2f) / totalH.toFloat()
+        BitmapDescriptorFactory.fromBitmap(out) to anchorY
     }.getOrNull()
 
 /** 取中间的正方形：针是方的，拉伸会让人脸变形，裁掉两边更自然 */

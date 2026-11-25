@@ -458,6 +458,9 @@ class GpsClusterTest {
         assertTrue("p3 没有共用 p1 的落点", Geo.distanceMeters(p1.geo!!, p3.geo!!) < 1.0)
         assertTrue("p4 不该和 p1 重合", Geo.distanceMeters(p1.geo!!, p4.geo!!) > 100.0)
         assertTrue("p2 的说明里应该写清是连拍：${p2.detail}", p2.detail!!.contains("连拍"))
+        assertFalse("不能再出现排序敏感的上一张指代：${p2.detail}", p2.detail!!.contains("上一张"))
+        assertEquals(1200L, p1.gapSeconds)
+        assertEquals(Geo.distanceMeters(base, east(1_500.0)), p1.gapMeters!!, 0.01)
         // 共用落点也共用误差，不该各自算一遍
         assertEquals(p1.accuracyMeters!!, p2.accuracyMeters!!, 0.001)
     }

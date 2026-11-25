@@ -787,6 +787,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var previewFilters by remember { mutableStateOf<Set<PreviewFilter>>(emptySet()) }
     var previewSort by remember { mutableStateOf(PreviewSort.TIME) }
     var previewSortDesc by remember { mutableStateOf(PreviewSort.TIME.descFirst) }
+    var previewReturnAnchor by remember { mutableStateOf<PreviewReturnAnchor?>(null) }
     /**
      * 详情页正在浏览的集合（照片路径）。
      *
@@ -1628,21 +1629,42 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     /**
-     * 点核对地图上的缩略图 → 打开那张照片的详情。
+     * 点核对地图或足迹上的缩略图 → 打开那张照片的详情。
      *
-     * 浏览集合用**整个相册**而不是当前列表：地图上那几张参考照片可能被筛选
-     * 挡在 [ordered] 之外，用筛选后的列表会出现「点了没反应」或翻不到下一页。
+     * 浏览集合取**全部带位置的照片**，并严格按拍摄时间从早到晚（左 → 右）排列：
+     * 往左滑就是上一张最近的带位置照片，往右滑就是下一张最近的带位置照片，
+     * 方便顺着时间轴查看参考照片前后的地理位置。
      */
     fun openPhotoFromEvidence(key: String) {
-        // 参考照片可能来自**别的相册**（参照范围选了「全部相册」），
-        // 所以先在已加载的全部照片里找，再退回当前相册 / 当前筛选。
-        // 只用 albumPhotos 找的话，跨相册的参考图一点就提示「不在当前相册列表里」。
-        val list = when {
+        val pool = when {
             photos.any { it.path == key } -> photos.toList()
             albumPhotos.any { it.path == key } -> albumPhotos
             else -> ordered
         }
-        val idx = list.indexOfFirst { it.path == key }
+        val gpsList = pool.filter { item ->
+            item.path == key || (
+                !item.isVideo && (
+                    (item.params.lat != null && item.params.lon != null &&
+                        GeoPoint(item.params.lat, item.params.lon).isValid) ||
+                        gpsOverrides[item.path]?.isValid == true
+                    )
+                )
+        }.sortedWith(
+            Comparator<PhotoItem> { a, b ->
+                val ea = GpsCluster.epochSecondOf(a.exifTime, a.params.offsetOriginal)
+                    ?: a.displayTime?.let { GpsCluster.epochSecondOf(it, null) }
+                val eb = GpsCluster.epochSecondOf(b.exifTime, b.params.offsetOriginal)
+                    ?: b.displayTime?.let { GpsCluster.epochSecondOf(it, null) }
+                when {
+                    ea == null && eb == null -> 0
+                    ea == null -> 1
+                    eb == null -> -1
+                    else -> ea.compareTo(eb)
+                }
+            }.thenComparing { a, b -> a.name.compareTo(b.name, ignoreCase = true) }
+                .thenComparing { a, b -> a.path.compareTo(b.path) }
+        )
+        val idx = gpsList.indexOfFirst { it.path == key }
         if (idx < 0) {
             toast("找不到这张照片")
             return
@@ -1650,7 +1672,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         // 注意：**不要**清 positionTarget / gpsEvidence。
         // 详情页是压在这一页**上面**的一层，返回时这一页还要照原样渲染；
         // 清掉之后地图只剩一个孤零零的针，看起来就像「啥都没有」。
-        viewerPaths = list.map { it.path }
+        viewerPaths = gpsList.map { it.path }
         viewerIndex = idx
         go(AppRoute.VIEWER)
     }
@@ -2746,6 +2768,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             filters = previewFilters,
                             onFilters = { next ->
                                 if (next != previewFilters) {
+                                    previewReturnAnchor = null
                                     previewFilters = next
                                     scope.launch { previewListState.scrollToItem(0) }
                                 }
@@ -2754,13 +2777,22 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             sortDesc = previewSortDesc,
                             onSort = { s, desc ->
                                 if (s != previewSort || desc != previewSortDesc) {
+                                    previewReturnAnchor = null
                                     previewSort = s
                                     previewSortDesc = desc
                                     scope.launch { previewListState.scrollToItem(0) }
                                 }
                             },
+                            isActive = currentRoute == AppRoute.PREVIEW,
+                            busy = gpsWorking,
+                            returnAnchor = previewReturnAnchor,
+                            onCaptureAnchor = { previewReturnAnchor = it },
+                            onConsumeAnchor = { previewReturnAnchor = null },
                             listState = previewListState,
-                            onClose = { back() },
+                            onClose = {
+                                previewReturnAnchor = null
+                                back()
+                            },
                             onOpen = { list, item ->
                                 // list 是**当前分组**里看得见的那些，不是整个相册：
                                 // 从「会写入」点进去，左右滑动就只在这批里翻。
@@ -2825,7 +2857,16 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             },
                             // 左滑翻页后把当前页回写：被地图压住再回来时 PhotoViewer 会重建，
                             // 不然 initialIndex 还是最初点进来的那一张
-                            onPageChanged = { page -> viewerIndex = page },
+                            onPageChanged = { page ->
+                                viewerIndex = page
+                                if (AppRoute.PREVIEW in backStack && AppRoute.PICK !in backStack) {
+                                    viewerItems.getOrNull(page)?.path?.let { p ->
+                                        previewReturnAnchor = previewReturnAnchor?.let { cur ->
+                                            if (p in cur.entryPaths) cur.copy(focusPath = p) else cur
+                                        }
+                                    }
+                                }
+                            },
                             onShowMap = { item -> openMap(item) },
                             onSetLocation = { item -> openPickPosition(item) },
                             onClearLocation = { item -> clearLocPending = item },

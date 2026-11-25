@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -125,9 +126,9 @@ enum class PreviewFilter(val label: String, val group: PreviewFilterGroup) {
 /** 逐条预览的排序维度 */
 enum class PreviewSort(val label: String, val descFirst: Boolean) {
     TIME("拍摄时间", true),
-    ACCURACY("误差半径", true),
-    STATUS("推断状态", false),
-    NAME("文件名", false);
+    GAP_TIME("间隔时间", true),
+    GAP_DISTANCE("间隔距离", true),
+    ACCURACY("误差半径", true);
 
     fun comparator(desc: Boolean): Comparator<Pair<PhotoItem, GpsCluster.Fix>> = when (this) {
         TIME -> Comparator<Pair<PhotoItem, GpsCluster.Fix>> { (a, _), (b, _) ->
@@ -142,6 +143,30 @@ enum class PreviewSort(val label: String, val descFirst: Boolean) {
             }
         }.thenComparing { (a, _), (b, _) -> a.name.compareTo(b.name, ignoreCase = true) }
 
+        GAP_TIME -> Comparator<Pair<PhotoItem, GpsCluster.Fix>> { (_, fa), (_, fb) ->
+            val ga = fa.gapSeconds
+            val gb = fb.gapSeconds
+            when {
+                ga == null && gb == null -> 0
+                ga == null -> 1
+                gb == null -> -1
+                desc -> gb.compareTo(ga)
+                else -> ga.compareTo(gb)
+            }
+        }.thenComparing(TIME.comparator(desc = true))
+
+        GAP_DISTANCE -> Comparator<Pair<PhotoItem, GpsCluster.Fix>> { (_, fa), (_, fb) ->
+            val da = fa.gapMeters
+            val db = fb.gapMeters
+            when {
+                da == null && db == null -> 0
+                da == null -> 1
+                db == null -> -1
+                desc -> db.compareTo(da)
+                else -> da.compareTo(db)
+            }
+        }.thenComparing(TIME.comparator(desc = true))
+
         ACCURACY -> Comparator<Pair<PhotoItem, GpsCluster.Fix>> { (_, fa), (_, fb) ->
             val aa = fa.accuracyMeters
             val ab = fb.accuracyMeters
@@ -153,24 +178,51 @@ enum class PreviewSort(val label: String, val descFirst: Boolean) {
                 else -> aa.compareTo(ab)
             }
         }.thenComparing(TIME.comparator(desc = true))
-
-        STATUS -> Comparator<Pair<PhotoItem, GpsCluster.Fix>> { (_, fa), (_, fb) ->
-            val ra = statusRank(fa)
-            val rb = statusRank(fb)
-            if (desc) ra.compareTo(rb) else rb.compareTo(ra)
-        }.thenComparing(TIME.comparator(desc = true))
-
-        NAME -> Comparator<Pair<PhotoItem, GpsCluster.Fix>> { (a, _), (b, _) ->
-            val cmp = a.name.compareTo(b.name, ignoreCase = true)
-            if (desc) -cmp else cmp
-        }.thenComparing { (a, _), (b, _) -> a.path.compareTo(b.path) }
     }
+}
 
-    private fun statusRank(fix: GpsCluster.Fix): Int = when {
-        fix.willWrite() -> 0
-        fix.source.isLow -> 1
-        else -> 2
+/**
+ * 离开「逐条预览」前往选点或详情页时的位置快照，用于返回后平滑衔接下一条而不乱跳。
+ */
+data class PreviewReturnAnchor(
+    val entryPaths: List<String>,
+    val focusPath: String,
+    val topVisiblePath: String?,
+    val topVisibleOffset: Int
+)
+
+/**
+ * 返回「逐条预览」时定位的目标索引与偏移：
+ * - 焦点照片还在列表中：仅当焦点变更为其他照片（例如在详情页里滑动换了张）且不在当前锚点处时定位过去；若原样未变则返回 null 保持原位；
+ * - 焦点照片已因添加位置而移除：优先找原列表中紧跟其后的第一条仍存在条目 `B`（没有则向前找），若原本顶行仍邻近 `B` 则保留顶行偏移，否则直接把 `B` 滚到顶部。
+ */
+fun resolvePreviewScroll(
+    anchor: PreviewReturnAnchor,
+    currentPaths: List<String>
+): Pair<Int, Int>? {
+    if (currentPaths.isEmpty()) return null
+    val focusIdx = currentPaths.indexOf(anchor.focusPath)
+    if (focusIdx >= 0) return null
+
+    val origIdx = anchor.entryPaths.indexOf(anchor.focusPath)
+    val nextPath = if (origIdx >= 0) {
+        val currentSet = currentPaths.toHashSet()
+        anchor.entryPaths.drop(origIdx + 1).firstOrNull { it in currentSet }
+            ?: anchor.entryPaths.take(origIdx).asReversed().firstOrNull { it in currentSet }
+    } else null
+
+    val targetPath = nextPath ?: return null
+    val targetIdx = currentPaths.indexOf(targetPath)
+    if (targetIdx < 0) return null
+
+    val topPath = anchor.topVisiblePath
+    if (topPath != null) {
+        val topIdx = currentPaths.indexOf(topPath)
+        if (topIdx >= 0 && topIdx <= targetIdx && (targetIdx - topIdx) <= 4) {
+            return topIdx to anchor.topVisibleOffset.coerceAtLeast(0)
+        }
     }
+    return targetIdx to 0
 }
 
 fun previewRows(
@@ -281,6 +333,11 @@ fun GpsPreviewScreen(
     sort: PreviewSort,
     sortDesc: Boolean,
     onSort: (PreviewSort, Boolean) -> Unit,
+    isActive: Boolean,
+    busy: Boolean,
+    returnAnchor: PreviewReturnAnchor?,
+    onCaptureAnchor: (PreviewReturnAnchor) -> Unit,
+    onConsumeAnchor: () -> Unit,
     /** 滚动位置由外层持有：点开一张再返回时，要停在原来那一条 */
     listState: LazyListState,
     onClose: () -> Unit,
@@ -304,6 +361,31 @@ fun GpsPreviewScreen(
         previewRows(rows, filters, sort, sortDesc)
     }
     val browsing = remember(shown) { shown.map { it.first } }
+
+    LaunchedEffect(isActive, busy, shown, returnAnchor) {
+        val anchor = returnAnchor ?: return@LaunchedEffect
+        if (!isActive || busy) return@LaunchedEffect
+        val target = resolvePreviewScroll(anchor, shown.map { it.first.path })
+        if (target != null) {
+            listState.scrollToItem(target.first, target.second)
+        }
+        onConsumeAnchor()
+    }
+
+    fun captureAnchor(focusPath: String) {
+        val entryPaths = shown.map { it.first.path }
+        val topIdx = listState.firstVisibleItemIndex
+        val topPath = entryPaths.getOrNull(topIdx)?.takeIf { it != focusPath }
+        val topOffset = if (topPath != null) listState.firstVisibleItemScrollOffset else 0
+        onCaptureAnchor(
+            PreviewReturnAnchor(
+                entryPaths = entryPaths,
+                focusPath = focusPath,
+                topVisiblePath = topPath,
+                topVisibleOffset = topOffset
+            )
+        )
+    }
     // ---- 多选 ----
     // 连拍识别出来后，最常用的操作就是「这几张本来就该是同一个地方」，
     // 所以这里复用相册那套「长按进入 → 勾选 → 底部操作条」的交互。
@@ -518,8 +600,14 @@ fun GpsPreviewScreen(
                                 fix = fix,
                                 selecting = selecting,
                                 selected = item.path in selected,
-                                onOpen = { picked -> onOpen(browsing, picked) },
-                                onEvidence = onEvidence,
+                                onOpen = { picked ->
+                                    captureAnchor(picked.path)
+                                    onOpen(browsing, picked)
+                                },
+                                onEvidence = { picked ->
+                                    captureAnchor(picked.path)
+                                    onEvidence(picked)
+                                },
                                 onToggle = {
                                     selected = if (item.path in selected) selected - item.path
                                     else selected + item.path

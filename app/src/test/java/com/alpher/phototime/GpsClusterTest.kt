@@ -835,4 +835,14 @@ class GpsClusterTest {
         val travelled = Geo.distanceMeters(base, fix.geo!!)
         assertEquals(420.0, travelled, 60.0)
     }
+
+    @Test
+    fun 低置信与高置信标签方法名保持一致() {
+        assertEquals("停留簇共享", Source.STAY.methodLabel)
+        assertEquals("移动段插值", Source.INTERP.methodLabel)
+        assertEquals("移动段插值", Source.INTERP_LOW.methodLabel)
+        assertEquals("单侧外推", Source.EDGE.methodLabel)
+        assertEquals("单侧外推", Source.EDGE_LOW.methodLabel)
+        assertEquals("无法推断", Source.NONE.methodLabel)
+    }
 }

@@ -36,6 +36,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -65,40 +67,130 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 /**
- * 逐条预览里的分组。
- *
- * 「会被写进文件」和「推出来了但不会写」必须能分开看 —— 后者是用户判断
- * 「要不要打开低置信开关」的唯一依据。
+ * 逐条预览筛选条件的分组维度：同组内 OR、跨组之间 AND；未选中任何条件时直接展示全量。
  */
-enum class PreviewSection(val label: String) {
-    ALL("全部"),
-    WRITE("自动推断"),
-    LOW("低置信推断"),
-    SKIP("无法推断");
+enum class PreviewFilterGroup {
+    STATUS,
+    METHOD
+}
 
-    /**
-     * 这一条属于哪几组。
-     *
-     * 自动推断（高置信）、低置信推断、无法推断三者互斥且覆盖全集：
-     * 低置信不自动写入，只在「低置信推断」供用户手动选点，不出现在「无法推断」中。
-     */
-    fun matches(fix: GpsCluster.Fix, writeLow: Boolean = false): Boolean = when (this) {
-        ALL -> true
-        WRITE -> fix.willWrite()
+enum class PreviewFilter(val label: String, val group: PreviewFilterGroup) {
+    AUTO("自动推断", PreviewFilterGroup.STATUS),
+    LOW("低置信推断", PreviewFilterGroup.STATUS),
+    SKIP("无法推断", PreviewFilterGroup.STATUS),
+    STAY("停留簇共享", PreviewFilterGroup.METHOD),
+    INTERP("移动段插值", PreviewFilterGroup.METHOD),
+    EDGE("单侧外推", PreviewFilterGroup.METHOD);
+
+    fun matches(fix: GpsCluster.Fix): Boolean = when (this) {
+        AUTO -> fix.willWrite()
         LOW -> fix.source.isLow
         SKIP -> fix.source == GpsCluster.Source.NONE
+        STAY -> fix.source == GpsCluster.Source.STAY
+        INTERP -> fix.source == GpsCluster.Source.INTERP || fix.source == GpsCluster.Source.INTERP_LOW
+        EDGE -> fix.source == GpsCluster.Source.EDGE || fix.source == GpsCluster.Source.EDGE_LOW
+    }
+
+    companion object {
+        fun matchesFilters(fix: GpsCluster.Fix, filters: Set<PreviewFilter>): Boolean {
+            if (filters.isEmpty()) return true
+            val statusFilters = filters.filter { it.group == PreviewFilterGroup.STATUS }
+            val methodFilters = filters.filter { it.group == PreviewFilterGroup.METHOD }
+            val statusOk = statusFilters.isEmpty() || statusFilters.any { it.matches(fix) }
+            val methodOk = methodFilters.isEmpty() || methodFilters.any { it.matches(fix) }
+            return statusOk && methodOk
+        }
+
+        /** 分面计数：统计某组各标签数量时保留另一组已选条件 */
+        fun countsFor(
+            fixes: List<GpsCluster.Fix>,
+            active: Set<PreviewFilter>
+        ): Map<PreviewFilter, Int> {
+            val activeStatus = active.filter { it.group == PreviewFilterGroup.STATUS }
+            val activeMethod = active.filter { it.group == PreviewFilterGroup.METHOD }
+            val counts = IntArray(entries.size)
+            for (fix in fixes) {
+                val otherMethodOk = activeMethod.isEmpty() || activeMethod.any { it.matches(fix) }
+                val otherStatusOk = activeStatus.isEmpty() || activeStatus.any { it.matches(fix) }
+                for ((idx, f) in entries.withIndex()) {
+                    val groupOk = if (f.group == PreviewFilterGroup.STATUS) otherMethodOk else otherStatusOk
+                    if (groupOk && f.matches(fix)) counts[idx]++
+                }
+            }
+            return entries.indices.associate { entries[it] to counts[it] }
+        }
     }
 }
 
+/** 逐条预览的排序维度 */
+enum class PreviewSort(val label: String, val descFirst: Boolean) {
+    TIME("拍摄时间", true),
+    ACCURACY("误差半径", true),
+    STATUS("推断状态", false),
+    NAME("文件名", false);
+
+    fun comparator(desc: Boolean): Comparator<Pair<PhotoItem, GpsCluster.Fix>> = when (this) {
+        TIME -> Comparator<Pair<PhotoItem, GpsCluster.Fix>> { (a, _), (b, _) ->
+            val ta = a.exifTime
+            val tb = b.exifTime
+            when {
+                ta == null && tb == null -> 0
+                ta == null -> 1
+                tb == null -> -1
+                desc -> tb.compareTo(ta)
+                else -> ta.compareTo(tb)
+            }
+        }.thenComparing { (a, _), (b, _) -> a.name.compareTo(b.name, ignoreCase = true) }
+
+        ACCURACY -> Comparator<Pair<PhotoItem, GpsCluster.Fix>> { (_, fa), (_, fb) ->
+            val aa = fa.accuracyMeters
+            val ab = fb.accuracyMeters
+            when {
+                aa == null && ab == null -> 0
+                aa == null -> 1
+                ab == null -> -1
+                desc -> ab.compareTo(aa)
+                else -> aa.compareTo(ab)
+            }
+        }.thenComparing(TIME.comparator(desc = true))
+
+        STATUS -> Comparator<Pair<PhotoItem, GpsCluster.Fix>> { (_, fa), (_, fb) ->
+            val ra = statusRank(fa)
+            val rb = statusRank(fb)
+            if (desc) ra.compareTo(rb) else rb.compareTo(ra)
+        }.thenComparing(TIME.comparator(desc = true))
+
+        NAME -> Comparator<Pair<PhotoItem, GpsCluster.Fix>> { (a, _), (b, _) ->
+            val cmp = a.name.compareTo(b.name, ignoreCase = true)
+            if (desc) -cmp else cmp
+        }.thenComparing { (a, _), (b, _) -> a.path.compareTo(b.path) }
+    }
+
+    private fun statusRank(fix: GpsCluster.Fix): Int = when {
+        fix.willWrite() -> 0
+        fix.source.isLow -> 1
+        else -> 2
+    }
+}
+
+fun previewRows(
+    rows: List<Pair<PhotoItem, GpsCluster.Fix>>,
+    filters: Set<PreviewFilter>,
+    sort: PreviewSort = PreviewSort.TIME,
+    sortDesc: Boolean = true
+): List<Pair<PhotoItem, GpsCluster.Fix>> =
+    rows.filter { (_, fix) -> PreviewFilter.matchesFilters(fix, filters) }
+        .sortedWith(sort.comparator(sortDesc))
+
 /**
- * 从某个分组点开照片时，详情页该浏览的那一批。
+ * 从当前筛选与排序后的预览列表点开照片时，详情页左右翻页使用的同一批顺序。
  */
 fun browsingItems(
     rows: List<Pair<PhotoItem, GpsCluster.Fix>>,
-    section: PreviewSection,
-    writeLow: Boolean = false
-): List<PhotoItem> = rows.filter { (_, fix) -> section.matches(fix, writeLow) }
-    .map { it.first }
+    filters: Set<PreviewFilter>,
+    sort: PreviewSort = PreviewSort.TIME,
+    sortDesc: Boolean = true
+): List<PhotoItem> = previewRows(rows, filters, sort, sortDesc).map { it.first }
 
 /** 落点聚合：把一张张照片的坐标归并成地图上的「处」 */
 object GpsDots {
@@ -173,32 +265,22 @@ object GpsDots {
     }
 }
 
-/** 第一行：拍摄的**年月日**（没有时间就退回文件名） */
+/** 拍摄时间：时分在前、年月日紧随其后（没有时间就退回文件名） */
 private val PREVIEW_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
-
-/** 第二行：只留**时分**，经纬度不上这一页 */
 private val PREVIEW_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 /**
- * 逐条预览：把「哪张会变成什么样、凭什么」摊开。
- *
- * 参数面板里只放 6 条摘要就够决定「要不要动手」，但一旦结果和预想不符，
- * 就得能查到底是哪一张、依据是什么、偏了多少。这个页面就是那个出口。
- *
- * @param items 参与推断的那些（缺坐标的），顺序即时间轴顺序
- * @param section 当前分组。**由外部持有**：点开一张照片会把这一页关掉，
- *                返回时若还停在「全部」，用户刚挑的那批就白筛了。
- * @param onOpen 点一行：把**当前分组里看得见的这一批**一起回传。
- *               左右滑动只在这一批里翻，而不是悄悄换成整个相册。
- * @param onEvidence 点「位置选点」：打开这一张的依据图，可点地图 / 拖针调整后写入
+ * 逐条预览：把「哪张会变成什么样、凭什么」摊开，支持状态 × 方式多条件筛选与多维度排序。
  */
 @Composable
 fun GpsPreviewScreen(
     plan: GpsCluster.Plan,
     items: List<PhotoItem>,
-    writeLow: Boolean,
-    section: PreviewSection,
-    onSection: (PreviewSection) -> Unit,
+    filters: Set<PreviewFilter>,
+    onFilters: (Set<PreviewFilter>) -> Unit,
+    sort: PreviewSort,
+    sortDesc: Boolean,
+    onSort: (PreviewSort, Boolean) -> Unit,
     /** 滚动位置由外层持有：点开一张再返回时，要停在原来那一条 */
     listState: LazyListState,
     onClose: () -> Unit,
@@ -208,26 +290,26 @@ fun GpsPreviewScreen(
     onSetSameLocation: (List<PhotoItem>) -> Unit
 ) {
     // 只列「缺坐标」的：原图坐标不需要预览，它不会变
-    val rows = remember(plan, items, writeLow) {
+    val rows = remember(plan, items) {
         items.mapNotNull { item ->
             val fix = plan.byKey[item.path] ?: return@mapNotNull null
             if (fix.source == GpsCluster.Source.ORIGINAL) return@mapNotNull null
             item to fix
         }
     }
-    val shown = remember(rows, section, writeLow) {
-        rows.filter { (_, fix) -> section.matches(fix, writeLow) }
+    val facetCounts = remember(rows, filters) {
+        PreviewFilter.countsFor(rows.map { it.second }, filters)
     }
-    // 浏览集合在点开的那一刻定下来：这一批就是当前分组里看得见的那些，
-    // 不再是整个相册。左右滑动只在这一批里翻。
-    val browsing = remember(rows, section, writeLow) {
-        browsingItems(rows, section, writeLow)
+    val shown = remember(rows, filters, sort, sortDesc) {
+        previewRows(rows, filters, sort, sortDesc)
     }
+    val browsing = remember(shown) { shown.map { it.first } }
     // ---- 多选 ----
     // 连拍识别出来后，最常用的操作就是「这几张本来就该是同一个地方」，
     // 所以这里复用相册那套「长按进入 → 勾选 → 底部操作条」的交互。
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
     fun exitSelection() {
         selecting = false
         selected = emptySet()
@@ -243,7 +325,7 @@ fun GpsPreviewScreen(
             .background(colors.surfaceChrome)
             .statusBarsPadding()
     ) {
-        // 统一 52dp 冷灰顶栏：18sp Medium 标题 + 15sp 蓝色操作 + 0.5dp 分割线
+        // 统一 52dp 冷灰顶栏：18sp Medium 标题 + 15sp 蓝色操作 + 排序菜单 + 0.5dp 分割线
         AppTopBar(
             navigationIcon = {
                 if (selecting) {
@@ -287,29 +369,115 @@ fun GpsPreviewScreen(
                         text = "选择",
                         onClick = { selecting = true }
                     )
+                    Box {
+                        AppTopBarIconButton(onClick = { sortMenuOpen = true }) {
+                            Icon(
+                                if (sortDesc) Icons.Filled.KeyboardArrowDown
+                                else Icons.Filled.KeyboardArrowUp,
+                                contentDescription = "排序方式：${sort.label}"
+                            )
+                        }
+                        AppDropdownMenu(
+                            expanded = sortMenuOpen,
+                            onDismissRequest = { sortMenuOpen = false }
+                        ) {
+                            PreviewSort.entries.forEach { s ->
+                                val active = s == sort
+                                AppDropdownMenuItem(
+                                    text = s.label,
+                                    leading = {
+                                        Box(Modifier.width(20.dp)) {
+                                            if (active) {
+                                                Icon(
+                                                    if (sortDesc) Icons.Filled.KeyboardArrowDown
+                                                    else Icons.Filled.KeyboardArrowUp,
+                                                    contentDescription = null,
+                                                    tint = colors.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onClick = {
+                                        sortMenuOpen = false
+                                        if (active) onSort(s, !sortDesc) else onSort(s, s.descFirst)
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         )
 
-        // 横向筛选标签：32dp 高、8dp 圆角、13sp tnum
-        Row(
+        // 双排紧凑多条件筛选栏：第一排推断结论，第二排推断方式（无「全部」，未选即展示全量）
+        val statusEntries = remember { PreviewFilter.entries.filter { it.group == PreviewFilterGroup.STATUS } }
+        val methodEntries = remember { PreviewFilter.entries.filter { it.group == PreviewFilterGroup.METHOD } }
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = AppSize.pageMargin, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(top = 6.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            PreviewSection.entries.forEach { s ->
-                val n = rows.count { (_, f) -> s.matches(f, writeLow) }
-                AppChip(
-                    selected = section == s,
-                    onClick = { onSection(s) }
-                ) {
-                    Text(
-                        "${s.label} $n",
-                        maxLines = 1,
-                        softWrap = false
-                    )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = AppSize.pageMargin),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                statusEntries.forEach { f ->
+                    AppChip(
+                        selected = f in filters,
+                        onClick = {
+                            val next = if (f in filters) filters - f else filters + f
+                            onFilters(next)
+                        }
+                    ) {
+                        Text(
+                            "${f.label} ${facetCounts[f] ?: 0}",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = AppSize.pageMargin),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                methodEntries.forEach { f ->
+                    AppChip(
+                        selected = f in filters,
+                        onClick = {
+                            val next = if (f in filters) filters - f else filters + f
+                            onFilters(next)
+                        }
+                    ) {
+                        Text(
+                            "${f.label} ${facetCounts[f] ?: 0}",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+                if (filters.isNotEmpty()) {
+                    AppChip(
+                        selected = false,
+                        onClick = { onFilters(emptySet()) }
+                    ) {
+                        Text(
+                            "清空",
+                            color = colors.primary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
@@ -318,7 +486,7 @@ fun GpsPreviewScreen(
             if (shown.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        "当前分组暂无内容",
+                        if (filters.isNotEmpty()) "当前筛选条件下暂无内容" else "暂无可预览的条目",
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
                         color = colors.text3
@@ -348,7 +516,6 @@ fun GpsPreviewScreen(
                             PreviewRow(
                                 item = item,
                                 fix = fix,
-                                writeLow = writeLow,
                                 selecting = selecting,
                                 selected = item.path in selected,
                                 onOpen = { picked -> onOpen(browsing, picked) },
@@ -427,7 +594,6 @@ private val CompactEase = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 private fun PreviewRow(
     item: PhotoItem,
     fix: GpsCluster.Fix,
-    writeLow: Boolean,
     selecting: Boolean,
     selected: Boolean,
     onOpen: (PhotoItem) -> Unit,
@@ -435,11 +601,9 @@ private fun PreviewRow(
     onToggle: () -> Unit,
     onEnterSelection: () -> Unit
 ) {
-    val willWrite = fix.willWrite()
-    val hasCandidate = fix.geo?.takeIf { it.isValid } != null
     val (pillText, pillKind) = when {
         fix.source == GpsCluster.Source.NONE -> "无法推断" to BadgeKind.Neutral
-        fix.source.isLow -> "低置信 · 待选点" to BadgeKind.Warn
+        fix.source.isLow -> fix.source.methodLabel to BadgeKind.Warn
         else -> fix.source.label to BadgeKind.Success
     }
     val colors = AppColor.colors
@@ -502,23 +666,34 @@ private fun PreviewRow(
                 }
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
+                    val clock = item.exifTime?.format(PREVIEW_TIME)
                     val dateStr = item.exifTime?.format(PREVIEW_DATE)
-                    val clock = item.exifTime?.format(PREVIEW_TIME).orEmpty()
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        if (dateStr != null) {
-                            // 年月日固定完整显示，绝不因右侧徽章或进入多选而被省略号截断
+                        if (clock != null && dateStr != null) {
+                            // 时刻放前用正常主色，年月日放后用浅一级副色，均加粗并保证完整显示
                             Text(
-                                dateStr,
+                                clock,
                                 fontSize = AppText.Primary,
                                 lineHeight = AppText.PrimaryLine,
                                 fontWeight = FontWeight.SemiBold,
                                 style = AppTnum.style,
                                 maxLines = 1,
                                 softWrap = false,
-                                color = if (hasCandidate) colors.text1 else colors.text4
+                                color = colors.text1
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                dateStr,
+                                fontSize = AppText.Primary,
+                                lineHeight = AppText.PrimaryLine,
+                                fontWeight = FontWeight.SemiBold,
+                                style = AppTnum.style,
+                                color = colors.text2,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         } else {
                             Text(
@@ -529,21 +704,8 @@ private fun PreviewRow(
                                 style = AppTnum.style,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                color = if (hasCandidate) colors.text1 else colors.text4,
+                                color = colors.text1,
                                 modifier = Modifier.weight(1f, fill = false)
-                            )
-                        }
-                        if (clock.isNotEmpty()) {
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                clock,
-                                fontSize = AppText.Primary,
-                                lineHeight = AppText.PrimaryLine,
-                                fontWeight = FontWeight.SemiBold,
-                                style = AppTnum.style,
-                                color = if (hasCandidate) colors.text3 else colors.text4,
-                                maxLines = 1,
-                                softWrap = false
                             )
                         }
                         Spacer(Modifier.weight(1f))
@@ -559,7 +721,7 @@ private fun PreviewRow(
                             "无可用位置参考"
                         },
                         style = AppTnum.coord,
-                        color = if (coord != null) colors.text2 else colors.text4,
+                        color = if (coord != null) colors.text2 else colors.text3,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

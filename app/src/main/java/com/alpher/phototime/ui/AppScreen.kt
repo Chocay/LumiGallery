@@ -133,6 +133,7 @@ import com.alpher.phototime.MediaRenamer
 import com.alpher.phototime.ParamsFormat
 import com.alpher.phototime.PhotoCache
 import com.alpher.phototime.PhotoFilter
+import com.alpher.phototime.PhotoFilterGroup
 import com.alpher.phototime.PhotoItem
 import com.alpher.phototime.PhotoScanner
 import com.alpher.phototime.PhotoSync
@@ -284,7 +285,7 @@ private class OrderSnapshot(
 private fun rememberOrder(
     photos: List<PhotoItem>,
     keywordKeys: List<String>,
-    filter: PhotoFilter,
+    filters: Set<PhotoFilter>,
     sortKey: SortKey,
     newestFirst: Boolean,
     groupMode: GroupMode
@@ -292,21 +293,15 @@ private fun rememberOrder(
     // 顺序敏感、身份敏感：换元素、增删、重排都会变
     var print = photos.size
     for (p in photos) print = print * 31 + System.identityHashCode(p)
-    return remember(print, keywordKeys, filter, sortKey, newestFirst, groupMode) {
+    return remember(print, keywordKeys, filters, sortKey, newestFirst, groupMode) {
         val base = if (keywordKeys.isEmpty()) photos
         else photos.filter { Keyword.matches(it.name, keywordKeys) }
-        val ordered = base.filter { filter.matches(it) }
+        val ordered = base.filter { PhotoFilter.matchesFilters(it, filters) }
             .sortedWith(sortKey.comparator(newestFirst))
         val groups = if (groupMode != GroupMode.NONE)
             ordered.groupBy { sortKey.groupOf(it, groupMode) }.toList()
         else listOf("" to ordered)
-        val counts = mapOf(
-            PhotoFilter.ALL to base.size,
-            PhotoFilter.NO_EXIF to base.count { it.exifTime == null },
-            PhotoFilter.NO_GPS to base.count { !it.hasGps && !it.isVideo },
-            PhotoFilter.INFERRED_GPS to base.count { it.params.gpsSourceLabel != null },
-            PhotoFilter.INCONSISTENT to base.count { it.timesInconsistent }
-        )
+        val counts = PhotoFilter.countsFor(base, filters)
         OrderSnapshot(base, ordered, groups, counts, print)
     }
 }
@@ -611,7 +606,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     val syncSeq = remember { AtomicLong(0) }
 
     // ---- 交互状态 ----
-    var filter by remember { mutableStateOf(PhotoFilter.ALL) }
+    var filters by remember { mutableStateOf<Set<PhotoFilter>>(emptySet()) }
     /** 文件名关键词（空格分隔多个，AND 匹配）。空串 = 不过滤 */
     var keyword by remember { mutableStateOf("") }
     var selectionMode by remember { mutableStateOf(false) }
@@ -785,12 +780,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      */
     var positionBatch by remember { mutableStateOf<List<PhotoItem>?>(null) }
     /**
-     * 逐条预览当前停在哪一组（全部 / 会写入 / 低置信 / 不写）。
+     * 逐条预览当前的筛选条件与排序方式（空集合即全部显示）。
      *
-     * 提到这里而不是留在预览页内部：点开一张照片会把预览页关掉，
-     * 返回时若还停在「全部」，用户刚筛出的那一组就白筛了。
+     * 提到这里而不是留在预览页内部：点开一张照片再返回时，刚选好的筛选与排序保持原样。
      */
-    var previewSection by remember { mutableStateOf(PreviewSection.ALL) }
+    var previewFilters by remember { mutableStateOf<Set<PreviewFilter>>(emptySet()) }
+    var previewSort by remember { mutableStateOf(PreviewSort.TIME) }
+    var previewSortDesc by remember { mutableStateOf(PreviewSort.TIME.descFirst) }
     /**
      * 详情页正在浏览的集合（照片路径）。
      *
@@ -1484,7 +1480,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // 按名称/大小排时顺序是跨月的，再插月份表头只会更乱，所以那两项不分组（空 key 不画表头）
     // 分表头的粒度跟列数走：格子小（>=5 列）按月，格子大（<=4 列）按日，16 列按年
     val groupMode = if (sortKey.byMonth) groupModeOf(columns) else GroupMode.NONE
-    val order = rememberOrder(albumPhotos, keywordKeys, filter, sortKey, newestFirst, groupMode)
+    val order = rememberOrder(albumPhotos, keywordKeys, filters, sortKey, newestFirst, groupMode)
     val keywordBase: List<PhotoItem> = order.keywordBase
     val ordered: List<PhotoItem> = order.ordered
     val groups: List<Pair<String, List<PhotoItem>>> = order.groups
@@ -1494,7 +1490,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // 不能在点击回调里直接 scrollToItem(0)：LazyGrid 是**按 key 记住可见项**的，
     // 顺序一变它会把原来那张"追"到新位置 —— 图片少的时候就是"停在最底部"。
     // 放到 LaunchedEffect 里，等新顺序重组、且锚点重算完之后再归零，才是真的顶部。
-    LaunchedEffect(filter, sortKey, newestFirst, album?.path) {
+    LaunchedEffect(filters, sortKey, newestFirst, album?.path) {
         gridState.scrollToItem(0)
     }
 
@@ -1692,9 +1688,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      * 不这么做的话，勾选状态会留在隐藏项上：底部计数（只数可见）和批量作用范围虽然一致，
      * 但一换回「全部」，那些幽灵选中又冒出来，用户会莫名其妙。
      */
-    fun pruneSelection(next: PhotoFilter) {
+    fun pruneSelection(next: Set<PhotoFilter>) {
         val keeping = keywordBase.asSequence()
-            .filter { next.matches(it) }
+            .filter { PhotoFilter.matchesFilters(it, next) }
             .mapTo(HashSet()) { it.path }
         selection = selection.intersect(keeping)
     }
@@ -2747,12 +2743,19 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         } else GpsPreviewScreen(
                             plan = previewPlan,
                             items = ordered,
-                            writeLow = false,
-                            section = previewSection,
-                            onSection = { s ->
-                                if (s != previewSection) {
-                                    previewSection = s
-                                    // 换了一组，条目全变了：停在原位没有意义，还可能超出新列表长度
+                            filters = previewFilters,
+                            onFilters = { next ->
+                                if (next != previewFilters) {
+                                    previewFilters = next
+                                    scope.launch { previewListState.scrollToItem(0) }
+                                }
+                            },
+                            sort = previewSort,
+                            sortDesc = previewSortDesc,
+                            onSort = { s, desc ->
+                                if (s != previewSort || desc != previewSortDesc) {
+                                    previewSort = s
+                                    previewSortDesc = desc
                                     scope.launch { previewListState.scrollToItem(0) }
                                 }
                             },
@@ -3018,7 +3021,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 lastTotal.value = albumPhotos.size
                             }
                             val pageOrder = if (key == albumKey) order else (lastOrder.value ?: rememberOrder(
-                                albumPhotos, localKeys, filter, sortKey, newestFirst, localGroupMode
+                                albumPhotos, localKeys, filters, sortKey, newestFirst, localGroupMode
                             ))
                             val pageTotal = if (key == albumKey) albumPhotos.size else lastTotal.value.coerceAtLeast(albumPhotos.size)
                             val keywordBase = pageOrder.keywordBase
@@ -3289,7 +3292,14 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                     albumPhotos.isEmpty() && pageSyncing -> LoadingPane()
 
                                                     albumPhotos.isEmpty() -> {
-                                                        FilterBar(filter, { filter = it }, emptyMap())
+                                                        FilterBar(
+                                                            filters = filters,
+                                                            onToggle = { f ->
+                                                                filters = if (f in filters) filters - f else filters + f
+                                                            },
+                                                            onClear = { filters = emptySet() },
+                                                            counts = emptyMap()
+                                                        )
                                                         GridPlaceholder("此相册里没有可处理的照片或视频", "请切换其他相册")
                                                     }
 
@@ -3301,16 +3311,16 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                             onKeyword = { keyword = it }
                                                         )
                                                         FilterBar(
-                                                            filter = filter,
-                                                            onFilter = { f ->
-                                                                // 换了筛选条件，条目集合全变了，停在原来那个索引上没有意义
-                                                                if (f != filter) {
-                                                                    // 先摘掉马上要隐藏的选中，再换筛选 —— 顺序反了 counts 就对不上
-                                                                    pruneSelection(f)
-                                                                    // 回顶部交给上面那个 LaunchedEffect(filter, …)：这里先滚，
-                                                                    // 会被 LazyGrid「按 key 追可见项」再拽回去
-                                                                    filter = f
-                                                                }
+                                                            filters = filters,
+                                                            onToggle = { f ->
+                                                                val next = if (f in filters) filters - f else filters + f
+                                                                // 先摘掉马上要隐藏的选中，再换筛选 —— 顺序反了 counts 就对不上
+                                                                pruneSelection(next)
+                                                                filters = next
+                                                            },
+                                                            onClear = {
+                                                                pruneSelection(emptySet())
+                                                                filters = emptySet()
                                                             },
                                                             // 必须用 pageOrder.counts：离场动画期间外层 order 会因 currentAlbum=null 清零，用页面快照才不会闪成 0
                                                             counts = pageOrder.counts
@@ -3318,7 +3328,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         if (ordered.isEmpty()) {
                                                             GridPlaceholder(
                                                                 if (keywordKeys.isNotEmpty()) "没有名字里带「$keyword」的项目" else "当前筛选下没有照片",
-                                                                if (keywordKeys.isNotEmpty()) "换个关键词，或者清空搜索框" else "换个筛选条件试试"
+                                                                if (keywordKeys.isNotEmpty()) "换个关键词，或者清空搜索框" else "调整筛选条件或清空试试"
                                                             )
                                                         } else {
                                                             // 下拉刷新：只重扫这一目录，别把补全计划、勾选状态一起清掉。
@@ -3976,23 +3986,50 @@ private fun KeywordBar(
 
 @Composable
 private fun FilterBar(
-    filter: PhotoFilter,
-    onFilter: (PhotoFilter) -> Unit,
+    filters: Set<PhotoFilter>,
+    onToggle: (PhotoFilter) -> Unit,
+    onClear: () -> Unit,
     counts: Map<PhotoFilter, Int>
 ) {
+    val colors = AppColor.colors
+    val timeFilters = remember { PhotoFilter.entries.filter { it.group == PhotoFilterGroup.TIME } }
+    val locFilters = remember { PhotoFilter.entries.filter { it.group == PhotoFilterGroup.LOCATION } }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = AppSize.pageMargin, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        PhotoFilter.entries.forEach { f ->
+        timeFilters.forEach { f ->
             AppChip(
-                selected = filter == f,
-                onClick = { onFilter(f) }
+                selected = f in filters,
+                onClick = { onToggle(f) }
             ) {
                 Text("${f.label} ${counts[f] ?: 0}", maxLines = 1, softWrap = false)
+            }
+        }
+        Box(
+            Modifier
+                .width(1.dp)
+                .height(16.dp)
+                .background(colors.line)
+        )
+        locFilters.forEach { f ->
+            AppChip(
+                selected = f in filters,
+                onClick = { onToggle(f) }
+            ) {
+                Text("${f.label} ${counts[f] ?: 0}", maxLines = 1, softWrap = false)
+            }
+        }
+        if (filters.isNotEmpty()) {
+            AppChip(
+                selected = false,
+                onClick = onClear
+            ) {
+                Text("清空", color = colors.primary, maxLines = 1, softWrap = false)
             }
         }
     }

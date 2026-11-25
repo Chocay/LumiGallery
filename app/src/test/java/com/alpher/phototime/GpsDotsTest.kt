@@ -1,8 +1,9 @@
 package com.alpher.phototime
 
 import com.alpher.phototime.ui.GpsDots
-import com.alpher.phototime.ui.PreviewSection
+import com.alpher.phototime.ui.PreviewFilter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -155,41 +156,47 @@ class GpsDotsTest {
         assertTrue(GpsDots.of(emptyList(), writeLow = true).isEmpty())
     }
 
-    // ---------------------------------------------------------------- 预览分组
+    // ---------------------------------------------------------------- 预览多条件筛选
 
     @Test
     fun 分组语义_低置信只属于低置信筛选_不进自动推断也不进无法推断() {
         val low = fix("a", 31.23, 121.47, GpsCluster.Source.INTERP_LOW, 4_000.0)
-        assertTrue(PreviewSection.ALL.matches(low, writeLow = false))
-        assertTrue(PreviewSection.LOW.matches(low, writeLow = false))
-        assertEquals(false, PreviewSection.SKIP.matches(low, writeLow = false))
-        assertEquals(false, PreviewSection.WRITE.matches(low, writeLow = false))
-        assertEquals(false, PreviewSection.WRITE.matches(low, writeLow = true))
+        assertTrue(PreviewFilter.matchesFilters(low, emptySet()))
+        assertTrue(PreviewFilter.LOW.matches(low))
+        assertTrue(PreviewFilter.INTERP.matches(low))
+        assertFalse(PreviewFilter.SKIP.matches(low))
+        assertFalse(PreviewFilter.AUTO.matches(low))
     }
 
     @Test
     fun 分组语义_推不出来的只在无法推断() {
         val none = GpsCluster.Fix("a", null, GpsCluster.Source.NONE)
-        assertTrue(PreviewSection.SKIP.matches(none, writeLow = true))
-        assertEquals(false, PreviewSection.WRITE.matches(none, writeLow = true))
-        assertEquals(false, PreviewSection.LOW.matches(none, writeLow = true))
+        assertTrue(PreviewFilter.SKIP.matches(none))
+        assertFalse(PreviewFilter.AUTO.matches(none))
+        assertFalse(PreviewFilter.LOW.matches(none))
+        assertFalse(PreviewFilter.STAY.matches(none))
     }
 
     @Test
-    fun 所有分组加起来覆盖全部行_三组互不相交() {
+    fun 所有分组加起来覆盖全部行_三组状态互不相交且支持交叉计数() {
         val rows = listOf(
             fix("stay", 31.23, 121.47, GpsCluster.Source.STAY),
             fix("interp", 31.24, 121.47, GpsCluster.Source.INTERP),
             fix("low", 31.25, 121.47, GpsCluster.Source.INTERP_LOW),
             GpsCluster.Fix("none", null, GpsCluster.Source.NONE)
         )
-        assertEquals(4, rows.count { PreviewSection.ALL.matches(it, false) })
-        val write = rows.count { PreviewSection.WRITE.matches(it, false) }
-        val low = rows.count { PreviewSection.LOW.matches(it, false) }
-        val skip = rows.count { PreviewSection.SKIP.matches(it, false) }
-        assertEquals(2, write)
+        assertEquals(4, rows.count { PreviewFilter.matchesFilters(it, emptySet()) })
+        val auto = rows.count { PreviewFilter.AUTO.matches(it) }
+        val low = rows.count { PreviewFilter.LOW.matches(it) }
+        val skip = rows.count { PreviewFilter.SKIP.matches(it) }
+        assertEquals(2, auto)
         assertEquals(1, low)
         assertEquals(1, skip)
-        assertEquals(4, write + low + skip)
+        assertEquals(4, auto + low + skip)
+
+        val counts = PreviewFilter.countsFor(rows, setOf(PreviewFilter.LOW))
+        assertEquals(0, counts[PreviewFilter.STAY])
+        assertEquals(1, counts[PreviewFilter.INTERP])
+        assertEquals(2, counts[PreviewFilter.AUTO])
     }
 }

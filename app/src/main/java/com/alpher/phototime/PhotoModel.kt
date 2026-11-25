@@ -262,10 +262,17 @@ enum class SortKey(
     }
 }
 
-enum class PhotoFilter(val label: String) {
-    ALL("全部"),
-    NO_EXIF("缺拍摄时间"),
-    NO_GPS("缺位置信息"),
+enum class PhotoFilterGroup {
+    /** 拍摄时间相关异常 */
+    TIME,
+    /** 位置来源与缺失状态 */
+    LOCATION
+}
+
+enum class PhotoFilter(val label: String, val group: PhotoFilterGroup) {
+    NO_EXIF("缺拍摄时间", PhotoFilterGroup.TIME),
+    INCONSISTENT("拍摄≠修改时间", PhotoFilterGroup.TIME),
+    NO_GPS("缺位置信息", PhotoFilterGroup.LOCATION),
 
     /**
      * 坐标是上次批量补全时推断出来的。
@@ -273,25 +280,53 @@ enum class PhotoFilter(val label: String) {
      * 单独列一档是有必要的：推断出来的位置和原图坐标在相册里长得一模一样，
      * 不把两类分开，用户没法抽查「补得对不对」，也没法把补错的那批挑出来。
      */
-    INFERRED_GPS("非原生位置"),
-    INCONSISTENT("拍摄≠修改时间");
+    INFERRED_GPS("非原生位置", PhotoFilterGroup.LOCATION);
 
     /**
-     * 这一项在当前筛选下是否可见。
+     * 单一条件对一张照片的匹配判断。
      *
-     * 抽成纯函数有两个原因：
-     *  1. 列表用它过滤、批量选中用它划定范围、切筛选时用它清理选中 ——
-     *     三处必须是**同一份**判断，各写一遍迟早漂移；
-     *  2. 能直接单测（尤其视频不计入「缺 GPS」这种例外）。
+     * 抽成纯函数，列表过滤、全选范围、切换清理共用同一套规则。
      */
     fun matches(p: PhotoItem): Boolean = when (this) {
-        ALL -> true
         NO_EXIF -> p.exifTime == null
+        INCONSISTENT -> p.timesInconsistent
         // 视频没有 EXIF GPS，列出来只是噪音（写 GPS 也不支持）
         NO_GPS -> !p.hasGps && !p.isVideo
         // 只认推断标记，原图的 GPS 不算
         INFERRED_GPS -> p.params.gpsSourceLabel != null
-        INCONSISTENT -> p.timesInconsistent
+    }
+
+    companion object {
+        /**
+         * 多条件筛选（不设「全部」，未选中任何条件时直接展示全量）：
+         * 同一维度内取并集（OR），跨维度之间取交集（AND）。
+         */
+        fun matchesFilters(p: PhotoItem, filters: Set<PhotoFilter>): Boolean {
+            if (filters.isEmpty()) return true
+            val timeFilters = filters.filter { it.group == PhotoFilterGroup.TIME }
+            val locFilters = filters.filter { it.group == PhotoFilterGroup.LOCATION }
+            val timeOk = timeFilters.isEmpty() || timeFilters.any { it.matches(p) }
+            val locOk = locFilters.isEmpty() || locFilters.any { it.matches(p) }
+            return timeOk && locOk
+        }
+
+        /**
+         * 分面计数：计算某维度各选项数量时保留另一维度已选条件，便于预判组合结果数。
+         */
+        fun countsFor(items: List<PhotoItem>, active: Set<PhotoFilter>): Map<PhotoFilter, Int> {
+            val activeTime = active.filter { it.group == PhotoFilterGroup.TIME }
+            val activeLoc = active.filter { it.group == PhotoFilterGroup.LOCATION }
+            val counts = IntArray(entries.size)
+            for (p in items) {
+                val otherLocOk = activeLoc.isEmpty() || activeLoc.any { it.matches(p) }
+                val otherTimeOk = activeTime.isEmpty() || activeTime.any { it.matches(p) }
+                for ((idx, f) in entries.withIndex()) {
+                    val groupOk = if (f.group == PhotoFilterGroup.TIME) otherLocOk else otherTimeOk
+                    if (groupOk && f.matches(p)) counts[idx]++
+                }
+            }
+            return entries.indices.associate { entries[it] to counts[it] }
+        }
     }
 }
 

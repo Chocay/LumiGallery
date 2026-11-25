@@ -68,6 +68,14 @@ object GpsCluster {
 
         val isInferred: Boolean get() = this != ORIGINAL && this != NONE
         val isLow: Boolean get() = this == INTERP_LOW || this == EDGE_LOW
+
+        /** 逐条预览标签统一使用推断方法名称，仅靠标签颜色区分高/低置信 */
+        val methodLabel: String
+            get() = when (this) {
+                INTERP_LOW -> INTERP.label
+                EDGE_LOW -> EDGE.label
+                else -> label
+            }
     }
 
     enum class GapVerdict {

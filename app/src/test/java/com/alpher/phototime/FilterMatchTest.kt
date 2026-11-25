@@ -1,5 +1,6 @@
 package com.alpher.phototime
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,10 +43,11 @@ class FilterMatchTest {
     )
 
     @Test
-    fun all_matches_everything() {
-        assertTrue(PhotoFilter.ALL.matches(item()))
-        assertTrue(PhotoFilter.ALL.matches(item(exif = null, guess = null)))
-        assertTrue(PhotoFilter.ALL.matches(item(isVideo = true)))
+    fun empty_filter_set_matches_everything_and_no_all_enum() {
+        assertFalse(PhotoFilter.entries.any { it.label == "全部" })
+        assertTrue(PhotoFilter.matchesFilters(item(), emptySet()))
+        assertTrue(PhotoFilter.matchesFilters(item(exif = null, guess = null), emptySet()))
+        assertTrue(PhotoFilter.matchesFilters(item(isVideo = true), emptySet()))
     }
 
     @Test
@@ -104,5 +106,33 @@ class FilterMatchTest {
         )
         val visible = batch.filter { PhotoFilter.NO_GPS.matches(it) }
         assertTrue(visible.size == 1 && !visible[0].isVideo)
+    }
+
+    @Test
+    fun multi_filter_ors_within_group_and_intersects_across_groups() {
+        val noExifNoGps = item(exif = null, gps = false)
+        val noExifWithGps = item(exif = null, gps = true)
+        val inconsistentNoGps = item(exif = shot, modify = shot.plusHours(1), gps = false)
+        val ok = item(exif = shot, modify = shot, gps = true)
+
+        val bothMissing = setOf(PhotoFilter.NO_EXIF, PhotoFilter.NO_GPS)
+        assertTrue(PhotoFilter.matchesFilters(noExifNoGps, bothMissing))
+        assertFalse(PhotoFilter.matchesFilters(noExifWithGps, bothMissing))
+        assertFalse(PhotoFilter.matchesFilters(inconsistentNoGps, bothMissing))
+
+        // 同属时间维度的两个条件合并为 OR；再叠加上位置维度的 NO_GPS 则取交集
+        val timeOrAndNoGps = setOf(PhotoFilter.NO_EXIF, PhotoFilter.INCONSISTENT, PhotoFilter.NO_GPS)
+        assertTrue(PhotoFilter.matchesFilters(noExifNoGps, timeOrAndNoGps))
+        assertTrue(PhotoFilter.matchesFilters(inconsistentNoGps, timeOrAndNoGps))
+        assertFalse(PhotoFilter.matchesFilters(noExifWithGps, timeOrAndNoGps))
+        assertFalse(PhotoFilter.matchesFilters(ok, timeOrAndNoGps))
+
+        val counts = PhotoFilter.countsFor(
+            listOf(noExifNoGps, noExifWithGps, inconsistentNoGps, ok),
+            setOf(PhotoFilter.NO_GPS)
+        )
+        assertEquals(1, counts[PhotoFilter.NO_EXIF])
+        assertEquals(1, counts[PhotoFilter.INCONSISTENT])
+        assertEquals(2, counts[PhotoFilter.NO_GPS])
     }
 }

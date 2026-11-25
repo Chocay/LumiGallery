@@ -126,7 +126,7 @@ fun GpsConfigScreen(
         // ---- 分组 2：低置信选点参考 ----
         ParamGroupCard(
             title = "低置信选点参考",
-            subtitle = "绝不自动写入，仅在逐条预览和地图选点时提供建议坐标"
+            subtitle = "绝不自动写入，仅在写入预览和地图选点时提供建议坐标"
         ) {
             ParamSliderRow(
                 label = "双侧参考最长时间",
@@ -152,7 +152,7 @@ fun GpsConfigScreen(
             AppDivider(modifier = Modifier.padding(vertical = 4.dp))
             ParamSliderRow(
                 label = "同地点参考时长",
-                hint = "前后参考距离 ≤ ${GpsCluster.describeDistance(params.stayDiameter)} 时最长参考时间",
+                hint = "前后距离 ≤ ${GpsCluster.describeDistance(params.stayDiameter)} 时最长参考时间",
                 valueText = GpsCluster.describeGap(params.certainLowMaxSeconds),
                 value = (params.certainLowMaxSeconds / 3600).toFloat().coerceIn(12f, 48f),
                 valueRange = 12f..48f,

@@ -93,18 +93,8 @@ enum class GpsScope(val label: String) {
     ALL("全部相册")
 }
 
-private fun sourceBadge(s: GpsCluster.Source): String = when (s) {
-    GpsCluster.Source.STAY -> "共享"
-    GpsCluster.Source.INTERP -> "插值"
-    GpsCluster.Source.INTERP_LOW -> "插值?"
-    GpsCluster.Source.EDGE -> "外推"
-    GpsCluster.Source.EDGE_LOW -> "外推?"
-    GpsCluster.Source.ORIGINAL -> "原图"
-    GpsCluster.Source.NONE -> "跳过"
-}
-
 /**
- * 「补全拍摄位置」的参数面板：冷灰画布 + 14dp 圆角纯白卡片分组 + 0.5dp 分割线 + 46dp 按钮。
+ * 「推断位置」的参数与汇总面板：冷灰画布 + 14dp 圆角纯白卡片分组 + 0.5dp 分割线 + 46dp 按钮。
  */
 @Composable
 fun GpsSheet(
@@ -112,7 +102,6 @@ fun GpsSheet(
     summary: GpsSummary,
     params: GpsCluster.Params,
     onConfig: () -> Unit,
-    preview: List<GpsPreviewRow>,
     photoCount: Int,
     hasGpsCount: Int,
     videoCount: Int,
@@ -121,7 +110,6 @@ fun GpsSheet(
     allCount: Int,
     onScope: (GpsScope) -> Unit,
     working: Boolean,
-    onApply: () -> Unit,
     onPreview: () -> Unit,
     onDots: () -> Unit,
     dotCount: Int,
@@ -130,7 +118,7 @@ fun GpsSheet(
     val colors = AppColor.colors
     val staySegments = plan.segments.count { it.isStay }
     val moveSegments = plan.segments.size - staySegments
-    val toWrite = summary.writeable()
+    val totalMissing = summary.confident + summary.low + summary.none
 
     Column(
         Modifier
@@ -140,7 +128,7 @@ fun GpsSheet(
             .padding(horizontal = AppSize.pageMargin, vertical = AppSize.cardGap),
         verticalArrangement = Arrangement.spacedBy(AppSize.cardGap)
     ) {
-        // ---- 卡片 1：参照范围与基数 ----
+        // ---- 卡片 1：推算参考范围与样本基数 ----
         Column(
             Modifier
                 .fillMaxWidth()
@@ -148,16 +136,6 @@ fun GpsSheet(
                 .background(colors.surfaceCard)
                 .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
         ) {
-            Text(
-                "以带位置的照片为参考，按拍摄时间推算其余照片的位置。",
-                fontSize = AppText.Secondary,
-                lineHeight = AppText.SecondaryLine,
-                color = colors.text2
-            )
-            Spacer(Modifier.height(10.dp))
-            AppDivider()
-            Spacer(Modifier.height(10.dp))
-
             Text(
                 "推算参考范围",
                 fontSize = AppText.Primary,
@@ -177,14 +155,6 @@ fun GpsSheet(
                 ) { Text("全部相册 $allCount") }
             }
             Spacer(Modifier.height(8.dp))
-            Text(
-                if (scope == GpsScope.ALL) "自动合并全部相册中的原图定位参考（截屏与社交目录除外）"
-                else "仅参考当前相册，避免跨相册误判",
-                fontSize = AppText.Micro,
-                lineHeight = AppText.MicroLine,
-                color = colors.text3
-            )
-            Spacer(Modifier.height(4.dp))
             Text(
                 buildString {
                     append("${scope.label} $photoCount 张 · $hasGpsCount 张带坐标")
@@ -239,33 +209,17 @@ fun GpsSheet(
             )
         }
 
-        // ---- 统计网格（2×2 独立白卡） ----
+        // ---- 重组后的统计网格（2×2 独立白卡：待补全总量 + 三档分布） ----
         Row(horizontalArrangement = Arrangement.spacedBy(AppSize.cardGap), modifier = Modifier.fillMaxWidth()) {
-            Metric(
-                "预计写入",
-                "$toWrite", "张", Modifier.weight(1f)
-            )
-            Metric("无法推算（保持为空）", "${summary.none}", "张", Modifier.weight(1f))
+            Metric("待补全合计", "$totalMissing", "张", Modifier.weight(1f))
+            Metric("自动推断", "${summary.confident}", "张", Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(AppSize.cardGap), modifier = Modifier.fillMaxWidth()) {
-            Metric("同地点共用", "${summary.stay}", "张", Modifier.weight(1f))
-            Metric("步行范围推算", "${summary.interp}", "张", Modifier.weight(1f))
+            Metric("低置信建议", "${summary.low}", "张", Modifier.weight(1f))
+            Metric("暂无参考", "${summary.none}", "张", Modifier.weight(1f))
         }
 
-        if (summary.edge > 0 || summary.low > 0) {
-            Text(
-                buildString {
-                    if (summary.edge > 0) append("${summary.edge} 张仅单侧有参考")
-                    if (summary.edge > 0 && summary.low > 0) append("；")
-                    if (summary.low > 0) append("${summary.low} 张低置信仅支持在逐条预览中手动选点")
-                },
-                style = AppTnum.secondary,
-                color = colors.text3,
-                modifier = Modifier.padding(horizontal = 2.dp)
-            )
-        }
-
-        // ---- 卡片 3：分段与前几项预览 ----
+        // ---- 卡片 3：轨迹分段与推断构成 ----
         Column(
             Modifier
                 .fillMaxWidth()
@@ -274,99 +228,26 @@ fun GpsSheet(
                 .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
         ) {
             Text(
-                "共识别 ${plan.segments.size} 个区域（$staySegments 处停留、$moveSegments 段移动）",
+                "轨迹识别：${plan.segments.size} 个区域（$staySegments 处停留 · $moveSegments 段移动）",
                 style = AppTnum.primary,
                 fontWeight = FontWeight.Medium,
                 color = colors.text1
             )
-            if (plan.segments.isEmpty()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "缺少带位置的照片，无法推算",
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
-                    color = colors.text3
-                )
-            }
-
-            if (preview.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                AppDivider()
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "推算结果预览",
-                        fontSize = AppText.Primary,
-                        lineHeight = AppText.PrimaryLine,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.text1,
-                        modifier = Modifier.weight(1f)
-                    )
-                    AppTextLink(
-                        text = "逐条预览",
-                        showChevron = true,
-                        onClick = onPreview
-                    )
-                }
+            if (summary.confident > 0 || plan.untimedCount > 0) {
                 Spacer(Modifier.height(6.dp))
-                preview.forEachIndexed { idx, row ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                row.name,
-                                fontSize = AppText.Primary,
-                                lineHeight = AppText.PrimaryLine,
-                                color = colors.text1,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                row.detail ?: "",
-                                fontSize = AppText.Secondary,
-                                lineHeight = AppText.SecondaryLine,
-                                color = colors.text3,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        row.accuracyMeters?.let { acc ->
-                            Text(
-                                "±${GpsCluster.describeDistance(acc)}",
-                                style = AppTnum.micro,
-                                color = colors.text3,
-                                modifier = Modifier.padding(horizontal = 8.dp)
-                            )
-                        }
-                        AppBadge(
-                            sourceBadge(row.source),
-                            when {
-                                row.source.isLow -> BadgeKind.Warn
-                                row.source == GpsCluster.Source.NONE ||
-                                    row.source == GpsCluster.Source.ORIGINAL -> BadgeKind.Neutral
-                                else -> BadgeKind.Success
-                            }
-                        )
-                    }
-                    if (idx < preview.lastIndex) {
-                        AppDivider()
-                    }
-                }
-            }
-
-            if (summary.none > 0) {
-                Spacer(Modifier.height(8.dp))
                 Text(
                     buildString {
-                        append("${summary.none} 张无法推算，将保持为空")
+                        if (summary.confident > 0) {
+                            append("自动推断包含：同地点共用 ${summary.stay} · 步行插值 ${summary.interp}")
+                            if (summary.edge > 0) append(" · 单侧外推 ${summary.edge}")
+                        }
                         if (plan.untimedCount > 0) {
-                            append("（其中 ${plan.untimedCount} 张缺少拍摄时间）")
+                            if (isNotEmpty()) append("；")
+                            append("${plan.untimedCount} 张缺少拍摄时间")
                         }
                     },
                     style = AppTnum.secondary,
-                    color = colors.text3
+                    color = colors.text2
                 )
             }
         }
@@ -381,13 +262,9 @@ fun GpsSheet(
         )
 
         AppButton(
-            text = when {
-                working -> "正在写入…"
-                toWrite == 0 -> "没有可补全的照片"
-                else -> "写入 $toWrite 张"
-            },
-            onClick = onApply,
-            enabled = toWrite > 0 && !working,
+            text = if (totalMissing > 0) "写入预览（$totalMissing 张）" else "没有缺位置的照片",
+            onClick = onPreview,
+            enabled = totalMissing > 0 && !working,
             style = AppButtonStyle.Primary,
             fillWidth = true
         )

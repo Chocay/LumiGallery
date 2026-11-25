@@ -366,6 +366,9 @@ fun MapStage(
     val chevronGapPx = with(density) { 88.dp.toPx() }
     val chevronEndMarginPx = with(density) { 30.dp.toPx() }
     val chevronPinClearPx = with(density) { 26.dp.toPx() }
+    val trailHaloPx = with(density) { 6.5.dp.toPx() }
+    val trailSolidPx = with(density) { 4.dp.toPx() }
+    val trailBrokenPx = with(density) { 2.5.dp.toPx() }
     fun updateCorridorChevronFrame(map: AMap, phase: Float) {
         if (corridorSegments.isEmpty()) return
         val proj = runCatching { map.projection }.getOrNull() ?: return
@@ -447,6 +450,7 @@ fun MapStage(
 
     // 在 composable 作用域里读出来，update 回调才会跟着重组触发
     val sat = satellite
+    val isDarkMap = AppColor.colors.isDark
     val pickPoint = picked
 
     // 沿有向连线持续流动的动态尖角动画：仅在走廊或停留簇连线可见且地图就绪时驱动
@@ -602,6 +606,7 @@ fun MapStage(
                     val sub = when {
                         pickingMode -> "点击地图选择拍摄位置"
                         dots != null -> "点击地图标记可查看对应时段"
+                        !trail.none() -> trail?.title?.takeIf { it.isNotBlank() } ?: "点击停留点可查看照片"
                         else -> null
                     }
                     sub?.let {
@@ -922,16 +927,33 @@ fun MapStage(
                                                 pts: List<LatLng>,
                                                 color: Int,
                                                 width: Float,
-                                                dotted: Boolean
+                                                dotted: Boolean,
+                                                haloColor: Int? = null
                                             ) {
                                                 if (pts.size < 2) return
                                                 val head = if (grow && pts.size > 4) pts.subList(0, 2)
                                                 else pts
-                                                val poly = map.addPolyline(
-                                                    PolylineOptions().addAll(ArrayList(head))
-                                                        .color(color).width(width)
-                                                        .setDottedLine(dotted)
-                                                )
+                                                val halo = if (haloColor != null) {
+                                                    map.addPolyline(
+                                                        PolylineOptions().addAll(ArrayList(head))
+                                                            .color(haloColor)
+                                                            .width(trailHaloPx)
+                                                            .lineCapType(PolylineOptions.LineCapType.LineCapRound)
+                                                            .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
+                                                            .zIndex(0.2f)
+                                                    )
+                                                } else null
+                                                val opts = PolylineOptions().addAll(ArrayList(head))
+                                                    .color(color)
+                                                    .width(width)
+                                                    .lineCapType(PolylineOptions.LineCapType.LineCapRound)
+                                                    .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
+                                                    .zIndex(if (dotted) 0.3f else 0.4f)
+                                                if (dotted) {
+                                                    opts.setDottedLine(true)
+                                                        .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_CIRCLE)
+                                                }
+                                                val poly = map.addPolyline(opts)
                                                 if (grow && pts.size > 4) {
                                                     growJob?.cancel()
                                                     growJob = scope.launch {
@@ -940,16 +962,17 @@ fun MapStage(
                                                             delay(45)
                                                             val n = (pts.size * (i + 1) / steps)
                                                                 .coerceIn(2, pts.size)
+                                                            val subPts = ArrayList(pts.subList(0, n))
                                                             runCatching {
-                                                                poly.points =
-                                                                    ArrayList(pts.subList(0, n))
+                                                                halo?.points = subPts
+                                                                poly.points = subPts
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
-                                            solidRuns.forEach { drawRun(it, LEG_SOLID, 9f, false) }
-                                            brokenRuns.forEach { drawRun(it, LEG_BROKEN, 4f, true) }
+                                            solidRuns.forEach { drawRun(it, LEG_SOLID, trailSolidPx, false, LEG_SOLID_HALO) }
+                                            brokenRuns.forEach { drawRun(it, LEG_BROKEN, trailBrokenPx, true) }
                                             if (grow) grewOnce = true
 
                                             stops.forEachIndexed { i, st ->
@@ -966,6 +989,7 @@ fun MapStage(
                                                     .position(pos)
                                                     .title("${i + 1}. ${TrailTrack.caption(st)}")
                                                     .snippet(first.name)
+                                                    .zIndex(if (i == 0 || i == stops.lastIndex) 2f else 1f)
                                                     .anchor(0.5f, 0.5f)
                                                 stopMarkerIcon(
                                                     color,
@@ -1401,8 +1425,11 @@ fun MapStage(
                                 drawnKey = print
                                 prepared = true
                             }
-                            map.mapType =
-                                if (sat) AMap.MAP_TYPE_SATELLITE else AMap.MAP_TYPE_NORMAL
+                            map.mapType = when {
+                                sat -> AMap.MAP_TYPE_SATELLITE
+                                isDarkMap -> AMap.MAP_TYPE_NIGHT
+                                else -> AMap.MAP_TYPE_NORMAL
+                            }
                         }
                     )
                     // ---- 淡入遮罩 ----
@@ -1437,27 +1464,64 @@ fun MapStage(
             ) {
                 Column {
                     AppDivider()
-                    Row(
+                    Column(
                         Modifier
                             .navigationBarsPadding()
-                            .padding(horizontal = AppSize.cardPadH, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                trail?.summary ?: "",
-                                style = AppTnum.primary,
-                                fontWeight = FontWeight.Medium,
-                                color = appColors.text1
-                            )
-                            Text(
-                                trail?.spanText ?: "",
-                                style = AppTnum.micro,
-                                color = appColors.text3
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    trail?.summary ?: "",
+                                    style = AppTnum.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = appColors.text1,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    trail?.spanText ?: "",
+                                    style = AppTnum.micro,
+                                    color = appColors.text3,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            }
+                            if (onExportGpx != null) {
+                                Spacer(Modifier.width(10.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(AppRadius.icon))
+                                        .background(appColors.surfaceCard)
+                                        .border(0.5.dp, appColors.line, RoundedCornerShape(AppRadius.icon))
+                                        .clickable(onClick = onExportGpx)
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "导出 GPX",
+                                        fontSize = AppText.Secondary,
+                                        lineHeight = AppText.SecondaryLine,
+                                        fontWeight = FontWeight.Medium,
+                                        color = appColors.primary
+                                    )
+                                }
+                            }
                         }
-                        if (onExportGpx != null) {
-                            AppTextLink("导出 GPX", onClick = onExportGpx)
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TrailLegendDot(androidx.compose.ui.graphics.Color(STOP_START), "起点")
+                            TrailLegendDot(androidx.compose.ui.graphics.Color(STOP_MID), "途经")
+                            TrailLegendDot(androidx.compose.ui.graphics.Color(STOP_END), "终点")
+                            Spacer(Modifier.weight(1f))
+                            TrailLegendLine(dashed = false, label = "连续")
+                            if ((trail?.gapCount ?: 0) > 0) {
+                                TrailLegendLine(dashed = true, label = "断开")
+                            }
                         }
                     }
                 }
@@ -2016,16 +2080,17 @@ private val RING_CONTEXT = 0xFFBFC6D2.toInt()
 // ------------------------------------------------------------------ 地图足迹
 
 /** 足迹停留点的边长（dp）。一条足迹可能几十处，太大就糊成一片 */
-private const val STOP_MARKER_DP = 26
+private const val STOP_MARKER_DP = 28
 
-/** 线段颜色：实线 = 这一段是连续的；虚线 = 时间或距离过长，中间没拍 */
-private val LEG_SOLID = 0xFF1B7F4B.toInt()
-private val LEG_BROKEN = 0xFF8A909C.toInt()
+/** 线段颜色（与 Minimalist 主题色对齐）：实线 = 连续路程（带白描边增强深/浅底图可读性），虚线 = 时间或距离过长断开 */
+private val LEG_SOLID = 0xDD2F6BFF.toInt()
+private val LEG_SOLID_HALO = 0xB8FFFFFF.toInt()
+private val LEG_BROKEN = 0xA88A9099.toInt()
 
-/** 停留点颜色：绿 = 起点、蓝 = 途经、红 = 终点 */
-private val STOP_START = 0xFF1B7F4B.toInt()
-private val STOP_MID = 0xFF1565C0.toInt()
-private val STOP_END = 0xFFC62828.toInt()
+/** 停留点颜色（同步 Theme 状态色）：绿 = 起点、蓝 = 途经、红 = 终点 */
+private val STOP_START = 0xFF16794B.toInt()
+private val STOP_MID = 0xFF2F6BFF.toInt()
+private val STOP_END = 0xFFC42B2B.toInt()
 
 /**
  * 足迹的停留点：一个圆点 + 白边，同一处有几张就把数字写在里面。
@@ -2045,6 +2110,49 @@ private val stopIconCache = HashMap<String, BitmapDescriptor?>()
 private fun stopMarkerIcon(color: Int, count: Int, sizePx: Int): BitmapDescriptor? =
     stopIconCache.getOrPut("$color|$count|$sizePx") { buildStopMarkerIcon(color, count, sizePx) }
 
+@Composable
+private fun TrailLegendDot(color: androidx.compose.ui.graphics.Color, label: String) {
+    val appColors = AppColor.colors
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(color)
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(label, fontSize = AppText.Micro, lineHeight = AppText.MicroLine, color = appColors.text3)
+    }
+}
+
+@Composable
+private fun TrailLegendLine(dashed: Boolean, label: String) {
+    val appColors = AppColor.colors
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (dashed) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                repeat(3) {
+                    Box(
+                        Modifier
+                            .size(width = 4.dp, height = 2.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(androidx.compose.ui.graphics.Color(LEG_BROKEN))
+                    )
+                }
+            }
+        } else {
+            Box(
+                Modifier
+                    .size(width = 14.dp, height = 3.dp)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(androidx.compose.ui.graphics.Color(LEG_SOLID))
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(label, fontSize = AppText.Micro, lineHeight = AppText.MicroLine, color = appColors.text3)
+    }
+}
+
 private fun buildStopMarkerIcon(color: Int, count: Int, sizePx: Int): BitmapDescriptor? =
     runCatching {
         if (sizePx <= 0) return@runCatching null
@@ -2054,20 +2162,22 @@ private fun buildStopMarkerIcon(color: Int, count: Int, sizePx: Int): BitmapDesc
         val cx = sizePx / 2f
         val cy = sizePx / 2f
         p.style = Paint.Style.FILL
-        p.color = 0xFFFFFFFF.toInt()
-        c.drawCircle(cx, cy, sizePx * 0.46f, p)
+        p.color = 0x29000000
+        c.drawCircle(cx, cy + sizePx * 0.04f, sizePx * 0.44f, p)
+        p.color = 0xFFFDFDFE.toInt()
+        c.drawCircle(cx, cy, sizePx * 0.43f, p)
         p.color = color
-        c.drawCircle(cx, cy, sizePx * 0.36f, p)
+        c.drawCircle(cx, cy, sizePx * 0.34f, p)
         p.color = 0xFFFFFFFF.toInt()
         p.textAlign = Paint.Align.CENTER
-        p.isFakeBoldText = true
+        p.isFakeBoldText = false
         if (count > 1) {
-            // 两位数缩一点字号，否则会顶出圆外
-            p.textSize = if (count > 9) sizePx * 0.34f else sizePx * 0.42f
+            // 两位数略收字号，保持简洁不拥挤
+            p.textSize = if (count > 9) sizePx * 0.31f else sizePx * 0.38f
             val baseline = cy - (p.descent() + p.ascent()) / 2f
             c.drawText(count.toString(), cx, baseline, p)
         } else {
-            c.drawCircle(cx, cy, sizePx * 0.10f, p)
+            c.drawCircle(cx, cy, sizePx * 0.095f, p)
         }
         BitmapDescriptorFactory.fromBitmap(out)
     }.getOrNull()

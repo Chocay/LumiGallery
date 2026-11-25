@@ -69,9 +69,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -93,9 +91,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Scaffold
 import androidx.compose.ui.graphics.Color
@@ -652,7 +651,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     /** 待确认「彻底删除」的那一批；非 null = 确认框开着 */
     var purgePending by remember { mutableStateOf<List<TrashBin.Entry>?>(null) }
     /** 「写入位置」是改原图文件，落盘前必须问一次 */
-    var gpsWriteConfirm by remember { mutableStateOf(false) }
     var exportingSamples by remember { mutableStateOf(false) }
     /** 位置样本导出完成后的弹窗数据（含 MediaStore Uri，支持直接系统分享） */
     var exportedSampleNotice by remember { mutableStateOf<Pair<LocationSampleExport.Result, TrailFile.Saved>?>(null) }
@@ -1165,77 +1163,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         gpsScope = s
         gpsPlanJob?.cancel()
         if (gpsPlan != null) gpsPlan = buildGpsPlan(gpsParams)
-    }
-
-    /**
-     * 真正会自动写入的那些 = 当前列表 ∩ 推断成功 ∩ 非低置信。
-     */
-    fun gpsTargets(
-        plan: GpsCluster.Plan,
-        scopeItems: List<PhotoItem>
-    ): List<Pair<PhotoItem, GpsCluster.Fix>> = scopeItems.mapNotNull { item ->
-        val fix = plan.byKey[item.path] ?: return@mapNotNull null
-        if (!fix.willWrite()) return@mapNotNull null
-        item to fix
-    }
-
-    fun runGpsFill(scopeItems: List<PhotoItem>) {
-        val plan = gpsPlan ?: return
-        val targets = gpsTargets(plan, scopeItems)
-            .map { (item, fix) ->
-                // 地图上手动拖过的位置优先 —— 那是用户对着参考照片看过的判断，
-                // 比按时间插出来的点可信；误差也就不再适用
-                val moved = gpsOverrides[item.path]
-                if (moved != null) {
-                    item to fix.copy(geo = moved, accuracyMeters = null, detail = "手动调整")
-                } else {
-                    item to fix
-                }
-            }
-        if (targets.isEmpty()) return
-        gpsWorking = true
-        progressTitle = "正在写入位置"
-        progressDone = 0
-        progressTotal = targets.size
-        scope.launch {
-            val out = GpsFixer.apply(ctx, targets) { done, total ->
-                // 回调在 IO 线程，写 Compose 状态必须回主线程
-                mainHandler.post { progressDone = done; progressTotal = total }
-            }
-            // 写成功的就地更新内存模型，省掉一次全量重扫（重扫要重读几千个 EXIF）
-            for (r in out.results) {
-                val g = r.geo
-                if (!r.ok || g == null) continue
-                val idx = photos.indexOfFirst { it.path == r.path }
-                if (idx < 0) continue
-                val p = photos[idx]
-                photos[idx] = p.copy(
-                    hasGps = true,
-                    // 用实际写进去的那串（含 ;ACC= 误差），详情页马上就能显示「位置误差」
-                    params = p.params.copy(
-                        lat = g.lat,
-                        lon = g.lon,
-                        gpsSource = r.marker ?: r.source.tag
-                    )
-                )
-            }
-            gpsWorking = false
-            saveCache()
-            // 清零，否则下一次「给单张设位置」会误弹出上次批量的进度框
-            progressTotal = 0
-            // 写成功的那批现在有坐标了，计划必须重算（而不是置空 ——
-            // 置空会让退回去的补全面板停在「正在计算…」）
-            refreshGpsPlan()
-            // 批量写完全部退出补全面板：留在逐条预览上没有意义
-            popTo(AppRoute.GPS)
-            // 全成功只 toast；有失败才弹窗说明（媒体库没刷上只记 logcat，不打扰用户）
-            if (out.fail == 0) {
-                toast("已写入 ${out.ok} 张的位置")
-            } else {
-                // toast 只有一两行，能看清的只有结论；失败清单留给诊断页
-                message = "写入 ${out.ok} 张，失败 ${out.fail} 张"
-            }
-        }
     }
 
     /**
@@ -3021,7 +2948,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         // 换成普通页面，返回时它一直在，不存在重新进场。
                         val plan = gpsPlan
                         if (plan == null) {
-                            PanelScaffold(title = "补全位置", onBack = { back() }) {
+                            PanelScaffold(title = "推断位置", onBack = { back() }) {
                                 Text(
                                     "正在计算…",
                                     fontSize = AppText.Secondary,
@@ -3048,18 +2975,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 summary = summary,
                                 params = gpsParams,
                                 onConfig = { go(AppRoute.GPS_CONFIG) },
-                                // 只预览「会被写进去」的那些，原图、低置信和推不出来的都跳过
-                                preview = gpsTargets(plan, ordered)
-                                    .take(4)
-                                    .map { (item, fix) ->
-                                        GpsPreviewRow(
-                                            name = item.name,
-                                            time = item.exifTime,
-                                            source = fix.source,
-                                            detail = fix.detail,
-                                            accuracyMeters = fix.accuracyMeters
-                                        )
-                                    },
                                 photoCount = sampleBase.count { !it.isVideo },
                                 hasGpsCount = sampleBase.count { !it.isVideo && it.params.hasGps },
                                 videoCount = sampleBase.count { it.isVideo },
@@ -3073,8 +2988,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                     if (s == GpsScope.ALL && !loadedAll && !loadingAlbum) syncAlbums(albums, markAllLoaded = true)
                                 },
                                 working = gpsWorking,
-                                // 写入会改原图文件，先弹确认框（面板上的 N 张只是"预计"，以确认框里的为准）
-                                onApply = { gpsWriteConfirm = true },
                                 onPreview = { go(AppRoute.PREVIEW) },
                                 onDots = { openGpsDots() },
                                 dotCount = dotCount,
@@ -3265,12 +3178,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         if (selectionMode) {
                                             val allSelected = ordered.isNotEmpty() &&
                                                 ordered.all { it.path in selection }
-                                            AppTopBarIconButton(onClick = { selectAllVisible(!allSelected) }) {
-                                                ChecklistIcon(
-                                                    allSelected = allSelected,
-                                                    tint = if (allSelected) appColors.primary else appColors.text1
-                                                )
-                                            }
+                                            AppTopBarTextAction(
+                                                text = if (allSelected) "取消全选" else "全选",
+                                                onClick = { selectAllVisible(!allSelected) }
+                                            )
                                         } else {
                                             if (album != null) {
                                                 Box {
@@ -3279,10 +3190,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         enabled = albumPhotos.isNotEmpty() && !applying && !renaming && !gpsWorking,
                                                         color = appColors.text1,
                                                         leadingIcon = {
-                                                            Icon(
-                                                                Icons.Filled.LocationOn,
-                                                                contentDescription = null,
-                                                                modifier = Modifier.size(16.dp)
+                                                            LocationOutlineIcon(
+                                                                tint = if (albumPhotos.isNotEmpty() && !applying && !renaming && !gpsWorking)
+                                                                    appColors.text1 else appColors.text4
                                                             )
                                                         },
                                                         onClick = { locMenuOpen = true }
@@ -3292,7 +3202,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         onDismissRequest = { locMenuOpen = false }
                                                     ) {
                                                         AppDropdownMenuItem(
-                                                            text = "查看地图足迹",
+                                                            text = "地图足迹",
                                                             enabled = albumPhotos.any { it.params.hasGps },
                                                             onClick = {
                                                                 locMenuOpen = false
@@ -3304,8 +3214,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                             }
                                                         )
                                                         AppDropdownMenuItem(
-                                                            text = "补全拍摄位置",
-                                                            enabled = albumPhotos.any { it.params.hasGps } && !gpsWorking,
+                                                            text = "推断位置",
+                                                            enabled = albumPhotos.any { !it.isVideo } && !gpsWorking,
                                                             onClick = {
                                                                 locMenuOpen = false
                                                                 openGpsSheet()
@@ -3313,7 +3223,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         )
                                                         AppDropdownDivider()
                                                         AppDropdownMenuItem(
-                                                            text = "清除本相册的位置",
+                                                            text = "清除位置",
                                                             danger = true,
                                                             enabled = !gpsWorking,
                                                             onClick = {
@@ -3372,10 +3282,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                 }
                                             } else {
                                                 AppTopBarIconButton(onClick = { go(AppRoute.SETTINGS) }) {
-                                                    Icon(
-                                                        Icons.Filled.Settings,
-                                                        contentDescription = "设置"
-                                                    )
+                                                    SettingsOutlineIcon(tint = appColors.text1)
                                                 }
                                             }
                                         }
@@ -3937,49 +3844,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         )
     }
 
-    // ---- 批量写入位置确认 ----
-    if (gpsWriteConfirm) {
-        val plan = gpsPlan
-        val willWrite = if (plan == null) emptyList()
-        else gpsTargets(plan, ordered)
-        val moved = willWrite.count { gpsOverrides[it.first.path] != null }
-        AppAlertDialog(
-            onDismissRequest = { gpsWriteConfirm = false },
-            title = { Text("写入 ${willWrite.size} 张照片的位置？") },
-            text = {
-                Column {
-                    Text("仅更新文件中的位置信息，不修改拍摄与修改时间。")
-                    if (moved > 0) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "其中 $moved 张使用地图手动调整的位置。",
-                            style = AppTnum.secondary,
-                            color = appColors.text3
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                AppButton(
-                    text = "写入",
-                    onClick = {
-                        gpsWriteConfirm = false
-                        runGpsFill(ordered)
-                    },
-                    fillWidth = true
-                )
-            },
-            dismissButton = {
-                AppButton(
-                    text = "取消",
-                    onClick = { gpsWriteConfirm = false },
-                    style = AppButtonStyle.Secondary,
-                    fillWidth = true
-                )
-            }
-        )
-    }
-
     // ---- 删除确认 ----
     deletePending?.let { list ->
         val n = list.size
@@ -4229,50 +4093,56 @@ private fun FilterBar(
     }
 }
 
-/**
- * 「全选」用的清单图标：三行，每行一个勾 + 一条横线。
- *
- * 核心图标集里没有 checklist，为了一个图标引整个 extended 包不划算，
- * 这里直接画。颜色由外面传：[allSelected] 时给主色，否则给普通前景色。
- */
+/** 极简线性定位图标：统一轻量圆角描边风格，适配顶栏操作 */
 @Composable
-private fun ChecklistIcon(allSelected: Boolean, tint: Color) {
-    Canvas(
-        Modifier
-            .size(24.dp)
-            .semantics {
-                contentDescription = if (allSelected) "取消全选" else "全选"
-            }
-    ) {
-        val w = size.width
-        val h = size.height
-        val sw = w * 0.085f
-        listOf(0.26f, 0.50f, 0.74f).forEach { f ->
-            val y = h * f
-            // ✓
-            drawLine(
-                color = tint,
-                start = Offset(w * 0.08f, y),
-                end = Offset(w * 0.19f, y + h * 0.09f),
-                strokeWidth = sw,
-                cap = StrokeCap.Round
+private fun LocationOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(16.dp)) {
+    Canvas(modifier) {
+        val s = size.minDimension
+        val cx = size.width / 2f
+        val r = s * 0.31f
+        val cy = s * 0.39f
+        val pin = Path().apply {
+            moveTo(cx, s * 0.89f)
+            cubicTo(cx - r * 0.42f, s * 0.68f, cx - r, cy + r * 0.55f, cx - r, cy)
+            arcTo(
+                androidx.compose.ui.geometry.Rect(cx - r, cy - r, cx + r, cy + r),
+                180f, 180f, false
             )
-            drawLine(
-                color = tint,
-                start = Offset(w * 0.19f, y + h * 0.09f),
-                end = Offset(w * 0.38f, y - h * 0.10f),
-                strokeWidth = sw,
-                cap = StrokeCap.Round
-            )
-            // 横线
-            drawLine(
-                color = tint,
-                start = Offset(w * 0.48f, y),
-                end = Offset(w * 0.92f, y),
-                strokeWidth = sw,
-                cap = StrokeCap.Round
-            )
+            cubicTo(cx + r, cy + r * 0.55f, cx + r * 0.42f, s * 0.68f, cx, s * 0.89f)
+            close()
         }
+        val sw = (s * 0.105f).coerceAtLeast(1.5f)
+        drawPath(pin, color = tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawCircle(color = tint, radius = s * 0.11f, center = Offset(cx, cy), style = Stroke(width = sw))
+    }
+}
+
+/** 极简线性设置图标：圆润六齿极简轮廓，替换厚重实心齿轮 */
+@Composable
+private fun SettingsOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
+    Canvas(modifier) {
+        val s = size.minDimension
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val sw = (s * 0.082f).coerceAtLeast(1.6f)
+        val innerR = s * 0.15f
+        val baseR = s * 0.31f
+        val tipR = s * 0.40f
+        drawCircle(color = tint, radius = innerR, center = Offset(cx, cy), style = Stroke(width = sw))
+        val teeth = 6
+        val gear = Path().apply {
+            val steps = teeth * 4
+            for (i in 0 until steps) {
+                val a = (i.toDouble() / steps) * 2.0 * kotlin.math.PI - kotlin.math.PI / 2.0
+                val phase = i % 4
+                val rr = if (phase == 0 || phase == 1) tipR else baseR
+                val x = cx + (rr * kotlin.math.cos(a)).toFloat()
+                val y = cy + (rr * kotlin.math.sin(a)).toFloat()
+                if (i == 0) moveTo(x, y) else lineTo(x, y)
+            }
+            close()
+        }
+        drawPath(gear, color = tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
@@ -4447,14 +4317,13 @@ private fun PanelScaffold(
     }
 }
 
-/** 补全位置的全屏页：参数、预览、落点、写入都在这一页里，不再从底部升起 */
+/** 「推断位置」全屏页：参考范围、参数配置、统计汇总与写入预览入口 */
 @Composable
 private fun GpsPanelScreen(
     plan: GpsCluster.Plan,
     summary: GpsSummary,
     params: GpsCluster.Params,
     onConfig: () -> Unit,
-    preview: List<GpsPreviewRow>,
     photoCount: Int,
     hasGpsCount: Int,
     videoCount: Int,
@@ -4463,7 +4332,6 @@ private fun GpsPanelScreen(
     allCount: Int,
     onScope: (GpsScope) -> Unit,
     working: Boolean,
-    onApply: () -> Unit,
     onPreview: () -> Unit,
     onDots: () -> Unit,
     dotCount: Int,
@@ -4471,9 +4339,7 @@ private fun GpsPanelScreen(
     onBack: () -> Unit
 ) {
     PanelScaffold(
-        // 标题只留四个字，副标题整行去掉：规则说明在正文第一句里，参数改完立即重算是默认行为，
-        // 不用每页都写一遍
-        title = "补全位置",
+        title = "推断位置",
         subtitle = null,
         onBack = onBack
     ) {
@@ -4482,7 +4348,6 @@ private fun GpsPanelScreen(
             summary = summary,
             params = params,
             onConfig = onConfig,
-            preview = preview,
             photoCount = photoCount,
             hasGpsCount = hasGpsCount,
             videoCount = videoCount,
@@ -4491,7 +4356,6 @@ private fun GpsPanelScreen(
             allCount = allCount,
             onScope = onScope,
             working = working,
-            onApply = onApply,
             onPreview = onPreview,
             onDots = onDots,
             dotCount = dotCount,

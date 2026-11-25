@@ -1113,7 +1113,7 @@ private fun GaugeCard(params: ShootingParams, modifier: Modifier = Modifier) {
                         cell.value,
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Bold,
                         style = AppTnum.style,
                         color = colors.text1,
                         maxLines = 1,
@@ -1231,6 +1231,7 @@ private fun TimeTile(
                     old.format(DATE_FMT),
                     fontSize = AppText.Primary,
                     lineHeight = AppText.PrimaryLine,
+                    fontWeight = FontWeight.Bold,
                     style = AppTnum.style,
                     color = colors.text1,
                     maxLines = 1
@@ -1240,6 +1241,7 @@ private fun TimeTile(
                     old.format(CLOCK_FMT),
                     fontSize = AppText.Primary,
                     lineHeight = AppText.PrimaryLine,
+                    fontWeight = FontWeight.Bold,
                     style = AppTnum.style,
                     color = colors.text3,
                     maxLines = 1

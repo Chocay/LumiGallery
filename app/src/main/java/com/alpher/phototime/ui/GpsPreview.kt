@@ -453,7 +453,7 @@ fun GpsPreviewScreen(
             },
             title = {
                 Text(
-                    if (selecting) "已选 ${selected.size} 项" else "逐条预览",
+                    if (selecting) "已选 ${selected.size} 项" else "写入预览",
                     fontSize = AppText.Title,
                     lineHeight = AppText.TitleLine,
                     fontWeight = FontWeight.Medium,

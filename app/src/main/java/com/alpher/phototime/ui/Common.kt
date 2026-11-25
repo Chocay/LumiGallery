@@ -1210,7 +1210,7 @@ private fun TimeEntryRow(
                 enabled = enabled,
                 isError = isError,
                 placeholder = placeholder,
-                textStyle = AppTnum.primary,
+                textStyle = AppTnum.primary.copy(fontWeight = FontWeight.Bold),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                 modifier = Modifier.weight(1f)
             )

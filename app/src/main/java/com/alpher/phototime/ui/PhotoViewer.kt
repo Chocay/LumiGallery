@@ -1300,8 +1300,8 @@ private fun LocationCard(
                 if (!known) {
                     Text(
                         "添加位置",
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine,
                         fontWeight = FontWeight.Medium,
                         color = colors.primary
                     )

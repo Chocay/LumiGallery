@@ -110,6 +110,26 @@ object GpsEvidence {
         val isEmpty: Boolean get() = refs.isEmpty() && contextRefs.isEmpty() && inferred == null
     }
 
+    private fun refPointOf(
+        key: String,
+        byKey: Map<String, GpsCluster.Sample>,
+        plan: GpsCluster.Plan
+    ): RefPoint? {
+        val s = byKey[key] ?: return null
+        // 坐标取 plan 里的 ORIGINAL 结果，和推断时用的锚点完全一致；
+        // sample.geo 只是兜底（样本被外部改过、plan 里查不到时）
+        val g = plan.byKey[key]?.geo ?: s.geo ?: return null
+        if (!g.isValid) return null
+        return RefPoint(
+            key = key,
+            wgs = g,
+            title = "参考照片",
+            snippet = "${timeLabel(s.time)} · ${Geo.format(g)}",
+            timeText = s.time?.format(CLOCK_FMT).orEmpty(),
+            epochSeconds = GpsCluster.epochSecondOf(s.time, s.offset)
+        )
+    }
+
     /**
      * 取某一张的推断依据。
      *
@@ -131,21 +151,7 @@ object GpsEvidence {
         val byKey = samples.associateBy { it.key }
         val targetSample = byKey[targetKey]
 
-        val allRefs = fix.refs.distinct().mapNotNull { key ->
-            val s = byKey[key] ?: return@mapNotNull null
-            // 坐标取 plan 里的 ORIGINAL 结果，和推断时用的锚点完全一致；
-            // sample.geo 只是兜底（样本被外部改过、plan 里查不到时）
-            val g = plan.byKey[key]?.geo ?: s.geo ?: return@mapNotNull null
-            if (!g.isValid) return@mapNotNull null
-            RefPoint(
-                key = key,
-                wgs = g,
-                title = "参考照片",
-                snippet = "${timeLabel(s.time)} · ${Geo.format(g)}",
-                timeText = s.time?.format(CLOCK_FMT).orEmpty(),
-                epochSeconds = GpsCluster.epochSecondOf(s.time, s.offset)
-            )
-        }
+        val allRefs = fix.refs.distinct().mapNotNull { refPointOf(it, byKey, plan) }
         val limit = maxRefs.coerceAtLeast(1)
         val refs = allRefs.take(limit)
 
@@ -275,6 +281,84 @@ object GpsEvidence {
             refCount = allRefs.size,
             timeText = timeLabel(targetSample?.time),
             refTruncated = allRefs.size > refs.size,
+            contextRefs = contextRefs
+        )
+    }
+
+    /**
+     * 汇总多选照片「设为相同地点」时全部所参考的定位照片（按照片 key 去重并按时间排序），
+     * 以及选区时间窗前后的外围参考照片。
+     */
+    fun forBatch(
+        targetKeys: List<String>,
+        name: String,
+        samples: List<GpsCluster.Sample>,
+        plan: GpsCluster.Plan,
+        params: GpsCluster.Params,
+        timeText: String = "同一地点"
+    ): Evidence {
+        val byKey = samples.associateBy { it.key }
+        val targetSet = targetKeys.toHashSet()
+        val dedupRefKeys = LinkedHashSet<String>()
+        targetKeys.forEach { key ->
+            plan.byKey[key]?.refs?.forEach { refKey ->
+                if (refKey !in targetSet) dedupRefKeys.add(refKey)
+            }
+        }
+        val allRefs = dedupRefKeys
+            .mapNotNull { refPointOf(it, byKey, plan) }
+            .sortedWith(
+                compareBy<RefPoint> { it.epochSeconds ?: Long.MAX_VALUE }
+                    .thenBy { it.key }
+            )
+        val coreKeys = allRefs.mapTo(HashSet()) { it.key }
+        val targetEpochs = targetKeys.mapNotNull { key ->
+            val s = byKey[key] ?: return@mapNotNull null
+            GpsCluster.epochSecondOf(s.time, s.offset)
+        }
+        val anchorEpochs = allRefs.mapNotNull { it.epochSeconds }
+        val spanEpochs = anchorEpochs + targetEpochs
+        val minEpoch = spanEpochs.minOrNull()
+        val maxEpoch = spanEpochs.maxOrNull()
+        val contextRefs = if (minEpoch != null && maxEpoch != null) {
+            nearbyAround(
+                targetKey = "",
+                minEpoch = minEpoch,
+                maxEpoch = maxEpoch,
+                candidates = samples.filter { it.isAnchorCandidate },
+                excludedKeys = coreKeys + targetSet,
+                maxTotal = params.nearbyContextMaxTotal,
+                maxWindowSeconds = maxOf(params.tBreakSeconds, 6 * 3600L),
+                geoOf = { s -> plan.byKey[s.key]?.geo ?: s.geo },
+                title = "外围参考照片"
+            )
+        } else {
+            emptyList()
+        }
+        val reason = when {
+            allRefs.isNotEmpty() ->
+                "已汇总所选 ${targetKeys.size} 张照片参考的 ${allRefs.size} 张定位照片（已去重）"
+            contextRefs.isNotEmpty() ->
+                "所选 ${targetKeys.size} 张照片暂无核心参考，已展示前后邻近参考照片"
+            else ->
+                "所选 ${targetKeys.size} 张照片前后暂无带坐标的参考照片，可直接在地图选点"
+        }
+        val batchKey = "batch:" + targetKeys.sorted().joinToString("|")
+        return Evidence(
+            targetKey = batchKey,
+            title = name,
+            subtitle = "$timeText · 批量选点",
+            sourceLabel = "设为相同地点",
+            stateLabel = "批量选点",
+            reason = reason,
+            refs = allRefs,
+            corridor = null,
+            inferred = null,
+            willWrite = true,
+            detail = reason,
+            refCount = allRefs.size,
+            refTruncated = false,
+            timeText = timeText,
             contextRefs = contextRefs
         )
     }

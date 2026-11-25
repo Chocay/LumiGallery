@@ -117,6 +117,13 @@ object Applier {
                 }
 
                 // ---- 2) 修改时间 → 文件 mtime ----
+                if (!step.writeExif && step.targetMtime != null && !item.isVideo) {
+                    // 仅修改「修改时间」而不写拍摄时间时，也要在改 mtime 前把原始数据备份写进 EXIF，
+                    // 否则用户改完修改时间后「恢复原始数据」入口不会出现；后面的 FileTimeSetter 会立即把 mtime 设成目标值。
+                    PtBackup.prepare(f.absolutePath)?.let { keep ->
+                        ExifOps.writeBackupComment(f.absolutePath, keep).getOrNull()
+                    }
+                }
                 if (step.targetMtime != null) {
                     val r = FileTimeSetter.set(f, step.targetMtime.toEpochMillis())
                     if (!r.ok) warns.add("文件修改时间未能修改")

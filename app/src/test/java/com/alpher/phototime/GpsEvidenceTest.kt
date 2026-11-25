@@ -268,4 +268,28 @@ class GpsEvidenceTest {
         val none = evidence("m2")!!
         assertEquals(GpsEvidence.CorridorKind.NONE, none.corridor?.kind)
     }
+
+    @Test
+    fun 批量设为相同地点时汇总所选照片的参考照片并去重() {
+        val list = listOf(
+            Sample("a", at(0), base),
+            Sample("m1", at(10), null),
+            Sample("b", at(20), east(1_500.0)),
+            Sample("m2", at(30), null),
+            Sample("c", at(40), east(2_500.0))
+        )
+        val plan = GpsCluster.plan(list, Params())
+        val ev = GpsEvidence.forBatch(
+            targetKeys = listOf("m1", "m2"),
+            name = "已选 2 张",
+            samples = list,
+            plan = plan,
+            params = Params(nearbyContextMaxTotal = 4)
+        )
+        // m1 参考 [a, b]，m2 参考 [b, c] -> 去重后应为 [a, b, c] 且按时间排序
+        assertEquals(listOf("a", "b", "c"), ev.refs.map { it.key })
+        assertEquals(3, ev.refCount)
+        assertFalse(ev.refTruncated)
+        assertTrue(ev.contextRefs.none { it.key in setOf("a", "b", "c", "m1", "m2") })
+    }
 }

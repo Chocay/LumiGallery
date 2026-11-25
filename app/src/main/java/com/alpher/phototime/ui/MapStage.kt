@@ -508,7 +508,9 @@ fun MapStage(
             // 目标照片：选点页从 photoPath 拿（evidence 可能为空），其余从 evidence / pin。
             picking?.photoPath?.let { add(it) }
             if (ev != null) {
-                add(ev.targetKey)
+                if (ev.targetKey.isNotBlank() && !ev.targetKey.startsWith("batch:")) {
+                    add(ev.targetKey)
+                }
                 ev.refs.forEach { add(it.key) }
                 ev.contextRefs.forEach { add(it.key) }
             }

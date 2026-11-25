@@ -1244,6 +1244,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             if (r.ok) {
                 // 这张刚有了坐标：预览里它不该再显示「会写入」，面板上的张数也要跟着变
                 refreshGpsPlan()
+                backupEpoch++
             }
             saveCache()
             if (r.ok && r.warning == null) {
@@ -1302,6 +1303,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             }
             gpsWorking = false
             positionBatch = null
+            if (ok > 0) backupEpoch++
             refreshGpsPlan()
             saveCache()
             message = when {
@@ -1368,6 +1370,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 progressDone = i + 1
             }
             gpsWorking = false
+            if (ok > 0) backupEpoch++
             refreshGpsPlan()
             saveCache()
             message = when {
@@ -1418,6 +1421,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 refreshGpsPlan()
                 // 手动拖出来的位置也跟着作废：锚点都变了，那个调整不再有意义
                 gpsOverrides.remove(item.path)
+                backupEpoch++
             }
             gpsWorking = false
             clearLocPending = null
@@ -1472,6 +1476,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 // 补全面板/落点预览都是按「谁有坐标」算的，刚清完旧结果全部作废后重算
                 refreshGpsPlan()
                 gpsDots = null
+                backupEpoch++
             }
             gpsWorking = false
             saveCache()
@@ -1601,19 +1606,31 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             return
         }
         val plan = gpsPlan ?: buildGpsPlan(gpsParams)
+        val samples = gpsSamples()
         val start = list.firstNotNullOfOrNull { plan.byKey[it.path]?.geo?.takeIf { g -> g.isValid } }
             ?: list.firstNotNullOfOrNull { item ->
                 item.params.lat?.let { la ->
                     item.params.lon?.let { lo -> GeoPoint(la, lo) }
                 }
             }
-            ?: gpsSamples().firstNotNullOfOrNull { it.geo }
+            ?: samples.firstNotNullOfOrNull { it.geo }
+        val batchTimeText = list.firstNotNullOfOrNull { it.displayTime }
+            ?.format(PICK_TIME_FMT)
+            ?.let { "$it · 共 ${list.size} 张" }
+            ?: "已选 ${list.size} 张 · 同一地点"
         positionTarget = null
-        gpsEvidence = null
         positionBatch = list
         positionAuto = start
         positionDraft = start
         positionHint = start
+        gpsEvidence = GpsEvidence.forBatch(
+            targetKeys = list.map { it.path },
+            name = "已选 ${list.size} 张",
+            samples = samples,
+            plan = plan,
+            params = gpsParams,
+            timeText = batchTimeText
+        )
         go(AppRoute.PICK)
     }
 
@@ -2324,6 +2341,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 )
             }
             saveCache()
+            if (r.results.any { it.ok && !it.unchanged }) backupEpoch++
             // 全成功只 toast：让用户为了「知道了」再点一下，纯粹是打断。
             // 有失败或警告才弹窗 —— 那类信息 toast 显示不下，也不能一闪而过。
             if (r.fail == 0 && r.warnCount == 0) {
@@ -2696,16 +2714,33 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         val target = positionTarget
                         val batch = positionBatch
                         if (batch != null) {
-                            // 批量模式：从逐条预览多选进来，给这一批选**同一处**。
-                            // 不开 evidence —— 那张图是"这一张凭什么这么推"的依据，
-                            // 对一批照片没有意义，叠上去只会干扰选点。
+                            // 批量模式：汇总并去重所选各张照片参考的定位照片，辅助用户判断共同地点
+                            val batchTimeText = batch.firstNotNullOfOrNull { it.displayTime }
+                                ?.format(PICK_TIME_FMT)
+                                ?.let { "$it · 共 ${batch.size} 张" }
+                                ?: "已选 ${batch.size} 张 · 同一地点"
                             MapStage(
                                 pin = null,
                                 onClose = { if (backStack.last() == AppRoute.PICK) back() },
+                                evidence = evidence,
+                                onOpenPhoto = { key -> openPhotoFromEvidence(key) },
+                                nearbyMaxTotal = gpsParams.nearbyContextMaxTotal,
+                                onNearbyMaxChange = { nextX ->
+                                    val nextParams = gpsParams.copy(nearbyContextMaxTotal = nextX)
+                                    gpsParams = nextParams
+                                    val plan = gpsPlan ?: buildGpsPlan(nextParams)
+                                    gpsEvidence = GpsEvidence.forBatch(
+                                        targetKeys = batch.map { it.path },
+                                        name = "已选 ${batch.size} 张",
+                                        samples = gpsSamples(),
+                                        plan = plan,
+                                        params = nextParams,
+                                        timeText = batchTimeText
+                                    )
+                                },
                                 picking = PickState(
                                     name = "已选 ${batch.size} 张",
-                                    timeText = batch.firstNotNullOfOrNull { it.exifTime }
-                                        ?.format(PICK_TIME_FMT) ?: "同一地点",
+                                    timeText = batchTimeText,
                                     photoPath = null,
                                     current = positionDraft,
                                     auto = positionAuto,

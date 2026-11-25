@@ -344,6 +344,18 @@ object ExifOps {
         }
     }
 
+    /**
+     * 仅把原始数据备份写进 `UserComment`（不改动拍摄时间与坐标），
+     * 供只修改文件修改时间、不走 [write] / [writeGps] 的场景使用。
+     */
+    fun writeBackupComment(path: String, backup: String): Result<Unit> = runCatching {
+        val e = ExifInterface(path)
+        e.setAttribute(ExifInterface.TAG_USER_COMMENT, backup)
+        e.saveAttributes()
+        PtBackup.decode(readRaw(path, ExifInterface.TAG_USER_COMMENT))
+            ?: throw java.io.IOException("原始数据备份写入未生效")
+    }
+
     /** 读坐标；顺带把来源标记带出来（原图是 `GPS`，推断的是 `INFERRED_*`） */
     fun readGps(path: String): Pair<GeoPoint, String?>? = runCatching {
         val e = ExifInterface(path)

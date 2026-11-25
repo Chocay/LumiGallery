@@ -418,6 +418,7 @@ fun GpsPreviewScreen(
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var sortMenuOpen by remember { mutableStateOf(false) }
+    var eachConfirmPending by remember { mutableStateOf<Pair<List<PhotoItem>, Int>?>(null) }
     fun exitSelection() {
         selecting = false
         selected = emptySet()
@@ -720,8 +721,7 @@ fun GpsPreviewScreen(
                                 enabled = ownCount > 0,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
-                                    exitSelection()
-                                    onSetEachLocation(chosen)
+                                    eachConfirmPending = chosen to ownCount
                                 }
                             )
                         }
@@ -729,6 +729,46 @@ fun GpsPreviewScreen(
                 }
             }
         }
+    }
+
+    eachConfirmPending?.let { (pendingItems, pendingOwnCount) ->
+        val skipCount = pendingItems.size - pendingOwnCount
+        AppAlertDialog(
+            onDismissRequest = { eachConfirmPending = null },
+            title = { Text("确认设为各自对应") },
+            text = {
+                Text(
+                    if (skipCount > 0) {
+                        "将为已选 ${pendingItems.size} 项中有推算位置的 $pendingOwnCount 张照片分别写入各自对应坐标（其余 $skipCount 张暂无对应位置将跳过），是否继续？"
+                    } else {
+                        "将为已选的 $pendingOwnCount 张照片分别写入各自对应的推算位置，是否继续？"
+                    },
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = colors.text2
+                )
+            },
+            confirmButton = {
+                AppButton(
+                    text = "确认写入",
+                    onClick = {
+                        eachConfirmPending = null
+                        exitSelection()
+                        onSetEachLocation(pendingItems)
+                    },
+                    style = AppButtonStyle.Primary,
+                    fillWidth = true
+                )
+            },
+            dismissButton = {
+                AppButton(
+                    text = "取消",
+                    onClick = { eachConfirmPending = null },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
+            }
+        )
     }
 }
 

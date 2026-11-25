@@ -256,4 +256,16 @@ class GpsEvidenceTest {
             res.map { it.key }
         )
     }
+
+    @Test
+    fun 走廊类别分别对应自动推断_低置信推断_无法推断() {
+        val auto = evidence("m1")!!
+        assertEquals(GpsEvidence.CorridorKind.AUTO, auto.corridor?.kind)
+
+        val low = evidence("m1", p = Params(lowAccuracyMeters = 100.0))!!
+        assertEquals(GpsEvidence.CorridorKind.LOW, low.corridor?.kind)
+
+        val none = evidence("m2")!!
+        assertEquals(GpsEvidence.CorridorKind.NONE, none.corridor?.kind)
+    }
 }

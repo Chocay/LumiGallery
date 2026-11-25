@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -340,6 +341,7 @@ fun MapStage(
     val corridorTargetRef = remember { arrayOfNulls<LatLng>(1) }
     val lastChevronZoom = remember { FloatArray(1) { Float.NaN } }
     val latestMap = remember { arrayOfNulls<AMap>(1) }
+    val chevronPhase = remember { FloatArray(1) { 0f } }
     // 参考照片先按同一片区域合并：同一地点几十张时，各画一个缩略图只会互相盖住
     val refClusters = remember(evidence) {
         clusterRefs(evidence?.refs ?: emptyList())
@@ -366,6 +368,46 @@ fun MapStage(
     val chevronGapPx = with(density) { 88.dp.toPx() }
     val chevronEndMarginPx = with(density) { 30.dp.toPx() }
     val chevronPinClearPx = with(density) { 26.dp.toPx() }
+    fun updateCorridorChevronFrame(map: AMap, phase: Float) {
+        if (corridorChevrons.isEmpty()) return
+        val spec = activeCorridorSpec[0] ?: return
+        val proj = runCatching { map.projection }.getOrNull() ?: return
+        val pa = runCatching { proj.toScreenLocation(spec.from) }.getOrNull() ?: return
+        val pz = runCatching { proj.toScreenLocation(spec.to) }.getOrNull() ?: return
+        val dx = (pz.x - pa.x).toFloat()
+        val dy = (pz.y - pa.y).toFloat()
+        val distPx = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+        if (distPx <= chevronEndMarginPx * 2f + 12f) {
+            corridorChevrons.forEach { runCatching { it.isVisible = false } }
+            return
+        }
+        val pt = corridorTargetRef[0]?.let { runCatching { proj.toScreenLocation(it) }.getOrNull() }
+        val fStart = chevronEndMarginPx / distPx
+        val fEnd = 1f - fStart
+        val n = corridorChevrons.size
+        for (i in 0 until n) {
+            val m = corridorChevrons[i]
+            val u = ((i + phase) / n).coerceIn(0f, 1f)
+            val f = fStart + u * (fEnd - fStart)
+            val sx = pa.x + dx * f
+            val sy = pa.y + dy * f
+            val edgeAlpha = minOf((u / 0.14f).coerceIn(0f, 1f), ((1f - u) / 0.14f).coerceIn(0f, 1f))
+            val pinAlpha = if (pt == null) 1f else {
+                val d = kotlin.math.hypot((sx - pt.x).toDouble(), (sy - pt.y).toDouble()).toFloat()
+                ((d / chevronPinClearPx - 0.55f) / 0.45f).coerceIn(0f, 1f)
+            }
+            val a = (edgeAlpha * pinAlpha * 0.95f).coerceIn(0f, 1f)
+            runCatching {
+                m.position = LatLng(
+                    spec.from.latitude + (spec.to.latitude - spec.from.latitude) * f,
+                    spec.from.longitude + (spec.to.longitude - spec.from.longitude) * f
+                )
+                m.isVisible = a > 0.04f
+                m.alpha = a
+            }
+        }
+    }
+
     fun refreshCorridorChevrons(map: AMap) {
         corridorChevrons.forEach { runCatching { it.remove() } }
         corridorChevrons.clear()
@@ -376,37 +418,57 @@ fun MapStage(
         val dx = (pz.x - pa.x).toFloat()
         val dy = (pz.y - pa.y).toFloat()
         val distPx = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
-        if (distPx < chevronEndMarginPx * 2f + 12f) return
+        if (distPx < chevronEndMarginPx * 2f + 16f) return
         val usablePx = distPx - chevronEndMarginPx * 2f
-        val count = (usablePx / chevronGapPx).toInt().coerceIn(1, 8)
+        val count = (usablePx / chevronGapPx).toInt().coerceIn(2, 8)
         val angleDeg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
-        val desc = arrowMarkerIcon(spec.accepted, arrowPx, angleDeg) ?: return
-        val pt = corridorTargetRef[0]?.let { runCatching { proj.toScreenLocation(it) }.getOrNull() }
-        for (i in 1..count) {
-            val f = (chevronEndMarginPx + usablePx * i / (count + 1)) / distPx
-            val sx = pa.x + dx * f
-            val sy = pa.y + dy * f
-            if (pt != null && kotlin.math.hypot((sx - pt.x).toDouble(), (sy - pt.y).toDouble()) < chevronPinClearPx) {
-                continue
-            }
-            val pos = LatLng(
-                spec.from.latitude + (spec.to.latitude - spec.from.latitude) * f,
-                spec.from.longitude + (spec.to.longitude - spec.from.longitude) * f
-            )
+        val desc = arrowMarkerIcon(spec.kind, arrowPx, angleDeg) ?: return
+        repeat(count) {
             map.addMarker(
                 MarkerOptions()
-                    .position(pos)
+                    .position(spec.from)
                     .icon(desc)
                     .anchor(0.5f, 0.5f)
                     .setFlat(true)
                     .zIndex(0.8f)
-            )?.let { corridorChevrons.add(it) }
+            )?.let { m ->
+                runCatching { m.isClickable = false }
+                corridorChevrons.add(m)
+            }
         }
+        updateCorridorChevronFrame(map, chevronPhase[0])
     }
 
     // 在 composable 作用域里读出来，update 回调才会跟着重组触发
     val sat = satellite
     val pickPoint = picked
+
+    // 沿有向连线持续流动的动态尖角动画：仅在走廊可见且地图就绪时驱动
+    LaunchedEffect(
+        settled,
+        hideRefs,
+        evidence?.targetKey,
+        evidence?.corridor?.from,
+        evidence?.corridor?.to,
+        evidence?.corridor?.kind
+    ) {
+        if (!settled || hideRefs || evidence?.corridor == null) return@LaunchedEffect
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (lastNs != 0L) {
+                    val dt = ((now - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    chevronPhase[0] = (chevronPhase[0] + dt * 0.65f) % 1f
+                }
+                lastNs = now
+                latestMap[0]?.let { m ->
+                    if (activeCorridorSpec[0] != null) {
+                        updateCorridorChevronFrame(m, chevronPhase[0])
+                    }
+                }
+            }
+        }
+    }
 
     // 点地图或重置之后把针挪过去：只动 marker，不重画整张图，视野不会跳
     LaunchedEffect(picking?.current) {
@@ -416,7 +478,7 @@ fun MapStage(
         val llPos = LatLng(g.lat, g.lon)
         runCatching { m.position = llPos }
         corridorTargetRef[0] = llPos
-        latestMap[0]?.let { refreshCorridorChevrons(it) }
+        latestMap[0]?.let { updateCorridorChevronFrame(it, chevronPhase[0]) }
     }
 
     // 缩略图：逐张核对时是「目标照片 + 它参考的每一张」；选点页/拍摄位置页是「这一张」。
@@ -1010,24 +1072,24 @@ fun MapStage(
                                                 b.include(a)
                                                 b.include(z)
                                                 if (!hideRefs) {
+                                                    val baseRgb = when (c.kind) {
+                                                        GpsEvidence.CorridorKind.AUTO -> 0x16794B
+                                                        GpsEvidence.CorridorKind.LOW -> 0xB85D00
+                                                        GpsEvidence.CorridorKind.NONE -> 0x6B7280
+                                                    }
+                                                    val startCol = (0x75 shl 24) or baseRgb
+                                                    val endCol = (0xEE shl 24) or baseRgb
                                                     val opts = PolylineOptions()
                                                         .add(a).add(z)
+                                                        .color((0xD8 shl 24) or baseRgb)
+                                                        .colorValues(listOf(startCol, endCol))
+                                                        .useGradient(true)
+                                                        .width(corridorSolidPx)
                                                         .lineCapType(PolylineOptions.LineCapType.LineCapRound)
                                                         .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
                                                         .zIndex(0.4f)
-                                                    if (c.accepted) {
-                                                        opts.color(0xDD16794B.toInt())
-                                                            .colorValues(listOf(0x6B16794B, 0xEE16794B.toInt()))
-                                                            .useGradient(true)
-                                                            .width(corridorSolidPx)
-                                                    } else {
-                                                        opts.color(0xCCB85D00.toInt())
-                                                            .width(corridorDashedPx)
-                                                            .setDottedLine(true)
-                                                            .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_CIRCLE)
-                                                    }
                                                     map.addPolyline(opts)
-                                                    activeCorridorSpec[0] = CorridorSpec(a, z, c.accepted)
+                                                    activeCorridorSpec[0] = CorridorSpec(a, z, c.kind)
                                                     corridorTargetRef[0] = drawAt?.let { ll(it) }
                                                 }
                                             } else if (ev.refs.size >= 2 && !hideRefs) {
@@ -2043,7 +2105,7 @@ internal fun clusterRefs(
 private data class CorridorSpec(
     val from: LatLng,
     val to: LatLng,
-    val accepted: Boolean
+    val kind: GpsEvidence.CorridorKind
 )
 
 private val redPinCache = HashMap<String, BitmapDescriptor?>()
@@ -2089,7 +2151,7 @@ private fun redPinIcon(wPx: Int, hPx: Int): BitmapDescriptor? =
  * 嵌入连线内部的路线流向尖角 `>`：紧贴带状线内部渲染，随地图缩放动态分布间距。
  */
 private fun arrowMarkerIcon(
-    accepted: Boolean,
+    kind: GpsEvidence.CorridorKind,
     sizePx: Int,
     angleDeg: Float
 ): BitmapDescriptor? = runCatching {
@@ -2110,11 +2172,16 @@ private fun arrowMarkerIcon(
         lineTo(sizePx * 0.68f, cy)
         lineTo(sizePx * 0.36f, sizePx * 0.68f)
     }
+    val haloColor = when (kind) {
+        GpsEvidence.CorridorKind.AUTO -> 0x6616794B
+        GpsEvidence.CorridorKind.LOW -> 0x66B85D00
+        GpsEvidence.CorridorKind.NONE -> 0x666B7280
+    }
     p.strokeWidth = (sizePx * 0.24f).coerceAtLeast(3.2f)
-    p.color = if (accepted) 0x5516794B else 0xDDB85D00.toInt()
+    p.color = haloColor
     c.drawPath(chevron, p)
-    p.strokeWidth = (sizePx * 0.13f).coerceAtLeast(1.8f)
-    p.color = 0xF5FFFFFF.toInt()
+    p.strokeWidth = (sizePx * 0.14f).coerceAtLeast(1.9f)
+    p.color = 0xFAFFFFFF.toInt()
     c.drawPath(chevron, p)
     c.restore()
     BitmapDescriptorFactory.fromBitmap(out)

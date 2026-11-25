@@ -36,12 +36,16 @@ object GpsEvidence {
         val epochSeconds: Long? = null
     )
 
-    /** 两个参考锚点之间的插值走廊。实线=会插，虚线=被两道门挡下 */
+    /** 走廊所属状态类别：与列表徽标一致（自动推断 / 低置信推断 / 无法推断） */
+    enum class CorridorKind { AUTO, LOW, NONE }
+
+    /** 两个参考锚点之间的插值走廊。三类状态共用同一动态流向线形，仅以状态色区分 */
     data class Corridor(
         val from: GeoPoint,
         val to: GeoPoint,
         val accepted: Boolean,
-        val label: String
+        val label: String,
+        val kind: CorridorKind = if (accepted) CorridorKind.AUTO else CorridorKind.NONE
     )
 
     /** 这一张被推出来的位置 */
@@ -187,6 +191,11 @@ object GpsEvidence {
                 kotlin.math.abs(seconds(sa?.time, sb?.time))
             }
             val accepted = fix.source != GpsCluster.Source.NONE
+            val kind = when {
+                fix.source == GpsCluster.Source.NONE -> CorridorKind.NONE
+                fix.source.isLow -> CorridorKind.LOW
+                else -> CorridorKind.AUTO
+            }
             Corridor(
                 from = a.wgs,
                 to = b.wgs,
@@ -197,7 +206,8 @@ object GpsEvidence {
                     "放宽步行范围 · 相距 ${GpsCluster.describeDistance(dd)}，相隔 ${GpsCluster.describeGap(dt)}"
                 } else {
                     corridorLabel(verdict, dt, dd, params)
-                }
+                },
+                kind = kind
             )
         } else null
 

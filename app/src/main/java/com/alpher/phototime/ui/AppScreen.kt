@@ -10,6 +10,11 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -1371,9 +1376,76 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             refreshGpsPlan()
             saveCache()
             message = when {
-                ok == list.size -> "已为 $ok 张设置同一位置"
+                ok == list.size -> "已为 $ok 张设置相同位置"
                 ok == 0 -> "写入失败：${firstError ?: "未知原因"}"
                 else -> "已设置 $ok / ${list.size} 张，其余失败"
+            }
+        }
+    }
+
+    /**
+     * 逐条预览多选后「设为各自对应」：按每张照片自身的推断或草稿位置分别写入。
+     */
+    fun writeEachOwnLocation(items: List<PhotoItem>) {
+        if (gpsWorking) return
+        val plan = gpsPlan ?: buildGpsPlan(gpsParams)
+        val candidates = items.filter { !it.isVideo }
+        val targets = candidates.mapNotNull { item ->
+            val ov = gpsOverrides[item.path]?.takeIf { it.isValid }
+            val fix = plan.byKey[item.path]
+            val geo = ov ?: fix?.geo?.takeIf { it.isValid && fix.source.isInferred } ?: return@mapNotNull null
+            val marker = when {
+                ov != null -> "MANUAL_PICK"
+                fix != null && !fix.source.isLow ->
+                    fix.source.tag + (fix.accuracyMeters?.let { ";ACC=" + it.roundToInt() } ?: "")
+                else -> "MANUAL_PICK"
+            }
+            Triple(item, geo, marker)
+        }
+        if (targets.isEmpty()) {
+            toast("所选项暂无可用的各自对应位置")
+            return
+        }
+        val skipped = candidates.size - targets.size
+        gpsWorking = true
+        progressTitle = "正在设置各自对应位置"
+        progressDone = 0
+        progressTotal = targets.size
+        scope.launch {
+            var ok = 0
+            var firstError: String? = null
+            for ((i, entry) in targets.withIndex()) {
+                val (item, geo, marker) = entry
+                val r = withContext(Dispatchers.IO) {
+                    GpsFixer.writeOne(ctx, item.path, item.isVideo, geo, marker)
+                }
+                if (r.ok) {
+                    ok++
+                    val idx = photos.indexOfFirst { it.path == item.path }
+                    if (idx >= 0) {
+                        photos[idx] = photos[idx].copy(
+                            hasGps = true,
+                            params = photos[idx].params.copy(
+                                lat = geo.lat,
+                                lon = geo.lon,
+                                gpsSource = marker
+                            )
+                        )
+                    }
+                    gpsOverrides.remove(item.path)
+                } else if (firstError == null) {
+                    firstError = r.error
+                }
+                progressDone = i + 1
+            }
+            gpsWorking = false
+            refreshGpsPlan()
+            saveCache()
+            message = when {
+                ok == targets.size && skipped == 0 -> "已为 $ok 张设置各自对应位置"
+                ok == targets.size -> "已为 $ok 张设置各自对应位置（$skipped 张无对应位置已跳过）"
+                ok == 0 -> "写入失败：${firstError ?: "未知原因"}"
+                else -> "已设置 $ok / ${targets.size} 张，其余失败"
             }
         }
     }
@@ -2864,8 +2936,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             },
                             // 逐张核对：地图再压一层，关掉回到预览页
                             onEvidence = { item -> openPickPosition(item) },
-                            // 多选后「设为同一地点」：交给地图选点页，确认后一起写
-                            onSetSameLocation = { list -> openBatchPick(list) }
+                            // 多选后「设为相同地点」或「设为各自对应」
+                            onSetSameLocation = { list -> openBatchPick(list) },
+                            onSetEachLocation = { list -> writeEachOwnLocation(list) }
                         )
                     }
 
@@ -3473,9 +3546,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                     selectedPaths = selectedSet,
                                                                     state = gridState,
                                                                     actions = gridActions,
-                                                                    // 手势条 + 浮层底栏：最后一行能滚到它们上面，
-                                                                    // 而网格本身仍然铺到屏幕最底下（照片从底栏下面穿过去）
-                                                                    bottomInset = navBottom + BAR_SPACE,
+                                                                    // 非多选态不常驻底栏，仅在触发多选时为浮层底栏留出底部间距
+                                                                    bottomInset = if (selectionMode) navBottom + BAR_SPACE else navBottom,
                                                                 )
                                                             }
                                                         }
@@ -3486,11 +3558,15 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                     }
                                 }
 
-                                // 底栏是浮在内容上的浮层：不占内容高度，也不参与「有/没有」的结构切换。
-                                // 下拉刷新、进出多选都只是它内部文字和按钮变，这层壳始终在 —— 界面不会再闪。
-                                if (album != null && (albumPhotos.isNotEmpty() || lastOrder.value?.ordered?.isNotEmpty() == true)) {
+                                // 与逐条预览统一：常态隐藏底栏，仅在触发多选时浮出操作条
+                                AnimatedVisibility(
+                                    visible = selectionMode && album != null &&
+                                        (albumPhotos.isNotEmpty() || lastOrder.value?.ordered?.isNotEmpty() == true),
+                                    enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 2 },
+                                    exit = fadeOut(tween(150)) + slideOutVertically(tween(150)) { it / 2 },
+                                    modifier = Modifier.align(Alignment.BottomCenter)
+                                ) {
                                     GalleryBottomBar(
-                                        modifier = Modifier.align(Alignment.BottomCenter),
                                         selectionMode = selectionMode,
                                         selected = pageSelectedCount,
                                         total = ordered.size,
@@ -4231,11 +4307,11 @@ private fun GalleryBottomBar(
             .fillMaxWidth()
             .padding(horizontal = AppSize.pageMargin)
             .navigationBarsPadding()
-            .padding(bottom = 8.dp),
+            .padding(bottom = 10.dp),
         shape = RoundedCornerShape(AppRadius.card),
-        color = colors.surfaceCard.copy(alpha = 0.98f),
+        color = colors.surfaceCard,
         border = BorderStroke(0.5.dp, colors.line),
-        shadowElevation = 2.dp
+        shadowElevation = 6.dp
     ) {
         Row(
             modifier = Modifier
@@ -4245,7 +4321,7 @@ private fun GalleryBottomBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                if (selectionMode) "已选 $selected / $total" else "共 $total 项",
+                "已选 $selected / $total",
                 style = AppTnum.primary,
                 fontWeight = FontWeight.Medium,
                 color = colors.text1,
@@ -4253,35 +4329,26 @@ private fun GalleryBottomBar(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            if (selectionMode) {
-                BottomBarAction(
-                    text = "删除",
-                    color = colors.danger,
-                    enabled = willApply > 0 && !applying,
-                    onClick = onDelete
-                )
-                Spacer(Modifier.width(4.dp))
-                BottomBarAction(
-                    text = "重命名",
-                    color = colors.text1,
-                    enabled = willApply > 0 && !applying && !renaming,
-                    onClick = onRename
-                )
-                Spacer(Modifier.width(4.dp))
-                BottomBarAction(
-                    text = if (applying) "处理中" else "设置时间",
-                    color = colors.primary,
-                    enabled = willApply > 0 && !applying,
-                    onClick = onSetTime
-                )
-            } else {
-                Text(
-                    "长按可多选",
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
-                    color = colors.text3
-                )
-            }
+            BottomBarAction(
+                text = "删除",
+                color = colors.danger,
+                enabled = selectionMode && willApply > 0 && !applying,
+                onClick = onDelete
+            )
+            Spacer(Modifier.width(4.dp))
+            BottomBarAction(
+                text = "重命名",
+                color = colors.text1,
+                enabled = selectionMode && willApply > 0 && !applying && !renaming,
+                onClick = onRename
+            )
+            Spacer(Modifier.width(4.dp))
+            BottomBarAction(
+                text = if (applying) "处理中" else "设置时间",
+                color = colors.primary,
+                enabled = selectionMode && willApply > 0 && !applying,
+                onClick = onSetTime
+            )
         }
     }
 }

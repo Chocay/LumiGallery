@@ -74,7 +74,7 @@ import kotlin.math.roundToInt
  * - [PreviewMethodFilter]：停留簇共享 / 移动段插值 / 单侧外推
  */
 enum class PreviewStatusFilter(val label: String, val shortLabel: String) {
-    AUTO("自动推断", "自动"),
+    AUTO("自动推断", "自动推断"),
     LOW("低置信推断", "低置信"),
     SKIP("无法推断", "无法推断");
 
@@ -366,8 +366,10 @@ fun GpsPreviewScreen(
     onClose: () -> Unit,
     onOpen: (List<PhotoItem>, PhotoItem) -> Unit,
     onEvidence: (PhotoItem) -> Unit,
-    /** 多选之后「设为同一地点」：把这几张交给地图选点页，确认后一起写 */
-    onSetSameLocation: (List<PhotoItem>) -> Unit
+    /** 多选之后「设为相同地点」：把这几张交给地图选点页，确认后一起写 */
+    onSetSameLocation: (List<PhotoItem>) -> Unit,
+    /** 多选之后「设为各自对应」：按每张照片自身的推断或草稿位置分别写入 */
+    onSetEachLocation: (List<PhotoItem>) -> Unit
 ) {
     // 只列「缺坐标」的：原图坐标不需要预览，它不会变
     val rows = remember(plan, items) {
@@ -655,7 +657,11 @@ fun GpsPreviewScreen(
 
             // 底部操作条：只有真的选中了才出现
             if (selecting && selected.isNotEmpty()) {
-                val chosen = rows.filter { it.first.path in selected }.map { it.first }
+                val chosenRows = rows.filter { it.first.path in selected }
+                val chosen = chosenRows.map { it.first }
+                val ownCount = chosenRows.count { (item, fix) ->
+                    !item.isVideo && fix.source.isInferred && fix.geo?.isValid == true
+                }
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -667,11 +673,13 @@ fun GpsPreviewScreen(
                     border = BorderStroke(0.5.dp, colors.line),
                     shadowElevation = 6.dp
                 ) {
-                    Row(
-                        Modifier.padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
-                        Column(Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Text(
                                 "已选 ${chosen.size} 项",
                                 fontSize = AppText.Primary,
@@ -680,22 +688,47 @@ fun GpsPreviewScreen(
                                 style = AppTnum.style,
                                 color = colors.text1
                             )
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                "确认后将为所选照片写入同一位置",
+                                when {
+                                    ownCount == chosen.size -> "可写入各自对应位置或统一地点"
+                                    ownCount > 0 -> "其中 $ownCount 项有各自推断位置"
+                                    else -> "所选项暂无各自推断位置"
+                                },
                                 fontSize = AppText.Secondary,
                                 lineHeight = AppText.SecondaryLine,
-                                color = colors.text3
+                                color = colors.text3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                        Spacer(Modifier.width(10.dp))
-                        AppButton(
-                            text = "设为同一地点",
-                            onClick = {
-                                exitSelection()
-                                onSetSameLocation(chosen)
-                            },
-                            enabled = chosen.isNotEmpty()
-                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            AppButton(
+                                text = "设为各自对应",
+                                style = AppButtonStyle.Secondary,
+                                enabled = ownCount > 0,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    exitSelection()
+                                    onSetEachLocation(chosen)
+                                }
+                            )
+                            AppButton(
+                                text = "设为相同地点",
+                                style = AppButtonStyle.Primary,
+                                enabled = chosen.isNotEmpty(),
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    exitSelection()
+                                    onSetSameLocation(chosen)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -884,7 +917,7 @@ private fun PreviewRow(
                             val acc = fix.accuracyMeters
                             if (acc != null) "$coord · ±${GpsCluster.describeDistance(acc)}" else coord
                         } else {
-                            "无可用位置参考"
+                            "无可用参考位置"
                         },
                         style = AppTnum.coord,
                         color = if (coord != null) colors.text2 else colors.text3,

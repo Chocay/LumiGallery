@@ -137,6 +137,26 @@ object Geo {
     fun format(p: GeoPoint, digits: Int = 6): String =
         String.format(Locale.US, "%.${digits.coerceIn(0, 8)}f, %.${digits.coerceIn(0, 8)}f", p.lat, p.lon)
 
+    /**
+     * `29.3718°N, 106.5512°E` —— 十进制度 + 半球后缀（decimal degrees with hemisphere suffix）。
+     *
+     * 和 [format] 的区别只在"读起来像不像一个地点"：纯数字 `29.3718, 106.5512`
+     * 要自己数小数点判断南北；带上 °N/°E 一眼就知道在哪个半球，
+     * 也顺手标出了「这是十进制度、不是度分秒」。
+     *
+     * 4 位小数 ≈ 11 米，和这个页面 ±几百米的误差量级匹配，再多的位数是假精度。
+     */
+    fun formatHemi(p: GeoPoint, digits: Int = 4): String {
+        val d = digits.coerceIn(0, 6)
+        val ns = if (p.lat >= 0) "N" else "S"
+        val ew = if (p.lon >= 0) "E" else "W"
+        return String.format(
+            Locale.US,
+            "%.${d}f°%s, %.${d}f°%s",
+            abs(p.lat), ns, abs(p.lon), ew
+        )
+    }
+
     /** `39°54'16.9"N 116°24'25.8"E` —— 度分秒，方便念给别人 */
     fun dms(p: GeoPoint): String {
         fun part(v: Double, pos: Char, neg: Char): String {

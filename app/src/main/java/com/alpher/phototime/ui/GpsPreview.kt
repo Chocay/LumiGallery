@@ -433,28 +433,36 @@ private fun PreviewRow(
         fix.source.isLow -> fix.source.label to Color(0xFFB26A00)
         else -> fix.source.label to Color(0xFF1B7F4B)
     }
+    val muted = Color(0xFF8A909C)
+    val colors = MaterialTheme.colorScheme
+    // 缩略图：remember 必须无条件调用，不能塞进 if (selecting) 分支里
+    val thumb = rememberImage(item.path, ImageLoader.THUMB_PX)
+    val coord = fix.geo?.takeIf { it.isValid }?.let { Geo.formatHemi(it) }
 
     Column(
         Modifier
             .fillMaxWidth()
-            // 多选态：点一下勾选/取消；常态：点开详情、长按进入多选
+            // 选中行整块变淡主色底：多选时一眼能看出哪几条被勾了
+            .background(
+                if (selecting && selected) colors.primary.copy(alpha = 0.04f) else Color.Transparent
+            )
             .combinedClickable(
                 onClick = { if (selecting) onToggle() else onOpen(item) },
                 onLongClick = { if (selecting) onToggle() else onEnterSelection() }
             )
-            .padding(horizontal = 14.dp, vertical = 11.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        // 一行三段：
-        //   [缩略图] + 右侧两行（日期/时间、经纬度/误差/位置选点）
-        //   缩略图下方一整行：推断依据
         Row(verticalAlignment = Alignment.Top) {
-            // 缩略图一眼认出是哪张；rememberImage 只解码列表可见的那些
-            val thumb = rememberImage(item.path, ImageLoader.THUMB_PX)
+            // 勾选框在最左侧：多选时整行内容一起往右让
+            if (selecting) {
+                SelectionBadge(selected, Modifier.padding(top = 12.dp))
+                Spacer(Modifier.width(10.dp))
+            }
             Box(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(AppRadius.icon))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(colors.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
                 if (thumb != null) {
@@ -466,9 +474,9 @@ private fun PreviewRow(
                     )
                 }
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
-                // ---- 第一行：年月日（加粗）+ 时分（加粗、浅一级） ----
+                // ---- 第一行：年月日 + 时分（同一行，加粗；时分浅一级） ----
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
@@ -480,8 +488,7 @@ private fun PreviewRow(
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = if (willWrite) MaterialTheme.colorScheme.onSurface
-                        else Color(0xFF8A909C)
+                        color = if (willWrite) colors.onSurface else muted
                     )
                     val clock = item.exifTime?.format(PREVIEW_TIME).orEmpty()
                     if (clock.isNotEmpty()) {
@@ -490,9 +497,8 @@ private fun PreviewRow(
                             clock,
                             fontSize = AppText.Body,
                             fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Monospace,
                             // 加粗但降一级颜色：日期是「哪天」，时分是补充
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = colors.onSurfaceVariant
                         )
                     }
                     Spacer(Modifier.weight(1f))
@@ -500,80 +506,61 @@ private fun PreviewRow(
                         pillText,
                         fontSize = AppText.Label,
                         color = pillColor,
+                        maxLines = 1,
                         modifier = Modifier
                             .background(pillColor.copy(alpha = 0.10f), RoundedCornerShape(4.dp))
                             .padding(horizontal = 5.dp, vertical = 2.dp)
                     )
-                    if (selecting) {
-                        Spacer(Modifier.width(8.dp))
-                        SelectionBadge(selected)
-                    }
                 }
-                Spacer(Modifier.height(3.dp))
-                // ---- 第二行：经纬度 + 误差 + 位置选点 ----
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    // 坐标和误差单独一层：坐标按内容宽度排（最多吃满这一层），
-                    // 误差紧跟其后。直接在外层用 weight 会和按钮的 Spacer 平分宽度，
-                    // 坐标就会被截成「116.3…」。
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        val coord = fix.geo?.takeIf { it.isValid }?.let { Geo.format(it) }
-                        Text(
-                            coord ?: "无坐标",
-                            // 坐标是第二行的主体但要和日期分层次：12sp 等宽 + 次级色
-                            fontSize = AppText.Label,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = if (coord != null) MaterialTheme.colorScheme.onSurfaceVariant
-                            else Color(0xFF8A909C),
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        fix.accuracyMeters?.let { acc ->
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                "±${GpsCluster.describeDistance(acc)}",
-                                fontSize = AppText.Label,
-                                fontFamily = FontFamily.Monospace,
-                                color = if (willWrite) MaterialTheme.colorScheme.onSurfaceVariant
-                                else Color(0xFF8A909C)
-                            )
-                        }
-                    }
-                    // 多选时不摆它：这一行正被勾成一批，单独给一张选点会打断批量操作
-                    if (!selecting) {
-                        TextButton(
-                            onClick = { onEvidence(item) },
-                            contentPadding = PaddingValues(start = 10.dp, end = 0.dp),
-                            modifier = Modifier.height(26.dp)
-                        ) {
-                            Text(
-                                "位置选点 ›",
-                                fontSize = AppText.Label,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
+                Spacer(Modifier.height(4.dp))
+                // ---- 第二行：完整经纬度 + 精度（十进制度 + 半球后缀） ----
+                Text(
+                    if (coord != null) {
+                        val acc = fix.accuracyMeters
+                        if (acc != null) "$coord · ±${GpsCluster.describeDistance(acc)}" else coord
+                    } else {
+                        "暂无位置参考"
+                    },
+                    fontSize = AppText.Label,
+                    color = if (coord != null) colors.onSurfaceVariant else muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
-        // ---- 第三行：推断依据，铺在缩略图下方 ----
-        fix.detail?.let { d ->
-            Spacer(Modifier.height(5.dp))
-            Text(
-                d,
-                fontSize = AppText.Label,
-                lineHeight = 17.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+        // ---- 第三行：左边推断依据，右边「位置选点」（从缩略图左边缘起排） ----
+        val detail = fix.detail
+        if (detail != null || !selecting) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    detail.orEmpty(),
+                    fontSize = AppText.Label,
+                    lineHeight = 17.sp,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                // 多选时不摆它：这一行正被勾成一批，单独给一张选点会打断批量操作
+                if (!selecting) {
+                    TextButton(
+                        onClick = { onEvidence(item) },
+                        contentPadding = PaddingValues(start = 10.dp, end = 0.dp),
+                        modifier = Modifier.height(26.dp)
+                    ) {
+                        Text(
+                            "位置选点 ›",
+                            fontSize = AppText.Label,
+                            color = colors.primary
+                        )
+                    }
+                }
+            }
         }
     }
 }

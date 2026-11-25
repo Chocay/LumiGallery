@@ -475,7 +475,7 @@ fun PhotoGrid(
                 }
                 )
             ),
-        contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 12.dp + bottomInset),
+        contentPadding = PaddingValues(bottom = 12.dp + bottomInset),
         horizontalArrangement = Arrangement.spacedBy(cellGap),
         verticalArrangement = Arrangement.spacedBy(cellGap)
     ) {
@@ -600,7 +600,7 @@ private fun FrozenGrid(
         state = st,
         userScrollEnabled = false,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 12.dp + bottomInset),
+        contentPadding = PaddingValues(bottom = 12.dp + bottomInset),
         horizontalArrangement = Arrangement.spacedBy(gap),
         verticalArrangement = Arrangement.spacedBy(gap)
     ) {
@@ -618,7 +618,7 @@ private fun FrozenGrid(
                             fontSize = AppText.Emphasis,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.padding(start = 10.dp, bottom = 6.dp)
+                            modifier = Modifier.padding(start = AppSize.pageMargin, bottom = 6.dp)
                         )
                     }
                 }
@@ -686,8 +686,8 @@ private fun Modifier.pinchZoom(
  * 换列判断用的是同一个像素值。
  */
 private fun gapFor(columns: Int) = when {
-    columns >= MAX_COLUMNS -> 1.dp
-    else -> 2.dp
+    columns >= MAX_COLUMNS -> 0.5.dp
+    else -> 1.dp
 }
 
 /**
@@ -821,7 +821,7 @@ private fun CollapsingHeader(groupKey: String) {
             lineHeight = AppText.PrimaryLine,
             fontWeight = FontWeight.Medium,
             color = AppColor.colors.text1.copy(alpha = alpha),
-            modifier = Modifier.padding(start = 10.dp, bottom = 6.dp)
+            modifier = Modifier.padding(start = AppSize.pageMargin, bottom = 6.dp)
         )
     }
 }
@@ -885,9 +885,8 @@ private fun GroupHeader(
                     // 锚在左侧居中：字变"大"时向右长，不会把左边距顶歪
                     transformOrigin = TransformOrigin(0f, 0.5f)
                 }
-                // 与顶栏「返回箭头」左对齐：箭头图标落在屏幕 16dp 处，
-                // 网格本身有 6dp 内容边距，这里再补 10dp 正好对齐
-                .padding(start = 10.dp, end = 8.dp, bottom = 6.dp),
+                // 网格左右已直接贴边铺满，此处直接用 pageMargin（16dp）与顶栏返回图标对齐
+                .padding(start = AppSize.pageMargin, end = AppSize.pageMargin, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(

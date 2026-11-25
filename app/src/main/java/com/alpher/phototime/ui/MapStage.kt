@@ -1541,7 +1541,7 @@ fun MapStage(
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
-                                            .size(48.dp)
+                                            .size(40.dp)
                                             .clip(RoundedCornerShape(AppRadius.icon))
                                             .clickable {
                                                 onOpenPhoto?.invoke(thumbKey)
@@ -1642,7 +1642,7 @@ fun MapStage(
                                                 contentDescription = null,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier
-                                                    .size(48.dp)
+                                                    .size(40.dp)
                                                     .clip(RoundedCornerShape(AppRadius.icon))
                                             )
                                             Spacer(Modifier.width(10.dp))

@@ -849,7 +849,7 @@ private fun PreviewRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(40.dp)
                         .clip(RoundedCornerShape(AppRadius.icon))
                         .background(colors.surfacePressed),
                     contentAlignment = Alignment.Center
@@ -959,8 +959,8 @@ private fun PreviewRow(
                 ) {
                     Text(
                         text = "位置选点",
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
+                        fontSize = AppText.Micro,
+                        lineHeight = AppText.MicroLine,
                         fontWeight = FontWeight.Medium,
                         color = colors.primary,
                         maxLines = 1,

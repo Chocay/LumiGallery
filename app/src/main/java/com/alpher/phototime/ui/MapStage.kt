@@ -322,8 +322,8 @@ fun MapStage(
      * 默认不藏（依据先给全），需要时一键收起来。
      */
     var hideRefs by rememberSaveable { mutableStateOf(false) }
-    /** 「拍摄位置」模式是否叠加显示该照片前后邻近的照片，默认关闭按需开启 */
-    var showNearby by rememberSaveable(pin?.path) { mutableStateOf(false) }
+    /** 「拍摄位置」模式是否叠加显示该照片前后邻近的照片，所有照片共享这一份状态 */
+    var showNearby by remember { mutableStateOf(prefs.getBoolean(KEY_SHOW_NEARBY, false)) }
     val pinPrevShowNearby = remember(pin?.path) { BooleanArray(1) { showNearby } }
     val pinCamReady = remember(pin?.path) { BooleanArray(1) { false } }
     val pinPrevClusterCount = remember(pin?.path) { IntArray(1) { 0 } }
@@ -334,6 +334,12 @@ fun MapStage(
     var inferCircle by remember { mutableStateOf<Circle?>(null) }
     /** 推断针本身：点地图改位置时要把它挪过去，不能重画整张图（会跳视野） */
     var inferMarker by remember { mutableStateOf<Marker?>(null) }
+    /** 随地图缩放动态分布的方向尖角标记集合与当前激活的走廊配置 */
+    val corridorChevrons = remember { ArrayList<Marker>() }
+    val activeCorridorSpec = remember { arrayOfNulls<CorridorSpec>(1) }
+    val corridorTargetRef = remember { arrayOfNulls<LatLng>(1) }
+    val lastChevronZoom = remember { FloatArray(1) { Float.NaN } }
+    val latestMap = remember { arrayOfNulls<AMap>(1) }
     // 参考照片先按同一片区域合并：同一地点几十张时，各画一个缩略图只会互相盖住
     val refClusters = remember(evidence) {
         clusterRefs(evidence?.refs ?: emptyList())
@@ -347,10 +353,56 @@ fun MapStage(
     // 上一次画图时的「指纹」。缩略图到齐后要重画一遍（针换成图），
     // 又不能让每次重组都重画 —— 那会把用户的平移和缩放拽回初始视野。
     var drawnKey by remember { mutableStateOf<String?>(null) }
-    val markerPx = with(LocalDensity.current) { MARKER_DP.dp.roundToPx() }
-    val contextMarkerPx = with(LocalDensity.current) { CONTEXT_MARKER_DP.dp.roundToPx() }
-    val arrowPx = with(LocalDensity.current) { ARROW_DP.dp.roundToPx() }
-    val stopMarkerPx = with(LocalDensity.current) { STOP_MARKER_DP.dp.roundToPx() }
+    val density = LocalDensity.current
+    val markerPx = with(density) { MARKER_DP.dp.roundToPx() }
+    val contextMarkerPx = with(density) { CONTEXT_MARKER_DP.dp.roundToPx() }
+    val arrowPx = with(density) { ARROW_DP.dp.roundToPx() }
+    val stopMarkerPx = with(density) { STOP_MARKER_DP.dp.roundToPx() }
+    val redPinWPx = with(density) { RED_PIN_W_DP.dp.roundToPx() }
+    val redPinHPx = with(density) { RED_PIN_H_DP.dp.roundToPx() }
+    val corridorSolidPx = with(density) { 5.dp.toPx() }
+    val corridorDashedPx = with(density) { 3.5.dp.toPx() }
+    val stayLinePx = with(density) { 4.dp.toPx() }
+    val chevronGapPx = with(density) { 88.dp.toPx() }
+    val chevronEndMarginPx = with(density) { 30.dp.toPx() }
+    val chevronPinClearPx = with(density) { 26.dp.toPx() }
+    fun refreshCorridorChevrons(map: AMap) {
+        corridorChevrons.forEach { runCatching { it.remove() } }
+        corridorChevrons.clear()
+        val spec = activeCorridorSpec[0] ?: return
+        val proj = runCatching { map.projection }.getOrNull() ?: return
+        val pa = runCatching { proj.toScreenLocation(spec.from) }.getOrNull() ?: return
+        val pz = runCatching { proj.toScreenLocation(spec.to) }.getOrNull() ?: return
+        val dx = (pz.x - pa.x).toFloat()
+        val dy = (pz.y - pa.y).toFloat()
+        val distPx = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+        if (distPx < chevronEndMarginPx * 2f + 12f) return
+        val usablePx = distPx - chevronEndMarginPx * 2f
+        val count = (usablePx / chevronGapPx).toInt().coerceIn(1, 8)
+        val angleDeg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
+        val desc = arrowMarkerIcon(spec.accepted, arrowPx, angleDeg) ?: return
+        val pt = corridorTargetRef[0]?.let { runCatching { proj.toScreenLocation(it) }.getOrNull() }
+        for (i in 1..count) {
+            val f = (chevronEndMarginPx + usablePx * i / (count + 1)) / distPx
+            val sx = pa.x + dx * f
+            val sy = pa.y + dy * f
+            if (pt != null && kotlin.math.hypot((sx - pt.x).toDouble(), (sy - pt.y).toDouble()) < chevronPinClearPx) {
+                continue
+            }
+            val pos = LatLng(
+                spec.from.latitude + (spec.to.latitude - spec.from.latitude) * f,
+                spec.from.longitude + (spec.to.longitude - spec.from.longitude) * f
+            )
+            map.addMarker(
+                MarkerOptions()
+                    .position(pos)
+                    .icon(desc)
+                    .anchor(0.5f, 0.5f)
+                    .setFlat(true)
+                    .zIndex(0.8f)
+            )?.let { corridorChevrons.add(it) }
+        }
+    }
 
     // 在 composable 作用域里读出来，update 回调才会跟着重组触发
     val sat = satellite
@@ -361,7 +413,10 @@ fun MapStage(
         val c = picking?.current ?: return@LaunchedEffect
         val m = inferMarker ?: return@LaunchedEffect
         val g = Geo.wgs84ToGcj02(c)
-        runCatching { m.position = LatLng(g.lat, g.lon) }
+        val llPos = LatLng(g.lat, g.lon)
+        runCatching { m.position = llPos }
+        corridorTargetRef[0] = llPos
+        latestMap[0]?.let { refreshCorridorChevrons(it) }
     }
 
     // 缩略图：逐张核对时是「目标照片 + 它参考的每一张」；选点页/拍摄位置页是「这一张」。
@@ -501,7 +556,11 @@ fun MapStage(
                     AppTopBarTextAction(
                         text = if (showNearby) "隐藏周边" else "显示周边",
                         color = if (showNearby) appColors.primary else appColors.text2,
-                        onClick = { showNearby = !showNearby }
+                        onClick = {
+                            val next = !showNearby
+                            showNearby = next
+                            prefs.edit().putBoolean(KEY_SHOW_NEARBY, next).apply()
+                        }
                     )
                 }
                 if (MapConfig.keyReady && consented && !crashedBefore) {
@@ -651,11 +710,13 @@ fun MapStage(
                             }
                             if (drawnKey != print) {
                                 runCatching {
+                                    latestMap[0] = map
                                     map.setOnMapLoadedListener {
                                         loaded = true
                                         MapCore.loadedOnce = true
                                         step(prefs, "loaded")
                                         prefs.edit().putBoolean(KEY_INFLIGHT, false).apply()
+                                        refreshCorridorChevrons(map)
                                     }
                                     map.uiSettings.isZoomControlsEnabled = true
                                     map.uiSettings.isScaleControlsEnabled = true
@@ -678,19 +739,35 @@ fun MapStage(
                                     // 每次停手记一份，供下次回来复原
                                     map.setOnCameraChangeListener(
                                         object : AMap.OnCameraChangeListener {
-                                            override fun onCameraChange(p: CameraPosition?) = Unit
+                                            override fun onCameraChange(p: CameraPosition?) {
+                                                val z = p?.zoom ?: return
+                                                if (activeCorridorSpec[0] != null &&
+                                                    (lastChevronZoom[0].isNaN() || kotlin.math.abs(z - lastChevronZoom[0]) >= 0.35f)
+                                                ) {
+                                                    lastChevronZoom[0] = z
+                                                    refreshCorridorChevrons(map)
+                                                }
+                                            }
 
                                             override fun onCameraChangeFinish(p: CameraPosition?) {
                                                 val c = p ?: return
                                                 MapCameraMemo.key = camKey
                                                 MapCameraMemo.center = c.target
                                                 MapCameraMemo.zoom = c.zoom
+                                                if (activeCorridorSpec[0] != null) {
+                                                    lastChevronZoom[0] = c.zoom
+                                                    refreshCorridorChevrons(map)
+                                                }
                                             }
                                         }
                                     )
                                     // 复用同一个 MapView 时要清掉上一页留下的 marker 和点击回调
                                     map.clear()
                                     markerKeys.clear()
+                                    corridorChevrons.clear()
+                                    activeCorridorSpec[0] = null
+                                    corridorTargetRef[0] = null
+                                    lastChevronZoom[0] = Float.NaN
                                     inferCircle = null
                                     inferMarker = null
                                     // 上一页可能是核对页（marker 点击会打开照片，针还能拖），
@@ -905,6 +982,8 @@ fun MapStage(
                                                             runCatching {
                                                                 inferCircle?.let { it.center = mp }
                                                             }
+                                                            corridorTargetRef[0] = mp
+                                                            refreshCorridorChevrons(map)
                                                             // 地图上是 GCJ-02，写回 EXIF 要 WGS-84
                                                             dragCb.invoke(
                                                                 Geo.gcj02ToWgs84(
@@ -919,63 +998,75 @@ fun MapStage(
                                                 val g = Geo.wgs84ToGcj02(p)
                                                 return LatLng(g.lat, g.lon)
                                             }
+                                            val pickAt = picking?.current
+                                            val inf = ev.inferred
+                                            val drawAt: GeoPoint? = pickAt ?: inf?.wgs
                                             val c = ev.corridor
                                             if (c != null) {
                                                 val a = ll(c.from)
                                                 val z = ll(c.to)
-                                                val lineColor = if (c.accepted) 0xCC16794B.toInt()
-                                                else 0xBBB85D00.toInt()
-                                                val chevronColor = if (c.accepted) 0xFF16794B.toInt()
-                                                else 0xFFB85D00.toInt()
                                                 // 藏参考照片时也把走廊收起来（端点都看不见了，线留着只会乱），
                                                 // 但照样算进视野：来回切开关，镜头不会跳
                                                 b.include(a)
                                                 b.include(z)
                                                 if (!hideRefs) {
-                                                    map.addPolyline(
-                                                        PolylineOptions()
-                                                            .add(a).add(z)
-                                                            .color(lineColor)
-                                                            .width(if (c.accepted) 4.5f else 3.5f)
-                                                            .setDottedLine(!c.accepted)
-                                                    )
-                                                    // 方向箭头：纤细圆角尖角从较小时间指向较大时间（中长段放在 32%/68% 处避开中点目标针）
-                                                    val corridorMeters = Geo.distanceMeters(c.from, c.to)
-                                                    if (corridorMeters >= 15.0) {
-                                                        val dx = (z.longitude - a.longitude) *
-                                                            kotlin.math.cos(Math.toRadians((a.latitude + z.latitude) / 2.0))
-                                                        val dy = z.latitude - a.latitude
-                                                        val angleDeg = Math.toDegrees(kotlin.math.atan2(-dy, dx)).toFloat()
-                                                        arrowMarkerIcon(chevronColor, arrowPx, angleDeg)?.let { arrowDesc ->
-                                                            val fracs = if (corridorMeters >= 250.0) listOf(0.32, 0.68)
-                                                            else listOf(0.5)
-                                                            for (f in fracs) {
-                                                                val pos = LatLng(
-                                                                    a.latitude + (z.latitude - a.latitude) * f,
-                                                                    a.longitude + (z.longitude - a.longitude) * f
-                                                                )
-                                                                map.addMarker(
-                                                                    MarkerOptions()
-                                                                        .position(pos)
-                                                                        .icon(arrowDesc)
-                                                                        .anchor(0.5f, 0.5f)
-                                                                        .setFlat(true)
-                                                                        .zIndex(0.5f)
-                                                                )
-                                                            }
-                                                        }
+                                                    val opts = PolylineOptions()
+                                                        .add(a).add(z)
+                                                        .lineCapType(PolylineOptions.LineCapType.LineCapRound)
+                                                        .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
+                                                        .zIndex(0.4f)
+                                                    if (c.accepted) {
+                                                        opts.color(0xDD16794B.toInt())
+                                                            .colorValues(listOf(0x6B16794B, 0xEE16794B.toInt()))
+                                                            .useGradient(true)
+                                                            .width(corridorSolidPx)
+                                                    } else {
+                                                        opts.color(0xCCB85D00.toInt())
+                                                            .width(corridorDashedPx)
+                                                            .setDottedLine(true)
+                                                            .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_CIRCLE)
+                                                    }
+                                                    map.addPolyline(opts)
+                                                    activeCorridorSpec[0] = CorridorSpec(a, z, c.accepted)
+                                                    corridorTargetRef[0] = drawAt?.let { ll(it) }
+                                                }
+                                            } else if (ev.refs.size >= 2 && !hideRefs) {
+                                                // 停留簇共享等有多张核心参考图时，按拍摄时间顺序用渐变连线串起来（不标箭头）
+                                                val ordered = ev.refs.sortedBy { it.epochSeconds ?: Long.MAX_VALUE }
+                                                val pts = ArrayList<LatLng>(ordered.size)
+                                                var lastWgs: GeoPoint? = null
+                                                ordered.forEach { ref ->
+                                                    if (lastWgs == null || Geo.distanceMeters(lastWgs!!, ref.wgs) >= 1.0) {
+                                                        pts.add(ll(ref.wgs))
+                                                        lastWgs = ref.wgs
                                                     }
                                                 }
+                                                if (pts.size >= 2) {
+                                                    val grad = List(pts.size) { i ->
+                                                        val alpha = 0x66 + (0xDD - 0x66) * i / (pts.size - 1)
+                                                        (alpha shl 24) or 0x2F6BFF
+                                                    }
+                                                    map.addPolyline(
+                                                        PolylineOptions()
+                                                            .addAll(pts)
+                                                            .color(0xCC2F6BFF.toInt())
+                                                            .colorValues(grad)
+                                                            .useGradient(true)
+                                                            .width(stayLinePx)
+                                                            .lineCapType(PolylineOptions.LineCapType.LineCapRound)
+                                                            .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
+                                                            .zIndex(0.3f)
+                                                    )
+                                                }
                                             }
-                                            // 先画外围参考图（较小尺寸 + 灰蓝外框，层级低于核心参考图），再画核心参考图
-                                            val focusAnchorWgs: GeoPoint? = picking?.current
-                                                ?: ev.inferred?.wgs
-                                                ?: ev.refs.firstOrNull()?.wgs
+                                            // 外围参考图照常画在地图上，但不抢夺初始取景中心（视觉中心以核心参考图和目标点为主）
+                                            val hasPrimaryFocus = ev.corridor != null || refClusters.isNotEmpty() || drawAt != null
+                                            val focusAnchorWgs: GeoPoint? = drawAt ?: ev.refs.firstOrNull()?.wgs
                                             contextRefClusters.forEach { cl ->
                                                 val pos = ll(cl.wgs)
                                                 val withinLocalView = focusAnchorWgs == null ||
                                                     Geo.distanceMeters(focusAnchorWgs, cl.wgs) <= 5_000.0
-                                                if (withinLocalView) b.include(pos)
+                                                if (!hasPrimaryFocus && withinLocalView) b.include(pos)
                                                 if (hideRefs) return@forEach
                                                 val first = cl.refs.first()
                                                 val iconPair = thumbs[first.key]?.let { src ->
@@ -1049,9 +1140,6 @@ fun MapStage(
                                             }
                                             // 选择位置模式下，用户点出来/拖出来的位置优先于自动推断值；
                                             // 没有参考照片但用户点了，也要能把针画出来
-                                            val pickAt = picking?.current
-                                            val inf = ev.inferred
-                                            val drawAt: GeoPoint? = pickAt ?: inf?.wgs
                                             if (drawAt != null) {
                                                 val pos = ll(drawAt)
                                                 b.include(pos)
@@ -1059,20 +1147,24 @@ fun MapStage(
                                                 // 同一小片区域，几个小图叠在一起谁也看不清。
                                                 // 这里用纯色坐标针，位置关系一眼就明；
                                                 // 缩略图只留给参考照片 —— 它们才是判断依据。
-                                                // 目标定位针：采用高德默认尺寸红色定位针，并固定置于最顶层以免被参考图/连线覆盖
-                                                inferMarker = map.addMarker(
-                                                    MarkerOptions()
-                                                        .position(pos)
-                                                        .title(inf?.title ?: "手动选点")
-                                                        .snippet(inf?.snippet ?: Geo.format(drawAt))
-                                                        .draggable(picking != null || onInferredMoved != null)
-                                                        .zIndex(10f)
-                                                        .icon(
-                                                            BitmapDescriptorFactory.defaultMarker(
-                                                                BitmapDescriptorFactory.HUE_RED
-                                                            )
+                                                // 目标定位针：比高德默认红针略大一点，固定置于最顶层以免被参考图/连线覆盖
+                                                val pinIcon = redPinIcon(redPinWPx, redPinHPx)
+                                                val mOpts = MarkerOptions()
+                                                    .position(pos)
+                                                    .title(inf?.title ?: "手动选点")
+                                                    .snippet(inf?.snippet ?: Geo.format(drawAt))
+                                                    .draggable(picking != null || onInferredMoved != null)
+                                                    .zIndex(10f)
+                                                if (pinIcon != null) {
+                                                    mOpts.icon(pinIcon).anchor(0.5f, 0.94f)
+                                                } else {
+                                                    mOpts.icon(
+                                                        BitmapDescriptorFactory.defaultMarker(
+                                                            BitmapDescriptorFactory.HUE_RED
                                                         )
-                                                )
+                                                    )
+                                                }
+                                                inferMarker = map.addMarker(mOpts)
                                                 // 手动定了位置之后，「算法误差」这个概念就不适用了
                                                 val acc = if (picking != null) null else inf?.accuracyMeters
                                                 if (acc != null && acc > 0.0) {
@@ -1091,6 +1183,7 @@ fun MapStage(
                                             // 参考点常常挤在一小片（同一地点几十张），
                                             // 直接 fit 会被 SDK 顶到最大级别 —— 交给 fitOrZoom 判断
                                             if (!restored) fitOrZoom(map, b, target)
+                                            refreshCorridorChevrons(map)
                                         }
 
                                         else -> {
@@ -1104,17 +1197,21 @@ fun MapStage(
                                                     val pos = LatLng(ll.latitude, ll.longitude)
                                                     val m = markerObj
                                                     if (m == null) {
-                                                        markerObj = map.addMarker(
-                                                            MarkerOptions()
-                                                                .position(pos)
-                                                                .title("选中的位置")
-                                                                .zIndex(10f)
-                                                                .icon(
-                                                                    BitmapDescriptorFactory.defaultMarker(
-                                                                        BitmapDescriptorFactory.HUE_RED
-                                                                    )
+                                                        val pinIcon = redPinIcon(redPinWPx, redPinHPx)
+                                                        val mOpts = MarkerOptions()
+                                                            .position(pos)
+                                                            .title("选中的位置")
+                                                            .zIndex(10f)
+                                                        if (pinIcon != null) {
+                                                            mOpts.icon(pinIcon).anchor(0.5f, 0.94f)
+                                                        } else {
+                                                            mOpts.icon(
+                                                                BitmapDescriptorFactory.defaultMarker(
+                                                                    BitmapDescriptorFactory.HUE_RED
                                                                 )
-                                                        )
+                                                            )
+                                                        }
+                                                        markerObj = map.addMarker(mOpts)
                                                     } else {
                                                         m.position = pos
                                                     }
@@ -1176,18 +1273,22 @@ fun MapStage(
                                                     if (nm != null) markerKeys[nm] = first.key
                                                 }
                                             }
-                                            val m = map.addMarker(
-                                                MarkerOptions()
-                                                    .position(target)
-                                                    .title(pin?.label ?: "推测位置")
-                                                    .snippet(Geo.format(start))
-                                                    .zIndex(10f)
-                                                    .icon(
-                                                        BitmapDescriptorFactory.defaultMarker(
-                                                            BitmapDescriptorFactory.HUE_RED
-                                                        )
+                                            val pinIcon = redPinIcon(redPinWPx, redPinHPx)
+                                            val pinOpts = MarkerOptions()
+                                                .position(target)
+                                                .title(pin?.label ?: "推测位置")
+                                                .snippet(Geo.format(start))
+                                                .zIndex(10f)
+                                            if (pinIcon != null) {
+                                                pinOpts.icon(pinIcon).anchor(0.5f, 0.94f)
+                                            } else {
+                                                pinOpts.icon(
+                                                    BitmapDescriptorFactory.defaultMarker(
+                                                        BitmapDescriptorFactory.HUE_RED
                                                     )
-                                            )
+                                                )
+                                            }
+                                            val m = map.addMarker(pinOpts)
                                             if (pickingMode) markerObj = m
                                             val turnedOnNearby = showNearby && !pinPrevShowNearby[0]
                                             val grewNearby = showNearby && pinNearbyClusters.size > pinPrevClusterCount[0]
@@ -1239,39 +1340,6 @@ fun MapStage(
                                 .graphicsLayer { alpha = coverAlpha.value }
                                 .background(MaterialTheme.colorScheme.background)
                         )
-                    }
-                    if (pin != null && showNearby && (pin.nearby.isNotEmpty() || onNearbyMaxChange != null)) {
-                        Surface(
-                            color = appColors.surfaceCard.copy(alpha = 0.94f),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(0.5.dp, appColors.line),
-                            shadowElevation = 2.dp,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(horizontal = AppSize.pageMargin, vertical = 10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Text(
-                                    if (pinNearbyClusters.isEmpty()) "前后暂无邻近位置"
-                                    else "前后邻近 ${pinNearbyClusters.size} 个位置",
-                                    style = AppTnum.secondary,
-                                    color = appColors.text2,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (nearbyMaxTotal != null && onNearbyMaxChange != null) {
-                                    Spacer(Modifier.width(8.dp))
-                                    NearbyLimitStepper(
-                                        value = nearbyMaxTotal,
-                                        onChange = onNearbyMaxChange
-                                    )
-                                }
-                            }
-                        }
                     }
                     if (suspectKey && !hintHidden) {
                         KeyMismatchHint(
@@ -1420,7 +1488,7 @@ fun MapStage(
                                 )
                                 Text(
                                     if (ev.contextRefs.isNotEmpty()) {
-                                        "核心 ${ev.refCount} 张 · 外围 ${contextRefClusters.size} 个位置"
+                                        "核心参考 ${ev.refCount} 张 · 外围 ${contextRefClusters.size} 个位置"
                                     } else {
                                         "参考照片 ${ev.refCount} 张"
                                     },
@@ -1531,6 +1599,32 @@ fun MapStage(
                                     showChevron = true,
                                     onClick = { openExternal(ctx, p) }
                                 )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    when {
+                                        !showNearby -> "点击显示周边可显示邻近位置照片"
+                                        pinNearbyClusters.isEmpty() -> "前后暂无邻近位置"
+                                        else -> "前后邻近 ${pinNearbyClusters.size} 个位置"
+                                    },
+                                    style = AppTnum.secondary,
+                                    color = if (showNearby) appColors.text2 else appColors.text3,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (nearbyMaxTotal != null && onNearbyMaxChange != null) {
+                                    Spacer(Modifier.width(8.dp))
+                                    NearbyLimitStepper(
+                                        value = nearbyMaxTotal,
+                                        onChange = onNearbyMaxChange,
+                                        enabled = showNearby
+                                    )
+                                }
                             }
                         }
                     }
@@ -1660,6 +1754,7 @@ private const val KEY_INFLIGHT = "map_inflight"
 
 /** 上一次死在哪一步。原生崩溃带不出堆栈，这个进度就是唯一线索（只写日志/诊断，不上界面） */
 private const val KEY_STEP = "map_step"
+private const val KEY_SHOW_NEARBY = "show_nearby"
 
 private fun step(prefs: SharedPreferences, s: String) {
     prefs.edit().putString(KEY_STEP, s).apply()
@@ -1752,7 +1847,8 @@ private fun Context.findActivity(): ComponentActivity? {
 @Composable
 private fun NearbyLimitStepper(
     value: Int,
-    onChange: (Int) -> Unit
+    onChange: (Int) -> Unit,
+    enabled: Boolean = true
 ) {
     val colors = AppColor.colors
     val shape = RoundedCornerShape(7.dp)
@@ -1760,23 +1856,25 @@ private fun NearbyLimitStepper(
         modifier = Modifier
             .height(28.dp)
             .clip(shape)
-            .background(colors.surfaceCard)
+            .background(if (enabled) colors.surfaceCard else colors.surfaceChrome)
             .border(0.5.dp, colors.line, shape)
             .padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val canDec = enabled && value > 0
+        val canInc = enabled && value < 24
         Box(
             modifier = Modifier
                 .size(width = 28.dp, height = 24.dp)
                 .clip(RoundedCornerShape(5.dp))
-                .clickable(enabled = value > 0) { onChange((value - 2).coerceIn(0, 24)) },
+                .clickable(enabled = canDec) { onChange((value - 2).coerceIn(0, 24)) },
             contentAlignment = Alignment.Center
         ) {
             Text(
                 "−",
                 fontSize = AppText.Primary,
                 fontWeight = FontWeight.Medium,
-                color = if (value > 0) colors.text1 else colors.text4
+                color = if (canDec) colors.text1 else colors.text4
             )
         }
         Box(
@@ -1787,21 +1885,21 @@ private fun NearbyLimitStepper(
                 value.toString(),
                 style = AppTnum.secondary,
                 fontWeight = FontWeight.SemiBold,
-                color = colors.text1
+                color = if (enabled) colors.text1 else colors.text4
             )
         }
         Box(
             modifier = Modifier
                 .size(width = 28.dp, height = 24.dp)
                 .clip(RoundedCornerShape(5.dp))
-                .clickable(enabled = value < 24) { onChange((value + 2).coerceIn(0, 24)) },
+                .clickable(enabled = canInc) { onChange((value + 2).coerceIn(0, 24)) },
             contentAlignment = Alignment.Center
         ) {
             Text(
                 "+",
                 fontSize = AppText.Primary,
                 fontWeight = FontWeight.Medium,
-                color = if (value < 24) colors.text1 else colors.text4
+                color = if (canInc) colors.text1 else colors.text4
             )
         }
     }
@@ -1819,7 +1917,9 @@ private fun openExternal(ctx: Context, pin: MapPin) {
 /** 核心与外围参考照片缩略图针均与底栏缩略图保持一致（44dp），以白边/浅灰边区分角色 */
 private const val MARKER_DP = 44
 private const val CONTEXT_MARKER_DP = 44
-private const val ARROW_DP = 16
+private const val ARROW_DP = 14
+private const val RED_PIN_W_DP = 28
+private const val RED_PIN_H_DP = 38
 
 /** 缩略图解码目标长边（像素）。44dp 在 xxxhdpi 上约 176px，取 192 够用又不占内存 */
 private const val MARKER_THUMB_PX = 192
@@ -1940,11 +2040,56 @@ internal fun clusterRefs(
     return buckets.values.map { g -> RefCluster(g.first().wgs, g) }
 }
 
+private data class CorridorSpec(
+    val from: LatLng,
+    val to: LatLng,
+    val accepted: Boolean
+)
+
+private val redPinCache = HashMap<String, BitmapDescriptor?>()
+
+/** 高德风格红色定位针：比默认原生红针略饱满一点，带微白边与内圆孔，清晰又不抢缩略图焦点 */
+private fun redPinIcon(wPx: Int, hPx: Int): BitmapDescriptor? =
+    redPinCache.getOrPut("$wPx|$hPx") {
+        runCatching {
+            if (wPx <= 0 || hPx <= 0) return@runCatching null
+            val out = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
+            val c = Canvas(out)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            val cx = wPx / 2f
+            val r = wPx * 0.37f
+            val topY = r + wPx * 0.08f
+            val tipY = hPx * 0.93f
+            // 针尖微投影
+            p.style = Paint.Style.FILL
+            p.color = 0x33000000
+            c.drawOval(RectF(cx - wPx * 0.16f, tipY - hPx * 0.03f, cx + wPx * 0.16f, hPx * 0.98f), p)
+            // 经典水滴轮廓
+            val pin = Path().apply {
+                moveTo(cx, tipY)
+                cubicTo(cx - r * 0.35f, hPx * 0.72f, cx - r * 1.05f, topY + r * 0.65f, cx - r, topY)
+                arcTo(RectF(cx - r, topY - r, cx + r, topY + r), 180f, 180f, false)
+                cubicTo(cx + r * 1.05f, topY + r * 0.65f, cx + r * 0.35f, hPx * 0.72f, cx, tipY)
+                close()
+            }
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = (wPx * 0.06f).coerceAtLeast(1.8f)
+            p.color = 0xF5FFFFFF.toInt()
+            c.drawPath(pin, p)
+            p.style = Paint.Style.FILL
+            p.color = 0xFFEA3D35.toInt()
+            c.drawPath(pin, p)
+            p.color = 0xFFFDFDFE.toInt()
+            c.drawCircle(cx, topY, r * 0.36f, p)
+            BitmapDescriptorFactory.fromBitmap(out)
+        }.getOrNull()
+    }
+
 /**
- * 走廊线段上的方向指示：纤细圆角空心尖角 `>` + 极细白底描边，保持轻盈精致不抢眼。
+ * 嵌入连线内部的路线流向尖角 `>`：紧贴带状线内部渲染，随地图缩放动态分布间距。
  */
 private fun arrowMarkerIcon(
-    color: Int,
+    accepted: Boolean,
     sizePx: Int,
     angleDeg: Float
 ): BitmapDescriptor? = runCatching {
@@ -1961,15 +2106,15 @@ private fun arrowMarkerIcon(
         strokeJoin = Paint.Join.ROUND
     }
     val chevron = Path().apply {
-        moveTo(sizePx * 0.30f, sizePx * 0.24f)
-        lineTo(sizePx * 0.72f, cy)
-        lineTo(sizePx * 0.30f, sizePx * 0.76f)
+        moveTo(sizePx * 0.36f, sizePx * 0.32f)
+        lineTo(sizePx * 0.68f, cy)
+        lineTo(sizePx * 0.36f, sizePx * 0.68f)
     }
-    p.strokeWidth = (sizePx * 0.22f).coerceAtLeast(3.5f)
-    p.color = 0xE6FFFFFF.toInt()
+    p.strokeWidth = (sizePx * 0.24f).coerceAtLeast(3.2f)
+    p.color = if (accepted) 0x5516794B else 0xDDB85D00.toInt()
     c.drawPath(chevron, p)
-    p.strokeWidth = (sizePx * 0.115f).coerceAtLeast(2f)
-    p.color = color
+    p.strokeWidth = (sizePx * 0.13f).coerceAtLeast(1.8f)
+    p.color = 0xF5FFFFFF.toInt()
     c.drawPath(chevron, p)
     c.restore()
     BitmapDescriptorFactory.fromBitmap(out)
@@ -2041,15 +2186,21 @@ private fun photoMarkerIcon(
         c.drawBitmap(scaled, inner.left, inner.top, p)
         c.restore()
 
-        // 多张合并张数角标放在右上角：字号、字重与下方时刻胶囊一致（不加粗），圆底与边框颜色协调
+        // 多张合并张数角标放在右上角：使用与下方时刻胶囊一致的半透明填充、细描边与字号（不加粗）
         if (badge > 1) {
             val badgeStr = badge.toString()
             val textW = textPaint.measureText(badgeStr)
             val r = maxOf(sizePx * 0.19f, textW / 2f + sizePx * 0.055f)
             val cx = thumbLeft + sizePx - r
             val cy = r
-            p.color = ring
+            p.style = Paint.Style.FILL
+            p.color = if (isPrimary) 0xC8FFFFFF.toInt() else 0xC4ECEFF4.toInt()
             c.drawCircle(cx, cy, r, p)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 1.2f
+            p.color = if (isPrimary) 0xE6FFFFFF.toInt() else 0xD8BFC6D2.toInt()
+            c.drawCircle(cx, cy, r - 0.6f, p)
+            p.style = Paint.Style.FILL
             p.color = if (isPrimary) 0xFF2B313B.toInt() else 0xFF525A66.toInt()
             p.textAlign = Paint.Align.CENTER
             p.textSize = textPaint.textSize

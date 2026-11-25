@@ -181,8 +181,8 @@ object GpsCluster {
         val edgeWindowSeconds: Long = 15 * 60,
         /** 误差超过它就算「低置信」，默认不写（米） */
         val lowAccuracyMeters: Double = 3_000.0,
-        /** 空档内相隔不超过它就共用一个落点，不再沿直线排开（秒） */
-        val burstSeconds: Long = 90,
+        /** 空档内相隔不超过它就共用一个落点，不再沿直线排开（秒）。默认 3 分钟 = 连拍 */
+        val burstSeconds: Long = 3 * 60,
         /** 是否把低置信结果也写进去 */
         val writeLowConfidence: Boolean = false
     )
@@ -381,6 +381,8 @@ object GpsCluster {
 
             if (isAnchor[i]) {
                 original++
+                // 遇到本来就有坐标的照片：连拍链断开，后面不再与之前的落点共用
+                resetBurst()
                 fixes.add(Fix(s.key, s.geo, Source.ORIGINAL, clusterOf[i], "原图坐标"))
                 continue
             }
@@ -477,6 +479,24 @@ object GpsCluster {
 
                 // 只有一侧 —— 行程开头或结尾，短时间窗口内可用
                 l >= 0 || r >= 0 -> {
+                    // 连拍同样适用于单侧：一段连拍跨过行程边界时，后面几张别各自
+                    // 往同一个锚点外推出一堆几乎相同的落点，直接跟上一张共用一处
+                    val burstMerge = burstGeo != null && burstStart != null &&
+                        abs(seconds(burstStart, s.time)) <= params.burstSeconds
+                    if (burstMerge) {
+                        val src = burstSource!!
+                        if (src.isLow) interpLow++ else interp++
+                        fixes.add(
+                            Fix(
+                                s.key, burstGeo, src, -1,
+                                "与上一张连拍共用一处",
+                                accuracyMeters = burstAcc,
+                                refs = burstRefs,
+                                verdict = burstVerdict
+                            )
+                        )
+                        continue
+                    }
                     resetBurst()
                     val near = if (l >= 0) l else r
                     val gap = abs(seconds(sorted[near].time, s.time))
@@ -503,6 +523,15 @@ object GpsCluster {
                                 refs = listOf(sorted[near].key)
                             )
                         )
+                        // 记下这一张，后面 3 分钟内的连拍直接跟它共用
+                        sorted[near].geo?.let { g ->
+                            burstStart = s.time
+                            burstGeo = g
+                            burstAcc = acc
+                            burstSource = if (low) Source.EDGE_LOW else Source.EDGE
+                            burstVerdict = null
+                            burstRefs = listOf(sorted[near].key)
+                        }
                     } else {
                         none++
                         fixes.add(

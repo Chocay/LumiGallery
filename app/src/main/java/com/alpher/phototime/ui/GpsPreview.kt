@@ -43,7 +43,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.alpher.phototime.Geo
 import com.alpher.phototime.GeoPoint
 import com.alpher.phototime.GpsCluster
 import com.alpher.phototime.ImageLoader
@@ -171,7 +170,11 @@ object GpsDots {
     }
 }
 
-private val PREVIEW_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+/** 第一行：拍摄的**年月日**（没有时间就退回文件名） */
+private val PREVIEW_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+
+/** 第二行：只留**时分**，经纬度不上这一页 */
+private val PREVIEW_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 /**
  * 逐条预览：把「哪张会变成什么样、凭什么」摊开。
@@ -343,8 +346,8 @@ private fun PreviewRow(
             }
             Spacer(Modifier.width(10.dp))
             Text(
-                item.name,
-                // 文件名是这一行的主信息，用正文档；之前压到 12sp 太小
+                // 主信息换成拍摄日期：这一页是逐条核对"哪天哪张"，文件名只做兜底
+                item.exifTime?.format(PREVIEW_DATE) ?: item.name,
                 fontSize = AppText.Body,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -373,21 +376,12 @@ private fun PreviewRow(
         }
         Spacer(Modifier.height(5.dp))
         Row {
+            // 只显示时分：经纬度对"哪天、几点、写不写"这件事没有帮助，只会把行撑满
             Text(
-                item.exifTime?.format(PREVIEW_FMT) ?: "无时间",
-                // 时间 → 坐标是这一行真正要核对的内容，跟正文同一档
+                item.exifTime?.format(PREVIEW_TIME) ?: "无时间",
                 fontSize = AppText.Body,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text("  →  ", fontSize = AppText.Body, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-                fix.geo?.let { Geo.format(it) } ?: "保持没有坐标",
-                fontSize = AppText.Body,
-                fontFamily = FontFamily.Monospace,
-                color = if (willWrite) MaterialTheme.colorScheme.onSurface else Color(0xFF8A909C),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
             )
         }
         fix.detail?.let { d ->

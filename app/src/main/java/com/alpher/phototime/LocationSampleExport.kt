@@ -27,18 +27,17 @@ object LocationSampleExport {
         "photo-time-location-${at.format(FILE_FMT)}.csv"
 
     fun csv(items: List<PhotoItem>): Result {
-        // 视频不参与位置补全，仅导出照片；按拍摄时间升序排列（缺时间的放末尾）
-        val photos = items.filter { !it.isVideo }
-            .sortedWith(compareBy<PhotoItem> { it.exifTime == null }.thenBy { it.exifTime }.thenBy { it.name })
+        // 视频与无拍摄时间的照片均不参与位置推断，仅导出带拍摄时间的照片并按拍摄时间升序排列
+        val photos = items.filter { !it.isVideo && it.exifTime != null }
+            .sortedWith(compareBy<PhotoItem> { it.exifTime }.thenBy { it.name })
 
-        var timed = 0
         var located = 0
         val sb = StringBuilder(photos.size * 72 + 64)
         sb.append("album,name,shot_time,offset,lat,lon,gps_source\n")
 
         for (item in photos) {
             val albumName = File(item.dirPath).name
-            val shot = item.exifTime?.also { timed++ }?.format(TIME_FMT).orEmpty()
+            val shot = item.exifTime!!.format(TIME_FMT)
             val offset = item.params.offsetOriginal.orEmpty()
 
             val geo = item.params.lat?.let { la ->
@@ -71,7 +70,7 @@ object LocationSampleExport {
         return Result(
             csv = sb.toString(),
             totalPhotos = photos.size,
-            timedCount = timed,
+            timedCount = photos.size,
             locatedCount = located
         )
     }

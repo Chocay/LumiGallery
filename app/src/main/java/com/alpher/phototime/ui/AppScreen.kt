@@ -2014,7 +2014,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     LocationSampleExport.csv(allPhotos)
                 }
                 if (exportRes.totalPhotos == 0) {
-                    message = "当前目录下没有可导出的照片"
+                    message = "当前目录下没有带拍摄时间的照片"
                     return@launch
                 }
                 val fileName = LocationSampleExport.fileName()
@@ -3378,7 +3378,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             text = {
                 Column {
                     Text(
-                        "共导出 ${res.totalPhotos} 张照片（含拍摄时间 ${res.timedCount} 张、带坐标 ${res.locatedCount} 张）。",
+                        "共导出 ${res.totalPhotos} 张带拍摄时间的照片（其中带坐标 ${res.locatedCount} 张）。",
                         style = AppTnum.secondary,
                         color = appColors.text2
                     )
@@ -4293,7 +4293,7 @@ private fun SettingsScreen(
 
             SectionCard(title = "位置数据导出") {
                 Text(
-                    "仅导出所有照片的拍摄时间、时区与位置坐标（CSV），不含照片本体与设备信息，可用于分析优化位置推断算法。",
+                    "仅导出所有带拍摄时间照片的时间、时区与位置坐标（CSV），不含照片本体与设备信息，可用于分析优化位置推断算法。",
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
                     color = colors.text3

@@ -1574,7 +1574,7 @@ fun MapStage(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "仅展示将要写入的落点，点击标记可查看对应时段。",
+                            "仅展示推算出的落点，点击标记可查看对应时段。",
                             fontSize = AppText.Micro,
                             lineHeight = AppText.MicroLine,
                             color = appColors.text3

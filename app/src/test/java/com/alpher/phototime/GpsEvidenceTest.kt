@@ -92,7 +92,7 @@ class GpsEvidenceTest {
         assertNotNull(c)
         assertFalse(c!!.accepted)
         assertTrue("拒绝理由不清：${c.label}", c.label.contains("跳过"))
-        assertTrue("理由要带范围：${e.reason}", e.reason.contains("超过步行范围"))
+        assertTrue("理由要带范围：${e.reason}", e.reason.contains("步行") && e.reason.contains("范围"))
     }
 
     @Test

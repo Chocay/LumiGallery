@@ -253,7 +253,7 @@ class GpsClusterTest {
         val fix = p.byKey.getValue("mid")
         assertEquals(Source.NONE, fix.source)
         assertNull(fix.geo)
-        assertTrue("理由不清楚：${fix.detail}", fix.detail!!.contains("超过步行范围"))
+        assertTrue("理由不清楚：${fix.detail}", fix.detail!!.contains("步行") && fix.detail!!.contains("范围"))
     }
 
     @Test
@@ -266,7 +266,7 @@ class GpsClusterTest {
         )
         val fix = p.byKey.getValue("mid")
         assertEquals(Source.NONE, fix.source)
-        assertTrue("理由不清楚：${fix.detail}", fix.detail!!.contains("超过步行范围"))
+        assertTrue("理由不清楚：${fix.detail}", fix.detail!!.contains("步行") && fix.detail!!.contains("范围"))
         assertTrue("要带上实际距离：${fix.detail}", fix.detail!!.contains("8.0 km"))
     }
 
@@ -301,7 +301,7 @@ class GpsClusterTest {
         )
         val fix = p.byKey.getValue("mid")
         assertEquals(Source.NONE, fix.source)
-        assertTrue("理由不清楚：${fix.detail}", fix.detail!!.contains("超过步行范围"))
+        assertTrue("理由不清楚：${fix.detail}", fix.detail!!.contains("步行") && fix.detail!!.contains("范围"))
     }
 
     @Test

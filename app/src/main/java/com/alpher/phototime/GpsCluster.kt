@@ -370,7 +370,7 @@ object GpsCluster {
                     val refs = listOf(sorted[l].key, sorted[r].key)
                     val gapSecs = abs(epochSecs[r] - epochSecs[l])
                     val gapDist = Geo.distanceMeters(sorted[l].geo!!, sorted[r].geo!!)
-                    val burstDetail = "同组连拍（共 ${end - i + 1} 张）共用位置"
+                    val burstDetail = "同组连拍（共 ${end - i + 1} 张）共用位置地点"
 
                     if (d.source != Source.NONE) {
                         for (k in i..end) {
@@ -402,9 +402,9 @@ object GpsCluster {
                             val low = nearGap > confLimit
                             val src = if (low) Source.EDGE_LOW else Source.EDGE
                             val firstDetail = if (low) {
-                                "贴近一侧位置参考（相隔 ${describeGap(nearGap)}），仅作手动选点建议"
+                                "贴近一侧参考位置（相隔 ${describeGap(nearGap)}）"
                             } else {
-                                "贴近一侧位置参考（相隔 ${describeGap(nearGap)}）"
+                                "贴近一侧参考位置（相隔 ${describeGap(nearGap)}）"
                             }
                             val nearRefs = listOf(nearSample.key)
                             for (k in i..end) {
@@ -450,7 +450,7 @@ object GpsCluster {
                     val gap = abs(epochSecs[near] - midEpoch)
                     val nearSample = sorted[near]
                     val nearGeo = nearSample.geo
-                    val burstDetail = "同组连拍（共 ${end - i + 1} 张）共用位置"
+                    val burstDetail = "同组连拍（共 ${end - i + 1} 张）共用位置地点"
 
                     if (gap <= params.edgeWindowSeconds && nearGeo != null) {
                         val acc = edgeAccuracy(nearSample.accuracyMeters, gap, params)
@@ -458,9 +458,9 @@ object GpsCluster {
                         val low = gap > confLimit
                         val src = if (low) Source.EDGE_LOW else Source.EDGE
                         val firstDetail = if (low) {
-                            "仅单侧有位置参考（相隔 ${describeGap(gap)}），仅作手动选点建议"
+                            "仅单侧有参考位置（相隔 ${describeGap(gap)}）"
                         } else {
-                            "仅单侧有位置参考（相隔 ${describeGap(gap)}）"
+                            "仅单侧有参考位置（相隔 ${describeGap(gap)}）"
                         }
                         val refs = listOf(nearSample.key)
 
@@ -480,7 +480,7 @@ object GpsCluster {
                             none++
                             resultByIdx[k] = Fix(
                                 sorted[k].key, null, Source.NONE, -1,
-                                "仅单侧有位置参考，相隔 ${describeGap(gap)} 超出可信范围",
+                                "仅单侧有参考位置，相隔 ${describeGap(gap)} 超出可信范围",
                                 refs = refs,
                                 gapSeconds = gap
                             )
@@ -688,14 +688,14 @@ object GpsCluster {
         if (baseVerdict == GapVerdict.CERTAIN) {
             return when {
                 dt > p.certainLowMaxSeconds -> refused(
-                    "前后参考相隔 ${describeGap(dt)}，超过同一处可信上限",
+                    "前后相隔 ${describeGap(dt)}，超过同一处可信上限",
                     GapVerdict.TOO_LONG
                 )
                 dt > p.certainStayMaxSeconds -> GapDecision(
                     Source.INTERP_LOW,
                     lerp(a, b, alpha),
                     anchorAcc + max(30.0, dd / 2 + 30),
-                    "前后参考仅相距 ${describeDistance(dd)}，但相隔 ${describeGap(dt)}，可能曾离开后再返回",
+                    "前后仅相距 ${describeDistance(dd)}，但相隔 ${describeGap(dt)}，可能曾离开后再返回",
                     GapVerdict.CERTAIN
                 )
                 else -> GapDecision(
@@ -746,18 +746,18 @@ object GpsCluster {
                 Source.INTERP_LOW,
                 lerp(a, b, alpha),
                 acc,
-                "放宽步行范围 · 前后相距 ${describeDistance(dd)}，相隔 ${describeGap(dt)}",
+                "前后相距 ${describeDistance(dd)}，相隔 ${describeGap(dt)}",
                 baseVerdict
             )
         }
 
         return when (baseVerdict) {
             GapVerdict.TOO_LONG -> refused(
-                "前后相隔 ${describeGap(dt)}，超过步行范围上限（${describeGap(p.interpMaxSeconds)}）",
+                "前后相隔 ${describeGap(dt)}，超过步行${describeGap(p.interpMaxSeconds)}范围",
                 GapVerdict.TOO_LONG
             )
             else -> refused(
-                "前后相距 ${describeDistance(dd)}，超过步行范围上限（${describeDistance(p.interpMaxMeters)}）",
+                "前后相距 ${describeDistance(dd)}，超过步行${describeDistance(p.interpMaxMeters)}范围",
                 GapVerdict.TOO_FAR
             )
         }

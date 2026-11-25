@@ -203,7 +203,7 @@ object GpsEvidence {
                 label = if (accepted && (verdict == GpsCluster.GapVerdict.TOO_LONG ||
                         verdict == GpsCluster.GapVerdict.TOO_FAR)
                 ) {
-                    "放宽步行范围 · 相距 ${GpsCluster.describeDistance(dd)}，相隔 ${GpsCluster.describeGap(dt)}"
+                    "前后相距 ${GpsCluster.describeDistance(dd)}，相隔 ${GpsCluster.describeGap(dt)}"
                 } else {
                     corridorLabel(verdict, dt, dd, params)
                 },
@@ -310,7 +310,7 @@ object GpsEvidence {
         p: GpsCluster.Params
     ): String = when (v) {
         GpsCluster.GapVerdict.CERTAIN ->
-            "前后参考照片仅相距 ${GpsCluster.describeDistance(dd)}，位于同一处"
+            "前后照片仅相距 ${GpsCluster.describeDistance(dd)}，位于同一处"
 
         GpsCluster.GapVerdict.WALK ->
             "步行范围 · 相距 ${GpsCluster.describeDistance(dd)}，相隔 ${GpsCluster.describeGap(dt)}"

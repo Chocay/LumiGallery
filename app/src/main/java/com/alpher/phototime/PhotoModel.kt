@@ -87,7 +87,9 @@ data class PhotoItem(
     /** 拍摄参数（设备/曝光/尺寸/位置），网格与详情页都要显示 */
     val params: ShootingParams = ShootingParams(),
     /** 是视频：缩略图要从视频里抽帧，详情页可播放，且没有 GPS */
-    val isVideo: Boolean = false
+    val isVideo: Boolean = false,
+    /** 是动态照片（JPEG 末尾内嵌短 MP4）：缩略图左下角标记并在详情页支持播放 */
+    val isMotionPhoto: Boolean = false
 ) {
     val path: String get() = file.absolutePath
     val name: String get() = file.name

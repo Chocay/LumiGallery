@@ -963,28 +963,45 @@ private fun PhotoCell(
             )
         }
 
-        // 视频：中央一个播放标记，右上角给时长（视频没有 GPS，不跟那个角标打架）。
-        // 只有按日分组、格子够大时才画 —— 8/16 列时那点像素根本看不出是三角
+        // 视频：播放图标 + 时长统一放在左下角暗色胶囊内，右上角不再放时长
         if (item.isVideo && showTags) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 4.dp, bottom = 4.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color.Black.copy(alpha = 0.50f))
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            ) {
+                SolidPlayIcon(tint = Color.White, modifier = Modifier.size(9.dp))
+                if (item.durationMs > 0) {
+                    Text(
+                        formatDuration(item.durationMs),
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = AppTnum.micro,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // 动态照片：左下角放置饱满几何风格的动态标志
+        if (!item.isVideo && item.isMotionPhoto && showTags) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.38f)),
+                    .align(Alignment.BottomStart)
+                    .padding(start = 4.dp, bottom = 4.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color.Black.copy(alpha = 0.50f))
+                    .padding(horizontal = 4.dp, vertical = 3.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("▶", fontSize = AppText.Caption, color = Color.White)
-            }
-            if (showTags && item.durationMs > 0) {
-                Text(
-                    formatDuration(item.durationMs),
-                    style = AppTnum.micro,
-                    color = CELL_TAG_COLOR,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = CELL_TAG_PAD_V, end = CELL_TAG_PAD)
-                )
+                MotionPhotoIcon(tint = Color.White, modifier = Modifier.size(11.dp))
             }
         }
 

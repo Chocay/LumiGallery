@@ -32,8 +32,9 @@ object PhotoCache {
      *
      * v3：Make / Model 改成"发现 '?' 就按原始字节重解"（见 `decodeExifText`），
      * 旧缓存里存着的问号得丢掉重扫才能修好。
+     * v4：新增 isMotionPhoto 标志列，旧缓存需要重扫一次才能识别动态照片。
      */
-    private const val HEADER = "photoindex3"
+    private const val HEADER = "photoindex4"
 
     /** 一条缓存：条目本身 + 落盘那一刻的文件 mtime（判断外部有没有改过） */
     data class Cached(val item: PhotoItem, val mtimeMs: Long)
@@ -107,6 +108,7 @@ object PhotoCache {
             s(q.dateOriginal); s(q.offsetOriginal)
             d(q.lat); d(q.lon); s(q.altitude); s(q.gpsSource)
             s(q.format); l(q.fileSize); l(q.durationMs)
+            n(if (p.isMotionPhoto) 1 else 0)
 
             append(cols.joinToString("\t") { esc(it) }).append('\n')
         }
@@ -147,6 +149,7 @@ object PhotoCache {
                 lat = r.dbl(), lon = r.dbl(), altitude = r.str(), gpsSource = r.str(),
                 format = r.str().orEmpty(), fileSize = r.long(), durationMs = r.long()
             )
+            val motionPhoto = r.int() == 1
             val item = PhotoItem(
                 file = File(path),
                 exifTime = exif,
@@ -159,7 +162,8 @@ object PhotoCache {
                 plan = plan,
                 sizeBytes = size,
                 params = params,
-                isVideo = video
+                isVideo = video,
+                isMotionPhoto = motionPhoto
             )
             out.add(Cached(item, mtime))
         }

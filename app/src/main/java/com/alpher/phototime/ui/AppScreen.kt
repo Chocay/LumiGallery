@@ -3676,7 +3676,17 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         RenameDialog(
             subject = if (selectionMode) "已选 ${pairs.size} 项" else "当前列表 ${pairs.size} 项",
             template = renameTemplate,
-            samples = pairs.take(4).map { (p, t) -> RenameSample(p.name, t, p.isVideo) },
+            samples = RenameTemplate.pickPreviewByPrefix(
+                pairs,
+                nameOf = { it.first.name },
+                kindOf = { (p, _) ->
+                    when {
+                        p.isVideo -> 2
+                        p.isMotionPhoto -> 1
+                        else -> 0
+                    }
+                }
+            ).map { (p, t) -> RenameSample(p.name, t, p.isVideo, p.isMotionPhoto) },
             skipCount = scopeItems().size - pairs.size,
             onTemplate = { renameTemplate = it },
             onDismiss = { renameOpen = false },

@@ -297,7 +297,8 @@ object PhotoScanner {
             writable = MediaExt.writable(ext),
             sizeBytes = f.length(),
             params = params,
-            isVideo = video
+            isVideo = video,
+            isMotionPhoto = !video && MotionPhoto.isMotionPhoto(f)
         )
     }
 }

@@ -1,6 +1,10 @@
 package com.alpher.phototime.ui
 
-import android.widget.VideoView
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.os.ParcelFileDescriptor
+import android.view.Surface
+import android.view.TextureView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -68,6 +72,7 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -76,6 +81,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,6 +119,7 @@ import com.alpher.phototime.FileOpen
 import com.alpher.phototime.GeoCoder
 import com.alpher.phototime.GeoPoint
 import com.alpher.phototime.ImageLoader
+import com.alpher.phototime.MotionPhoto
 import com.alpher.phototime.ParamsFormat
 import com.alpher.phototime.PtBackup
 import com.alpher.phototime.PhotoComment
@@ -440,17 +447,21 @@ fun PhotoViewer(
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
                     val pageItem = items[page]
+                    val isCurrent = pagerState.currentPage == page
                     if (pageItem.isVideo) {
-                        VideoStage(pageItem.path)
-                    } else {
-                        PhotoPage(
+                        VideoStage(
                             path = pageItem.path,
+                            isCurrentPage = isCurrent
+                        )
+                    } else {
+                        MotionPhotoStage(
+                            path = pageItem.path,
+                            isMotionPhoto = pageItem.isMotionPhoto,
+                            isCurrentPage = isCurrent,
                             initialRotation = pendingRotation[pageItem.path]
                                 ?: PhotoRotation.of(ctx, pageItem.path),
-                            /** 灯箱不会有比这更矮的"有效高度"：抽屉往上收时照片不再缩小 */
                             floorHeightPx = floorPx,
                             onRotationSettled = { deg -> pendingRotation[pageItem.path] = deg },
-                            // 只有当前页的放大状态才算数：滑走的页面上报的 false 不能解锁翻页
                             onZoomChanged = { z ->
                                 if (pagerState.currentPage == page) zoomed = z
                             }
@@ -2158,49 +2169,380 @@ internal fun snapTotal(from: Float, end: Float, need: Float, p: Float, zoomed: B
 }
 
 /**
- * 视频预览：先放一张抽帧封面 + 播放按钮，点开才真正起 VideoView。
- *
- * 不自动播放有两个原因：一进详情页就出声很烦；左右滑过十几个视频会同时起解码器。
+ * 动态照片灯箱容器：非播放态完全复用可缩放/可旋转的 [PhotoPage]；
+ * 检测到内嵌 MP4 后左下角显示「动态」胶囊，点击即可在当前页就地播放动态片段，播完或点击自动回到静帧。
  */
 @Composable
-private fun VideoStage(path: String) {
-    var playing by remember(path) { mutableStateOf(false) }
-    val poster = rememberImage(path, ImageLoader.PREVIEW_PX)
+private fun MotionPhotoStage(
+    path: String,
+    isMotionPhoto: Boolean,
+    isCurrentPage: Boolean,
+    initialRotation: Int,
+    floorHeightPx: Int,
+    onRotationSettled: (Int) -> Unit,
+    onZoomChanged: (Boolean) -> Unit
+) {
+    var range by remember(path) { mutableStateOf<MotionPhoto.VideoRange?>(null) }
+    var motionPlaying by remember(path) { mutableStateOf(false) }
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (playing) {
-            AndroidView(
-                factory = { c ->
-                    VideoView(c).apply {
-                        setVideoPath(path)
-                        setOnCompletionListener { playing = false }
-                        // 点画面暂停 / 继续，不额外绘制控件
-                        setOnClickListener { if (isPlaying) pause() else start() }
-                        start()
-                    }
-                },
-                // 离开组合（滑走 / 退出详情页）必须停掉，否则声音会在后台继续放
-                onRelease = { it.stopPlayback() },
-                modifier = Modifier.fillMaxSize()
+    LaunchedEffect(path, isMotionPhoto) {
+        range = if (!isMotionPhoto) null
+        else withContext(Dispatchers.IO) { MotionPhoto.findEmbeddedMp4(java.io.File(path)) }
+    }
+    LaunchedEffect(isCurrentPage) {
+        if (!isCurrentPage) motionPlaying = false
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        PhotoPage(
+            path = path,
+            initialRotation = initialRotation,
+            floorHeightPx = floorHeightPx,
+            onRotationSettled = onRotationSettled,
+            onZoomChanged = onZoomChanged
+        )
+        val activeRange = range
+        if (motionPlaying && activeRange != null && isCurrentPage) {
+            MotionClipLayer(
+                path = path,
+                range = activeRange,
+                rotationDeg = initialRotation,
+                onStop = { motionPlaying = false }
             )
-        } else {
-            if (poster != null) {
-                Image(
-                    bitmap = poster,
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
+        }
+        if (activeRange != null) {
+            val colors = AppColor.colors
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 12.dp, bottom = 12.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (motionPlaying) colors.primary else Color.Black.copy(alpha = 0.54f))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                    .clickable { motionPlaying = !motionPlaying }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                MotionPhotoIcon(tint = Color.White, modifier = Modifier.size(14.dp))
+                Text(
+                    text = if (motionPlaying) "停止" else "动态",
+                    fontSize = AppText.Micro,
+                    lineHeight = AppText.MicroLine,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun MotionClipLayer(
+    path: String,
+    range: MotionPhoto.VideoRange,
+    rotationDeg: Int,
+    onStop: () -> Unit
+) {
+    var videoW by remember(path, range) { mutableIntStateOf(0) }
+    var videoH by remember(path, range) { mutableIntStateOf(0) }
+    var readyFrame by remember(path, range) { mutableStateOf(false) }
+    val onStopLatest by rememberUpdatedState(onStop)
+
+    val holder = remember(path, range) {
+        object {
+            var pfd: ParcelFileDescriptor? = null
+            var player: MediaPlayer? = null
+            var surface: Surface? = null
+        }
+    }
+
+    DisposableEffect(path, range) {
+        val mp = MediaPlayer()
+        holder.player = mp
+        runCatching {
+            val fd = ParcelFileDescriptor.open(java.io.File(path), ParcelFileDescriptor.MODE_READ_ONLY)
+            holder.pfd = fd
+            mp.setDataSource(fd.fileDescriptor, range.offset, range.length)
+            mp.setOnVideoSizeChangedListener { _, w, h ->
+                if (w > 0 && h > 0) {
+                    videoW = w
+                    videoH = h
+                }
+            }
+            mp.setOnInfoListener { _, what, _ ->
+                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) readyFrame = true
+                false
+            }
+            mp.setOnPreparedListener { p ->
+                if (p.videoWidth > 0 && p.videoHeight > 0) {
+                    videoW = p.videoWidth
+                    videoH = p.videoHeight
+                }
+                holder.surface?.let { s -> runCatching { p.setSurface(s) } }
+                p.start()
+            }
+            mp.setOnCompletionListener { onStopLatest() }
+            mp.setOnErrorListener { _, _, _ -> onStopLatest(); true }
+            mp.prepareAsync()
+        }.onFailure {
+            onStopLatest()
+        }
+        onDispose {
+            runCatching { holder.player?.stop() }
+            runCatching { holder.player?.release() }
+            holder.player = null
+            runCatching { holder.surface?.release() }
+            holder.surface = null
+            runCatching { holder.pfd?.close() }
+            holder.pfd = null
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onStop
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        val density = LocalDensity.current
+        val maxW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val maxH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val swap = kotlin.math.abs(rotationDeg % 180) == 90
+        val effW = (if (swap) videoH else videoW).toFloat()
+        val effH = (if (swap) videoW else videoH).toFloat()
+        val scale = if (effW > 0f && effH > 0f) minOf(maxW / effW, maxH / effH) else 1f
+        val dispW = with(density) { (if (videoW > 0) videoW * scale else maxW).toDp() }
+        val dispH = with(density) { (if (videoH > 0) videoH * scale else maxH).toDp() }
+
+        AndroidView(
+            factory = { c ->
+                TextureView(c).apply {
+                    isOpaque = false
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            val s = Surface(st)
+                            holder.surface = s
+                            runCatching { holder.player?.setSurface(s) }
+                        }
+
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            runCatching { holder.player?.setSurface(null) }
+                            runCatching { holder.surface?.release() }
+                            holder.surface = null
+                            return true
+                        }
+
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                            if (!readyFrame) readyFrame = true
+                        }
+                    }
+                }
+            },
+            modifier = Modifier
+                .size(dispW, dispH)
+                .graphicsLayer {
+                    rotationZ = rotationDeg.toFloat()
+                    alpha = if (readyFrame) 1f else 0f
+                }
+        )
+    }
+}
+
+/**
+ * 视频预览与播放：使用 `TextureView + MediaPlayer` 并在当前页进入时预加载，
+ * 点播放零延迟起播，首帧未出时保持封面垫底绝不黑屏，暂停与待机统一展示居中实心播放图标。
+ */
+@Composable
+private fun VideoStage(
+    path: String,
+    isCurrentPage: Boolean
+) {
+    val poster = rememberImage(path, ImageLoader.PREVIEW_PX)
+    var prepared by remember(path) { mutableStateOf(false) }
+    var wantPlay by remember(path) { mutableStateOf(false) }
+    var playing by remember(path) { mutableStateOf(false) }
+    var firstFrameReady by remember(path) { mutableStateOf(false) }
+    var videoW by remember(path) { mutableIntStateOf(0) }
+    var videoH by remember(path) { mutableIntStateOf(0) }
+    val currentIsCurrent by rememberUpdatedState(isCurrentPage)
+
+    val holder = remember(path) {
+        object {
+            var player: MediaPlayer? = null
+            var surface: Surface? = null
+        }
+    }
+
+    LaunchedEffect(isCurrentPage) {
+        if (!isCurrentPage && playing) {
+            runCatching { holder.player?.pause() }
+            playing = false
+            wantPlay = false
+        }
+    }
+
+    DisposableEffect(path, isCurrentPage) {
+        if (!isCurrentPage) {
+            onDispose { }
+        } else {
+            val mp = MediaPlayer()
+            holder.player = mp
+            prepared = false
+            runCatching {
+                mp.setDataSource(path)
+                mp.setOnVideoSizeChangedListener { _, w, h ->
+                    if (w > 0 && h > 0) {
+                        videoW = w
+                        videoH = h
+                    }
+                }
+                mp.setOnInfoListener { _, what, _ ->
+                    if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                        firstFrameReady = true
+                    }
+                    false
+                }
+                mp.setOnPreparedListener { p ->
+                    if (p.videoWidth > 0 && p.videoHeight > 0) {
+                        videoW = p.videoWidth
+                        videoH = p.videoHeight
+                    }
+                    holder.surface?.let { s -> runCatching { p.setSurface(s) } }
+                    prepared = true
+                    if (wantPlay && currentIsCurrent) {
+                        runCatching {
+                            p.start()
+                            playing = true
+                        }
+                    }
+                }
+                mp.setOnCompletionListener { p ->
+                    playing = false
+                    wantPlay = false
+                    runCatching { p.seekTo(0) }
+                }
+                mp.setOnErrorListener { _, _, _ ->
+                    playing = false
+                    wantPlay = false
+                    true
+                }
+                mp.prepareAsync()
+            }.onFailure {
+                playing = false
+                wantPlay = false
+            }
+            onDispose {
+                playing = false
+                wantPlay = false
+                prepared = false
+                runCatching { holder.player?.stop() }
+                runCatching { holder.player?.release() }
+                holder.player = null
+                runCatching { holder.surface?.release() }
+                holder.surface = null
+            }
+        }
+    }
+
+    fun togglePlay() {
+        val mp = holder.player
+        if (playing) {
+            runCatching { mp?.pause() }
+            playing = false
+            wantPlay = false
+        } else if (prepared && mp != null) {
+            holder.surface?.let { s -> runCatching { mp.setSurface(s) } }
+            runCatching {
+                mp.start()
+                playing = true
+                wantPlay = true
+            }
+        } else {
+            wantPlay = !wantPlay
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = { togglePlay() }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        val density = LocalDensity.current
+        val maxW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val maxH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val vw = videoW.toFloat()
+        val vh = videoH.toFloat()
+        val scale = if (vw > 0f && vh > 0f) minOf(maxW / vw, maxH / vh) else 1f
+        val dispW = with(density) { (if (vw > 0f) vw * scale else maxW).toDp() }
+        val dispH = with(density) { (if (vh > 0f) vh * scale else maxH).toDp() }
+
+        if (isCurrentPage) {
+            AndroidView(
+                factory = { c ->
+                    TextureView(c).apply {
+                        isOpaque = false
+                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                val s = Surface(st)
+                                holder.surface = s
+                                runCatching { holder.player?.setSurface(s) }
+                            }
+
+                            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                runCatching { holder.player?.setSurface(null) }
+                                runCatching { holder.surface?.release() }
+                                holder.surface = null
+                                return true
+                            }
+
+                            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                                if (playing && !firstFrameReady) firstFrameReady = true
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.size(dispW, dispH)
+            )
+        }
+
+        if (!firstFrameReady && poster != null) {
+            Image(
+                bitmap = poster,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        if (!playing) {
             Box(
                 modifier = Modifier
-                    .size(54.dp)
+                    .size(56.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.42f))
-                    .clickable { playing = true },
+                    .background(Color.Black.copy(alpha = 0.50f)),
                 contentAlignment = Alignment.Center
             ) {
-                Text("▶", fontSize = AppText.Title, color = Color.White)
+                if (wantPlay && !prepared) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(24.dp)
+                    )
+                } else {
+                    SolidPlayIcon(tint = Color.White, modifier = Modifier.size(24.dp))
+                }
             }
         }
     }

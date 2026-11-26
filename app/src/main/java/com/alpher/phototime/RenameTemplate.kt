@@ -279,4 +279,42 @@ object RenameTemplate {
         "放在第一个 HH 之前的 mm 当「月」，之后的当「分」",
         "其它字符原样保留：IMG_ 、-_ 、空格、中文都可以"
     ).joinToString("\n")
+
+    /**
+     * 提取文件名前缀（首个数字前的字母/中文等主干词，去掉末尾 `_` / `-` / 空格）。
+     * 如 `IMG_20240501.jpg` → `"IMG"`、`MVIMG_20240501.jpg` → `"MVIMG"`、`20240501.jpg` → `""`。
+     */
+    fun namePrefix(filename: String): String {
+        val base = filename.substringBeforeLast('.')
+        var end = 0
+        while (end < base.length && !base[end].isDigit()) end++
+        return base.substring(0, end).trimEnd('_', '-', ' ', '.')
+    }
+
+    /**
+     * 按前缀名（及媒体类型）去重挑选预览样本：
+     * - 当批次里存在多种前缀或混合照片/动态照片/视频时，每种各显示一条（最多 [maxItems] 条）；
+     * - 仅有一种前缀时最多展示 2 条即可。
+     */
+    fun <T> pickPreviewByPrefix(
+        items: List<T>,
+        nameOf: (T) -> String,
+        kindOf: (T) -> Int = { 0 },
+        maxItems: Int = 8
+    ): List<T> {
+        if (items.isEmpty()) return emptyList()
+        val seen = HashSet<Pair<Int, String>>()
+        val picked = ArrayList<T>(minOf(items.size, maxItems))
+        for (item in items) {
+            val key = kindOf(item) to namePrefix(nameOf(item)).lowercase()
+            if (seen.add(key)) {
+                picked.add(item)
+                if (picked.size >= maxItems) break
+            }
+        }
+        if (picked.size == 1 && items.size > 1) {
+            picked.add(items[1])
+        }
+        return picked
+    }
 }

@@ -78,6 +78,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
@@ -1393,8 +1394,70 @@ fun EmptyState(title: String, detail: String, action: String?, onAction: (() -> 
     }
 }
 
-/** 预览一行：旧文件名、用来命名的时刻、是不是视频 */
-data class RenameSample(val oldName: String, val time: LocalDateTime, val isVideo: Boolean)
+/**
+ * 实心圆角播放图标：用于相册视频左下角与详情页视频播放/暂停覆盖层（非细线空心风，保证在明暗画面上都饱满清晰）。
+ */
+@Composable
+fun SolidPlayIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.24f, h * 0.16f)
+            lineTo(w * 0.84f, h * 0.50f)
+            lineTo(w * 0.24f, h * 0.84f)
+            close()
+        }
+        drawPath(path, color = tint)
+        drawPath(
+            path,
+            color = tint,
+            style = Stroke(width = minOf(w, h) * 0.14f, join = StrokeJoin.Round, cap = StrokeCap.Round)
+        )
+    }
+}
+
+/**
+ * 厚实几何风格动态照片图标：加粗同心圆弧 + 两颗圆点 + 实心内核，符合本应用饱满极简控件风格。
+ */
+@Composable
+fun MotionPhotoIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val s = size.minDimension
+        val sw = (s * 0.15f).coerceAtLeast(1.8f)
+        val r = s * 0.37f
+        val tl = Offset(center.x - r, center.y - r)
+        val arcSize = Size(r * 2f, r * 2f)
+        // 主实线圆弧（左下半圈至右上缺口处）
+        drawArc(
+            color = tint,
+            startAngle = 35f,
+            sweepAngle = 250f,
+            useCenter = false,
+            topLeft = tl,
+            size = arcSize,
+            style = Stroke(width = sw, cap = StrokeCap.Round)
+        )
+        // 右上角两颗实心动态圆点
+        val dotR = sw * 0.56f
+        for (deg in listOf(-48.0, -10.0)) {
+            val rad = Math.toRadians(deg)
+            val cx = center.x + (r * kotlin.math.cos(rad)).toFloat()
+            val cy = center.y + (r * kotlin.math.sin(rad)).toFloat()
+            drawCircle(tint, radius = dotR, center = Offset(cx, cy))
+        }
+        // 实心饱满中心圆核
+        drawCircle(tint, radius = s * 0.17f, center = center)
+    }
+}
+
+/** 预览一行：旧文件名、用来命名的时刻、是不是视频 / 动态照片 */
+data class RenameSample(
+    val oldName: String,
+    val time: LocalDateTime,
+    val isVideo: Boolean,
+    val isMotionPhoto: Boolean = false
+)
 
 /**
  * 按拍摄时间批量重命名的对话框（纯白 16dp 圆角确认框 + 46dp 输入框 + 8dp 预设芯片 + 46dp 按钮）。
@@ -1509,7 +1572,11 @@ fun RenameDialog(
                     val base = use?.let { RenameTemplate.format(it, s.time) }
                     val ext = s.oldName.substringAfterLast('.', "")
                     Text(
-                        if (s.isVideo) "视频 · ${s.oldName}" else s.oldName,
+                        when {
+                            s.isVideo -> "视频 · ${s.oldName}"
+                            s.isMotionPhoto -> "动态照片 · ${s.oldName}"
+                            else -> s.oldName
+                        },
                         fontSize = AppText.Micro,
                         lineHeight = AppText.MicroLine,
                         maxLines = 1,

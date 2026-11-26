@@ -268,4 +268,34 @@ class RenameTemplateTest {
         // 两种都能解析，且都带扩展名之外的完整时间
         RenameTemplate.PRESETS.forEach { assertTrue(RenameTemplate.parse(it).isSuccess) }
     }
+
+    @Test
+    fun preview_picks_one_sample_per_distinct_prefix_and_media_kind() {
+        data class Entry(val name: String, val kind: Int) // 0=photo, 1=motion, 2=video
+        val items = listOf(
+            Entry("IMG_20240101_0001.jpg", 0),
+            Entry("IMG_20240101_0002.jpg", 0),
+            Entry("IMG_20240101_0003.jpg", 0),
+            Entry("MVIMG_20240101_0004.jpg", 1),
+            Entry("MVIMG_20240101_0005.jpg", 1),
+            Entry("VID_20240101_0006.mp4", 2),
+            Entry("Screenshot_20240101_0007.png", 0)
+        )
+        val picked = RenameTemplate.pickPreviewByPrefix(items, nameOf = { it.name }, kindOf = { it.kind })
+        assertEquals(
+            listOf("IMG_20240101_0001.jpg", "MVIMG_20240101_0004.jpg", "VID_20240101_0006.mp4", "Screenshot_20240101_0007.png"),
+            picked.map { it.name }
+        )
+
+        // 只有一种前缀时至多保留两条对照
+        val single = listOf(
+            Entry("IMG_20240101_0001.jpg", 0),
+            Entry("IMG_20240101_0002.jpg", 0),
+            Entry("IMG_20240101_0003.jpg", 0)
+        )
+        assertEquals(
+            listOf("IMG_20240101_0001.jpg", "IMG_20240101_0002.jpg"),
+            RenameTemplate.pickPreviewByPrefix(single, nameOf = { it.name }, kindOf = { it.kind }).map { it.name }
+        )
+    }
 }

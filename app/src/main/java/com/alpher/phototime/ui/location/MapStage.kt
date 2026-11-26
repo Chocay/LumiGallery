@@ -64,6 +64,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.Path as ComposePath
 import androidx.compose.ui.graphics.StrokeCap
@@ -475,7 +476,7 @@ fun MapStage(
     }
 
     fun recomputeOrbitTargets(map: AMap, forceImmediate: Boolean = false) {
-        if (!trail.none() || !dots.isNullOrEmpty() || hideRefs || mapViewportW <= 0 || mapViewportH <= 0) {
+        if (!trail.none() || !dots.isNullOrEmpty() || hideRefs) {
             return
         }
         val activeNodes = renderClusterNodes.filter { !it.fadingOut && it.hasScreen }
@@ -484,7 +485,6 @@ fun MapStage(
         val d = density.density.coerceAtLeast(1f)
         val pPt = pinScreenPt
         val sig = buildString(activeNodes.size * 24 + 48) {
-            append(mapViewportW / 8).append('x').append(mapViewportH / 8).append('|')
             append(pPt?.let { "${(it.x / 6f).toInt()},${(it.y / 6f).toInt()}" } ?: "np").append('|')
             append(overlayTrackPoints.size).append('|')
             if (overlayTrackPoints.isNotEmpty()) {
@@ -520,8 +520,6 @@ fun MapStage(
             nodes = inputs,
             trackSamplesDp = trackDp,
             pinCenterDp = pPt?.let { pointFToOrbitDp(it, d) },
-            viewportWidthDp = mapViewportW / d,
-            viewportHeightDp = mapViewportH / d,
             strokeWidthDp = trackStrokeDpForZoom(overlayMapZoom),
             orbitRxDp = 46f,
             orbitRyDp = 50f
@@ -530,6 +528,7 @@ fun MapStage(
         val animatingNodes = ArrayList<ClusterRenderNode>()
         for (n in activeNodes) {
             val sol = byId[n.sig] ?: continue
+            n.needsAvoidance = sol.needsAvoidance
             val nextOx = sol.offsetXDp * d
             val nextOy = sol.offsetYDp * d
             if (forceImmediate || !n.orbitInitialized) {
@@ -909,6 +908,7 @@ fun MapStage(
                 else -> Box(
                     Modifier
                         .fillMaxSize()
+                        .clipToBounds()
                         .onSizeChanged { sz ->
                             mapViewportW = sz.width
                             mapViewportH = sz.height
@@ -1304,6 +1304,7 @@ fun MapStage(
                                                 curScale = 1f,
                                                 fadingOut = false,
                                                 orbitInitialized = reusedNode.orbitInitialized,
+                                                needsAvoidance = reusedNode.needsAvoidance,
                                                 startOffsetX = reusedNode.curOffsetX,
                                                 startOffsetY = reusedNode.curOffsetY,
                                                 curOffsetX = reusedNode.curOffsetX,
@@ -1369,12 +1370,13 @@ fun MapStage(
                                                 curScale = startScale,
                                                 fadingOut = false,
                                                 orbitInitialized = inheritedOrbit,
+                                                needsAvoidance = parentNode?.needsAvoidance ?: false,
                                                 startOffsetX = parentNode?.curOffsetX ?: 0f,
-                                                startOffsetY = parentNode?.curOffsetY ?: -spec.card.cardHeightPx * 0.8f,
+                                                startOffsetY = parentNode?.curOffsetY ?: 0f,
                                                 curOffsetX = parentNode?.curOffsetX ?: 0f,
-                                                curOffsetY = parentNode?.curOffsetY ?: -spec.card.cardHeightPx * 0.8f,
+                                                curOffsetY = parentNode?.curOffsetY ?: 0f,
                                                 targetOffsetX = parentNode?.curOffsetX ?: 0f,
-                                                targetOffsetY = parentNode?.curOffsetY ?: -spec.card.cardHeightPx * 0.8f
+                                                targetOffsetY = parentNode?.curOffsetY ?: 0f
                                             )
                                             renderClusterNodes.add(node)
                                             if (spec.isCoreRef) currentRefNodes.add(node)
@@ -1410,6 +1412,7 @@ fun MapStage(
                                                 curScale = oldN.curScale,
                                                 fadingOut = true,
                                                 orbitInitialized = oldN.orbitInitialized,
+                                                needsAvoidance = oldN.needsAvoidance,
                                                 startOffsetX = oldN.curOffsetX,
                                                 startOffsetY = oldN.curOffsetY,
                                                 curOffsetX = oldN.curOffsetX,
@@ -1768,14 +1771,16 @@ fun MapStage(
                                             }
                                             runSpecs.forEach { spec ->
                                                 val (smoothPts, smoothWeights) = smoothTrailRun(
-                                                    rawPts = spec.pts,
-                                                    rawWeights = spec.segWeights,
+                                                    rawPts = ArrayList(spec.pts),
+                                                    rawWeights = ArrayList(spec.segWeights),
                                                     subdivisionsPerLeg = subSteps
                                                 )
-                                                spec.pts.clear()
-                                                spec.pts.addAll(smoothPts)
-                                                spec.segWeights.clear()
-                                                spec.segWeights.addAll(smoothWeights)
+                                                if (smoothPts.size >= 2 && smoothWeights.size == smoothPts.size - 1) {
+                                                    spec.pts.clear()
+                                                    spec.pts.addAll(smoothPts)
+                                                    spec.segWeights.clear()
+                                                    spec.segWeights.addAll(smoothWeights)
+                                                }
                                             }
 
                                             // 计算每段顶点和各停留点在全局时间线 [0f, 1f] 上的归一化进度
@@ -1783,11 +1788,17 @@ fun MapStage(
                                             var accW = 0.0
                                             val vertTimelines = ArrayList<FloatArray>(runSpecs.size)
                                             for (spec in runSpecs) {
+                                                if (spec.pts.isEmpty()) {
+                                                    vertTimelines.add(FloatArray(0))
+                                                    continue
+                                                }
                                                 val vt = FloatArray(spec.pts.size)
                                                 vt[0] = (accW / totalW).toFloat().coerceIn(0f, 1f)
                                                 for (k in spec.segWeights.indices) {
                                                     accW += spec.segWeights[k]
-                                                    vt[k + 1] = (accW / totalW).toFloat().coerceIn(0f, 1f)
+                                                    if (k + 1 < vt.size) {
+                                                        vt[k + 1] = (accW / totalW).toFloat().coerceIn(0f, 1f)
+                                                    }
                                                 }
                                                 vertTimelines.add(vt)
                                             }
@@ -2433,31 +2444,38 @@ fun MapStage(
                                     if (n.curScale != 1f) {
                                         native.scale(n.curScale, n.curScale, n.screenX, n.screenY)
                                     }
-                                    // 1. 极细连接短柄（锚点圆心 -> 卡片几何中心）
-                                    if (n.showAnchorDot) {
-                                        native.drawLine(
-                                            n.screenX,
-                                            n.screenY,
-                                            cardCx,
-                                            cardCy,
-                                            clusterPaintCache.stemWhitePaint
-                                        )
-                                        clusterPaintCache.stemThemePaint.color =
-                                            (n.anchorArgb and 0x00FFFFFF) or (217 shl 24)
-                                        native.drawLine(
-                                            n.screenX,
-                                            n.screenY,
-                                            cardCx,
-                                            cardCy,
-                                            clusterPaintCache.stemThemePaint
-                                        )
-                                        // 2. 真实地理坐标锚点圆点（实心主题色 + 2dp 纯白外圈）
-                                        val rDot = anchorRadiusPx
-                                        val rOuter = rDot + anchorRingPx
-                                        clusterPaintCache.circlePaint.color = android.graphics.Color.WHITE
-                                        native.drawCircle(n.screenX, n.screenY, rOuter, clusterPaintCache.circlePaint)
-                                        clusterPaintCache.circlePaint.color = n.anchorArgb
-                                        native.drawCircle(n.screenX, n.screenY, rDot, clusterPaintCache.circlePaint)
+                                    // 仅当需要避障（存在偏移或处于避障过渡过程）时才绘制连接短柄与底部锚点圆点；无遮挡直落时隐藏锚点与连线
+                                    val orbitDistPx = kotlin.math.hypot(n.curOffsetX.toDouble(), n.curOffsetY.toDouble()).toFloat()
+                                    val stemThresholdPx = 12f
+                                    if (n.showAnchorDot && (n.needsAvoidance || orbitDistPx > stemThresholdPx)) {
+                                        val stemAlphaFactor = (orbitDistPx / (stemWhiteWidthPx * 4f)).coerceIn(0f, 1f)
+                                        if (stemAlphaFactor > 0.02f) {
+                                            clusterPaintCache.stemWhitePaint.alpha = (235f * stemAlphaFactor).toInt().coerceIn(0, 235)
+                                            native.drawLine(
+                                                n.screenX,
+                                                n.screenY,
+                                                cardCx,
+                                                cardCy,
+                                                clusterPaintCache.stemWhitePaint
+                                            )
+                                            clusterPaintCache.stemThemePaint.color =
+                                                (n.anchorArgb and 0x00FFFFFF) or (((217f * stemAlphaFactor).toInt().coerceIn(0, 217)) shl 24)
+                                            native.drawLine(
+                                                n.screenX,
+                                                n.screenY,
+                                                cardCx,
+                                                cardCy,
+                                                clusterPaintCache.stemThemePaint
+                                            )
+                                            val rDot = anchorRadiusPx
+                                            val rOuter = rDot + anchorRingPx
+                                            clusterPaintCache.circlePaint.color = android.graphics.Color.WHITE
+                                            clusterPaintCache.circlePaint.alpha = (255f * stemAlphaFactor).toInt().coerceIn(0, 255)
+                                            native.drawCircle(n.screenX, n.screenY, rOuter, clusterPaintCache.circlePaint)
+                                            clusterPaintCache.circlePaint.color = n.anchorArgb
+                                            clusterPaintCache.circlePaint.alpha = (255f * stemAlphaFactor).toInt().coerceIn(0, 255)
+                                            native.drawCircle(n.screenX, n.screenY, rDot, clusterPaintCache.circlePaint)
+                                        }
                                     }
                                     // 3. 悬浮卡片本体（48dp 缩略图 + 2dp 白描边 + 骑跨时间胶囊）
                                     native.drawBitmap(
@@ -3081,6 +3099,7 @@ private class ClusterRenderNode(
     var screenY: Float = 0f,
     var hasScreen: Boolean = false,
     var orbitInitialized: Boolean = false,
+    var needsAvoidance: Boolean = false,
     var startOffsetX: Float = 0f,
     var startOffsetY: Float = 0f,
     var curOffsetX: Float = 0f,
@@ -3624,7 +3643,7 @@ internal fun smoothTrailRun(
     subdivisionsPerLeg: Int = 12
 ): Pair<List<LatLng>, List<Double>> {
     if (rawPts.size < 2 || rawWeights.size != rawPts.size - 1 || subdivisionsPerLeg <= 1) {
-        return rawPts to rawWeights
+        return ArrayList(rawPts) to ArrayList(rawWeights)
     }
     val pts = ArrayList<LatLng>(rawPts.size)
     val weights = ArrayList<Double>(rawWeights.size)
@@ -3644,7 +3663,7 @@ internal fun smoothTrailRun(
         }
     }
     if (pts.size < 2 || weights.isEmpty()) {
-        return rawPts to rawWeights
+        return ArrayList(rawPts) to ArrayList(rawWeights)
     }
     if (pendingWeight > 0.0) {
         weights[weights.lastIndex] = weights.last() + pendingWeight

@@ -69,4 +69,18 @@ class DirectedTrackMathTest {
         assertEquals(b, triPts[8])
         assertEquals(c, triPts.last())
     }
+
+    @Test
+    fun smoothTrailRunDoesNotAliasInputListsWhenCollapsed() {
+        val rawPts = mutableListOf(
+            com.amap.api.maps.model.LatLng(31.2300000, 121.4700000),
+            com.amap.api.maps.model.LatLng(31.2300001, 121.4700001)
+        )
+        val rawW = mutableListOf(25.0)
+        val (smoothPts, smoothW) = smoothTrailRun(rawPts, rawW, subdivisionsPerLeg = 10)
+        rawPts.clear()
+        rawW.clear()
+        assertEquals(2, smoothPts.size)
+        assertEquals(1, smoothW.size)
+    }
 }

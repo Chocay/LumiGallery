@@ -30,7 +30,8 @@ internal data class OrbitPlacementDp(
     val offsetXDp: Float,
     val offsetYDp: Float,
     val angleDeg: Float,
-    val score: Float
+    val score: Float,
+    val needsAvoidance: Boolean
 )
 
 /**
@@ -128,28 +129,21 @@ private fun overlapArea(a: OrbitRectDp, b: OrbitRectDp): Float {
 }
 
 /**
- * 缩略图 360° 环绕 12 方向空间评分选位算法（Orbit Adaptive Layout）。
+ * 缩略图 360° 环绕空间评分选位算法（无屏幕边缘避障）：
  *
- * 为每个节点从正上方 `-90°` 起顺时针采样 12 个方位（每 30° 一档），
- * 综合评估对脉冲线段、悬浮定位针主体、其他节点锚点与卡片、视口安全边距以及防抖滞回成本，
- * 返回每个节点罚分最低的卫星卡片目标偏移。
+ * 先评估原地直落（`offset = (0, 0)`）是否会被脉冲线段、悬浮定位针、其他节点锚点或已放置卡片遮挡；
+ * 若无遮挡（不需要避障），则卡片原地居中放置（`needsAvoidance = false`），界面不额外显示锚点与连接短柄；
+ * 若发生冲突需要避障，则从正上方 `-90°` 起顺时针评估 12 个轨道方位并选出最优安全位（`needsAvoidance = true`）。
  */
 internal fun solveOrbitPlacementsDp(
     nodes: List<OrbitNodeInput>,
     trackSamplesDp: List<OrbitPointDp>,
     pinCenterDp: OrbitPointDp?,
-    viewportWidthDp: Float,
-    viewportHeightDp: Float,
     strokeWidthDp: Float = 10.5f,
     orbitRxDp: Float = 46f,
     orbitRyDp: Float = 50f
 ): List<OrbitPlacementDp> {
     if (nodes.isEmpty()) return emptyList()
-
-    val safeLeft = 10f
-    val safeTop = 44f
-    val safeRight = (viewportWidthDp - 10f).coerceAtLeast(safeLeft + 60f)
-    val safeBottom = (viewportHeightDp - 12f).coerceAtLeast(safeTop + 60f)
 
     val pinBodyRect = pinCenterDp?.let { p ->
         OrbitRectDp(
@@ -163,103 +157,118 @@ internal fun solveOrbitPlacementsDp(
     val placedRects = ArrayList<OrbitRectDp>(nodes.size)
     val results = ArrayList<OrbitPlacementDp>(nodes.size)
 
+    fun collisionPenalty(
+        nodeIndex: Int,
+        node: OrbitNodeInput,
+        cx: Float,
+        cy: Float,
+        rect: OrbitRectDp
+    ): Float {
+        var score = 0f
+
+        // 1. 重罚压住脉冲线段（跳过自身锚点 18dp 内采样点，避免线段端点误罚）
+        if (trackSamplesDp.isNotEmpty()) {
+            val exL = rect.left - trackExpand
+            val exT = rect.top - trackExpand
+            val exR = rect.right + trackExpand
+            val exB = rect.bottom + trackExpand
+            for (s in trackSamplesDp) {
+                val dSelf = hypot((s.x - node.anchorXDp).toDouble(), (s.y - node.anchorYDp).toDouble()).toFloat()
+                if (dSelf < 18f) continue
+                if (s.x in exL..exR && s.y in exT..exB) {
+                    val dCenter = hypot((s.x - cx).toDouble(), (s.y - cy).toDouble()).toFloat()
+                    score += 180f + max(0f, 45f - dCenter) * 4f
+                }
+            }
+        }
+
+        // 2. 重罚撞上定位针主体与中心排斥区（< 42dp）
+        if (pinCenterDp != null && pinBodyRect != null) {
+            val pinArea = overlapArea(rect, pinBodyRect)
+            if (pinArea > 0f) {
+                score += 900f + pinArea * 2.5f
+            }
+            val dPin = hypot((cx - pinCenterDp.x).toDouble(), (cy - pinCenterDp.y).toDouble()).toFloat()
+            if (dPin < 42f) {
+                score += (42f - dPin) * 18f
+            }
+        }
+
+        // 3. 避让其他节点锚点圆点（外扩 12dp）与已放置缩略图卡片
+        for (j in nodes.indices) {
+            if (j == nodeIndex) continue
+            val other = nodes[j]
+            val anchorBox = OrbitRectDp(
+                left = other.anchorXDp - 12f,
+                top = other.anchorYDp - 12f,
+                right = other.anchorXDp + 12f,
+                bottom = other.anchorYDp + 12f
+            )
+            if (overlapArea(rect, anchorBox) > 0f) {
+                score += 420f
+            }
+        }
+        for (placed in placedRects) {
+            val area = overlapArea(rect, placed)
+            if (area > 0f) {
+                score += 600f + area * 2f
+            }
+        }
+
+        return score
+    }
+
     for (i in nodes.indices) {
         val node = nodes[i]
         val halfW = node.cardWidthDp * 0.5f
         val halfH = node.cardHeightDp * 0.5f
 
-        var bestScore = Float.POSITIVE_INFINITY
+        // 候选 0：原地直落（不需要避障时优先选用，不显示锚点与连线）
+        val inPlaceRect = OrbitRectDp(
+            node.anchorXDp - halfW,
+            node.anchorYDp - halfH,
+            node.anchorXDp + halfW,
+            node.anchorYDp + halfH
+        )
+        val inPlaceCollision = collisionPenalty(i, node, node.anchorXDp, node.anchorYDp, inPlaceRect)
+        var bestScore = inPlaceCollision - 6f
         var bestCx = node.anchorXDp
-        var bestCy = node.anchorYDp - orbitRyDp
+        var bestCy = node.anchorYDp
         var bestOx = 0f
-        var bestOy = -orbitRyDp
-        var bestAngleDeg = -90f
+        var bestOy = 0f
+        var bestAngleDeg = 0f
+        var bestNeedsAvoidance = false
 
-        for (step in 0 until 12) {
-            val angleDeg = -90f + step * 30f
-            val rad = angleDeg * PI / 180.0
-            val ox = (orbitRxDp * cos(rad)).toFloat()
-            val oy = (orbitRyDp * sin(rad)).toFloat()
-            val cx = node.anchorXDp + ox
-            val cy = node.anchorYDp + oy
-            val rect = OrbitRectDp(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+        // 仅当原地存在任何碰撞/避让需求时才向外环 12 方向选位
+        if (inPlaceCollision > 0f) {
+            for (step in 0 until 12) {
+                val angleDeg = -90f + step * 30f
+                val rad = angleDeg * PI / 180.0
+                val ox = (orbitRxDp * cos(rad)).toFloat()
+                val oy = (orbitRyDp * sin(rad)).toFloat()
+                val cx = node.anchorXDp + ox
+                val cy = node.anchorYDp + oy
+                val rect = OrbitRectDp(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
 
-            var score = 0f
-
-            // 1. 重罚压住脉冲线段（跳过自身锚点 18dp 内采样点，避免线段出发/抵达端误罚）
-            if (trackSamplesDp.isNotEmpty()) {
-                val exL = rect.left - trackExpand
-                val exT = rect.top - trackExpand
-                val exR = rect.right + trackExpand
-                val exB = rect.bottom + trackExpand
-                for (s in trackSamplesDp) {
-                    val dSelf = hypot((s.x - node.anchorXDp).toDouble(), (s.y - node.anchorYDp).toDouble()).toFloat()
-                    if (dSelf < 18f) continue
-                    if (s.x in exL..exR && s.y in exT..exB) {
-                        val dCenter = hypot((s.x - cx).toDouble(), (s.y - cy).toDouble()).toFloat()
-                        score += 180f + max(0f, 45f - dCenter) * 4f
-                    }
+                var score = collisionPenalty(i, node, cx, cy, rect)
+                // 上半球微偏好与防抖滞回成本
+                score += (1f + sin(rad).toFloat()) * 8f
+                val prevX = node.prevCardCenterXDp
+                val prevY = node.prevCardCenterYDp
+                if (prevX != null && prevY != null) {
+                    val move = hypot((cx - prevX).toDouble(), (cy - prevY).toDouble()).toFloat()
+                    score += move * 0.35f
                 }
-            }
 
-            // 2. 重罚撞上定位针主体与中心排斥区（< 42dp）
-            if (pinCenterDp != null && pinBodyRect != null) {
-                val pinArea = overlapArea(rect, pinBodyRect)
-                if (pinArea > 0f) {
-                    score += 900f + pinArea * 2.5f
+                if (score < bestScore) {
+                    bestScore = score
+                    bestCx = cx
+                    bestCy = cy
+                    bestOx = ox
+                    bestOy = oy
+                    bestAngleDeg = angleDeg
+                    bestNeedsAvoidance = true
                 }
-                val dPin = hypot((cx - pinCenterDp.x).toDouble(), (cy - pinCenterDp.y).toDouble()).toFloat()
-                if (dPin < 42f) {
-                    score += (42f - dPin) * 18f
-                }
-            }
-
-            // 3. 避让其他节点锚点圆点（外扩 12dp）与已放置缩略图卡片
-            for (j in nodes.indices) {
-                if (j == i) continue
-                val other = nodes[j]
-                val anchorBox = OrbitRectDp(
-                    left = other.anchorXDp - 12f,
-                    top = other.anchorYDp - 12f,
-                    right = other.anchorXDp + 12f,
-                    bottom = other.anchorYDp + 12f
-                )
-                if (overlapArea(rect, anchorBox) > 0f) {
-                    score += 420f
-                }
-            }
-            for (placed in placedRects) {
-                val area = overlapArea(rect, placed)
-                if (area > 0f) {
-                    score += 600f + area * 2f
-                }
-            }
-
-            // 4. 避让屏幕边缘安全区
-            val overflow = max(0f, safeLeft - rect.left) +
-                max(0f, rect.right - safeRight) +
-                max(0f, safeTop - rect.top) +
-                max(0f, rect.bottom - safeBottom)
-            if (overflow > 0f) {
-                score += overflow * 40f
-            }
-
-            // 5. 防抖滞回与上半球微偏好（正上方 -90° 轻微加分 + 相对当前卡心移动成本）
-            score += (1f + sin(rad).toFloat()) * 8f
-            val prevX = node.prevCardCenterXDp
-            val prevY = node.prevCardCenterYDp
-            if (prevX != null && prevY != null) {
-                val move = hypot((cx - prevX).toDouble(), (cy - prevY).toDouble()).toFloat()
-                score += move * 0.35f
-            }
-
-            if (score < bestScore) {
-                bestScore = score
-                bestCx = cx
-                bestCy = cy
-                bestOx = ox
-                bestOy = oy
-                bestAngleDeg = angleDeg
             }
         }
 
@@ -272,7 +281,8 @@ internal fun solveOrbitPlacementsDp(
                 offsetXDp = bestOx,
                 offsetYDp = bestOy,
                 angleDeg = bestAngleDeg,
-                score = bestScore
+                score = bestScore,
+                needsAvoidance = bestNeedsAvoidance
             )
         )
     }

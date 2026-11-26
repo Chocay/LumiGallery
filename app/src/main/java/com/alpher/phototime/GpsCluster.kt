@@ -753,11 +753,11 @@ object GpsCluster {
 
         return when (baseVerdict) {
             GapVerdict.TOO_LONG -> refused(
-                "前后相隔 ${describeGap(dt)}，超过步行${describeGap(p.interpMaxSeconds)}范围",
+                "前后相隔 ${describeGap(dt)}，超过步行 ${describeGap(p.interpMaxSeconds)}范围",
                 GapVerdict.TOO_LONG
             )
             else -> refused(
-                "前后相距 ${describeDistance(dd)}，超过步行${describeDistance(p.interpMaxMeters)}范围",
+                "前后相距 ${describeDistance(dd)}，超过步行 ${describeDistance(p.interpMaxMeters)}范围",
                 GapVerdict.TOO_FAR
             )
         }
@@ -869,6 +869,11 @@ object GpsCluster {
         val s = abs(seconds)
         if (s < 60) return "$s 秒"
         if (s < 3600) return "${s / 60} 分钟"
+        if (s > 48L * 3600L) {
+            val d = s / 86_400L
+            val h = (s % 86_400L) / 3600L
+            return if (h == 0L) "$d 天" else "$d 天 $h 小时"
+        }
         val h = s / 3600
         val m = (s % 3600) / 60
         return if (m == 0L) "$h 小时" else "$h 小时 $m 分"

@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
+import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.widget.FrameLayout
@@ -60,6 +61,9 @@ import androidx.compose.ui.draw.clip
 
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -343,6 +347,7 @@ fun MapStage(
     val markerKeys = remember { IdentityHashMap<Marker, String>() }
     val markerInfos = remember { IdentityHashMap<Marker, MarkerHitEntry>() }
     val lastMapTouch = remember { arrayOfNulls<PointF>(1) }
+    val lastMapTouchMs = remember { LongArray(1) }
     /** 拖推断针时要让误差圈跟着走，否则会「针在这、圈在那」 */
     var inferCircle by remember { mutableStateOf<Circle?>(null) }
     /** 推断针本身：点地图改位置时要把它挪过去，不能重画整张图（会跳视野） */
@@ -715,7 +720,22 @@ fun MapStage(
                 // 还没停稳：只留一块页面底色。建图和画线画点都推到停稳之后（见 settleMs）
                 !settled -> Box(Modifier.fillMaxSize())
 
-                else -> Box(Modifier.fillMaxSize()) {
+                else -> Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                    val ch = ev.changes.firstOrNull()
+                                    if (ch != null && (ch.pressed || ch.changedToUpIgnoreConsumed())) {
+                                        lastMapTouch[0] = PointF(ch.position.x, ch.position.y)
+                                        lastMapTouchMs[0] = SystemClock.uptimeMillis()
+                                    }
+                                }
+                            }
+                        }
+                ) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { c: Context ->
@@ -866,14 +886,18 @@ fun MapStage(
                                     var markerOrder = 0
                                     fun resolveTopMarkerKey(clicked: Marker): String? {
                                         val proj = runCatching { map.projection }.getOrNull()
-                                        val tap = lastMapTouch[0] ?: proj?.let { p ->
+                                        val freshTap = lastMapTouch[0]?.takeIf {
+                                            SystemClock.uptimeMillis() - lastMapTouchMs[0] <= 1_500L
+                                        }
+                                        val tap = freshTap ?: proj?.let { p ->
                                             runCatching { p.toScreenLocation(clicked.position) }.getOrNull()
                                                 ?.let { pt -> PointF(pt.x.toFloat(), pt.y.toFloat()) }
                                         }
                                         if (proj == null || tap == null || markerInfos.isEmpty()) {
                                             return markerKeys[clicked]
                                         }
-                                        val boxes = markerInfos.values.mapNotNull { info ->
+                                        val entries = markerInfos.values.toList()
+                                        val boxes = entries.mapNotNull { info ->
                                             val scr = runCatching { proj.toScreenLocation(info.position) }.getOrNull()
                                                 ?: return@mapNotNull null
                                             MarkerHitBox(
@@ -887,7 +911,16 @@ fun MapStage(
                                                 anchorY = info.anchorY
                                             )
                                         }
-                                        return pickTopmostMarkerKey(boxes, tap.x, tap.y) ?: markerKeys[clicked]
+                                        val bestKey = pickTopmostMarkerKey(boxes, tap.x, tap.y)
+                                        if (bestKey != null) {
+                                            // 高德原生命中了底层标记时会尝试把它置顶；
+                                            // 立刻把真正最上层的那枚缩略图重新置顶，防止底层图片在跳转瞬间闪到上面。
+                                            entries.firstOrNull { it.key == bestKey }?.marker?.let { topM ->
+                                                runCatching { topM.setToTop() }
+                                            }
+                                            return bestKey
+                                        }
+                                        return markerKeys[clicked]
                                     }
                                     runCatching {
                                         map.setOnMapTouchListener { ev ->
@@ -897,6 +930,7 @@ fun MapStage(
                                                 )
                                             ) {
                                                 lastMapTouch[0] = PointF(ev.x, ev.y)
+                                                lastMapTouchMs[0] = SystemClock.uptimeMillis()
                                             }
                                         }
                                     }
@@ -1060,8 +1094,10 @@ fun MapStage(
                                                 )?.let { opts.icon(it) }
                                                 val m = map.addMarker(opts)
                                                 if (m != null) {
+                                                    runCatching { m.isInfoWindowEnable = false }
                                                     markerKeys[m] = first.key
                                                     markerInfos[m] = MarkerHitEntry(
+                                                        marker = m,
                                                         key = first.key,
                                                         position = pos,
                                                         zIndex = z,
@@ -1272,8 +1308,10 @@ fun MapStage(
                                                 }
                                                 val m = map.addMarker(opts)
                                                 if (m != null) {
+                                                    runCatching { m.isInfoWindowEnable = false }
                                                     markerKeys[m] = first.key
                                                     markerInfos[m] = MarkerHitEntry(
+                                                        marker = m,
                                                         key = first.key,
                                                         position = pos,
                                                         zIndex = z,
@@ -1323,8 +1361,10 @@ fun MapStage(
                                                 val m = map.addMarker(opts)
                                                 // 点开这一处 = 看其中的第一张；其余在角标里数着
                                                 if (m != null) {
+                                                    runCatching { m.isInfoWindowEnable = false }
                                                     markerKeys[m] = first.key
                                                     markerInfos[m] = MarkerHitEntry(
+                                                        marker = m,
                                                         key = first.key,
                                                         position = pos,
                                                         zIndex = z,
@@ -1469,8 +1509,10 @@ fun MapStage(
                                                     }
                                                     val nm = map.addMarker(opts)
                                                     if (nm != null) {
+                                                        runCatching { nm.isInfoWindowEnable = false }
                                                         markerKeys[nm] = first.key
                                                         markerInfos[nm] = MarkerHitEntry(
+                                                            marker = nm,
                                                             key = first.key,
                                                             position = pos,
                                                             zIndex = z,
@@ -1652,7 +1694,7 @@ fun MapStage(
                     ) {
                         Text(
                             if (pickPoint == null) "点击地图选择此照片的拍摄位置"
-                            else Geo.dms(pickPoint),
+                            else Geo.formatHemi(pickPoint),
                             style = AppTnum.secondary,
                             color = appColors.text2
                         )
@@ -1840,7 +1882,7 @@ fun MapStage(
                                     }
                                     Spacer(Modifier.height(2.dp))
                                     Text(
-                                        Geo.dms(p.wgs),
+                                        Geo.formatHemi(p.wgs),
                                         style = AppTnum.coord,
                                         color = appColors.text2,
                                         maxLines = 1,
@@ -2025,6 +2067,7 @@ private data class MarkerIconBitmap(
 )
 
 private data class MarkerHitEntry(
+    val marker: Marker,
     val key: String,
     val position: LatLng,
     val zIndex: Float,
@@ -2044,10 +2087,10 @@ internal data class MarkerHitBox(
     val heightPx: Float,
     val anchorY: Float
 ) {
-    fun contains(tapX: Float, tapY: Float): Boolean {
-        val halfW = widthPx * 0.5f
-        val top = screenY - heightPx * anchorY
-        val bottom = screenY + heightPx * (1f - anchorY)
+    fun contains(tapX: Float, tapY: Float, slopPx: Float = 0f): Boolean {
+        val halfW = widthPx * 0.5f + slopPx
+        val top = screenY - heightPx * anchorY - slopPx
+        val bottom = screenY + heightPx * (1f - anchorY) + slopPx
         return tapX >= screenX - halfW &&
             tapX <= screenX + halfW &&
             tapY >= top &&
@@ -2062,11 +2105,19 @@ internal fun pickTopmostMarkerKey(
     candidates: Iterable<MarkerHitBox>,
     tapX: Float,
     tapY: Float
-): String? = candidates
-    .asSequence()
-    .filter { it.contains(tapX, tapY) }
-    .maxWithOrNull(compareBy<MarkerHitBox> { it.zIndex }.thenBy { it.order })
-    ?.key
+): String? {
+    val strict = candidates
+        .asSequence()
+        .filter { it.contains(tapX, tapY) }
+        .maxWithOrNull(compareBy<MarkerHitBox> { it.zIndex }.thenBy { it.order })
+        ?.key
+    if (strict != null) return strict
+    return candidates
+        .asSequence()
+        .filter { it.contains(tapX, tapY, slopPx = 18f) }
+        .maxWithOrNull(compareBy<MarkerHitBox> { it.zIndex }.thenBy { it.order })
+        ?.key
+}
 
 private fun step(prefs: SharedPreferences, s: String) {
     prefs.edit().putString(KEY_STEP, s).apply()

@@ -137,6 +137,7 @@ import com.alpher.phototime.LocationSampleExport
 import com.alpher.phototime.MediaRenamer
 import com.alpher.phototime.ParamsFormat
 import com.alpher.phototime.PhotoCache
+import com.alpher.phototime.PhotoComment
 import com.alpher.phototime.PhotoFilter
 import com.alpher.phototime.PhotoFilterGroup
 import com.alpher.phototime.PhotoItem
@@ -1197,6 +1198,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
             // 改过名的话路径变了：详情页是按路径找照片的，不换掉这一页会自己退出去
             if (newPath != item.path) {
+                PhotoComment.rename(ctx, item.path, newPath)
                 viewerPaths = viewerPaths?.map { if (it == item.path) newPath else it }
                 gpsOverrides.remove(item.path)
             }
@@ -2424,6 +2426,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 if (np == r.oldPath) return@forEach
                 val idx = photos.indexOfFirst { it.path == r.oldPath }
                 if (idx >= 0) photos[idx] = photos[idx].copy(file = File(np))
+                PhotoComment.rename(ctx, r.oldPath, np)
                 oldToNew[r.oldPath] = np
             }
             if (oldToNew.isNotEmpty()) {
@@ -2828,8 +2831,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         val existing = target.params.lat?.let { la ->
                                             target.params.lon?.let { lo -> GeoPoint(la, lo) }
                                         }
-                                        // 仅高置信算法值未改写针时保留算法来源标记；低置信在位置选点确认写入视为手动选点（MANUAL_PICK）
-                                        val inferred = fix?.takeIf { it.source.isInferred && !it.source.isLow }
+                                        // 只要未手动移动过默认推算针，均保留算法推算来源标记（包含低置信）
+                                        val inferred = fix?.takeIf { it.source.isInferred }
                                         val marker = when {
                                             // 原样确认一个已经存在的坐标：没变化，别把原图坐标改标成手动
                                             existing != null && g == existing -> null
@@ -4042,33 +4045,6 @@ private fun FilterBar(
                 }
             }
             Spacer(Modifier.weight(1f))
-            if (filters.isNotEmpty()) {
-                Text(
-                    "清空(${filters.size})",
-                    style = AppTnum.secondary,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.primary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onClear)
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                )
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            locFilters.forEach { f ->
-                AppChip(
-                    selected = f in filters,
-                    onClick = { onToggle(f) }
-                ) {
-                    Text("${f.label} ${counts[f] ?: 0}", maxLines = 1, softWrap = false)
-                }
-            }
-            Spacer(Modifier.weight(1f))
             val searchActive = searchOpen || keyword.isNotEmpty()
             AppChip(
                 selected = searchActive,
@@ -4092,6 +4068,33 @@ private fun FilterBar(
                         softWrap = false
                     )
                 }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            locFilters.forEach { f ->
+                AppChip(
+                    selected = f in filters,
+                    onClick = { onToggle(f) }
+                ) {
+                    Text("${f.label} ${counts[f] ?: 0}", maxLines = 1, softWrap = false)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            if (filters.isNotEmpty()) {
+                Text(
+                    "清空(${filters.size})",
+                    style = AppTnum.secondary,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onClear)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
             }
         }
         AnimatedVisibility(

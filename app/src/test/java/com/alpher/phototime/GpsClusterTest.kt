@@ -528,6 +528,9 @@ class GpsClusterTest {
         assertEquals("5 分钟", GpsCluster.describeGap(300))
         assertEquals("3 小时", GpsCluster.describeGap(3 * 3600L))
         assertEquals("3 小时 20 分", GpsCluster.describeGap(3 * 3600L + 20 * 60))
+        assertEquals("48 小时", GpsCluster.describeGap(48 * 3600L))
+        assertEquals("2 天 1 小时", GpsCluster.describeGap(49 * 3600L))
+        assertEquals("51 天 10 小时", GpsCluster.describeGap(1234 * 3600L + 5 * 60))
     }
 
     // ---------------------------------------------------------------- 逐张依据（v2.16）

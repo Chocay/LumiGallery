@@ -83,4 +83,27 @@ class DirectedTrackMathTest {
         assertEquals(2, smoothPts.size)
         assertEquals(1, smoothW.size)
     }
+
+    @Test
+    fun sliceSmoothTrackByMetersInterpolatesEndpointsCleanly() {
+        val a = com.amap.api.maps.model.LatLng(31.2300, 121.4700)
+        val b = com.amap.api.maps.model.LatLng(31.2400, 121.4700)
+        val cum = doubleArrayOf(0.0, 1000.0)
+        val out = ArrayList<com.amap.api.maps.model.LatLng>()
+        sliceSmoothTrackByMeters(listOf(a, b), cum, 250.0, 750.0, out)
+        assertEquals(2, out.size)
+        assertEquals(31.2325, out[0].latitude, 1e-6)
+        assertEquals(31.2375, out[1].latitude, 1e-6)
+    }
+
+    @Test
+    fun buildChevronTriangleOrientsTipForwardAlongTangent() {
+        val tri = ArrayList<com.amap.api.maps.model.LatLng>(3)
+        // 切线指向正北 (tx=0, ty=1)
+        buildChevronTriangleLatLngs(31.2300, 121.4700, tx = 0.0, ty = 1.0, armMeters = 10.0, cosLat = 0.85, out = tri)
+        assertEquals(3, tri.size)
+        // 尖端纬度应大于左右两翼纬度
+        assertTrue(tri[1].latitude > tri[0].latitude)
+        assertTrue(tri[1].latitude > tri[2].latitude)
+    }
 }

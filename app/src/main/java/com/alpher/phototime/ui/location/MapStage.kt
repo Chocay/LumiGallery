@@ -429,6 +429,8 @@ fun MapStage(
     var pinBubbleTitle by remember { mutableStateOf("") }
     var pinBubbleSnippet by remember { mutableStateOf("") }
     val latestMap = remember { arrayOfNulls<AMap>(1) }
+    val latestMapView = remember { arrayOfNulls<TextureMapView>(1) }
+    val nativePulseTrack = remember { NativePulseTrackController() }
     val trailStopStates = remember { ArrayList<TrailStopState>() }
     val trailLineStates = remember { ArrayList<TrailLineState>() }
     val currentTrailStopDp = remember { IntArray(1) { 14 } }
@@ -619,16 +621,27 @@ fun MapStage(
             }
         }
 
-        if (!trail.none() || hideRefs || proj == null) {
+        if (!trail.none() || !dots.isNullOrEmpty() || hideRefs || proj == null) {
+            nativePulseTrack.clear()
             if (overlayTrackPoints.isNotEmpty()) overlayTrackPoints = emptyList()
             if (overlayExcludeRects.isNotEmpty()) overlayExcludeRects = emptyList()
             overlayDrawTick++
             return
         }
+        val nativeAnchors = ArrayList<LatLng>()
         if (activeTrackBindings.size >= 2) {
             val pts = ArrayList<PointF>(activeTrackBindings.size)
             for (b in activeTrackBindings) {
                 val targetLL = b.node?.curPos ?: b.fallbackPos
+                val prevGeo = nativeAnchors.lastOrNull()
+                if (prevGeo == null ||
+                    Geo.distanceMeters(
+                        GeoPoint(prevGeo.latitude, prevGeo.longitude),
+                        GeoPoint(targetLL.latitude, targetLL.longitude)
+                    ) >= 1.0
+                ) {
+                    nativeAnchors.add(targetLL)
+                }
                 val scr = runCatching { proj.toScreenLocation(targetLL) }.getOrNull()
                 if (scr != null) {
                     val x = scr.x.toFloat()
@@ -641,16 +654,48 @@ fun MapStage(
             }
             overlayTrackPoints = if (pts.size >= 2) pts else emptyList()
         } else if (activeTrackLatLngs.size >= 2) {
+            for (targetLL in activeTrackLatLngs) {
+                val prevGeo = nativeAnchors.lastOrNull()
+                if (prevGeo == null ||
+                    Geo.distanceMeters(
+                        GeoPoint(prevGeo.latitude, prevGeo.longitude),
+                        GeoPoint(targetLL.latitude, targetLL.longitude)
+                    ) >= 1.0
+                ) {
+                    nativeAnchors.add(targetLL)
+                }
+            }
             val pts = projectLatLngTrack(activeTrackLatLngs, proj)
             overlayTrackPoints = if (pts.size >= 2) pts else emptyList()
         } else {
             if (overlayTrackPoints.isNotEmpty()) overlayTrackPoints = emptyList()
+        }
+        if (overlayReady && nativeAnchors.size >= 2) {
+            nativePulseTrack.update(
+                map = map,
+                scope = scope,
+                anchors = nativeAnchors,
+                colorArgb = overlayTrackColorArgb,
+                strokeWidthPx = with(density) { trackStrokeDpForZoom(overlayMapZoom).dp.toPx() },
+                anchorDotRadiusPx = with(density) { trackAnchorRadiusDpForZoom(overlayMapZoom).dp.toPx() },
+                chevronAvoidExtraPx = with(density) { 4.dp.toPx() },
+                isMapAlive = {
+                    val mv = latestMapView[0]
+                    mv != null && MapCore.isCurrent(mv) && latestMap[0] == map
+                }
+            )
+        } else {
+            nativePulseTrack.clear()
         }
         if (overlayExcludeRects.isNotEmpty()) {
             overlayExcludeRects = emptyList()
         }
         recomputeOrbitTargets(map)
         overlayDrawTick++
+    }
+
+    LaunchedEffect(overlayReady, hideRefs) {
+        latestMap[0]?.let { syncOverlayProjection(it) }
     }
 
     // 在 composable 作用域里读出来，update 回调才会跟着重组触发
@@ -758,6 +803,7 @@ fun MapStage(
             clusterAnimJob = null
             orbitAnimJob?.cancel()
             orbitAnimJob = null
+            nativePulseTrack.clear()
             fadingOutClusterMarkers.forEach { fm -> runCatching { fm.remove() } }
             fadingOutClusterMarkers.clear()
             activeClusterEntries.clear()
@@ -966,6 +1012,7 @@ fun MapStage(
                         update = { view ->
                             // 地图已经被释放/换掉之后，任何 AMap 调用都会落进原生层
                             if (!MapCore.isCurrent(view)) return@AndroidView
+                            latestMapView[0] = view as? TextureMapView
                             val map: AMap = runCatching { (view as TextureMapView).map }.getOrNull()
                                 ?: return@AndroidView
                             // 已有位置（原图坐标 / 之前写过的）优先当视野中心：
@@ -1502,6 +1549,7 @@ fun MapStage(
                                         MapCore.loadedOnce = true
                                         step(prefs, "loaded")
                                         prefs.edit().putBoolean(KEY_INFLIGHT, false).apply()
+                                        runCatching { map.setMapTextZIndex(2) }
                                         syncClusterCellForMap()
                                         syncOverlayProjection(map)
                                     }
@@ -1607,6 +1655,7 @@ fun MapStage(
                                     renderClusterNodes.clear()
                                     activeTrackBindings.clear()
                                     activeTrackLatLngs.clear()
+                                    nativePulseTrack.clear()
                                     map.clear()
                                     markerKeys.clear()
                                     markerInfos.clear()
@@ -1836,7 +1885,7 @@ fun MapStage(
                                                 val curDp = currentTrailStopDp[0]
                                                 val curPx = with(density) { curDp.dp.roundToPx() }
                                                 val first = st.photos.first()
-                                                val z = (if (i == 0 || i == stops.lastIndex) 2f else 1f) + i * 0.001f
+                                                val z = (if (i == 0 || i == stops.lastIndex) 4f else 3f) + i * 0.001f
                                                 val opts = MarkerOptions()
                                                     .position(pos)
                                                     .title("${i + 1}. ${TrailTrack.caption(st)}")
@@ -2235,6 +2284,7 @@ fun MapStage(
                                                                 .strokeColor(0x801B7F4B.toInt())
                                                                 .strokeWidth(1.5f)
                                                                 .fillColor(0x181B7F4B.toInt())
+                                                                .zIndex(0.15f)
                                                         )
                                                     }.getOrNull()
                                                 }
@@ -2388,21 +2438,10 @@ fun MapStage(
                                 isDarkMap -> AMap.MAP_TYPE_NIGHT
                                 else -> AMap.MAP_TYPE_NORMAL
                             }
+                            runCatching { map.setMapTextZIndex(2) }
                         }
                     )
-                    // ---- Layer 1：极简扁平有向脉冲轨迹覆盖层（仅线段/光波/箭头/端头涟漪；锚点交给 Layer 2 与同卡片统一同层绘制） ----
-                    if (overlayReady && overlayTrackPoints.size >= 2) {
-                        DirectedTrackOverlay(
-                            points = overlayTrackPoints,
-                            color = overlayTrackColor,
-                            strokeWidth = trackStrokeDpForZoom(overlayMapZoom).dp,
-                            anchorRadius = trackAnchorRadiusDpForZoom(overlayMapZoom).dp,
-                            pulseDurationMillis = 2100,
-                            drawAnchorDots = false,
-                            excludeRects = emptyList(),
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                    // ---- Layer 1：极简扁平有向脉冲轨迹由 NativePulseTrackController 在 AMap GL 层 (zIndex 0.28..0.48) 绘制，确保在基础路网之上、地名标注 (zIndex 2) 之下 ----
                     // ---- Layer 2：360° 环绕卫星卡片 + 极细短柄 + 锚点圆点同层按 zIndex 统一绘制 ----
                     if (overlayReady && trail.none() && dots.isNullOrEmpty() && renderClusterNodes.isNotEmpty()) {
                         val anchorRadiusPx = with(density) { trackAnchorRadiusDpForZoom(overlayMapZoom).dp.toPx() }

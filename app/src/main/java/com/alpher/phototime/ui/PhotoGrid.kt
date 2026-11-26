@@ -1035,24 +1035,24 @@ private fun PhotoCell(
             }
         }
 
-        // 右上角 GPS 矢量角标（照片与含定位视频统一展示，颜色尺寸与左下角角标一致）
+        // 右上角 GPS 矢量角标（弱化辅助标识：尺寸略小、透明度更柔和，不喧宾夺主）
         if (item.hasGps && !selectionMode && showTags) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = 4.dp, end = 4.dp)
-                    .size(15.dp)
+                    .size(12.5.dp)
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_badge_gps),
                     contentDescription = null,
-                    tint = Color.Black.copy(alpha = 0.42f),
-                    modifier = Modifier.fillMaxSize().offset(y = 0.6.dp)
+                    tint = Color.Black.copy(alpha = 0.24f),
+                    modifier = Modifier.fillMaxSize().offset(y = 0.5.dp)
                 )
                 Icon(
                     painter = painterResource(R.drawable.ic_badge_gps),
                     contentDescription = "含位置信息",
-                    tint = Color.White.copy(alpha = 0.96f),
+                    tint = Color.White.copy(alpha = 0.68f),
                     modifier = Modifier.fillMaxSize()
                 )
             }

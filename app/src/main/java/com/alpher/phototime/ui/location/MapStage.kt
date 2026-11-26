@@ -108,6 +108,7 @@ import com.amap.api.maps.model.LatLng
 import com.amap.api.maps.model.LatLngBounds
 import com.amap.api.maps.model.Marker
 import com.amap.api.maps.model.MarkerOptions
+import com.amap.api.maps.model.Polyline
 import com.amap.api.maps.model.PolylineOptions
 import java.util.IdentityHashMap
 import kotlinx.coroutines.Dispatchers
@@ -241,7 +242,7 @@ fun MapStage(
      * 这样转场那 300ms 里用户看到的是"已经在加载的正确区域"，而不是一块空白。
      */
     overlayMs: Long = 0L,
-    /** 地图前后邻近参考总张数上限（前后各占一半，由外层持有，位置选点与拍摄位置共用） */
+    /** 地图前后邻近参考总张数上限（前后各占一半，由外层持有，拍摄位置与位置选点各自独立维护） */
     nearbyMaxTotal: Int? = null,
     onNearbyMaxChange: ((Int) -> Unit)? = null
 ) {
@@ -305,15 +306,16 @@ fun MapStage(
     val coverAlpha = remember { Animatable(1f) }
     LaunchedEffect(settled) {
         if (!settled) return@LaunchedEffect
-        // 等第一帧：`loaded` 由 onMapLoaded 回调置位；复用实例早就出过图（loadedOnce），
-        // 只需等 surface 重建后的头一两帧。最多等 1.2s，等不到也先露出来。
+        // TextureMapView 参与 Compose 正常绘制树，不再需要像 SurfaceView 那样遮挡 1.2s 等首帧：
+        // 只保留极短过渡等待即可及时露出底图与渐进加载的足迹图层。
         var waited = 0L
-        while (waited < 1_200L) {
-            if (loaded || (MapCore.loadedOnce && waited >= 120L)) break
-            delay(60L)
-            waited += 60L
+        val maxWaitMs = if (MapCore.loadedOnce) 90L else 240L
+        while (waited < maxWaitMs) {
+            if (loaded) break
+            delay(45L)
+            waited += 45L
         }
-        coverAlpha.animateTo(0f, tween(260, easing = LinearEasing))
+        coverAlpha.animateTo(0f, tween(160, easing = LinearEasing))
         covered = false
     }
 
@@ -601,6 +603,8 @@ fun MapStage(
         lifecycle?.addObserver(observer)
         onDispose {
             lifecycle?.removeObserver(observer)
+            growJob?.cancel()
+            growJob = null
             // 只有**还是主人**时才暂停/摘下来。转场里新页可能已经接管了这份 MapView，
             // 这时候无条件 pause 会把新页刚唤醒的地图按停 —— 地图不再重绘，
             // 那条没被 surface 覆盖的黑带就永远留在那儿（"位置选点 → 拍摄位置"那个 bug）。
@@ -1004,6 +1008,10 @@ fun MapStage(
                                                 return@runCatching
                                             }
 
+                                            // 取消上一轮尚未完成的渐进绘制任务，防止重画后误改新图层
+                                            growJob?.cancel()
+                                            growJob = null
+
                                             // 相邻的连续段**合并成一条折线**再画。
                                             // 一段一次 addPolyline 是跨 JNI 的：几百张照片就是几百段，
                                             // 合并后通常只剩几条（连续/中断各若干串）。
@@ -1027,11 +1035,10 @@ fun MapStage(
                                                     ll(leg.to.wgs)
                                                 )
                                             }
-                                            // 线"长"出来：几百个点一次性出现像刷屏，
-                                            // 分十几步补上去，看着就是路线在现场画出来。
-                                            // 只在这一页第一次画的时候做动画，之后的重画（切卫星图、
-                                            // 缩略图到齐）直接出全量，避免反复"重画一遍"。
+                                            // 线与停留点按时间顺序同步"长"出来：
+                                            // 统一由单个协程推进所有分段与停留点，避免多段互相 cancel 或一次 addMarker 阻塞首帧。
                                             val grow = !grewOnce
+                                            val animatedRuns = ArrayList<TrailGrowRun>()
                                             fun drawRun(
                                                 pts: List<LatLng>,
                                                 color: Int,
@@ -1040,11 +1047,12 @@ fun MapStage(
                                                 haloColor: Int? = null
                                             ) {
                                                 if (pts.size < 2) return
-                                                val head = if (grow && pts.size > 4) pts.subList(0, 2)
-                                                else pts
+                                                val animateThis = grow && pts.size > 4
+                                                val initCount = if (animateThis) 2 else pts.size
+                                                val head = ArrayList(pts.subList(0, initCount))
                                                 val halo = if (haloColor != null) {
                                                     map.addPolyline(
-                                                        PolylineOptions().addAll(ArrayList(head))
+                                                        PolylineOptions().addAll(head)
                                                             .color(haloColor)
                                                             .width(trailHaloPx)
                                                             .lineCapType(PolylineOptions.LineCapType.LineCapRound)
@@ -1052,7 +1060,7 @@ fun MapStage(
                                                             .zIndex(0.2f)
                                                     )
                                                 } else null
-                                                val opts = PolylineOptions().addAll(ArrayList(head))
+                                                val opts = PolylineOptions().addAll(head)
                                                     .color(color)
                                                     .width(width)
                                                     .lineCapType(PolylineOptions.LineCapType.LineCapRound)
@@ -1063,28 +1071,14 @@ fun MapStage(
                                                         .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_CIRCLE)
                                                 }
                                                 val poly = map.addPolyline(opts)
-                                                if (grow && pts.size > 4) {
-                                                    growJob?.cancel()
-                                                    growJob = scope.launch {
-                                                        val steps = 10
-                                                        repeat(steps) { i ->
-                                                            delay(45)
-                                                            val n = (pts.size * (i + 1) / steps)
-                                                                .coerceIn(2, pts.size)
-                                                            val subPts = ArrayList(pts.subList(0, n))
-                                                            runCatching {
-                                                                halo?.points = subPts
-                                                                poly.points = subPts
-                                                            }
-                                                        }
-                                                    }
+                                                if (animateThis) {
+                                                    animatedRuns.add(TrailGrowRun(pts, poly, halo, initCount))
                                                 }
                                             }
                                             solidRuns.forEach { drawRun(it, LEG_SOLID, trailSolidPx, false, LEG_SOLID_HALO) }
                                             brokenRuns.forEach { drawRun(it, LEG_BROKEN, trailBrokenPx, true) }
-                                            if (grow) grewOnce = true
 
-                                            stops.forEachIndexed { i, st ->
+                                            fun addStopMarker(i: Int, st: TrailTrack.Stop) {
                                                 val pos = ll(st.wgs)
                                                 // 首尾用不同颜色：一眼看出从哪开始、在哪结束
                                                 val color = when {
@@ -1122,6 +1116,52 @@ fun MapStage(
                                                     )
                                                 }
                                             }
+
+                                            val animateStops = grow && stops.size > 3
+                                            val steps = 10
+                                            var drawnStops = if (animateStops) {
+                                                (stops.size / steps).coerceAtLeast(1)
+                                            } else {
+                                                stops.size
+                                            }
+                                            for (i in 0 until drawnStops) {
+                                                addStopMarker(i, stops[i])
+                                            }
+                                            if (grow && (animatedRuns.isNotEmpty() || drawnStops < stops.size)) {
+                                                growJob = scope.launch {
+                                                    for (stepIdx in 1..steps) {
+                                                        delay(40L)
+                                                        for (run in animatedRuns) {
+                                                            val nextCount = if (stepIdx == steps) {
+                                                                run.pts.size
+                                                            } else {
+                                                                (run.pts.size * stepIdx / steps).coerceIn(2, run.pts.size)
+                                                            }
+                                                            if (nextCount > run.drawnCount) {
+                                                                val subPts = ArrayList(run.pts.subList(0, nextCount))
+                                                                runCatching {
+                                                                    run.halo?.points = subPts
+                                                                    run.poly.points = subPts
+                                                                }
+                                                                run.drawnCount = nextCount
+                                                            }
+                                                        }
+                                                        if (drawnStops < stops.size) {
+                                                            val nextStops = if (stepIdx == steps) {
+                                                                stops.size
+                                                            } else {
+                                                                (stops.size * (stepIdx + 1) / (steps + 1))
+                                                                    .coerceIn(drawnStops, stops.size)
+                                                            }
+                                                            for (i in drawnStops until nextStops) {
+                                                                addStopMarker(i, stops[i])
+                                                            }
+                                                            drawnStops = nextStops
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (grow) grewOnce = true
                                         }
 
                                         // 落点预览：一处一个标记，视野收到「全部点都在屏幕里」
@@ -1348,7 +1388,7 @@ fun MapStage(
                                                     photoMarkerIcon(
                                                         src = src,
                                                         sizePx = markerPx,
-                                                        ring = RING_REF,
+                                                        ring = RING_CORE_REF,
                                                         badge = cl.refs.size,
                                                         timeText = first.timeText,
                                                         isPrimary = true
@@ -1601,8 +1641,7 @@ fun MapStage(
                         }
                     )
                     // ---- 淡入遮罩 ----
-                    // SurfaceView 没法做透明度动画，出图那一瞬间会"啪"地闪出来。
-                    // 盖一层页面底色，等首帧到了再淡掉，观感就是地图从底色里浮出来。
+                    // 盖一层极短的底色过渡罩，等首帧落地即快速淡掉。
                     if (covered) {
                         Box(
                             Modifier
@@ -2304,7 +2343,8 @@ private const val MARKER_THUMB_PX = 192
 /** 足迹空判定：null 或者一张带坐标的照片都没有 */
 private fun TrailTrack.Track?.none(): Boolean = this == null || this.isEmpty
 
-/** 核心参考照片纯白边框、外围参考照片浅灰边框 */
+/** 位置选点核心参考照片金黄色边框（与 UI 琥珀提示色系一致）、拍摄位置邻近照片纯白边框、外围参考照片浅灰边框 */
+private val RING_CORE_REF = 0xFFFBBF24.toInt()
 private val RING_REF = 0xFFFFFFFF.toInt()
 private val RING_CONTEXT = 0xFFBFC6D2.toInt()
 
@@ -2462,6 +2502,13 @@ internal fun clusterRefs(
     // 用第一张的坐标当针位：同格里差不过几十米，没必要再算质心
     return buckets.values.map { g -> RefCluster(g.first().wgs, g) }
 }
+
+private data class TrailGrowRun(
+    val pts: List<LatLng>,
+    val poly: Polyline,
+    val halo: Polyline?,
+    var drawnCount: Int
+)
 
 private data class CorridorSpec(
     val from: LatLng,

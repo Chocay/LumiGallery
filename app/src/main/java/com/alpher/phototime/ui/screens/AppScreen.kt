@@ -736,6 +736,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // ---- 位置补全 ----
     // 参数留在外层：调过一次速度阈值，下次打开还是那一档
     var gpsParams by remember { mutableStateOf(GpsCluster.Params()) }
+    // 「拍摄位置」前后邻近位置上限，与「位置选点」的 gpsParams.nearbyContextMaxTotal 独立维护
+    var pinNearbyMaxTotal by remember { mutableStateOf(4) }
     /**
      * 推断时参照哪些照片。
      *
@@ -945,7 +947,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             wgs = g,
             subtitle = item.displayTime?.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),
             path = item.path,
-            nearby = buildPinNearby(item, gpsParams.nearbyContextMaxTotal)
+            nearby = buildPinNearby(item, pinNearbyMaxTotal)
         )
         go(AppRoute.MAP_PIN)
     }
@@ -2705,9 +2707,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             pin = curPin,
                             onClose = { back() },
                             onOpenPhoto = { key -> openPhotoFromEvidence(key) },
-                            nearbyMaxTotal = gpsParams.nearbyContextMaxTotal,
+                            nearbyMaxTotal = pinNearbyMaxTotal,
                             onNearbyMaxChange = { nextX ->
-                                gpsParams = gpsParams.copy(nearbyContextMaxTotal = nextX)
+                                pinNearbyMaxTotal = nextX
                                 val pPath = curPin?.path
                                 val src = if (pPath != null) {
                                     photos.firstOrNull { it.path == pPath }
@@ -4770,7 +4772,7 @@ private fun AboutScreen(scroll: ScrollState, onBack: () -> Unit) {
 
             SectionCard(title = "功能") {
                 Text(
-                    "修复照片与视频的拍摄时间、文件修改时间等，并为缺少位置的照片补全位置信息。",
+                    "修复照片与视频的拍摄时间、文件修改时间等，并为缺少位置的照片推算并补全位置信息。",
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
                     color = colors.text2
@@ -4797,7 +4799,7 @@ private fun AboutScreen(scroll: ScrollState, onBack: () -> Unit) {
 
             SectionCard(title = "隐私") {
                 Text(
-                    "照片、视频与其元数据均在本机处理，应用不会收集或上传照片内容；"
+                    "照片、视频及其元数据均在本机处理，应用不会收集或上传照片内容；"
                         + "联网仅用于加载内置地图（由高德提供）。"
                         + "应用不含统计、广告或账号体系。",
                     fontSize = AppText.Secondary,

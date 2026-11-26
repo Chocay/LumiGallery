@@ -474,7 +474,11 @@ fun AppTextField(
             enabled = enabled,
             singleLine = true,
             textStyle = textStyle.copy(
-                color = if (enabled) colors.text1 else colors.text4
+                color = when {
+                    enabled -> colors.text1
+                    value.isNotEmpty() -> colors.text2
+                    else -> colors.text4
+                }
             ),
             cursorBrush = SolidColor(colors.primary),
             keyboardOptions = keyboardOptions,
@@ -928,6 +932,7 @@ fun TimeEditorDialog(
     title: String,
     subject: String = "",
     field: TimePart = TimePart.BOTH,
+    isBatch: Boolean = false,
     hint: String = "",
     guessFill: String? = null,
     followFill: String? = null,
@@ -947,8 +952,10 @@ fun TimeEditorDialog(
     val showShot = field != TimePart.MODIFY
     val showModify = field != TimePart.SHOT
 
-    val shotActiveInput = showShot && (guessFill != null || !useGuess)
-    val modifyActiveInput = showModify && (followFill != null || !followShot)
+    val shotModeDynamic = isBatch && useGuess
+    val modifyModeDynamic = isBatch && followShot
+    val shotActiveInput = showShot && !shotModeDynamic
+    val modifyActiveInput = showModify && !modifyModeDynamic
 
     val parsedShot: LocalDateTime? = remember(shotText, shotActiveInput) {
         if (!shotActiveInput || shotText.isBlank()) null else TimeInfer.parseFlexible(shotText)
@@ -992,19 +999,24 @@ fun TimeEditorDialog(
             if (showShot) {
                 TimeEntryRow(
                     label = if (field == TimePart.BOTH) "拍摄时间" else null,
-                    value = if (guessFill == null && useGuess) "" else shotText,
+                    value = if (shotModeDynamic) "使用各自的推算时间" else shotText,
                     onValueChange = { shotText = it },
-                    enabled = guessFill != null || !useGuess,
+                    enabled = !shotModeDynamic,
                     isError = shotInvalid,
-                    placeholder = if (guessFill == null && useGuess) "使用推算时间" else "YYYY-MM-DD HH:MM",
+                    placeholder = "YYYY-MM-DD HH:MM",
                     actionLabel = "使用推算时间",
-                    actionActive = if (guessFill != null) shotText == guessFill else useGuess,
+                    actionEnabled = isBatch || guessFill != null,
+                    actionActive = if (isBatch) useGuess else (guessFill != null && shotText == guessFill),
                     onAction = {
-                        if (guessFill != null) {
-                            shotText = if (shotText == guessFill) "" else guessFill
-                        } else {
+                        if (isBatch) {
                             useGuess = !useGuess
                             if (useGuess) shotText = ""
+                        } else if (guessFill != null) {
+                            shotText = if (shotText == guessFill) {
+                                if (initialShot != guessFill) initialShot else ""
+                            } else {
+                                guessFill
+                            }
                         }
                     }
                 )
@@ -1015,19 +1027,24 @@ fun TimeEditorDialog(
             if (showModify) {
                 TimeEntryRow(
                     label = if (field == TimePart.BOTH) "修改时间" else null,
-                    value = if (followFill == null && followShot) "" else modifyText,
+                    value = if (modifyModeDynamic) "跟随各自的拍摄时间" else modifyText,
                     onValueChange = { modifyText = it },
-                    enabled = followFill != null || !followShot,
+                    enabled = !modifyModeDynamic,
                     isError = modifyInvalid,
-                    placeholder = if (followFill == null && followShot) "跟随拍摄时间" else "YYYY-MM-DD HH:MM",
+                    placeholder = "YYYY-MM-DD HH:MM",
                     actionLabel = "跟随拍摄时间",
-                    actionActive = if (followFill != null) modifyText == followFill else followShot,
+                    actionEnabled = isBatch || followFill != null,
+                    actionActive = if (isBatch) followShot else (followFill != null && modifyText == followFill),
                     onAction = {
-                        if (followFill != null) {
-                            modifyText = if (modifyText == followFill) "" else followFill
-                        } else {
+                        if (isBatch) {
                             followShot = !followShot
                             if (followShot) modifyText = ""
+                        } else if (followFill != null) {
+                            modifyText = if (modifyText == followFill) {
+                                if (initialModify != followFill) initialModify else ""
+                            } else {
+                                followFill
+                            }
                         }
                     }
                 )
@@ -1192,6 +1209,7 @@ private fun TimeEntryRow(
     isError: Boolean,
     placeholder: String,
     actionLabel: String,
+    actionEnabled: Boolean = true,
     actionActive: Boolean,
     onAction: () -> Unit
 ) {
@@ -1221,14 +1239,38 @@ private fun TimeEntryRow(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                 modifier = Modifier.weight(1f)
             )
+            val interaction = remember { MutableInteractionSource() }
+            val pressed by interaction.collectIsPressedAsState()
             val buttonShape = RoundedCornerShape(AppRadius.ctrl)
+            val btnBg = when {
+                !actionEnabled -> colors.surfacePressed
+                actionActive && pressed -> lerp(colors.primary, Color.Black, 0.08f)
+                actionActive -> colors.primary
+                pressed -> colors.surfacePressed
+                else -> colors.surfaceCard
+            }
+            val btnBorder = when {
+                !actionEnabled -> colors.line
+                actionActive -> colors.primary
+                else -> colors.line
+            }
+            val btnFg = when {
+                !actionEnabled -> colors.text4
+                actionActive -> Color.White
+                else -> colors.text2
+            }
             Box(
                 Modifier
                     .height(AppSize.field)
                     .clip(buttonShape)
-                    .background(if (actionActive) colors.primarySoftBg else colors.surfaceCard)
-                    .border(1.dp, colors.primarySoftBorder, buttonShape)
-                    .clickable(onClick = onAction)
+                    .background(btnBg)
+                    .border(1.dp, btnBorder, buttonShape)
+                    .clickable(
+                        enabled = actionEnabled,
+                        interactionSource = interaction,
+                        indication = null,
+                        onClick = onAction
+                    )
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -1237,7 +1279,7 @@ private fun TimeEntryRow(
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
                     fontWeight = FontWeight.Medium,
-                    color = colors.primary,
+                    color = btnFg,
                     maxLines = 1
                 )
             }

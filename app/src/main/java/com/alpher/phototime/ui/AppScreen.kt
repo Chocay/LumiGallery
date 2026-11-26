@@ -2308,11 +2308,17 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      */
     fun runApply(items: List<PhotoItem>) {
         if (applying) return
+        val submittedPaths = items.mapTo(HashSet()) { it.path }
         val pairs = items.mapNotNull { p ->
             val t = targetOf(p)
             if (t.hasWork) p to t else null
         }
         if (pairs.isEmpty()) {
+            for (i in photos.indices) {
+                if (photos[i].path in submittedPaths && !photos[i].plan.isEmpty) {
+                    photos[i] = photos[i].copy(plan = TimePlan.AUTO)
+                }
+            }
             toast("时间没有变化")
             return
         }
@@ -2323,29 +2329,23 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             val r = Applier.apply(ctx, pairs, false, null) { done, total ->
                 mainHandler.post { progressDone = done; progressTotal = total }
             }
+            // 用**回读值**更新，不能用计划值；同时清除本次临时提交的 manual plan，避免后续复用残留计划
+            val okByPath = r.results.filter { it.ok }.associateBy { it.path }
             for (i in photos.indices) {
-                val hit = r.results.firstOrNull { it.path == photos[i].path && it.ok } ?: continue
-                // 用**回读值**更新，不能用计划值：以前这里把「打算写的时间」直接记进内存，
-                // 底层要是没真写进去，界面就显示成功、相册却还是旧时间，根本无从查起
-                photos[i] = photos[i].copy(
-                    exifTime = hit.shotRead ?: photos[i].exifTime,
-                    mediaModify = hit.modifyRead ?: (hit.times.modify ?: photos[i].mediaModify),
-                    hasGps = photos[i].hasGps
-                )
+                val p = photos[i]
+                if (p.path !in submittedPaths && p.path !in okByPath) continue
+                val hit = okByPath[p.path]
+                photos[i] = if (hit != null) {
+                    p.copy(
+                        exifTime = hit.shotRead ?: p.exifTime,
+                        mediaModify = hit.modifyRead ?: (hit.times.modify ?: p.mediaModify),
+                        plan = TimePlan.AUTO
+                    )
+                } else {
+                    p.copy(plan = TimePlan.AUTO)
+                }
             }
             applying = false
-            // 把**回读到**的真实值写回内存：网格、详情页立刻正确，缓存也跟着对；
-            // 不写回去的话，界面会拿着旧的 exifTime 继续显示，直到下一次重扫
-            r.results.forEach { one ->
-                if (!one.ok) return@forEach
-                val idx = photos.indexOfFirst { it.path == one.path }
-                if (idx < 0) return@forEach
-                val p = photos[idx]
-                photos[idx] = p.copy(
-                    exifTime = one.shotRead ?: p.exifTime,
-                    mediaModify = one.modifyRead ?: p.mediaModify
-                )
-            }
             saveCache()
             if (r.results.any { it.ok && !it.unchanged }) backupEpoch++
             // 全成功只 toast：让用户为了「知道了」再点一下，纯粹是打断。
@@ -3509,7 +3509,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         applying = applying,
                                         renaming = renaming,
                                         onRename = { renameOpen = true },
-                                        onSetTime = { batchEditing = true },
+                                        onSetTime = {
+                                            if (scopeItems().isEmpty()) toast("还没勾选项目") else batchEditing = true
+                                        },
                                         onDelete = {
                                             val picked = ordered.filter { it.path in selection }
                                             if (picked.isEmpty()) toast("还没勾选项目") else deletePending = picked
@@ -3585,17 +3587,15 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     // ---- 单张设置时间：拍摄 / 修改 分别一个对话框 ----
     editing?.let { (item, field) ->
-        val t = targetOf(item)
+        val currentShot = item.exifTime
+        val currentModify = item.mediaModify
         TimeEditorDialog(
             title = if (field == TimePart.SHOT) "设置拍摄时间" else "设置修改时间",
             field = field,
-            // 单张：标题已说明改哪一项，不再重复文件名和"现有拍摄/现有修改"
-            // 「使用推断时间」「跟随拍摄时间」直接填具体值，能看见也能改
+            // 单张：「使用推算时间」「跟随拍摄时间」直接填具体值，能看见也能改；
+            // 输入框默认填入当前照片文件里真实存在的拍摄时间 / 修改时间
             guessFill = item.guessTime?.format(FMT_FULL),
-            followFill = t.shot?.format(FMT_FULL),
-            // 输入框下面只说"时间是从哪推断出来的"：值本身就在上面的框里，重复一遍是废话。
-            // 文件名来源带上去掉扩展名的文件名，能一眼核对是不是解错了。
-            // 格式改不了拍摄时间时（warning 那一支）不显示这行 —— 那里改了也没用。
+            followFill = (currentShot ?: item.guessTime)?.format(FMT_FULL),
             guessNote = if (field == TimePart.SHOT && item.writable && item.guessTime != null) {
                 val where = when (item.guessSource) {
                     TimeSource.EXIF -> "照片的 EXIF 信息"
@@ -3611,24 +3611,20 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             warning = if (field != TimePart.MODIFY && !item.writable) {
                 "该文件格式无法修改拍摄时间"
             } else null,
-            initialShot = t.shot?.format(FMT_FULL) ?: "",
-            initialModify = t.modify?.format(FMT_FULL) ?: "",
+            initialShot = currentShot?.format(FMT_FULL) ?: "",
+            initialModify = currentModify?.format(FMT_FULL) ?: "",
             onDismiss = { editing = null },
             onConfirm = { shot, modify, followShot, useGuess ->
-                // 只改一项时，另一项已有的设置要保留：对话框只返回自己那一项，
-                // 直接透传会把另一个时间的计划清成 null。
-                val nShot = if (field == TimePart.MODIFY) t.shot else shot
-                val nModify = if (field == TimePart.SHOT) t.modify else modify
-                patchPlan(item.path, TimeResolver.planOf(nShot, nModify, followShot, useGuess))
+                // 只改一项时绝不掺入另一项的自动推算值（避免改修改时间时误改 EXIF 拍摄时间）
+                val nShot = if (field == TimePart.SHOT) shot else null
+                val nModify = if (field == TimePart.MODIFY) modify else null
+                val nFollow = field == TimePart.MODIFY && followShot
+                val nGuess = field == TimePart.SHOT && useGuess
                 editing = null
-                if (shot == null && modify == null && !followShot && !useGuess) {
-                    // 两个输入框留空、两个开关都没开 = 没有任何修改请求。
-                    // 以前这里照样走 runApply，计划回到 AUTO → 按推断值写了一遍，
-                    // 于是「留空什么都不填」反而 toast「时间已写入」。
+                if (nShot == null && nModify == null && !nFollow && !nGuess) {
                     toast("时间为空，未做修改")
                 } else {
-                    // 确认即写入：原来还要再点一次「写入这张」，那一步纯属多余。
-                    // 这里必须重新取列表里的对象 —— item 是打开对话框那一刻的快照，plan 不在它身上
+                    patchPlan(item.path, TimeResolver.planOf(nShot, nModify, nFollow, nGuess))
                     photos.firstOrNull { it.path == item.path }?.let { fresh ->
                         runApply(listOf(fresh))
                     }
@@ -3645,26 +3641,30 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         val anchors = scope.count { it.exifTime != null || it.guessTime != null }
         TimeEditorDialog(
             title = "批量设置时间",
+            isBatch = true,
             subject = if (selectionMode) "将应用到已选的 $count 项" else "将应用到当前相册的 $count 项",
             hint = buildString {
                 if (anchors < count) {
-                    append("其中 ${count - anchors} 项没有任何拍摄时间可用。")
+                    append("其中 ${count - anchors} 项没有任何拍摄时间可用，使用推算或跟随时将被跳过。")
                 }
             },
             initialShot = "",
             initialModify = "",
             onDismiss = { batchEditing = false },
             onConfirm = { shot, modify, followShot, useGuess ->
+                batchEditing = false
                 if (!followShot && !useGuess && shot == null && modify == null) {
                     toast("两个时间都未填写，没有可写入的内容")
                 } else {
                     val scopeNow = scopeItems()
-                    val paths = scopeNow.mapTo(HashSet()) { it.path }
-                    setPlanFor(paths, TimeResolver.planOf(shot, modify, followShot, useGuess))
-                    batchEditing = false
-                    // 对话框就是确认步：确认后直接写，不再多一步「应用」。
-                    // 重新取一遍列表对象，否则 runApply 拿到的是改 plan 之前的快照
-                    runApply(scopeItems())
+                    if (scopeNow.isEmpty()) {
+                        toast("没有可应用的目标照片")
+                    } else {
+                        val paths = scopeNow.mapTo(HashSet()) { it.path }
+                        setPlanFor(paths, TimeResolver.planOf(shot, modify, followShot, useGuess))
+                        // 重新取一遍列表对象，否则 runApply 拿到的是改 plan 之前的快照
+                        runApply(scopeItems())
+                    }
                 }
             }
         )

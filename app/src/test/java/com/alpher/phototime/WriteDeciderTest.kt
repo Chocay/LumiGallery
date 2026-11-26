@@ -115,4 +115,42 @@ class WriteDeciderTest {
         assertFalse(s.updateTaken)
         assertFalse(s.updateModified)
     }
+
+    @Test
+    fun skips_entirely_when_shot_and_modify_both_match_existing() {
+        // 即使表单把当前拍摄时间、当前修改时间一并填回，只要与文件现有值一致就应完全跳过
+        val existingModifyWithMs = LocalDateTime.of(2026, 11, 20, 21, 0, 5, 432_000_000)
+        val sameSecondModify = LocalDateTime.of(2026, 11, 20, 21, 0, 5)
+        val photo = item(exif = t0).copy(mediaModify = existingModifyWithMs)
+
+        val s = WriteDecider.decide(
+            photo,
+            TargetTimes(shot = t0, modify = sameSecondModify),
+            gpsProvided = false
+        )
+        assertTrue(s.skipEntirely)
+        assertFalse(s.writeExif)
+        assertNull(s.targetMtime)
+        assertFalse(s.updateTaken)
+        assertFalse(s.updateModified)
+    }
+
+    @Test
+    fun shot_only_change_ignores_unchanged_modify_and_restores_mtime() {
+        // 用户只改了拍摄时间，修改时间保留预填的当前值 → 写 EXIF 后应恢复原 mtime，不应重设修改时间
+        val existingModify = LocalDateTime.of(2026, 11, 20, 21, 0, 5)
+        val photo = item(exif = t0).copy(mediaModify = existingModify)
+
+        val s = WriteDecider.decide(
+            photo,
+            TargetTimes(shot = t1, modify = existingModify),
+            gpsProvided = false
+        )
+        assertFalse(s.skipEntirely)
+        assertTrue(s.writeExif)
+        assertTrue(s.restoreMtime)
+        assertNull(s.targetMtime)
+        assertTrue(s.updateTaken)
+        assertTrue(s.updateModified)
+    }
 }

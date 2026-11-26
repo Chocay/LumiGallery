@@ -200,11 +200,16 @@ class PtBackupTest {
             PtBackup.CommentEntry(time = "2026-11-26 15:00", text = "海边落日，风很大\n第二行备注=100%"),
             PtBackup.CommentEntry(time = "2026-11-26 15:12", text = "补充：Sony A7M4 实拍")
         )
-        // 1) 仅有评论（无备份）不应被 decode() 当成有元数据备份
+        // 1) 仅有评论（无备份）统一用 PTF1: 前缀，但不应被 decode() 当成有元数据备份
         val commentsOnly = PtBackup.encodeCommentsOnly(comments)!!
-        assertTrue(commentsOnly.startsWith("PTC1:"))
+        assertTrue(commentsOnly.startsWith("PTF1:"))
         assertNull(PtBackup.decode(commentsOnly))
         assertEquals(comments, PtBackup.decodeComments(commentsOnly))
+
+        // 兼容读取历史 PTC1: 纯评论串
+        val legacyPtc = "PTC1:" + commentsOnly.removePrefix("PTF1:")
+        assertNull(PtBackup.decode(legacyPtc))
+        assertEquals(comments, PtBackup.decodeComments(legacyPtc))
 
         // 2) 带评论的备份编解码完整保留两套数据，且追加/修改评论不丢原备份
         val updated = PtBackup.updateCommentsInPayload(PtBackup.encode(sample()), comments)!!

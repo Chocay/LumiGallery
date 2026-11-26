@@ -160,6 +160,7 @@ import com.alpher.phototime.TrailExport
 import com.alpher.phototime.TrailFile
 import com.alpher.phototime.TrailTrack
 import com.alpher.phototime.TrashBin
+import com.alpher.phototime.WriteDecider
 import kotlin.math.roundToInt
 import com.alpher.phototime.ui.nav.AppRoute
 import kotlinx.coroutines.Dispatchers
@@ -832,7 +833,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var toastData by remember { mutableStateOf<AppToastData?>(null) }
     var toastSeq by remember { mutableStateOf(0L) }
     fun toast(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
-        val dur = if (text.length > 24 || actionLabel != null) 3400L else 2600L
+        val dur = when {
+            actionLabel != null -> 2500L
+            text.length > 20 -> 2000L
+            else -> 1300L
+        }
         toastData = AppToastData(++toastSeq, text, actionLabel, onAction, dur)
     }
 
@@ -2318,21 +2323,28 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             val t = targetOf(p)
             if (t.hasWork) p to t else null
         }
-        if (pairs.isEmpty()) {
+        // 预先过滤「已经是目标值」的项目，避免明知无需写入还弹进度框闪一下
+        val actionable = pairs.filter { (p, t) ->
+            !WriteDecider.decide(p, t, gpsProvided = false).skipEntirely
+        }
+        if (actionable.isEmpty()) {
             for (i in photos.indices) {
                 if (photos[i].path in submittedPaths && !photos[i].plan.isEmpty) {
                     photos[i] = photos[i].copy(plan = TimePlan.AUTO)
                 }
             }
-            toast("时间没有变化")
+            toast(if (pairs.isEmpty()) "时间没有变化" else "已经是目标值，无需写入")
             return
         }
         applying = true
         progressDone = 0
-        progressTotal = pairs.size
+        // 单张照片写得极快，不弹进度框避免一闪而过
+        progressTotal = if (actionable.size > 1) actionable.size else 0
         scope.launch {
-            val r = Applier.apply(ctx, pairs, false, null) { done, total ->
-                mainHandler.post { progressDone = done; progressTotal = total }
+            val r = Applier.apply(ctx, actionable, false, null) { done, total ->
+                if (total > 1) {
+                    mainHandler.post { progressDone = done; progressTotal = total }
+                }
             }
             // 用**回读值**更新，不能用计划值；同时清除本次临时提交的 manual plan，避免后续复用残留计划
             val okByPath = r.results.filter { it.ok }.associateBy { it.path }
@@ -3705,7 +3717,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     if (renaming) ProgressDialog("正在重命名", progressDone, progressTotal)
 
-    if (applying) ProgressDialog("正在写入", progressDone, progressTotal)
+    if (applying && progressTotal > 0) ProgressDialog("正在写入", progressDone, progressTotal)
 
     outcome?.let { r ->
         // 全成功且无警告：一条 toast 收工；有失败或有警告才弹窗说清原因。

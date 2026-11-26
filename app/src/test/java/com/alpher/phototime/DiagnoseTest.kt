@@ -37,7 +37,7 @@ class DiagnoseTest {
             )
         )
         val cmtSummary = Diagnose.summarizeUserComment(commentsOnly)
-        assertTrue(cmtSummary.startsWith("内嵌评论(PTC1) · 2条"))
+        assertTrue(cmtSummary.startsWith("内嵌评论(PTF1) · 2条"))
     }
 
     @Test

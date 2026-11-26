@@ -48,8 +48,8 @@ object PtBackup {
     /** 认领前缀；改格式就改这里的版本号（PTF2:），老版本读到新串会当成没有备份 */
     private const val PREFIX = "PTF1:"
 
-    /** 仅保存评论/备忘时的认领前缀（没有原始元数据备份，不触发「恢复元数据」入口） */
-    private const val COMMENT_PREFIX = "PTC1:"
+    /** 历史版本曾用过的仅评论前缀；现在统一写 `PTF1:`，读时仍兼容 */
+    private const val LEGACY_COMMENT_PREFIX = "PTC1:"
 
     /**
      * 一条照片评论 / 备忘。
@@ -141,12 +141,12 @@ object PtBackup {
         return PREFIX + body
     }
 
-    /** 仅编码评论列表（无备份数据时写进 UserComment，避免被误认成有元数据备份） */
+    /** 仅编码评论列表（仍统一用 `PTF1:` 前缀；因不含 `name`/`v` 字段，[decode] 会返回 null，不会被误认成有元数据备份） */
     fun encodeCommentsOnly(comments: List<CommentEntry>): String? {
         if (comments.isEmpty()) return null
         val text = comments.joinToString("\n") { c -> "cmt=${esc(c.time)}|${esc(c.text)}" }
         val body = Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
-        return COMMENT_PREFIX + body
+        return PREFIX + body
     }
 
     private fun extractBody(raw: String?, prefix: String): String? {
@@ -215,16 +215,16 @@ object PtBackup {
         )
     }
 
-    /** 从 `PTF1:`（备份+评论）或 `PTC1:`（纯评论）载体中解码评论列表 */
+    /** 从 `PTF1:` 载体中解码评论列表（兼容历史 `PTC1:` 纯评论串） */
     fun decodeComments(raw: String?): List<CommentEntry> {
-        val text = extractBody(raw, PREFIX) ?: extractBody(raw, COMMENT_PREFIX) ?: return emptyList()
+        val text = extractBody(raw, PREFIX) ?: extractBody(raw, LEGACY_COMMENT_PREFIX) ?: return emptyList()
         return parseCommentLines(text)
     }
 
     /**
-     * 更新评论列表时生成新的 UserComment 串：
-     * - 原本有备份（`PTF1:`）则原地保留全部备份字段，仅替换 `comments`；
-     * - 原本没有备份则返回纯评论载体（`PTC1:`），全删空时返回 `null`。
+     * 更新评论列表时生成新的 UserComment 串（统一使用 `PTF1:` 前缀）：
+     * - 原本有备份则原地保留全部备份字段，仅替换 `comments`；
+     * - 原本没有备份则返回仅含 `cmt=` 行的 `PTF1:` 串，全删空时返回 `null`。
      */
     fun updateCommentsInPayload(raw: String?, comments: List<CommentEntry>): String? {
         val existingBackup = decode(raw)

@@ -29,23 +29,27 @@ object WriteDecider {
         val needGps = gpsProvided && !item.hasGps
         val exifWanted = t.shot != null
         val exifChanged = exifWanted && (t.shot != item.exifTime || needGps)
+        // 界面与输入都到秒级；比较时抹掉纳秒，避免毫秒尾差误判成「修改时间有变化」
+        val modifyChanged = t.modify != null &&
+            t.modify.withNano(0) != item.mediaModify?.withNano(0)
 
         val writeExif = exifChanged && item.writable
         val warnNoExif = exifChanged && !item.writable
 
-        val skipEntirely = !exifChanged && t.modify == null
+        val skipEntirely = !exifChanged && !modifyChanged
 
-        // 只有真写了 EXIF 才需要恢复；用户明确要改就写目标值
-        val restoreMtime = t.modify == null && writeExif
+        // 只有真写了 EXIF 且用户没改修改时间时才需要恢复；修改时间真变化了才写目标值
+        val restoreMtime = !modifyChanged && writeExif
+        val targetMtime = if (modifyChanged) t.modify else null
 
         return Step(
             skipEntirely = skipEntirely,
             writeExif = writeExif,
             warnNoExif = warnNoExif,
-            targetMtime = t.modify,
+            targetMtime = targetMtime,
             restoreMtime = restoreMtime,
             updateTaken = writeExif,
-            updateModified = t.modify != null || writeExif
+            updateModified = modifyChanged || writeExif
         )
     }
 }

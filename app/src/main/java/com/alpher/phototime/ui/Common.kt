@@ -654,7 +654,7 @@ data class AppToastData(
     val message: String,
     val actionLabel: String? = null,
     val onAction: (() -> Unit)? = null,
-    val durationMs: Long = 2800L
+    val durationMs: Long = 1300L
 )
 
 @Composable
@@ -680,10 +680,10 @@ fun AppToastHost(
     ) {
         AnimatedVisibility(
             visible = toast != null,
-            enter = fadeIn(tween(200, easing = EaseSpec)) +
-                slideInVertically(tween(220, easing = EaseSpec)) { it / 2 },
-            exit = fadeOut(tween(180, easing = EaseSpec)) +
-                slideOutVertically(tween(180, easing = EaseSpec)) { it / 2 }
+            enter = fadeIn(tween(150, easing = EaseSpec)) +
+                slideInVertically(tween(150, easing = EaseSpec)) { it / 2 },
+            exit = fadeOut(tween(130, easing = EaseSpec)) +
+                slideOutVertically(tween(130, easing = EaseSpec)) { it / 2 }
         ) {
             if (toast != null) {
                 Row(

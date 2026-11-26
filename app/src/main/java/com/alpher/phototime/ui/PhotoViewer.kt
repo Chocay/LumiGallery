@@ -673,10 +673,6 @@ fun PhotoViewer(
                     commentEditorOpen = false
                     if (res.ok) {
                         commentEpoch++
-                        onMessage(
-                            if (res.savedInFile) "已添加评论并写入照片"
-                            else "已添加评论（当前格式不支持内嵌 EXIF，已存于本机）"
-                        )
                     } else if (res.status == PhotoComment.SaveStatus.NO_FILE_SPACE) {
                         onMessage("图片内部无可用空间，无法写入评论")
                     } else {
@@ -722,7 +718,6 @@ fun PhotoViewer(
                             deleteCommentIndex = null
                             if (res.ok) {
                                 commentEpoch++
-                                onMessage("已删除评论")
                             } else if (res.status == PhotoComment.SaveStatus.NO_FILE_SPACE) {
                                 onMessage("图片内部无可用空间，无法修改评论")
                             }

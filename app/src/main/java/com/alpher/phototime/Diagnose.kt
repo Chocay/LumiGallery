@@ -42,7 +42,7 @@ object Diagnose {
                     Row("文件名", item.name),
                     Row("目录", f.parent.orEmpty().ifBlank { "-" }),
                     Row("格式与大小", "${ParamsFormat.formatBytes(f.length())} · ${sniff(f)}"),
-                    Row("扩展名写入", ".${f.extension} · ${if (item.writable) "支持写内部时间" else "只读（仅改 mtime）"}"),
+                    Row("扩展名写入", "${f.extension} · ${if (item.writable) "支持写内部时间" else "只读（仅可改 mtime）"}"),
                     Row("文件 mtime", fmt(f.lastModified()))
                 )
             )
@@ -140,7 +140,7 @@ object Diagnose {
         }
         val comments = PtBackup.decodeComments(raw)
         if (comments.isNotEmpty()) {
-            return "内嵌评论(PTC1) · ${comments.size}条 · ${raw.length}B"
+            return "内嵌评论(PTF1) · ${comments.size}条 · ${raw.length}B"
         }
         return visible(raw)
     }

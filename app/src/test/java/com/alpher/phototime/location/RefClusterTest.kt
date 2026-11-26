@@ -104,12 +104,12 @@ class RefClusterTest {
 
     @Test
     fun 足迹虚实线宽随地图缩放变粗并封顶() {
-        assertEquals(3.5f, trailBrokenDpForZoom(5f), 1e-4f)
-        assertEquals(3.5f, trailBrokenDpForZoom(6f), 1e-4f)
-        assertTrue(trailBrokenDpForZoom(10f) > 3.5f)
-        assertTrue(trailBrokenDpForZoom(10f) < 6.0f)
-        assertEquals(6.0f, trailBrokenDpForZoom(14f), 1e-4f)
-        assertEquals(6.0f, trailBrokenDpForZoom(19f), 1e-4f)
+        assertEquals(4.5f, trailBrokenDpForZoom(5f), 1e-4f)
+        assertEquals(4.5f, trailBrokenDpForZoom(6f), 1e-4f)
+        assertTrue(trailBrokenDpForZoom(10f) > 4.5f)
+        assertTrue(trailBrokenDpForZoom(10f) < 7.5f)
+        assertEquals(7.5f, trailBrokenDpForZoom(14f), 1e-4f)
+        assertEquals(7.5f, trailBrokenDpForZoom(19f), 1e-4f)
 
         assertEquals(4.0f, trailSolidDpForZoom(6f), 1e-4f)
         assertEquals(6.5f, trailSolidDpForZoom(14f), 1e-4f)

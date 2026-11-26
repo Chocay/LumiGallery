@@ -384,7 +384,7 @@ fun MapStage(
     val trailStopStates = remember { ArrayList<TrailStopState>() }
     val trailLineStates = remember { ArrayList<TrailLineState>() }
     val currentTrailStopDp = remember { IntArray(1) { 14 } }
-    val currentTrailBrokenDp = remember { FloatArray(1) { 3.5f } }
+    val currentTrailBrokenDp = remember { FloatArray(1) { 4.5f } }
     var clusterCellMeters by remember(evidence?.targetKey, pin?.path, picking?.photoPath) {
         mutableStateOf(30.0)
     }
@@ -1211,8 +1211,14 @@ fun MapStage(
                                                     .visible(!grow)
                                                     .zIndex(if (spec.continuous) 0.4f else 0.3f)
                                                 if (!spec.continuous) {
-                                                    opts.setDottedLine(true)
-                                                        .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_SQUARE)
+                                                    val triTex = triangleDashTexture()
+                                                    if (triTex != null) {
+                                                        opts.setUseTexture(true)
+                                                            .setCustomTexture(triTex)
+                                                    } else {
+                                                        opts.setDottedLine(true)
+                                                            .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_SQUARE)
+                                                    }
                                                 }
                                                 val poly = map.addPolyline(opts)
                                                 trailLineStates.add(TrailLineState(poly, halo, spec.continuous))
@@ -2521,7 +2527,7 @@ private const val STOP_MARKER_DP = 28
 /** 线段颜色（与 Minimalist 主题色对齐）：实线 = 连续路程（带白描边增强深/浅底图可读性），虚线 = 时间或距离过长断开 */
 private val LEG_SOLID = 0xDD2F6BFF.toInt()
 private val LEG_SOLID_HALO = 0xB8FFFFFF.toInt()
-private val LEG_BROKEN = 0xD0647080.toInt()
+private val LEG_BROKEN = 0xDE586372.toInt()
 
 /** 停留点颜色（同步 Theme 状态色）：绿 = 起点、蓝 = 途经、红 = 终点 */
 private val STOP_START = 0xFF16794B.toInt()
@@ -2573,14 +2579,24 @@ private fun TrailLegendLine(dashed: Boolean, label: String) {
     val appColors = AppColor.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (dashed) {
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                repeat(3) {
-                    Box(
-                        Modifier
-                            .size(width = 4.dp, height = 2.5.dp)
-                            .clip(RoundedCornerShape(1.dp))
-                            .background(androidx.compose.ui.graphics.Color(LEG_BROKEN))
-                    )
+            androidx.compose.foundation.Canvas(
+                modifier = Modifier.size(width = 18.dp, height = 7.dp)
+            ) {
+                val count = 3
+                val slotW = size.width / count
+                val triW = slotW * 0.72f
+                val triH = size.height * 0.86f
+                val topY = (size.height - triH) / 2f
+                val triColor = androidx.compose.ui.graphics.Color(LEG_BROKEN)
+                for (i in 0 until count) {
+                    val left = i * slotW + (slotW - triW) / 2f
+                    val tri = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(left + triW, topY + triH / 2f)
+                        lineTo(left, topY)
+                        lineTo(left, topY + triH)
+                        close()
+                    }
+                    drawPath(tri, triColor)
                 }
             }
         } else {
@@ -2717,12 +2733,48 @@ internal fun trailStopDpForZoom(zoom: Float): Int {
  * 地图足迹灰色虚线随缩放的线宽（dp）：
  * 远景加粗到 3.5dp 保障辨识度，随地图放大递增至 6.0dp 后封顶。
  */
+/**
+ * 地图足迹断开虚线随缩放的线宽（dp）：
+ * 配合极小有向三角形纹理从远景 4.5dp 平滑加粗至 7.5dp 后封顶。
+ */
 internal fun trailBrokenDpForZoom(zoom: Float): Float {
-    if (!zoom.isFinite() || zoom <= 6f) return 3.5f
-    if (zoom >= 14f) return 6.0f
+    if (!zoom.isFinite() || zoom <= 6f) return 4.5f
+    if (zoom >= 14f) return 7.5f
     val frac = (zoom - 6f) / (14f - 6f)
-    val raw = 3.5f + frac * 2.5f
-    return (kotlin.math.round(raw * 2f) / 2f).coerceIn(3.5f, 6.0f)
+    val raw = 4.5f + frac * 3.0f
+    return (kotlin.math.round(raw * 2f) / 2f).coerceIn(4.5f, 7.5f)
+}
+
+/**
+ * 为地图足迹断开段生成 GPU 平铺的有向极小三角形纹理：
+ * 纹理上方指向连线前进方向（起点 → 终点），由高德 OpenGL 管线直接沿线平铺，零主线程开销。
+ */
+private var cachedTriangleDashTexture: BitmapDescriptor? = null
+
+private fun triangleDashTexture(): BitmapDescriptor? {
+    cachedTriangleDashTexture?.let { return it }
+    return runCatching {
+        val s = 64
+        val out = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val tri = Path().apply {
+            moveTo(s * 0.50f, s * 0.14f)
+            lineTo(s * 0.86f, s * 0.78f)
+            lineTo(s * 0.14f, s * 0.78f)
+            close()
+        }
+        // 细浅色外轮廓保证在深色夜间/卫星底图上同样清晰可见
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 3.2f
+        p.strokeJoin = Paint.Join.ROUND
+        p.color = 0xB8FFFFFF.toInt()
+        c.drawPath(tri, p)
+        p.style = Paint.Style.FILL
+        p.color = LEG_BROKEN
+        c.drawPath(tri, p)
+        BitmapDescriptorFactory.fromBitmap(out).also { cachedTriangleDashTexture = it }
+    }.getOrNull()
 }
 
 /**

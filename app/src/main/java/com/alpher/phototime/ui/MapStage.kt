@@ -7,8 +7,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.RectF
 import android.util.Log
+import android.view.MotionEvent
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -253,7 +255,8 @@ fun MapStage(
         delay(effectiveSettleMs)
         settled = true
     }
-    var satellite by remember { mutableStateOf(false) }
+    /** 卫星图/普通图开关全局持久化共享，所有照片进入地图页无需重复切换 */
+    var satellite by remember { mutableStateOf(prefs.getBoolean(KEY_SATELLITE, false)) }
     var failure by remember { mutableStateOf<String?>(null) }
     var prepared by remember { mutableStateOf(false) }
     // 「出图了没有」和「超时判定失败」两个状态。高德对 key 错误是**静默**的：
@@ -302,7 +305,14 @@ fun MapStage(
     // 上次进这个页面之后没有正常退出 —— 说明创建/渲染 MapView 时把进程搞挂了。
     // 只可能来自原生崩溃（Java 层我们全都 try/catch 了），所以这一版**不再自动重试**：
     // 先给降级面板，用户想再试一次才创建。否则会陷入「点一次崩一次」。
-    var crashedBefore by remember { mutableStateOf(prefs.getBoolean(KEY_INFLIGHT, false)) }
+    // 清掉旧版本遗留的误判标记，避免用户一直卡在「上次没有正常打开」提示页
+    val crashedBeforeInit = remember {
+        if (prefs.contains(LEGACY_KEY_INFLIGHT)) {
+            prefs.edit().remove(LEGACY_KEY_INFLIGHT).apply()
+        }
+        prefs.getBoolean(KEY_INFLIGHT, false)
+    }
+    var crashedBefore by remember { mutableStateOf(crashedBeforeInit) }
     var forceRetry by remember { mutableStateOf(false) }
     // 每次进页面都会往 KEY_STEP 里写进度（step()），那是排查用的记录，
     // 界面上不再显示（曾经摆在崩溃面板上，对用户只是噪音）
@@ -331,6 +341,8 @@ fun MapStage(
     // marker → 照片路径。高德 Marker 没有可靠的扩展字段，用 identity map 记最稳：
     // 键是 addMarker 返回的那个对象本身，不依赖 equals 实现。
     val markerKeys = remember { IdentityHashMap<Marker, String>() }
+    val markerInfos = remember { IdentityHashMap<Marker, MarkerHitEntry>() }
+    val lastMapTouch = remember { arrayOfNulls<PointF>(1) }
     /** 拖推断针时要让误差圈跟着走，否则会「针在这、圈在那」 */
     var inferCircle by remember { mutableStateOf<Circle?>(null) }
     /** 推断针本身：点地图改位置时要把它挪过去，不能重画整张图（会跳视野） */
@@ -553,7 +565,11 @@ fun MapStage(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> MapCore.resume()
-                Lifecycle.Event.ON_PAUSE -> MapCore.pause()
+                Lifecycle.Event.ON_PAUSE -> {
+                    // 切到后台前地图已在正常运行：清掉启动防崩标记，避免系统杀后台后下次误判闪退
+                    prefs.edit().putBoolean(KEY_INFLIGHT, false).apply()
+                    MapCore.pause()
+                }
                 else -> Unit
             }
         }
@@ -644,7 +660,11 @@ fun MapStage(
                     AppTopBarTextAction(
                         text = if (satellite) "普通图" else "卫星图",
                         color = if (satellite) appColors.primary else appColors.text2,
-                        onClick = { satellite = !satellite }
+                        onClick = {
+                            val next = !satellite
+                            satellite = next
+                            prefs.edit().putBoolean(KEY_SATELLITE, next).apply()
+                        }
                     )
                 }
             }
@@ -708,8 +728,9 @@ fun MapStage(
                             val mv = runCatching { MapCore.obtain(c, activity) }
                                 .getOrElse { e ->
                                     // 异常原文只进 logcat：界面上摆一串类名和消息，
-                                    // 对用户没有任何可操作性
+                                    // 对用户没有任何可操作性；已由 Java 层接住，不留闪退标记
                                     Log.w(TAG, "map create failed", e)
+                                    prefs.edit().putBoolean(KEY_INFLIGHT, false).apply()
                                     failure = "地图加载失败，请稍后重试"
                                     null
                                 }
@@ -841,6 +862,44 @@ fun MapStage(
                                     // 复用同一个 MapView 时要清掉上一页留下的 marker 和点击回调
                                     map.clear()
                                     markerKeys.clear()
+                                    markerInfos.clear()
+                                    var markerOrder = 0
+                                    fun resolveTopMarkerKey(clicked: Marker): String? {
+                                        val proj = runCatching { map.projection }.getOrNull()
+                                        val tap = lastMapTouch[0] ?: proj?.let { p ->
+                                            runCatching { p.toScreenLocation(clicked.position) }.getOrNull()
+                                                ?.let { pt -> PointF(pt.x.toFloat(), pt.y.toFloat()) }
+                                        }
+                                        if (proj == null || tap == null || markerInfos.isEmpty()) {
+                                            return markerKeys[clicked]
+                                        }
+                                        val boxes = markerInfos.values.mapNotNull { info ->
+                                            val scr = runCatching { proj.toScreenLocation(info.position) }.getOrNull()
+                                                ?: return@mapNotNull null
+                                            MarkerHitBox(
+                                                key = info.key,
+                                                screenX = scr.x.toFloat(),
+                                                screenY = scr.y.toFloat(),
+                                                zIndex = info.zIndex,
+                                                order = info.order,
+                                                widthPx = info.widthPx,
+                                                heightPx = info.heightPx,
+                                                anchorY = info.anchorY
+                                            )
+                                        }
+                                        return pickTopmostMarkerKey(boxes, tap.x, tap.y) ?: markerKeys[clicked]
+                                    }
+                                    runCatching {
+                                        map.setOnMapTouchListener { ev ->
+                                            if (ev != null && (
+                                                    ev.actionMasked == MotionEvent.ACTION_DOWN ||
+                                                    ev.actionMasked == MotionEvent.ACTION_UP
+                                                )
+                                            ) {
+                                                lastMapTouch[0] = PointF(ev.x, ev.y)
+                                            }
+                                        }
+                                    }
                                     corridorSegments.clear()
                                     activeCorridorSpecs.clear()
                                     corridorTargetRef[0] = null
@@ -863,7 +922,7 @@ fun MapStage(
                                             // 点停留点 = 打开那一处的第一张照片
                                             if (onOpenPhoto != null) {
                                                 map.setOnMarkerClickListener { marker ->
-                                                    val key = markerKeys[marker]
+                                                    val key = resolveTopMarkerKey(marker)
                                                     if (key != null) {
                                                         onOpenPhoto.invoke(key)
                                                         true
@@ -987,11 +1046,12 @@ fun MapStage(
                                                     else -> STOP_MID
                                                 }
                                                 val first = st.photos.first()
+                                                val z = (if (i == 0 || i == stops.lastIndex) 2f else 1f) + i * 0.001f
                                                 val opts = MarkerOptions()
                                                     .position(pos)
                                                     .title("${i + 1}. ${TrailTrack.caption(st)}")
                                                     .snippet(first.name)
-                                                    .zIndex(if (i == 0 || i == stops.lastIndex) 2f else 1f)
+                                                    .zIndex(z)
                                                     .anchor(0.5f, 0.5f)
                                                 stopMarkerIcon(
                                                     color,
@@ -999,7 +1059,18 @@ fun MapStage(
                                                     stopMarkerPx
                                                 )?.let { opts.icon(it) }
                                                 val m = map.addMarker(opts)
-                                                if (m != null) markerKeys[m] = first.key
+                                                if (m != null) {
+                                                    markerKeys[m] = first.key
+                                                    markerInfos[m] = MarkerHitEntry(
+                                                        key = first.key,
+                                                        position = pos,
+                                                        zIndex = z,
+                                                        order = markerOrder++,
+                                                        widthPx = stopMarkerPx.toFloat(),
+                                                        heightPx = stopMarkerPx.toFloat(),
+                                                        anchorY = 0.5f
+                                                    )
+                                                }
                                             }
                                         }
 
@@ -1054,7 +1125,7 @@ fun MapStage(
                                             // 高德就不会再弹它自己的信息窗（那个窗会把缩略图顶掉）。
                                             if (onOpenPhoto != null) {
                                                 map.setOnMarkerClickListener { marker ->
-                                                    val key = markerKeys[marker]
+                                                    val key = resolveTopMarkerKey(marker)
                                                     if (key != null) {
                                                         onOpenPhoto.invoke(key)
                                                         true
@@ -1164,12 +1235,12 @@ fun MapStage(
                                             // 外围参考图照常画在地图上，但不抢夺初始取景中心（视觉中心以核心参考图和目标点为主）
                                             val hasPrimaryFocus = ev.corridor != null || refClusters.isNotEmpty() || drawAt != null
                                             val focusAnchorWgs: GeoPoint? = drawAt ?: ev.refs.firstOrNull()?.wgs
-                                            contextRefClusters.forEach { cl ->
+                                            contextRefClusters.forEachIndexed { idx, cl ->
                                                 val pos = ll(cl.wgs)
                                                 val withinLocalView = focusAnchorWgs == null ||
                                                     Geo.distanceMeters(focusAnchorWgs, cl.wgs) <= 5_000.0
                                                 if (!hasPrimaryFocus && withinLocalView) b.include(pos)
-                                                if (hideRefs) return@forEach
+                                                if (hideRefs) return@forEachIndexed
                                                 val first = cl.refs.first()
                                                 val iconPair = thumbs[first.key]?.let { src ->
                                                     photoMarkerIcon(
@@ -1181,6 +1252,7 @@ fun MapStage(
                                                         isPrimary = false
                                                     )
                                                 }
+                                                val z = 1f + idx * 0.001f
                                                 val opts = MarkerOptions()
                                                     .position(pos)
                                                     .title(
@@ -1188,9 +1260,9 @@ fun MapStage(
                                                         else "外围参考照片"
                                                     )
                                                     .snippet(first.snippet)
-                                                    .zIndex(1f)
+                                                    .zIndex(z)
                                                 if (iconPair != null) {
-                                                    opts.icon(iconPair.first).anchor(0.5f, iconPair.second)
+                                                    opts.icon(iconPair.descriptor).anchor(0.5f, iconPair.anchorY)
                                                 } else {
                                                     opts.anchor(0.5f, 0.5f).icon(
                                                         BitmapDescriptorFactory.defaultMarker(
@@ -1199,15 +1271,26 @@ fun MapStage(
                                                     )
                                                 }
                                                 val m = map.addMarker(opts)
-                                                if (m != null) markerKeys[m] = first.key
+                                                if (m != null) {
+                                                    markerKeys[m] = first.key
+                                                    markerInfos[m] = MarkerHitEntry(
+                                                        key = first.key,
+                                                        position = pos,
+                                                        zIndex = z,
+                                                        order = markerOrder++,
+                                                        widthPx = iconPair?.widthPx ?: contextMarkerPx.toFloat(),
+                                                        heightPx = iconPair?.heightPx ?: contextMarkerPx.toFloat(),
+                                                        anchorY = iconPair?.anchorY ?: 0.5f
+                                                    )
+                                                }
                                             }
                                             // 参考点多的时候（同一个地点几十张）会互相盖住，
                                             // 先按 ~30 米合并，一格只画一个针 + 张数角标 + 时刻标签
-                                            refClusters.forEach { cl ->
+                                            refClusters.forEachIndexed { idx, cl ->
                                                 val pos = ll(cl.wgs)
                                                 // 视野照算：藏起来只是为了看清落点，不是换一片地图
                                                 b.include(pos)
-                                                if (hideRefs) return@forEach
+                                                if (hideRefs) return@forEachIndexed
                                                 val first = cl.refs.first()
                                                 val iconPair = thumbs[first.key]?.let { src ->
                                                     photoMarkerIcon(
@@ -1219,6 +1302,7 @@ fun MapStage(
                                                         isPrimary = true
                                                     )
                                                 }
+                                                val z = 2f + idx * 0.001f
                                                 val opts = MarkerOptions()
                                                     .position(pos)
                                                     .title(
@@ -1226,9 +1310,9 @@ fun MapStage(
                                                         else "参考照片"
                                                     )
                                                     .snippet(first.snippet)
-                                                    .zIndex(2f)
+                                                    .zIndex(z)
                                                 if (iconPair != null) {
-                                                    opts.icon(iconPair.first).anchor(0.5f, iconPair.second)
+                                                    opts.icon(iconPair.descriptor).anchor(0.5f, iconPair.anchorY)
                                                 } else {
                                                     opts.anchor(0.5f, 0.5f).icon(
                                                         BitmapDescriptorFactory.defaultMarker(
@@ -1238,7 +1322,18 @@ fun MapStage(
                                                 }
                                                 val m = map.addMarker(opts)
                                                 // 点开这一处 = 看其中的第一张；其余在角标里数着
-                                                if (m != null) markerKeys[m] = first.key
+                                                if (m != null) {
+                                                    markerKeys[m] = first.key
+                                                    markerInfos[m] = MarkerHitEntry(
+                                                        key = first.key,
+                                                        position = pos,
+                                                        zIndex = z,
+                                                        order = markerOrder++,
+                                                        widthPx = iconPair?.widthPx ?: markerPx.toFloat(),
+                                                        heightPx = iconPair?.heightPx ?: markerPx.toFloat(),
+                                                        anchorY = iconPair?.anchorY ?: 0.5f
+                                                    )
+                                                }
                                             }
                                             // 选择位置模式下，用户点出来/拖出来的位置优先于自动推断值；
                                             // 没有参考照片但用户点了，也要能把针画出来
@@ -1325,7 +1420,7 @@ fun MapStage(
                                             }
                                             if (onOpenPhoto != null && showNearby && !pickingMode) {
                                                 map.setOnMarkerClickListener { marker ->
-                                                    val key = markerKeys[marker]
+                                                    val key = resolveTopMarkerKey(marker)
                                                     if (key != null) {
                                                         onOpenPhoto.invoke(key)
                                                         true
@@ -1337,7 +1432,7 @@ fun MapStage(
                                             val b = LatLngBounds.Builder()
                                             b.include(target)
                                             if (showNearby && pin != null && pinNearbyClusters.isNotEmpty()) {
-                                                pinNearbyClusters.forEach { cl ->
+                                                pinNearbyClusters.forEachIndexed { idx, cl ->
                                                     val gc = Geo.wgs84ToGcj02(cl.wgs)
                                                     val pos = LatLng(gc.lat, gc.lon)
                                                     if (Geo.distanceMeters(start, cl.wgs) <= 5_000.0) {
@@ -1354,6 +1449,7 @@ fun MapStage(
                                                             isPrimary = true
                                                         )
                                                     }
+                                                    val z = 1f + idx * 0.001f
                                                     val opts = MarkerOptions()
                                                         .position(pos)
                                                         .title(
@@ -1361,9 +1457,9 @@ fun MapStage(
                                                             else "邻近照片"
                                                         )
                                                         .snippet(first.snippet)
-                                                        .zIndex(1f)
+                                                        .zIndex(z)
                                                     if (iconPair != null) {
-                                                        opts.icon(iconPair.first).anchor(0.5f, iconPair.second)
+                                                        opts.icon(iconPair.descriptor).anchor(0.5f, iconPair.anchorY)
                                                     } else {
                                                         opts.anchor(0.5f, 0.5f).icon(
                                                             BitmapDescriptorFactory.defaultMarker(
@@ -1372,7 +1468,18 @@ fun MapStage(
                                                         )
                                                     }
                                                     val nm = map.addMarker(opts)
-                                                    if (nm != null) markerKeys[nm] = first.key
+                                                    if (nm != null) {
+                                                        markerKeys[nm] = first.key
+                                                        markerInfos[nm] = MarkerHitEntry(
+                                                            key = first.key,
+                                                            position = pos,
+                                                            zIndex = z,
+                                                            order = markerOrder++,
+                                                            widthPx = iconPair?.widthPx ?: contextMarkerPx.toFloat(),
+                                                            heightPx = iconPair?.heightPx ?: contextMarkerPx.toFloat(),
+                                                            anchorY = iconPair?.anchorY ?: 0.5f
+                                                        )
+                                                    }
                                                 }
                                             }
                                             val pinIcon = redPinIcon(redPinWPx, redPinHPx)
@@ -1426,6 +1533,9 @@ fun MapStage(
                                 }
                                 drawnKey = print
                                 prepared = true
+                                // 首次创建与图层初始化均已安全返回：清掉创建期崩溃保护标记，
+                                // 避免离线或未等到 onMapLoaded 时退出被误判为上次闪退。
+                                prefs.edit().putBoolean(KEY_INFLIGHT, false).apply()
                             }
                             map.mapType = when {
                                 sat -> AMap.MAP_TYPE_SATELLITE
@@ -1897,12 +2007,66 @@ private fun KeyMismatchHint(
 
 private const val TAG = "MapStage"
 
-/** 上次进地图页之后没有正常收尾 —— 说明创建/渲染 MapView 时进程挂过 */
-private const val KEY_INFLIGHT = "map_inflight"
+private const val LEGACY_KEY_INFLIGHT = "map_inflight"
+
+/** 仅在创建与首次初始化阶段保持为 true，若发生原生崩溃则下次降级保护 */
+private const val KEY_INFLIGHT = "map_create_inflight"
 
 /** 上一次死在哪一步。原生崩溃带不出堆栈，这个进度就是唯一线索（只写日志/诊断，不上界面） */
 private const val KEY_STEP = "map_step"
 private const val KEY_SHOW_NEARBY = "show_nearby"
+private const val KEY_SATELLITE = "map_satellite"
+
+private data class MarkerIconBitmap(
+    val descriptor: BitmapDescriptor,
+    val anchorY: Float,
+    val widthPx: Float,
+    val heightPx: Float
+)
+
+private data class MarkerHitEntry(
+    val key: String,
+    val position: LatLng,
+    val zIndex: Float,
+    val order: Int,
+    val widthPx: Float,
+    val heightPx: Float,
+    val anchorY: Float
+)
+
+internal data class MarkerHitBox(
+    val key: String,
+    val screenX: Float,
+    val screenY: Float,
+    val zIndex: Float,
+    val order: Int,
+    val widthPx: Float,
+    val heightPx: Float,
+    val anchorY: Float
+) {
+    fun contains(tapX: Float, tapY: Float): Boolean {
+        val halfW = widthPx * 0.5f
+        val top = screenY - heightPx * anchorY
+        val bottom = screenY + heightPx * (1f - anchorY)
+        return tapX >= screenX - halfW &&
+            tapX <= screenX + halfW &&
+            tapY >= top &&
+            tapY <= bottom
+    }
+}
+
+/**
+ * 在重叠的地图缩略图标记中，按视觉层级（先比较 zIndex，再比较后绘制顺序 order）选出最上层的照片 key。
+ */
+internal fun pickTopmostMarkerKey(
+    candidates: Iterable<MarkerHitBox>,
+    tapX: Float,
+    tapY: Float
+): String? = candidates
+    .asSequence()
+    .filter { it.contains(tapX, tapY) }
+    .maxWithOrNull(compareBy<MarkerHitBox> { it.zIndex }.thenBy { it.order })
+    ?.key
 
 private fun step(prefs: SharedPreferences, s: String) {
     prefs.edit().putString(KEY_STEP, s).apply()
@@ -2345,7 +2509,7 @@ private fun photoMarkerIcon(
     badge: Int = 0,
     timeText: String = "",
     isPrimary: Boolean = true
-): Pair<BitmapDescriptor, Float>? =
+): MarkerIconBitmap? =
     runCatching {
         if (sizePx <= 0) return@runCatching null
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -2440,7 +2604,12 @@ private fun photoMarkerIcon(
         }
 
         val anchorY = (sizePx / 2f) / totalH.toFloat()
-        BitmapDescriptorFactory.fromBitmap(out) to anchorY
+        MarkerIconBitmap(
+            descriptor = BitmapDescriptorFactory.fromBitmap(out),
+            anchorY = anchorY,
+            widthPx = totalW.toFloat(),
+            heightPx = totalH.toFloat()
+        )
     }.getOrNull()
 
 /** 取中间的正方形：针是方的，拉伸会让人脸变形，裁掉两边更自然 */

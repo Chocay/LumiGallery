@@ -240,4 +240,56 @@ class GpsDotsTest {
         assertEquals(1, bothWarn.missingCount)
         assertTrue((bothWarn.maxSpreadMeters ?: 0.0) > 400.0)
     }
+
+    @Test
+    fun 地图缩略图重叠点击始终命中视觉最上层照片() {
+        val bottomContext = com.alpher.phototime.ui.MarkerHitBox(
+            key = "bottom_context",
+            screenX = 500f,
+            screenY = 500f,
+            zIndex = 1.0f,
+            order = 0,
+            widthPx = 120f,
+            heightPx = 150f,
+            anchorY = 0.4f
+        )
+        val topSameLayerLater = com.alpher.phototime.ui.MarkerHitBox(
+            key = "top_ref_later",
+            screenX = 510f,
+            screenY = 505f,
+            zIndex = 2.001f,
+            order = 2,
+            widthPx = 120f,
+            heightPx = 150f,
+            anchorY = 0.4f
+        )
+        val underSameLayerEarlier = com.alpher.phototime.ui.MarkerHitBox(
+            key = "under_ref_earlier",
+            screenX = 505f,
+            screenY = 502f,
+            zIndex = 2.000f,
+            order = 1,
+            widthPx = 120f,
+            heightPx = 150f,
+            anchorY = 0.4f
+        )
+        // 点击三张重叠处 -> 命中 zIndex 与后画顺序最高的 top_ref_later，不会透到底层
+        assertEquals(
+            "top_ref_later",
+            com.alpher.phototime.ui.pickTopmostMarkerKey(
+                listOf(bottomContext, underSameLayerEarlier, topSameLayerLater),
+                tapX = 506f,
+                tapY = 504f
+            )
+        )
+        // 点击仅底层覆盖的边缘区 -> 正常命中 bottom_context
+        assertEquals(
+            "bottom_context",
+            com.alpher.phototime.ui.pickTopmostMarkerKey(
+                listOf(bottomContext, underSameLayerEarlier, topSameLayerLater),
+                tapX = 442f,
+                tapY = 500f
+            )
+        )
+    }
 }

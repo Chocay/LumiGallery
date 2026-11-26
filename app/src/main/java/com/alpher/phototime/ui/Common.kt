@@ -73,6 +73,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -444,6 +446,7 @@ fun AppTextField(
     placeholder: String = "",
     textStyle: TextStyle = AppTnum.primary,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    focusRequester: FocusRequester? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
     val colors = AppColor.colors
@@ -476,6 +479,7 @@ fun AppTextField(
             keyboardOptions = keyboardOptions,
             modifier = Modifier
                 .weight(1f)
+                .let { m -> if (focusRequester != null) m.focusRequester(focusRequester) else m }
                 .onFocusChanged { focused = it.isFocused },
             decorationBox = { inner ->
                 Box(contentAlignment = Alignment.CenterStart) {

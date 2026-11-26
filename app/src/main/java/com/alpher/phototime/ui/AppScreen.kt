@@ -11,8 +11,10 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.keyframes
@@ -94,6 +96,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.material3.Scaffold
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -1243,6 +1246,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             gpsWorking = false
             if (r.ok) {
                 // 这张刚有了坐标：预览里它不该再显示「会写入」，面板上的张数也要跟着变
+                gpsOverrides.remove(item.path)
                 refreshGpsPlan()
                 backupEpoch++
             }
@@ -2706,6 +2710,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 if (AppRoute.PICK !in backStack) {
                                     positionTarget = null
                                     positionBatch = null
+                                    positionDraft = null
                                     gpsEvidence = null
                                     MapCameraMemo.clear()
                                 }
@@ -2789,7 +2794,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         plan = plan,
                                         params = nextParams,
                                         writeLow = false,
-                                        override = gpsOverrides[target.path]
+                                        override = positionDraft
                                     )
                                 }
                             } else null,
@@ -2801,8 +2806,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 auto = positionAuto,
                                 hint = positionHint,
                                 onPoint = { geo ->
+                                    // 仅更新本次选点页面内的临时草稿位置；
+                                    // 必须等点击「确认」写入后才影响全局参考，未确认直接返回不污染其他照片。
                                     positionDraft = geo
-                                    gpsOverrides[target.path] = geo
                                 },
                                 onReset = {
                                     // 回到参考图算出来的位置；没有参考就清空。
@@ -3394,18 +3400,16 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                 setAlbumFilters(key, next)
                                                             },
                                                             onClear = { setAlbumFilters(key, emptySet()) },
-                                                            counts = emptyMap()
+                                                            counts = emptyMap(),
+                                                            keyword = keyword,
+                                                            hits = 0,
+                                                            total = 0,
+                                                            onKeyword = { keyword = it }
                                                         )
                                                         GridPlaceholder("此相册里没有可处理的照片或视频", "请切换其他相册")
                                                     }
 
                                                     else -> {
-                                                        KeywordBar(
-                                                            keyword = keyword,
-                                                            hits = keywordBase.size,
-                                                            total = pageTotal,
-                                                            onKeyword = { keyword = it }
-                                                        )
                                                         FilterBar(
                                                             filters = pageFilters,
                                                             onToggle = { f ->
@@ -3419,7 +3423,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                 setAlbumFilters(key, emptySet())
                                                             },
                                                             // 必须用 pageOrder.counts：离场动画期间外层 order 会因 currentAlbum=null 清零，用页面快照才不会闪成 0
-                                                            counts = pageOrder.counts
+                                                            counts = pageOrder.counts,
+                                                            keyword = keyword,
+                                                            hits = keywordBase.size,
+                                                            total = pageTotal,
+                                                            onKeyword = { keyword = it }
                                                         )
                                                         if (ordered.isEmpty()) {
                                                             GridPlaceholder(
@@ -3988,68 +3996,31 @@ private val DOT_FMT: java.time.format.DateTimeFormatter =
 // ------------------------------------------------------------------ 组件
 
 /**
- * 关键词搜索条。
- *
- * 常驻在筛选条上方而不是藏进菜单：找「名字里带某个词」的照片是高频动作，
- * 每次都要展开太麻烦。高度压到 36dp 上下，不抢网格的地方。
- *
- * 有输入时右侧显示 `命中 / 总数` —— 这比只给一个数字有用：能立刻看出关键词是太宽还是太窄。
+ * 筛选条件与折叠式搜索框合二为一：
+ * 常态只占两行筛选标签空间（搜索以轻量胶囊挂在第二行右侧），点击「搜索」才展开输入框，节省上方屏幕空间。
  */
 @Composable
-private fun KeywordBar(
+private fun FilterBar(
+    filters: Set<PhotoFilter>,
+    onToggle: (PhotoFilter) -> Unit,
+    onClear: () -> Unit,
+    counts: Map<PhotoFilter, Int>,
     keyword: String,
     hits: Int,
     total: Int,
     onKeyword: (String) -> Unit
 ) {
     val colors = AppColor.colors
-    AppTextField(
-        value = keyword,
-        onValueChange = onKeyword,
-        placeholder = "按文件名搜索，空格分隔多个关键词",
-        textStyle = TextStyle(fontSize = AppText.Primary, lineHeight = AppText.PrimaryLine),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = AppSize.pageMargin, vertical = 6.dp),
-        trailing = if (keyword.isNotEmpty()) {
-            {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "$hits / $total",
-                        style = AppTnum.secondary,
-                        color = colors.text3
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .clickable { onKeyword("") },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription = "清空",
-                            tint = colors.text3,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        } else null
-    )
-}
-
-@Composable
-private fun FilterBar(
-    filters: Set<PhotoFilter>,
-    onToggle: (PhotoFilter) -> Unit,
-    onClear: () -> Unit,
-    counts: Map<PhotoFilter, Int>
-) {
-    val colors = AppColor.colors
     val timeFilters = remember { PhotoFilter.entries.filter { it.group == PhotoFilterGroup.TIME } }
     val locFilters = remember { PhotoFilter.entries.filter { it.group == PhotoFilterGroup.LOCATION } }
+    var searchOpen by remember { mutableStateOf(keyword.isNotEmpty()) }
+    val searchFocus = remember { FocusRequester() }
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            runCatching { searchFocus.requestFocus() }
+        }
+    }
+
     // 两排全量留在屏内，绝不把筛选项与激活态藏到横向滚动的屏幕外边
     Column(
         modifier = Modifier
@@ -4097,7 +4068,98 @@ private fun FilterBar(
                     Text("${f.label} ${counts[f] ?: 0}", maxLines = 1, softWrap = false)
                 }
             }
+            Spacer(Modifier.weight(1f))
+            val searchActive = searchOpen || keyword.isNotEmpty()
+            AppChip(
+                selected = searchActive,
+                onClick = {
+                    if (searchActive && keyword.isEmpty()) {
+                        searchOpen = false
+                    } else {
+                        searchOpen = !searchOpen
+                    }
+                }
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SearchOutlineIcon(
+                        tint = if (searchActive) colors.primary else colors.text2,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (keyword.isNotEmpty()) "$hits/$total" else "搜索",
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
         }
+        AnimatedVisibility(
+            visible = searchOpen || keyword.isNotEmpty(),
+            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(150))
+        ) {
+            AppTextField(
+                value = keyword,
+                onValueChange = onKeyword,
+                placeholder = "按文件名搜索，空格分隔多个关键词",
+                textStyle = TextStyle(fontSize = AppText.Secondary, lineHeight = AppText.SecondaryLine),
+                focusRequester = searchFocus,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp),
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (keyword.isNotEmpty()) {
+                            Text(
+                                "$hits / $total",
+                                style = AppTnum.secondary,
+                                color = colors.text3
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Box(
+                            Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    if (keyword.isNotEmpty()) onKeyword("")
+                                    searchOpen = false
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = if (keyword.isNotEmpty()) "清空并收起" else "收起搜索",
+                                tint = colors.text3,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    }
+}
+
+/** 极简线性搜索放大镜图标：轻量圆头描边风格，用于筛选栏搜索胶囊 */
+@Composable
+private fun SearchOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(14.dp)) {
+    Canvas(modifier) {
+        val s = size.minDimension
+        val sw = (s * 0.125f).coerceAtLeast(1.4f)
+        val r = s * 0.30f
+        val cx = s * 0.43f
+        val cy = s * 0.43f
+        drawCircle(color = tint, radius = r, center = Offset(cx, cy), style = Stroke(width = sw))
+        val d = r * 0.72f
+        drawLine(
+            color = tint,
+            start = Offset(cx + d, cy + d),
+            end = Offset(s * 0.86f, s * 0.86f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
     }
 }
 

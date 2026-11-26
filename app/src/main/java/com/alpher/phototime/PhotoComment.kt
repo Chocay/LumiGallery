@@ -15,11 +15,11 @@ import java.time.format.DateTimeFormatter
  * 照片与视频的「评论 / 备忘」。
  *
  * - 支持多条评论追加与逐条删除，写入时自动记录时间（`yyyy-MM-dd HH:mm`）；
- * - 对支持写 EXIF 的照片格式（jpg / jpeg / png / webp，不区分大小写），优先直接写入照片自身的
+ * - 对支持写 EXIF 的照片格式（jpg / jpeg / png / webp，不区分大小写），直接写入照片自身的
  *   EXIF `UserComment`（与 [PtBackup] 共存于 `PTF1:` 或独立载体 `PTC1:`），卸载重装/拷贝照片
  *   都不会丢失评论，同时通过 [MtimeKeeper] 保住原文件修改时间不被踩坏；
- * - 若遇到不支持写 EXIF 的格式（HEIC / DNG / 视频）或极端 EXIF 空间不足（如 APP1 接近 64 KB 上限），
- *   自动回退保存在本机 `SharedPreferences`，避免评论写入失败。
+ *   若照片 `APP1` 满额导致写不进，**不**静默回退到本机，直接返回 [SaveStatus.NO_FILE_SPACE] 提示用户；
+ * - 仅对格式本身不支持写 EXIF 的文件（HEIC / DNG / 视频）保存在本机 `SharedPreferences`。
  */
 object PhotoComment {
 
@@ -27,10 +27,21 @@ object PhotoComment {
     private const val PREF_STRUCT_PREFIX = "PTC1_PREF:\n"
     private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
+    enum class SaveStatus {
+        SAVED_IN_FILE,
+        SAVED_LOCAL_ONLY,
+        EMPTY_TEXT,
+        NO_FILE_SPACE
+    }
+
     data class SaveResult(
-        val ok: Boolean,
+        val status: SaveStatus
+    ) {
+        val ok: Boolean
+            get() = status == SaveStatus.SAVED_IN_FILE || status == SaveStatus.SAVED_LOCAL_ONLY
         val savedInFile: Boolean
-    )
+            get() = status == SaveStatus.SAVED_IN_FILE
+    }
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -61,7 +72,7 @@ object PhotoComment {
         text: String,
         at: LocalDateTime = LocalDateTime.now()
     ): SaveResult = withContext(Dispatchers.IO) {
-        val clean = normalize(text) ?: return@withContext SaveResult(ok = false, savedInFile = false)
+        val clean = normalize(text) ?: return@withContext SaveResult(SaveStatus.EMPTY_TEXT)
         val cur = loadSync(ctx, path)
         val next = cur + PtBackup.CommentEntry(time = formatTimestamp(at), text = clean)
         persistSync(ctx, path, next)
@@ -69,7 +80,7 @@ object PhotoComment {
 
     suspend fun deleteAt(ctx: Context, path: String, index: Int): SaveResult = withContext(Dispatchers.IO) {
         val cur = loadSync(ctx, path)
-        if (index !in cur.indices) return@withContext SaveResult(ok = false, savedInFile = false)
+        if (index !in cur.indices) return@withContext SaveResult(SaveStatus.EMPTY_TEXT)
         val next = cur.toMutableList().apply { removeAt(index) }
         persistSync(ctx, path, next)
     }
@@ -97,22 +108,24 @@ object PhotoComment {
     private fun persistSync(ctx: Context, path: String, list: List<PtBackup.CommentEntry>): SaveResult {
         if (supportsExifComment(path)) {
             val f = File(path)
-            if (f.isFile) {
-                val raw = ExifOps.readRaw(path, ExifInterface.TAG_USER_COMMENT)
-                val payload = PtBackup.updateCommentsInPayload(raw, list)
-                val wrote = runCatching {
-                    MtimeKeeper.keep(f) {
-                        ExifOps.writeRawUserComment(path, payload).getOrThrow()
-                    }
-                }.isSuccess
-                if (wrote) {
-                    savePrefs(ctx, path, emptyList())
-                    return SaveResult(ok = true, savedInFile = true)
+            if (!f.isFile) return SaveResult(SaveStatus.NO_FILE_SPACE)
+            val raw = ExifOps.readRaw(path, ExifInterface.TAG_USER_COMMENT)
+            val payload = PtBackup.updateCommentsInPayload(raw, list)
+            val wrote = runCatching {
+                MtimeKeeper.keep(f) {
+                    ExifOps.writeRawUserComment(path, payload).getOrThrow()
                 }
+            }.isSuccess
+            return if (wrote) {
+                savePrefs(ctx, path, emptyList())
+                SaveResult(SaveStatus.SAVED_IN_FILE)
+            } else {
+                // EXIF APP1 满额或写回失败时不回退到本机，让调用方明确提示用户
+                SaveResult(SaveStatus.NO_FILE_SPACE)
             }
         }
         savePrefs(ctx, path, list)
-        return SaveResult(ok = true, savedInFile = false)
+        return SaveResult(SaveStatus.SAVED_LOCAL_ONLY)
     }
 
     internal fun encodePrefs(comments: List<PtBackup.CommentEntry>): String? {

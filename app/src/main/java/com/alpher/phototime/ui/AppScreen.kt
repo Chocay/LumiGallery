@@ -3526,7 +3526,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     AppToastHost(
         toast = toastData,
         onDismiss = { toastData = null },
-        modifier = Modifier.zIndex(99f)
+        modifier = Modifier.align(Alignment.BottomCenter).zIndex(99f)
     )
     }
 

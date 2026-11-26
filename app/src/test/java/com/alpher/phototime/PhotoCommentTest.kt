@@ -39,4 +39,19 @@ class PhotoCommentTest {
         val dt = LocalDateTime.of(2026, 11, 26, 9, 5, 42)
         assertEquals("2026-11-26 09:05", PhotoComment.formatTimestamp(dt))
     }
+
+    @Test
+    fun save_result_flags_no_file_space_as_failure() {
+        val full = PhotoComment.SaveResult(PhotoComment.SaveStatus.NO_FILE_SPACE)
+        assertFalse(full.ok)
+        assertFalse(full.savedInFile)
+
+        val inFile = PhotoComment.SaveResult(PhotoComment.SaveStatus.SAVED_IN_FILE)
+        assertTrue(inFile.ok)
+        assertTrue(inFile.savedInFile)
+
+        val local = PhotoComment.SaveResult(PhotoComment.SaveStatus.SAVED_LOCAL_ONLY)
+        assertTrue(local.ok)
+        assertFalse(local.savedInFile)
+    }
 }

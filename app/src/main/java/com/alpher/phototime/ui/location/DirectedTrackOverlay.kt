@@ -216,6 +216,7 @@ fun DirectedTrackOverlay(
     reversed: Boolean = false,
     anchorRadius: Dp = 5.5.dp,
     anchorRingWidth: Dp = 2.dp,
+    drawAnchorDots: Boolean = true,
     excludeRects: List<TrackExcludeRect> = emptyList()
 ) {
     if (points.size < 2) return
@@ -337,14 +338,16 @@ fun DirectedTrackOverlay(
                 native.restoreToCount(saved)
             }
 
-            // 第 5 层（最顶层，不被卡片避让区裁剪）：所有节点底部地理锚点（实心主题色 + 2dp 纯白外圈）
-            drawAnchorDots(
-                canvas = native,
-                cache = cache,
-                argb = argb,
-                anchorRadiusPx = anchorRadiusPx,
-                anchorRingPx = anchorRingPx
-            )
+            // 第 5 层（可选，独立使用时由覆盖层自绘；地图内嵌时交由同图层的节点组件统一按 zIndex 绘制）
+            if (drawAnchorDots) {
+                drawAnchorDots(
+                    canvas = native,
+                    cache = cache,
+                    argb = argb,
+                    anchorRadiusPx = anchorRadiusPx,
+                    anchorRingPx = anchorRingPx
+                )
+            }
         }
     }
 }

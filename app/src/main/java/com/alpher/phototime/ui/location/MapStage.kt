@@ -68,7 +68,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -380,6 +383,9 @@ fun MapStage(
     val markerOrderRef = remember { IntArray(1) { 0 } }
     val photoClusterMarkers = remember { ArrayList<Marker>() }
     val activeClusterEntries = remember { ArrayList<ClusterMarkerEntry>() }
+    val renderClusterNodes = remember { ArrayList<ClusterRenderNode>() }
+    val photoCardCache = remember { HashMap<String, CardRenderBitmap>() }
+    val clusterPaintCache = remember { ClusterCanvasPaintCache() }
     val fadingOutClusterMarkers = remember { ArrayList<Marker>() }
     var clusterAnimJob by remember { mutableStateOf<Job?>(null) }
     val lastMapTouch = remember { arrayOfNulls<PointF>(1) }
@@ -388,15 +394,18 @@ fun MapStage(
     var inferCircle by remember { mutableStateOf<Circle?>(null) }
     /** 推断针本身：点地图改位置时要把它挪过去，不能重画整张图（会跳视野） */
     var inferMarker by remember { mutableStateOf<Marker?>(null) }
-    /** 叠加在地图上方的 Compose 有向轨迹覆盖层与置顶定位针状态（由 Projection 同步屏幕坐标） */
+    /** 叠加在地图上方的 Compose 有向轨迹、同层缩略图节点与置顶定位针状态（由 Projection 同步屏幕坐标） */
+    val activeTrackBindings = remember { ArrayList<TrackAnchorBinding>() }
     val activeTrackLatLngs = remember { ArrayList<LatLng>() }
     val activeExcludeNodes = remember { ArrayList<ExcludeNodeSpec>() }
     val pinGeoRef = remember { arrayOfNulls<LatLng>(1) }
     var overlayTrackPoints by remember { mutableStateOf<List<PointF>>(emptyList()) }
     var overlayTrackColor by remember { mutableStateOf(androidx.compose.ui.graphics.Color(0xFF00C46B)) }
+    var overlayTrackColorArgb by remember { mutableStateOf(0xFF00C46B.toInt()) }
     var overlayMapZoom by remember(evidence?.targetKey, pin?.path, picking?.photoPath) {
         mutableStateOf(15f)
     }
+    var overlayDrawTick by remember { mutableStateOf(0L) }
     var overlayExcludeRects by remember { mutableStateOf<List<TrackExcludeRect>>(emptyList()) }
     var pinScreenPt by remember { mutableStateOf<PointF?>(null) }
     var pinBubbleOpen by remember(evidence?.targetKey, pin?.path, picking?.photoPath) {
@@ -415,7 +424,7 @@ fun MapStage(
     val lastRenderedClusterCell = remember(evidence?.targetKey, pin?.path, picking?.photoPath) {
         DoubleArray(1) { 30.0 }
     }
-    // 参考照片按当前缩放比例尺自适应合并：远景维持 30 米防重叠，持续放大到街景/8米级时逐步拆分成单张
+    // 参考照片按当前缩放比例尺自适应合并：远景按屏幕占地自动合并防重叠，放大时单调拆分成单张
     val refClusters = remember(evidence, clusterCellMeters) {
         clusterRefs(evidence?.refs ?: emptyList(), cellMeters = clusterCellMeters)
     }
@@ -425,9 +434,9 @@ fun MapStage(
     val pinNearbyClusters = remember(pin?.nearby, clusterCellMeters) {
         clusterRefs(pin?.nearby ?: emptyList(), cellMeters = clusterCellMeters)
     }
-    // 上一次画图时的「指纹」。缩略图到齐后要重画一遍（针换成图），
-    // 又不能让每次重组都重画 —— 那会把用户的平移和缩放拽回初始视野。
+    // 上一次画图时的「指纹」。缩略图到齐后增量更新卡片，切页或模式变化才完整重画。
     var drawnKey by remember { mutableStateOf<String?>(null) }
+    var drawnStructureKey by remember { mutableStateOf<String?>(null) }
     val density = LocalDensity.current
     val markerPx = with(density) { MARKER_DP.dp.roundToPx() }
     val contextMarkerPx = with(density) { CONTEXT_MARKER_DP.dp.roundToPx() }
@@ -450,35 +459,52 @@ fun MapStage(
                 ?.let { PointF(it.x.toFloat(), it.y.toFloat()) }
         } else null
 
-        if (!trail.none() || hideRefs || activeTrackLatLngs.size < 2) {
-            if (overlayTrackPoints.isNotEmpty()) overlayTrackPoints = emptyList()
-            if (overlayExcludeRects.isNotEmpty()) overlayExcludeRects = emptyList()
-            return
-        }
-        if (proj == null) return
-        val pts = projectLatLngTrack(activeTrackLatLngs, proj)
-        if (pts.size < 2) {
-            if (overlayTrackPoints.isNotEmpty()) overlayTrackPoints = emptyList()
-            return
-        }
-        overlayTrackPoints = pts
-        if (activeExcludeNodes.isEmpty()) {
-            if (overlayExcludeRects.isNotEmpty()) overlayExcludeRects = emptyList()
-        } else {
-            val rects = ArrayList<TrackExcludeRect>(activeExcludeNodes.size)
-            for (n in activeExcludeNodes) {
-                val p = runCatching { proj.toScreenLocation(n.pos) }.getOrNull() ?: continue
-                rects.add(
-                    TrackExcludeRect(
-                        centerX = p.x.toFloat(),
-                        centerY = p.y.toFloat() - n.offsetYPx,
-                        width = n.widthPx,
-                        height = n.heightPx,
-                        cornerRadius = n.cornerPx
-                    )
-                )
+        if (proj != null && trail.none() && dots.isNullOrEmpty() && !hideRefs && renderClusterNodes.isNotEmpty()) {
+            for (n in renderClusterNodes) {
+                val scr = runCatching { proj.toScreenLocation(n.curPos) }.getOrNull()
+                if (scr != null) {
+                    n.screenX = scr.x.toFloat()
+                    n.screenY = scr.y.toFloat()
+                    n.hasScreen = true
+                } else {
+                    n.hasScreen = false
+                }
             }
-            overlayExcludeRects = rects
+        } else {
+            for (n in renderClusterNodes) {
+                n.hasScreen = false
+            }
+        }
+        overlayDrawTick++
+
+        if (!trail.none() || hideRefs || proj == null) {
+            if (overlayTrackPoints.isNotEmpty()) overlayTrackPoints = emptyList()
+            if (overlayExcludeRects.isNotEmpty()) overlayExcludeRects = emptyList()
+            return
+        }
+        if (activeTrackBindings.size >= 2) {
+            val pts = ArrayList<PointF>(activeTrackBindings.size)
+            for (b in activeTrackBindings) {
+                val targetLL = b.node?.curPos ?: b.fallbackPos
+                val scr = runCatching { proj.toScreenLocation(targetLL) }.getOrNull()
+                if (scr != null) {
+                    val x = scr.x.toFloat()
+                    val y = scr.y.toFloat()
+                    val prev = pts.lastOrNull()
+                    if (prev == null || kotlin.math.hypot((x - prev.x).toDouble(), (y - prev.y).toDouble()) >= 1.5) {
+                        pts.add(PointF(x, y))
+                    }
+                }
+            }
+            overlayTrackPoints = if (pts.size >= 2) pts else emptyList()
+        } else if (activeTrackLatLngs.size >= 2) {
+            val pts = projectLatLngTrack(activeTrackLatLngs, proj)
+            overlayTrackPoints = if (pts.size >= 2) pts else emptyList()
+        } else {
+            if (overlayTrackPoints.isNotEmpty()) overlayTrackPoints = emptyList()
+        }
+        if (overlayExcludeRects.isNotEmpty()) {
+            overlayExcludeRects = emptyList()
         }
     }
 
@@ -588,6 +614,9 @@ fun MapStage(
             fadingOutClusterMarkers.forEach { fm -> runCatching { fm.remove() } }
             fadingOutClusterMarkers.clear()
             activeClusterEntries.clear()
+            renderClusterNodes.clear()
+            activeTrackBindings.clear()
+            photoCardCache.clear()
             // 只有**还是主人**时才暂停/摘下来。转场里新页可能已经接管了这份 MapView，
             // 这时候无条件 pause 会把新页刚唤醒的地图按停 —— 地图不再重绘，
             // 那条没被 surface 覆盖的黑带就永远留在那儿（"位置选点 → 拍摄位置"那个 bug）。
@@ -812,7 +841,7 @@ fun MapStage(
                             // 「指纹」= 这一屏该画什么。缩略图到齐、切到另一张照片，
                             // 都会让指纹变；普通重组不会。用指纹而不是 prepared 布尔值，
                             // 是为了缩略图异步回来后能重画一次，同时不打断用户的平移缩放。
-                            val print = buildString {
+                            val structureKey = buildString {
                                 append(pin?.label ?: "-").append('|')
                                 append(pin?.nearby?.size ?: 0).append('|')
                                 append(if (showNearby) "nb" else "solo").append('|')
@@ -822,14 +851,51 @@ fun MapStage(
                                 append(evidence?.contextRefs?.size ?: 0).append('|')
                                 append(if (picking?.current == null) "none" else "has").append('|')
                                 append(if (hideRefs) "hide" else "show").append('|')
-                                append(thumbs.size).append('|')
                                 append(picked?.toString() ?: "-")
-                                // 图层就绪前后各画一遍：转场先铺基础图，停稳后再上线点
                                 append(if (overlayReady) "|R" else "|P")
                             }
+                            val print = "$structureKey|${thumbs.size}"
                             fun llPt(p: GeoPoint): LatLng {
                                 val g = Geo.wgs84ToGcj02(p)
                                 return LatLng(g.lat, g.lon)
+                            }
+                            fun rebuildTrackBindings(currentRefNodes: List<ClusterRenderNode>) {
+                                activeTrackBindings.clear()
+                                if (!trail.none() || !dots.isNullOrEmpty() || hideRefs) return
+                                val ev = evidence ?: return
+                                fun nodeContaining(wgs: GeoPoint): ClusterRenderNode? =
+                                    currentRefNodes.firstOrNull { n ->
+                                        val refHit = refClusters.firstOrNull { cl ->
+                                            cl.refs.any { it.wgs == wgs }
+                                        }
+                                        refHit != null && refHit.refs.first().key in n.memberKeys
+                                    } ?: currentRefNodes.minByOrNull { n ->
+                                        Geo.distanceMeters(
+                                            Geo.gcj02ToWgs84(GeoPoint(n.toPos.latitude, n.toPos.longitude)),
+                                            wgs
+                                        )
+                                    }
+
+                                val c = ev.corridor
+                                if (c != null) {
+                                    val fromLL = llPt(c.from)
+                                    val toLL = llPt(c.to)
+                                    activeTrackBindings.add(TrackAnchorBinding(nodeContaining(c.from), fromLL))
+                                    activeTrackBindings.add(TrackAnchorBinding(nodeContaining(c.to), toLL))
+                                } else if (ev.refs.size >= 2) {
+                                    val orderedClusters = refClusters.sortedBy { cl ->
+                                        cl.refs.minOfOrNull { it.epochSeconds ?: Long.MAX_VALUE } ?: Long.MAX_VALUE
+                                    }
+                                    var lastWgs: GeoPoint? = null
+                                    orderedClusters.forEach { cl ->
+                                        if (lastWgs == null || Geo.distanceMeters(lastWgs!!, cl.wgs) >= 1.0) {
+                                            val firstKey = cl.refs.first().key
+                                            val bound = currentRefNodes.firstOrNull { firstKey in it.memberKeys }
+                                            activeTrackBindings.add(TrackAnchorBinding(bound, llPt(cl.wgs)))
+                                            lastWgs = cl.wgs
+                                        }
+                                    }
+                                }
                             }
                             fun syncClusterMarkersInPlace(animateTransition: Boolean = false) {
                                 clusterAnimJob?.cancel()
@@ -838,7 +904,6 @@ fun MapStage(
                                 fadingOutClusterMarkers.clear()
                                 activeClusterEntries.forEach { ce ->
                                     runCatching {
-                                        ce.marker.alpha = 1f
                                         ce.marker.position = ce.pos
                                     }
                                 }
@@ -855,9 +920,11 @@ fun MapStage(
                                             contextRefClusters.forEachIndexed { idx, cl ->
                                                 val pos = llPt(cl.wgs)
                                                 val first = cl.refs.first()
-                                                val iconPair = thumbs[first.key]?.let { src ->
-                                                    photoMarkerIcon(
-                                                        src = src,
+                                                val thumbBmp = thumbs[first.key]
+                                                val cardKey = "${first.key}|${thumbBmp != null}|$contextMarkerPx|$RING_CONTEXT|${cl.refs.size}|${first.timeText}|ctx"
+                                                val card = photoCardCache.getOrPut(cardKey) {
+                                                    photoCardRenderBitmap(
+                                                        src = thumbBmp,
                                                         sizePx = contextMarkerPx,
                                                         ring = RING_CONTEXT,
                                                         badge = cl.refs.size,
@@ -867,6 +934,7 @@ fun MapStage(
                                                     )
                                                 }
                                                 val z = 1f + idx * 0.001f
+                                                val hitIcon = transparentSquareIcon(contextMarkerPx)
                                                 val opts = MarkerOptions()
                                                     .position(pos)
                                                     .title(
@@ -875,43 +943,38 @@ fun MapStage(
                                                     )
                                                     .snippet(first.snippet)
                                                     .zIndex(z)
-                                                if (iconPair != null) {
-                                                    opts.icon(iconPair.descriptor).anchor(0.5f, iconPair.anchorY)
+                                                if (hitIcon != null) {
+                                                    opts.icon(hitIcon).anchor(0.5f, card.thumbHitAnchorY)
                                                 } else {
-                                                    opts.anchor(0.5f, 0.5f).icon(
-                                                        BitmapDescriptorFactory.defaultMarker(
-                                                            BitmapDescriptorFactory.HUE_AZURE
-                                                        )
-                                                    )
+                                                    opts.alpha(0f).anchor(0.5f, card.thumbHitAnchorY)
                                                 }
-                                                val exclude = ExcludeNodeSpec(
-                                                    pos = pos,
-                                                    widthPx = iconPair?.widthPx ?: contextMarkerPx.toFloat(),
-                                                    heightPx = iconPair?.cardHeightPx ?: contextMarkerPx.toFloat(),
-                                                    cornerPx = iconPair?.cardCornerPx ?: (contextMarkerPx * 0.22f),
-                                                    offsetYPx = iconPair?.cardOffsetYPx ?: 0f
-                                                )
-                                                activeExcludeNodes.add(exclude)
                                                 desired.add(
                                                     DesiredClusterMarker(
-                                                        sig = "ctx|${first.key}|${cl.refs.size}|${iconPair != null}",
+                                                        sig = "ctx|${first.key}|${cl.refs.size}|${thumbBmp != null}",
                                                         pos = pos,
                                                         firstKey = first.key,
                                                         memberKeys = cl.refs.mapTo(HashSet()) { it.key },
                                                         zIndex = z,
                                                         opts = opts,
-                                                        hitWidthPx = iconPair?.thumbSizePx ?: contextMarkerPx.toFloat(),
-                                                        hitHeightPx = iconPair?.thumbSizePx ?: contextMarkerPx.toFloat(),
-                                                        hitAnchorY = iconPair?.thumbHitAnchorY ?: 0.5f
+                                                        hitWidthPx = card.thumbSizePx,
+                                                        hitHeightPx = card.thumbSizePx,
+                                                        hitAnchorY = card.thumbHitAnchorY,
+                                                        card = card,
+                                                        showAnchorDot = true,
+                                                        anchorArgb = 0xFF8C96A5.toInt(),
+                                                        stemGapPx = card.stemGapPx,
+                                                        isCoreRef = false
                                                     )
                                                 )
                                             }
                                             refClusters.forEachIndexed { idx, cl ->
                                                 val pos = llPt(cl.wgs)
                                                 val first = cl.refs.first()
-                                                val iconPair = thumbs[first.key]?.let { src ->
-                                                    photoMarkerIcon(
-                                                        src = src,
+                                                val thumbBmp = thumbs[first.key]
+                                                val cardKey = "${first.key}|${thumbBmp != null}|$markerPx|$RING_CORE_REF|${cl.refs.size}|${first.timeText}|ref"
+                                                val card = photoCardCache.getOrPut(cardKey) {
+                                                    photoCardRenderBitmap(
+                                                        src = thumbBmp,
                                                         sizePx = markerPx,
                                                         ring = RING_CORE_REF,
                                                         badge = cl.refs.size,
@@ -921,6 +984,7 @@ fun MapStage(
                                                     )
                                                 }
                                                 val z = 2f + idx * 0.001f
+                                                val hitIcon = transparentSquareIcon(markerPx)
                                                 val opts = MarkerOptions()
                                                     .position(pos)
                                                     .title(
@@ -929,34 +993,27 @@ fun MapStage(
                                                     )
                                                     .snippet(first.snippet)
                                                     .zIndex(z)
-                                                if (iconPair != null) {
-                                                    opts.icon(iconPair.descriptor).anchor(0.5f, iconPair.anchorY)
+                                                if (hitIcon != null) {
+                                                    opts.icon(hitIcon).anchor(0.5f, card.thumbHitAnchorY)
                                                 } else {
-                                                    opts.anchor(0.5f, 0.5f).icon(
-                                                        BitmapDescriptorFactory.defaultMarker(
-                                                            BitmapDescriptorFactory.HUE_BLUE
-                                                        )
-                                                    )
+                                                    opts.alpha(0f).anchor(0.5f, card.thumbHitAnchorY)
                                                 }
-                                                val exclude = ExcludeNodeSpec(
-                                                    pos = pos,
-                                                    widthPx = iconPair?.widthPx ?: markerPx.toFloat(),
-                                                    heightPx = iconPair?.cardHeightPx ?: markerPx.toFloat(),
-                                                    cornerPx = iconPair?.cardCornerPx ?: (markerPx * 0.22f),
-                                                    offsetYPx = iconPair?.cardOffsetYPx ?: 0f
-                                                )
-                                                activeExcludeNodes.add(exclude)
                                                 desired.add(
                                                     DesiredClusterMarker(
-                                                        sig = "ref|${first.key}|${cl.refs.size}|${iconPair != null}",
+                                                        sig = "ref|${first.key}|${cl.refs.size}|${thumbBmp != null}",
                                                         pos = pos,
                                                         firstKey = first.key,
                                                         memberKeys = cl.refs.mapTo(HashSet()) { it.key },
                                                         zIndex = z,
                                                         opts = opts,
-                                                        hitWidthPx = iconPair?.thumbSizePx ?: markerPx.toFloat(),
-                                                        hitHeightPx = iconPair?.thumbSizePx ?: markerPx.toFloat(),
-                                                        hitAnchorY = iconPair?.thumbHitAnchorY ?: 0.5f
+                                                        hitWidthPx = card.thumbSizePx,
+                                                        hitHeightPx = card.thumbSizePx,
+                                                        hitAnchorY = card.thumbHitAnchorY,
+                                                        card = card,
+                                                        showAnchorDot = true,
+                                                        anchorArgb = overlayTrackColorArgb,
+                                                        stemGapPx = card.stemGapPx,
+                                                        isCoreRef = true
                                                     )
                                                 )
                                             }
@@ -967,17 +1024,21 @@ fun MapStage(
                                             pinNearbyClusters.forEachIndexed { idx, cl ->
                                                 val pos = llPt(cl.wgs)
                                                 val first = cl.refs.first()
-                                                val iconPair = thumbs[first.key]?.let { src ->
-                                                    photoMarkerIcon(
-                                                        src = src,
+                                                val thumbBmp = thumbs[first.key]
+                                                val cardKey = "${first.key}|${thumbBmp != null}|$contextMarkerPx|$RING_REF|${cl.refs.size}|${first.timeText}|nb"
+                                                val card = photoCardCache.getOrPut(cardKey) {
+                                                    photoCardRenderBitmap(
+                                                        src = thumbBmp,
                                                         sizePx = contextMarkerPx,
                                                         ring = RING_REF,
                                                         badge = cl.refs.size,
                                                         timeText = first.timeText,
-                                                        isPrimary = true
+                                                        isPrimary = true,
+                                                        anchorBelowCard = false
                                                     )
                                                 }
                                                 val z = 1f + idx * 0.001f
+                                                val hitIcon = transparentSquareIcon(contextMarkerPx)
                                                 val opts = MarkerOptions()
                                                     .position(pos)
                                                     .title(
@@ -986,26 +1047,27 @@ fun MapStage(
                                                     )
                                                     .snippet(first.snippet)
                                                     .zIndex(z)
-                                                if (iconPair != null) {
-                                                    opts.icon(iconPair.descriptor).anchor(0.5f, iconPair.anchorY)
+                                                if (hitIcon != null) {
+                                                    opts.icon(hitIcon).anchor(0.5f, card.thumbHitAnchorY)
                                                 } else {
-                                                    opts.anchor(0.5f, 0.5f).icon(
-                                                        BitmapDescriptorFactory.defaultMarker(
-                                                            BitmapDescriptorFactory.HUE_AZURE
-                                                        )
-                                                    )
+                                                    opts.alpha(0f).anchor(0.5f, card.thumbHitAnchorY)
                                                 }
                                                 desired.add(
                                                     DesiredClusterMarker(
-                                                        sig = "nb|${first.key}|${cl.refs.size}|${iconPair != null}",
+                                                        sig = "nb|${first.key}|${cl.refs.size}|${thumbBmp != null}",
                                                         pos = pos,
                                                         firstKey = first.key,
                                                         memberKeys = cl.refs.mapTo(HashSet()) { it.key },
                                                         zIndex = z,
                                                         opts = opts,
-                                                        hitWidthPx = iconPair?.thumbSizePx ?: contextMarkerPx.toFloat(),
-                                                        hitHeightPx = iconPair?.thumbSizePx ?: contextMarkerPx.toFloat(),
-                                                        hitAnchorY = iconPair?.thumbHitAnchorY ?: 0.5f
+                                                        hitWidthPx = card.thumbSizePx,
+                                                        hitHeightPx = card.thumbSizePx,
+                                                        hitAnchorY = card.thumbHitAnchorY,
+                                                        card = card,
+                                                        showAnchorDot = false,
+                                                        anchorArgb = overlayTrackColorArgb,
+                                                        stemGapPx = 0f,
+                                                        isCoreRef = false
                                                     )
                                                 )
                                             }
@@ -1014,7 +1076,9 @@ fun MapStage(
                                 }
 
                                 val prevEntries = ArrayList(activeClusterEntries)
+                                val prevNodes = renderClusterNodes.filter { !it.fadingOut }
                                 activeClusterEntries.clear()
+                                renderClusterNodes.clear()
                                 prevEntries.forEach { old ->
                                     photoClusterMarkers.remove(old.marker)
                                     markerKeys.remove(old.marker)
@@ -1023,37 +1087,36 @@ fun MapStage(
 
                                 val desiredSigs = desired.mapTo(HashSet(desired.size * 2)) { it.sig }
                                 val oldBySig = HashMap<String, ClusterMarkerEntry>(prevEntries.size * 2)
-                                val removed = ArrayList<ClusterMarkerEntry>()
+                                val oldNodeBySig = HashMap<String, ClusterRenderNode>(prevNodes.size * 2)
+                                val removedEntries = ArrayList<ClusterMarkerEntry>()
+                                val removedNodes = ArrayList<ClusterRenderNode>()
                                 for (old in prevEntries) {
                                     if (old.sig in desiredSigs && !oldBySig.containsKey(old.sig)) {
                                         oldBySig[old.sig] = old
                                     } else {
-                                        removed.add(old)
+                                        removedEntries.add(old)
+                                    }
+                                }
+                                for (oldN in prevNodes) {
+                                    if (oldN.sig in desiredSigs && !oldNodeBySig.containsKey(oldN.sig)) {
+                                        oldNodeBySig[oldN.sig] = oldN
+                                    } else {
+                                        removedNodes.add(oldN)
                                     }
                                 }
 
-                                data class SlideFadeIn(
-                                    val marker: Marker,
-                                    val from: LatLng,
-                                    val to: LatLng,
-                                    val startAlpha: Float
-                                )
-                                data class SlideFadeOut(
-                                    val marker: Marker,
-                                    val from: LatLng,
-                                    val to: LatLng
-                                )
-                                val inAnims = ArrayList<SlideFadeIn>()
-                                val outAnims = ArrayList<SlideFadeOut>()
                                 val addedList = ArrayList<DesiredClusterMarker>()
+                                val animInNodes = ArrayList<ClusterRenderNode>()
+                                val animOutNodes = ArrayList<ClusterRenderNode>()
+                                val currentRefNodes = ArrayList<ClusterRenderNode>()
 
                                 for (spec in desired) {
                                     val reused = oldBySig[spec.sig]
-                                    if (reused != null) {
+                                    val reusedNode = oldNodeBySig[spec.sig]
+                                    if (reused != null && reusedNode != null) {
                                         runCatching {
                                             reused.marker.zIndex = spec.zIndex
                                             reused.marker.position = spec.pos
-                                            reused.marker.alpha = 1f
                                         }
                                         photoClusterMarkers.add(reused.marker)
                                         markerKeys[reused.marker] = spec.firstKey
@@ -1068,16 +1131,40 @@ fun MapStage(
                                             anchorY = spec.hitAnchorY
                                         )
                                         activeClusterEntries.add(reused.copy(pos = spec.pos, memberKeys = spec.memberKeys))
+                                        val node = ClusterRenderNode(
+                                            sig = spec.sig,
+                                            key = spec.firstKey,
+                                            memberKeys = spec.memberKeys,
+                                            zIndex = spec.zIndex,
+                                            fromPos = spec.pos,
+                                            toPos = spec.pos,
+                                            curPos = spec.pos,
+                                            card = spec.card,
+                                            showAnchorDot = spec.showAnchorDot,
+                                            anchorArgb = spec.anchorArgb,
+                                            stemGapPx = spec.stemGapPx,
+                                            startAlpha = 1f,
+                                            curAlpha = 1f,
+                                            startScale = 1f,
+                                            curScale = 1f,
+                                            fadingOut = false
+                                        )
+                                        renderClusterNodes.add(node)
+                                        if (spec.isCoreRef) currentRefNodes.add(node)
                                     } else {
                                         addedList.add(spec)
-                                        val parentOld = if (animateTransition) {
-                                            removed.firstOrNull { old -> old.memberKeys.any { it in spec.memberKeys } }
+                                        val parentNode = if (animateTransition) {
+                                            removedNodes.firstOrNull { old -> old.memberKeys.any { it in spec.memberKeys } }
                                         } else null
-                                        val startPos = parentOld?.pos ?: spec.pos
+                                        val startPos = parentNode?.curPos ?: spec.pos
+                                        val isSplitSlide = parentNode != null
                                         val startAlpha = if (animateTransition) {
-                                            if (parentOld != null) 0.18f else 0f
+                                            if (isSplitSlide) 0.15f else 0f
                                         } else 1f
-                                        val optsCopy = spec.opts.position(startPos).alpha(startAlpha)
+                                        val startScale = if (animateTransition) {
+                                            if (isSplitSlide) 0.84f else 0.90f
+                                        } else 1f
+                                        val optsCopy = spec.opts.position(spec.pos)
                                         map.addMarker(optsCopy)?.let { m ->
                                             runCatching { m.isInfoWindowEnable = false }
                                             photoClusterMarkers.add(m)
@@ -1100,28 +1187,71 @@ fun MapStage(
                                                     memberKeys = spec.memberKeys
                                                 )
                                             )
-                                            if (animateTransition) {
-                                                inAnims.add(SlideFadeIn(m, startPos, spec.pos, startAlpha))
-                                            }
+                                        }
+                                        val node = ClusterRenderNode(
+                                            sig = spec.sig,
+                                            key = spec.firstKey,
+                                            memberKeys = spec.memberKeys,
+                                            zIndex = spec.zIndex,
+                                            fromPos = startPos,
+                                            toPos = spec.pos,
+                                            curPos = startPos,
+                                            card = spec.card,
+                                            showAnchorDot = spec.showAnchorDot,
+                                            anchorArgb = spec.anchorArgb,
+                                            stemGapPx = spec.stemGapPx,
+                                            startAlpha = startAlpha,
+                                            curAlpha = startAlpha,
+                                            startScale = startScale,
+                                            curScale = startScale,
+                                            fadingOut = false
+                                        )
+                                        renderClusterNodes.add(node)
+                                        if (spec.isCoreRef) currentRefNodes.add(node)
+                                        if (animateTransition) {
+                                            animInNodes.add(node)
                                         }
                                     }
                                 }
 
-                                for (old in removed) {
-                                    if (!animateTransition) {
-                                        runCatching { old.marker.remove() }
-                                    } else {
+                                for (old in removedEntries) {
+                                    runCatching { old.marker.remove() }
+                                }
+                                if (animateTransition) {
+                                    for (oldN in removedNodes) {
                                         val mergedTarget = addedList.firstOrNull { a ->
-                                            a.memberKeys.any { it in old.memberKeys }
+                                            a.memberKeys.any { it in oldN.memberKeys }
                                         }
-                                        fadingOutClusterMarkers.add(old.marker)
-                                        outAnims.add(SlideFadeOut(old.marker, old.pos, mergedTarget?.pos ?: old.pos))
+                                        val outNode = ClusterRenderNode(
+                                            sig = oldN.sig,
+                                            key = oldN.key,
+                                            memberKeys = oldN.memberKeys,
+                                            zIndex = oldN.zIndex - 0.5f,
+                                            fromPos = oldN.curPos,
+                                            toPos = mergedTarget?.pos ?: oldN.curPos,
+                                            curPos = oldN.curPos,
+                                            card = oldN.card,
+                                            showAnchorDot = oldN.showAnchorDot,
+                                            anchorArgb = oldN.anchorArgb,
+                                            stemGapPx = oldN.stemGapPx,
+                                            startAlpha = oldN.curAlpha,
+                                            curAlpha = oldN.curAlpha,
+                                            startScale = oldN.curScale,
+                                            curScale = oldN.curScale,
+                                            fadingOut = true
+                                        )
+                                        renderClusterNodes.add(outNode)
+                                        animOutNodes.add(outNode)
                                     }
                                 }
 
-                                if (inAnims.isNotEmpty() || outAnims.isNotEmpty()) {
+                                renderClusterNodes.sortBy { it.zIndex }
+                                rebuildTrackBindings(currentRefNodes)
+                                latestMap[0]?.let { syncOverlayProjection(it) }
+
+                                if (animInNodes.isNotEmpty() || animOutNodes.isNotEmpty()) {
                                     clusterAnimJob = scope.launch {
-                                        val durSec = 0.20f
+                                        val durSec = 0.22f
                                         var startNs = 0L
                                         while (true) {
                                             var done = false
@@ -1130,47 +1260,51 @@ fun MapStage(
                                                 val raw = (((now - startNs) / 1_000_000_000f) / durSec).coerceIn(0f, 1f)
                                                 val inv = 1f - raw
                                                 val ease = 1f - inv * inv * inv
-                                                for (a in inAnims) {
-                                                    runCatching {
-                                                        a.marker.alpha = a.startAlpha + (1f - a.startAlpha) * ease
-                                                        if (a.from.latitude != a.to.latitude || a.from.longitude != a.to.longitude) {
-                                                            a.marker.position = LatLng(
-                                                                a.from.latitude + (a.to.latitude - a.from.latitude) * ease,
-                                                                a.from.longitude + (a.to.longitude - a.from.longitude) * ease
-                                                            )
-                                                        }
-                                                    }
+                                                for (n in animInNodes) {
+                                                    n.curAlpha = n.startAlpha + (1f - n.startAlpha) * ease
+                                                    n.curScale = n.startScale + (1f - n.startScale) * ease
+                                                    n.curPos = if (n.fromPos.latitude != n.toPos.latitude || n.fromPos.longitude != n.toPos.longitude) {
+                                                        LatLng(
+                                                            n.fromPos.latitude + (n.toPos.latitude - n.fromPos.latitude) * ease,
+                                                            n.fromPos.longitude + (n.toPos.longitude - n.fromPos.longitude) * ease
+                                                        )
+                                                    } else n.toPos
                                                 }
-                                                for (o in outAnims) {
-                                                    runCatching {
-                                                        o.marker.alpha = 1f - ease
-                                                        if (o.from.latitude != o.to.latitude || o.from.longitude != o.to.longitude) {
-                                                            o.marker.position = LatLng(
-                                                                o.from.latitude + (o.to.latitude - o.from.latitude) * ease,
-                                                                o.from.longitude + (o.to.longitude - o.from.longitude) * ease
-                                                            )
-                                                        }
-                                                    }
+                                                for (o in animOutNodes) {
+                                                    o.curAlpha = o.startAlpha * (1f - ease)
+                                                    o.curScale = o.startScale + (0.85f - o.startScale) * ease
+                                                    o.curPos = if (o.fromPos.latitude != o.toPos.latitude || o.fromPos.longitude != o.toPos.longitude) {
+                                                        LatLng(
+                                                            o.fromPos.latitude + (o.toPos.latitude - o.fromPos.latitude) * ease,
+                                                            o.fromPos.longitude + (o.toPos.longitude - o.fromPos.longitude) * ease
+                                                        )
+                                                    } else o.toPos
                                                 }
+                                                latestMap[0]?.let { syncOverlayProjection(it) }
                                                 done = raw >= 1f
                                             }
                                             if (done) break
                                         }
-                                        for (o in outAnims) {
-                                            runCatching { o.marker.remove() }
-                                            fadingOutClusterMarkers.remove(o.marker)
+                                        renderClusterNodes.removeAll { it.fadingOut }
+                                        for (n in animInNodes) {
+                                            n.curAlpha = 1f
+                                            n.curScale = 1f
+                                            n.curPos = n.toPos
                                         }
-                                        for (a in inAnims) {
-                                            runCatching {
-                                                a.marker.alpha = 1f
-                                                a.marker.position = a.to
-                                            }
-                                        }
+                                        latestMap[0]?.let { syncOverlayProjection(it) }
                                         clusterAnimJob = null
                                     }
                                 }
                             }
-                            if (drawnKey != print) {
+                            if (drawnStructureKey == structureKey &&
+                                drawnKey != print &&
+                                trail.none() &&
+                                dots.isNullOrEmpty()
+                            ) {
+                                drawnKey = print
+                                syncClusterMarkersInPlace(animateTransition = true)
+                                syncOverlayProjection(map)
+                            } else if (drawnKey != print) {
                                 runCatching {
                                     latestMap[0] = map
                                     fun syncClusterCellForMap() {
@@ -1287,6 +1421,9 @@ fun MapStage(
                                     clusterAnimJob = null
                                     fadingOutClusterMarkers.clear()
                                     activeClusterEntries.clear()
+                                    renderClusterNodes.clear()
+                                    activeTrackBindings.clear()
+                                    activeTrackLatLngs.clear()
                                     map.clear()
                                     markerKeys.clear()
                                     markerInfos.clear()
@@ -1805,11 +1942,13 @@ fun MapStage(
                                                 b.include(a)
                                                 b.include(z)
                                                 if (!hideRefs) {
-                                                    overlayTrackColor = when (c.kind) {
+                                                    val tColor = when (c.kind) {
                                                         GpsEvidence.CorridorKind.AUTO -> androidx.compose.ui.graphics.Color(0xFF00C46B)
                                                         GpsEvidence.CorridorKind.LOW -> androidx.compose.ui.graphics.Color(0xFFE68A00)
                                                         GpsEvidence.CorridorKind.NONE -> androidx.compose.ui.graphics.Color(0xFF7B8594)
                                                     }
+                                                    overlayTrackColor = tColor
+                                                    overlayTrackColorArgb = tColor.toArgb()
                                                     activeTrackLatLngs.add(a)
                                                     activeTrackLatLngs.add(z)
                                                 }
@@ -1823,7 +1962,9 @@ fun MapStage(
                                                         lastWgs = ref.wgs
                                                     }
                                                 }
-                                                overlayTrackColor = androidx.compose.ui.graphics.Color(0xFF00C46B)
+                                                val tColor = androidx.compose.ui.graphics.Color(0xFF00C46B)
+                                                overlayTrackColor = tColor
+                                                overlayTrackColorArgb = tColor.toArgb()
                                             }
                                             // 外围参考图与核心参考图照常纳入视野计算，标记本身交给 syncClusterMarkersInPlace 增量渲染
                                             val hasPrimaryFocus = ev.corridor != null || refClusters.isNotEmpty() || drawAt != null
@@ -1846,8 +1987,12 @@ fun MapStage(
                                                 // 同一小片区域，几个小图叠在一起谁也看不清。
                                                 // 这里用纯色坐标针，位置关系一眼就明；
                                                 // 缩略图只留给参考照片 —— 它们才是判断依据。
-                                                // 目标定位针：比高德默认红针略大一点，固定置于最顶层以免被参考图/连线覆盖
-                                                val pinIcon = redPinIcon(redPinWPx, redPinHPx)
+                                                // 目标定位针：视觉在 Compose Layer 3 统一绘制（严格置于轨迹线与缩略图节点之上），AMap 保留透明可拖拽/点击热区
+                                                val pinIcon = if (composePinBmp != null) {
+                                                    transparentRectIcon(redPinWPx, redPinHPx)
+                                                } else {
+                                                    redPinIcon(redPinWPx, redPinHPx)
+                                                }
                                                 val bubbleTitle = if (inf != null && inf.wgs == drawAt) inf.title else "手动位置"
                                                 val bubbleSnippet = if (inf != null && inf.wgs == drawAt) inf.snippet else Geo.format(drawAt)
                                                 val mOpts = MarkerOptions()
@@ -1967,7 +2112,12 @@ fun MapStage(
                                                 }
                                             }
                                             syncClusterMarkersInPlace(animateTransition = false)
-                                            val pinIcon = redPinIcon(redPinWPx, redPinHPx)
+                                            val useComposePin = !pickingMode && composePinBmp != null
+                                            val pinIcon = if (useComposePin) {
+                                                transparentRectIcon(redPinWPx, redPinHPx)
+                                            } else {
+                                                redPinIcon(redPinWPx, redPinHPx)
+                                            }
                                             val pinOpts = MarkerOptions()
                                                 .position(target)
                                                 .title(pin?.label ?: "推测位置")
@@ -1984,6 +2134,7 @@ fun MapStage(
                                             }
                                             val m = map.addMarker(pinOpts)
                                             if (pickingMode) markerObj = m
+                                            if (useComposePin) pinGeoRef[0] = target
                                             val rawNearbyCount = pin?.nearby?.size ?: 0
                                             val turnedOnNearby = showNearby && !pinPrevShowNearby[0]
                                             val grewNearby = showNearby && rawNearbyCount > pinPrevRawCount[0]
@@ -2020,6 +2171,7 @@ fun MapStage(
                                     failure = "地图加载失败，请稍后重试"
                                 }
                                 lastRenderedClusterCell[0] = clusterCellMeters
+                                drawnStructureKey = structureKey
                                 drawnKey = print
                                 prepared = true
                                 // 首次创建与图层初始化均已安全返回：清掉创建期崩溃保护标记，
@@ -2038,7 +2190,7 @@ fun MapStage(
                             }
                         }
                     )
-                    // ---- 极简扁平有向脉冲轨迹覆盖层（仅位置选点缩略图连线启用，随地图缩放微调线宽与锚点尺寸） ----
+                    // ---- Layer 1：极简扁平有向脉冲轨迹覆盖层（仅线段/光波/箭头/端头涟漪；锚点交给 Layer 2 与同卡片统一同层绘制） ----
                     if (overlayReady && overlayTrackPoints.size >= 2) {
                         DirectedTrackOverlay(
                             points = overlayTrackPoints,
@@ -2046,13 +2198,70 @@ fun MapStage(
                             strokeWidth = trackStrokeDpForZoom(overlayMapZoom).dp,
                             anchorRadius = trackAnchorRadiusDpForZoom(overlayMapZoom).dp,
                             pulseDurationMillis = 2100,
-                            excludeRects = overlayExcludeRects,
+                            drawAnchorDots = false,
+                            excludeRects = emptyList(),
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    // ---- 定位针与简洁文本气泡层（严格绘制在脉冲有向线段上方） ----
+                    // ---- Layer 2：统一节点图层（同一缩略图的锚点圆点、卡片本体、时间胶囊同层同序同透明度绘制，高 zIndex 整块压住低 zIndex） ----
+                    if (overlayReady && trail.none() && dots.isNullOrEmpty() && renderClusterNodes.isNotEmpty()) {
+                        val anchorRadiusPx = with(density) { trackAnchorRadiusDpForZoom(overlayMapZoom).dp.toPx() }
+                        val anchorRingPx = with(density) { 2.dp.toPx() }.coerceAtLeast(1.5f)
+                        ComposeCanvas(modifier = Modifier.fillMaxSize()) {
+                            @Suppress("UNUSED_VARIABLE")
+                            val tickRead = overlayDrawTick
+                            if (tickRead < 0L) return@ComposeCanvas
+                            drawIntoCanvas { canvas ->
+                                val native = canvas.nativeCanvas
+                                for (i in renderClusterNodes.indices) {
+                                    val n = renderClusterNodes[i]
+                                    if (!n.hasScreen || n.curAlpha <= 0.01f) continue
+                                    val alphaByte = (n.curAlpha * 255f).toInt().coerceIn(0, 255)
+                                    val needsLayer = alphaByte < 254
+                                    val cardLeft = n.screenX - n.card.widthPx * 0.5f
+                                    val cardTop = if (n.showAnchorDot) {
+                                        n.screenY - n.stemGapPx - n.card.cardHeightPx
+                                    } else {
+                                        n.screenY - n.thumbSizePx * 0.5f
+                                    }
+                                    val pad = anchorRadiusPx + anchorRingPx + 4f
+                                    val layerSave = if (needsLayer) {
+                                        clusterPaintCache.tempLayerRect.set(
+                                            cardLeft - pad,
+                                            cardTop - pad,
+                                            cardLeft + n.card.widthPx + pad,
+                                            n.screenY + maxOf(pad, n.card.cardHeightPx)
+                                        )
+                                        @Suppress("DEPRECATION")
+                                        native.saveLayerAlpha(clusterPaintCache.tempLayerRect, alphaByte)
+                                    } else {
+                                        native.save()
+                                    }
+                                    if (n.curScale != 1f) {
+                                        native.scale(n.curScale, n.curScale, n.screenX, n.screenY)
+                                    }
+                                    if (n.showAnchorDot) {
+                                        val rDot = anchorRadiusPx
+                                        val rOuter = rDot + anchorRingPx
+                                        clusterPaintCache.circlePaint.color = android.graphics.Color.WHITE
+                                        native.drawCircle(n.screenX, n.screenY, rOuter, clusterPaintCache.circlePaint)
+                                        clusterPaintCache.circlePaint.color = n.anchorArgb
+                                        native.drawCircle(n.screenX, n.screenY, rDot, clusterPaintCache.circlePaint)
+                                    }
+                                    native.drawBitmap(
+                                        n.card.bitmap,
+                                        cardLeft,
+                                        cardTop,
+                                        clusterPaintCache.bitmapPaint
+                                    )
+                                    native.restoreToCount(layerSave)
+                                }
+                            }
+                        }
+                    }
+                    // ---- Layer 3 & Layer 4：红色定位针（严格绘制在轨迹与缩略图节点之上）与极简文本气泡（最顶层） ----
                     val activePinPt = pinScreenPt
-                    if (overlayReady && activePinPt != null && overlayTrackPoints.size >= 2) {
+                    if (overlayReady && activePinPt != null) {
                         composePinBmp?.let { pinImg ->
                             Image(
                                 bitmap = pinImg,
@@ -2632,17 +2841,48 @@ private const val KEY_STEP = "map_step"
 private const val KEY_SHOW_NEARBY = "show_nearby"
 private const val KEY_SATELLITE = "map_satellite"
 
-private data class MarkerIconBitmap(
-    val descriptor: BitmapDescriptor,
-    val anchorY: Float,
+private data class CardRenderBitmap(
+    val bitmap: Bitmap,
     val widthPx: Float,
-    val heightPx: Float,
-    val cardHeightPx: Float = heightPx,
-    val cardOffsetYPx: Float = 0f,
-    val cardCornerPx: Float = 0f,
-    val thumbSizePx: Float = widthPx,
-    val thumbHitAnchorY: Float = anchorY
+    val cardHeightPx: Float,
+    val thumbSizePx: Float,
+    val stemGapPx: Float,
+    val thumbHitAnchorY: Float
 )
+
+private class ClusterRenderNode(
+    val sig: String,
+    val key: String,
+    val memberKeys: Set<String>,
+    val zIndex: Float,
+    var fromPos: LatLng,
+    var toPos: LatLng,
+    var curPos: LatLng,
+    val card: CardRenderBitmap,
+    val showAnchorDot: Boolean,
+    val anchorArgb: Int,
+    val stemGapPx: Float,
+    val thumbSizePx: Float = card.thumbSizePx,
+    val startAlpha: Float,
+    var curAlpha: Float,
+    val startScale: Float,
+    var curScale: Float,
+    var fadingOut: Boolean,
+    var screenX: Float = 0f,
+    var screenY: Float = 0f,
+    var hasScreen: Boolean = false
+)
+
+private data class TrackAnchorBinding(
+    val node: ClusterRenderNode?,
+    val fallbackPos: LatLng
+)
+
+private class ClusterCanvasPaintCache {
+    val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    val tempLayerRect = RectF()
+}
 
 private data class ClusterMarkerEntry(
     val marker: Marker,
@@ -2660,7 +2900,12 @@ private class DesiredClusterMarker(
     val opts: MarkerOptions,
     val hitWidthPx: Float,
     val hitHeightPx: Float,
-    val hitAnchorY: Float
+    val hitAnchorY: Float,
+    val card: CardRenderBitmap,
+    val showAnchorDot: Boolean,
+    val anchorArgb: Int,
+    val stemGapPx: Float,
+    val isCoreRef: Boolean
 )
 
 private data class MarkerHitEntry(
@@ -3105,12 +3350,14 @@ internal fun clusterCellMetersForScale(
         footprint >= 8000.0 -> 10000.0
         footprint >= 4000.0 -> 5000.0
         footprint >= 2000.0 -> 2500.0
-        footprint >= 960.0 -> 1200.0
-        footprint >= 480.0 -> 600.0
-        footprint >= 240.0 -> 300.0
-        footprint >= 120.0 -> 160.0
-        footprint >= 72.0 -> 90.0
-        footprint >= 48.0 -> 55.0
+        footprint >= 1200.0 -> 1600.0
+        footprint >= 720.0 -> 960.0
+        footprint >= 440.0 -> 580.0
+        footprint >= 270.0 -> 360.0
+        footprint >= 165.0 -> 220.0
+        footprint >= 100.0 -> 135.0
+        footprint >= 62.0 -> 82.0
+        footprint >= 40.0 -> 50.0
         footprint >= 24.0 -> defaultMeters
         footprint >= 14.0 -> 18.0
         footprint >= 9.0 -> 10.0
@@ -3386,130 +3633,138 @@ private fun redPinIcon(wPx: Int, hPx: Int): BitmapDescriptor? =
         redPinBitmap(wPx, hPx)?.let { runCatching { BitmapDescriptorFactory.fromBitmap(it) }.getOrNull() }
     }
 
+private val transparentIconCache = HashMap<String, BitmapDescriptor?>()
+
+private fun transparentRectIcon(wPx: Int, hPx: Int): BitmapDescriptor? =
+    transparentIconCache.getOrPut("$wPx|$hPx") {
+        runCatching {
+            if (wPx <= 0 || hPx <= 0) return@runCatching null
+            val out = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
+            BitmapDescriptorFactory.fromBitmap(out)
+        }.getOrNull()
+    }
+
+private fun transparentSquareIcon(sizePx: Int): BitmapDescriptor? =
+    transparentRectIcon(sizePx, sizePx)
+
 /**
- * 把一张缩略图做成地图针：圆角方形 + 细描边 + 半透明「时:分」胶囊角标。
+ * 构建同图层节点卡片位图（仅包含圆角缩略图 + 边框 + 张数角标 + 时间胶囊，底部锚点由 Compose 图层同帧绘制）。
  *
- * 锚点落在缩略图本身的几何中心（而非含文字胶囊的总高中心），确保落点坐标对齐图片中心。
+ * 同时算出严格对应「方形缩略图本体」的透明点击锚点 [CardRenderBitmap.thumbHitAnchorY]，
+ * 保证点击下方时间胶囊或底部锚点时绝不触发详情跳转。
  */
-private fun photoMarkerIcon(
-    src: Bitmap,
+private fun photoCardRenderBitmap(
+    src: Bitmap?,
     sizePx: Int,
     ring: Int,
     badge: Int = 0,
     timeText: String = "",
     isPrimary: Boolean = true,
     anchorBelowCard: Boolean = false
-): MarkerIconBitmap? =
-    runCatching {
-        if (sizePx <= 0) return@runCatching null
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            isFakeBoldText = false
-            textSize = sizePx * 0.25f
-        }
-        val hasTime = timeText.isNotEmpty()
-        val gapPx = if (hasTime) (sizePx * 0.07f).toInt().coerceAtLeast(2) else 0
-        val pillH = if (hasTime) (textPaint.fontSpacing * 1.12f).toInt().coerceAtLeast(13) else 0
-        val pillW = if (hasTime) {
-            (textPaint.measureText(timeText) + sizePx * 0.30f).toInt().coerceAtLeast((sizePx * 0.85f).toInt())
-        } else 0
-        val stemGapPx = if (anchorBelowCard) (sizePx * 0.22f).toInt().coerceAtLeast(10) else 0
-        val cardH = sizePx + gapPx + pillH
-        val totalW = maxOf(sizePx, pillW)
-        val totalH = cardH + stemGapPx
+): CardRenderBitmap {
+    val safeSize = sizePx.coerceAtLeast(1)
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = false
+        textSize = safeSize * 0.25f
+    }
+    val hasTime = timeText.isNotEmpty()
+    val gapPx = if (hasTime) (safeSize * 0.07f).toInt().coerceAtLeast(2) else 0
+    val pillH = if (hasTime) (textPaint.fontSpacing * 1.12f).toInt().coerceAtLeast(13) else 0
+    val pillW = if (hasTime) {
+        (textPaint.measureText(timeText) + safeSize * 0.30f).toInt().coerceAtLeast((safeSize * 0.85f).toInt())
+    } else 0
+    val stemGapPx = if (anchorBelowCard) (safeSize * 0.22f).toInt().coerceAtLeast(10) else 0
+    val cardH = safeSize + gapPx + pillH
+    val totalW = maxOf(safeSize, pillW)
+    val totalH = cardH + stemGapPx
 
-        val out = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
-        val c = Canvas(out)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.style = Paint.Style.FILL
+    val out = Bitmap.createBitmap(totalW, cardH, Bitmap.Config.ARGB_8888)
+    val c = Canvas(out)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
-        val thumbLeft = (totalW - sizePx) / 2f
-        val radius = sizePx * 0.22f
-        p.color = ring
-        c.drawRoundRect(
-            RectF(thumbLeft, 0f, thumbLeft + sizePx, sizePx.toFloat()),
-            radius, radius, p
-        )
+    val thumbLeft = (totalW - safeSize) / 2f
+    val radius = safeSize * 0.22f
+    p.color = ring
+    c.drawRoundRect(
+        RectF(thumbLeft, 0f, thumbLeft + safeSize, safeSize.toFloat()),
+        radius, radius, p
+    )
 
-        val inset = (sizePx * 0.042f).coerceAtLeast(2.5f)
-        val inner = RectF(
-            thumbLeft + inset,
-            inset,
-            thumbLeft + sizePx - inset,
-            sizePx - inset
-        )
+    val inset = (safeSize * 0.042f).coerceAtLeast(2.5f)
+    val inner = RectF(
+        thumbLeft + inset,
+        inset,
+        thumbLeft + safeSize - inset,
+        safeSize - inset
+    )
+    val innerR = (radius - inset * 0.7f).coerceAtLeast(2f)
+    if (src != null) {
         val side = inner.width().toInt().coerceAtLeast(1)
         val square = centerSquare(src)
         val scaled = if (square.width == side && square.height == side) square
         else Bitmap.createScaledBitmap(square, side, side, true)
         val clip = Path().apply {
-            addRoundRect(
-                inner,
-                (radius - inset * 0.7f).coerceAtLeast(2f),
-                (radius - inset * 0.7f).coerceAtLeast(2f),
-                Path.Direction.CW
-            )
+            addRoundRect(inner, innerR, innerR, Path.Direction.CW)
         }
         c.save()
         c.clipPath(clip)
         c.drawBitmap(scaled, inner.left, inner.top, p)
         c.restore()
+    } else {
+        p.color = 0xFFE8ECF2.toInt()
+        c.drawRoundRect(inner, innerR, innerR, p)
+    }
 
-        // 多张合并张数角标放在右上角：使用与下方时刻胶囊一致的半透明填充、细描边与字号（不加粗）
-        if (badge > 1) {
-            val badgeStr = badge.toString()
-            val textW = textPaint.measureText(badgeStr)
-            val r = maxOf(sizePx * 0.19f, textW / 2f + sizePx * 0.055f)
-            val cx = thumbLeft + sizePx - r
-            val cy = r
-            p.style = Paint.Style.FILL
-            p.color = if (isPrimary) 0xC8FFFFFF.toInt() else 0xC4ECEFF4.toInt()
-            c.drawCircle(cx, cy, r, p)
-            p.style = Paint.Style.STROKE
-            p.strokeWidth = 1.2f
-            p.color = if (isPrimary) 0xE6FFFFFF.toInt() else 0xD8BFC6D2.toInt()
-            c.drawCircle(cx, cy, r - 0.6f, p)
-            p.style = Paint.Style.FILL
-            p.color = if (isPrimary) 0xFF2B313B.toInt() else 0xFF525A66.toInt()
-            p.textAlign = Paint.Align.CENTER
-            p.textSize = textPaint.textSize
-            p.isFakeBoldText = false
-            val baseline = cy - (p.descent() + p.ascent()) / 2f
-            c.drawText(badgeStr, cx, baseline, p)
-        }
+    if (badge > 1) {
+        val badgeStr = badge.toString()
+        val textW = textPaint.measureText(badgeStr)
+        val r = maxOf(safeSize * 0.19f, textW / 2f + safeSize * 0.055f)
+        val cx = thumbLeft + safeSize - r
+        val cy = r
+        p.style = Paint.Style.FILL
+        p.color = if (isPrimary) 0xC8FFFFFF.toInt() else 0xC4ECEFF4.toInt()
+        c.drawCircle(cx, cy, r, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 1.2f
+        p.color = if (isPrimary) 0xE6FFFFFF.toInt() else 0xD8BFC6D2.toInt()
+        c.drawCircle(cx, cy, r - 0.6f, p)
+        p.style = Paint.Style.FILL
+        p.color = if (isPrimary) 0xFF2B313B.toInt() else 0xFF525A66.toInt()
+        p.textAlign = Paint.Align.CENTER
+        p.textSize = textPaint.textSize
+        p.isFakeBoldText = false
+        val baseline = cy - (p.descent() + p.ascent()) / 2f
+        c.drawText(badgeStr, cx, baseline, p)
+    }
 
-        if (hasTime) {
-            val pillTop = (sizePx + gapPx).toFloat()
-            val pillLeft = (totalW - pillW) / 2f
-            val pillRect = RectF(pillLeft, pillTop, pillLeft + pillW, pillTop + pillH)
-            val pillR = pillH / 2f
-            p.color = if (isPrimary) 0xC8FFFFFF.toInt() else 0xC4ECEFF4.toInt()
-            c.drawRoundRect(pillRect, pillR, pillR, p)
-            p.style = Paint.Style.STROKE
-            p.strokeWidth = 1.2f
-            p.color = if (isPrimary) 0xE6FFFFFF.toInt() else 0xD8BFC6D2.toInt()
-            c.drawRoundRect(pillRect, pillR, pillR, p)
-            p.style = Paint.Style.FILL
-            textPaint.color = if (isPrimary) 0xFF2B313B.toInt() else 0xFF525A66.toInt()
-            val textBase = pillTop + pillH / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
-            c.drawText(timeText, totalW / 2f, textBase, textPaint)
-        }
+    if (hasTime) {
+        val pillTop = (safeSize + gapPx).toFloat()
+        val pillLeft = (totalW - pillW) / 2f
+        val pillRect = RectF(pillLeft, pillTop, pillLeft + pillW, pillTop + pillH)
+        val pillR = pillH / 2f
+        p.color = if (isPrimary) 0xC8FFFFFF.toInt() else 0xC4ECEFF4.toInt()
+        c.drawRoundRect(pillRect, pillR, pillR, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 1.2f
+        p.color = if (isPrimary) 0xE6FFFFFF.toInt() else 0xD8BFC6D2.toInt()
+        c.drawRoundRect(pillRect, pillR, pillR, p)
+        p.style = Paint.Style.FILL
+        textPaint.color = if (isPrimary) 0xFF2B313B.toInt() else 0xFF525A66.toInt()
+        val textBase = pillTop + pillH / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
+        c.drawText(timeText, totalW / 2f, textBase, textPaint)
+    }
 
-        val anchorY = if (anchorBelowCard) 1.0f else (sizePx / 2f) / totalH.toFloat()
-        val cardOffsetYPx = if (anchorBelowCard) stemGapPx + cardH * 0.5f else 0f
-        val thumbHitAnchorY = if (anchorBelowCard) totalH.toFloat() / sizePx.toFloat() else 0.5f
-        MarkerIconBitmap(
-            descriptor = BitmapDescriptorFactory.fromBitmap(out),
-            anchorY = anchorY,
-            widthPx = totalW.toFloat(),
-            heightPx = totalH.toFloat(),
-            cardHeightPx = cardH.toFloat(),
-            cardOffsetYPx = cardOffsetYPx,
-            cardCornerPx = radius,
-            thumbSizePx = sizePx.toFloat(),
-            thumbHitAnchorY = thumbHitAnchorY
-        )
-    }.getOrNull()
+    val thumbHitAnchorY = if (anchorBelowCard) totalH.toFloat() / safeSize.toFloat() else 0.5f
+    return CardRenderBitmap(
+        bitmap = out,
+        widthPx = totalW.toFloat(),
+        cardHeightPx = cardH.toFloat(),
+        thumbSizePx = safeSize.toFloat(),
+        stemGapPx = stemGapPx.toFloat(),
+        thumbHitAnchorY = thumbHitAnchorY
+    )
+}
 
 /** 取中间的正方形：针是方的，拉伸会让人脸变形，裁掉两边更自然 */
 private fun centerSquare(src: Bitmap): Bitmap {

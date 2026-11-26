@@ -58,7 +58,7 @@ object GpsCluster {
     )
 
     enum class Source(val tag: String, val label: String) {
-        ORIGINAL("GPS", "原图"),
+        ORIGINAL("GPS", "原生位置"),
         STAY("INFERRED_STAY", "停留簇共享"),
         INTERP("INFERRED_INTERP", "移动段插值"),
         INTERP_LOW("INFERRED_INTERP_LOW", "移动段插值（低置信）"),
@@ -318,14 +318,14 @@ object GpsCluster {
 
             if (hasGeo[i]) {
                 original++
-                resultByIdx[i] = Fix(s.key, s.geo, Source.ORIGINAL, clusterOf[i], "原图坐标")
+                resultByIdx[i] = Fix(s.key, s.geo, Source.ORIGINAL, clusterOf[i], "原生位置")
                 i++
                 continue
             }
 
             if (s.geo != null) {
                 none++
-                resultByIdx[i] = Fix(s.key, null, Source.NONE, -1, "原图坐标 (0,0) 无效")
+                resultByIdx[i] = Fix(s.key, null, Source.NONE, -1, "原生位置 (0,0) 无效")
                 i++
                 continue
             }

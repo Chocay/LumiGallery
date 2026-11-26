@@ -80,7 +80,7 @@ object Diagnose {
             val coordText = gpsGeo?.let { "%.6f, %.6f".format(it.lat, it.lon) } ?: "空"
             val procRaw = ExifOps.readRaw(f.absolutePath, ExifInterface.TAG_GPS_PROCESSING_METHOD)
             val gpsJudgment = item.params.gpsSourceLabel
-                ?: if (item.params.hasGps) "原图坐标（无推算标记）" else "无坐标"
+                ?: if (item.params.hasGps) "原生位置（无推算标记）" else "无坐标"
             sections.add(
                 Section(
                     title = "GPS 位置",

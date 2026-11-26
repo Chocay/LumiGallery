@@ -221,7 +221,7 @@ object GpsEvidence {
         val stateLabel = when {
             // 手动拖过的位置不归算法解释，状态直接说「手动调整」
             override != null -> "手动调整 · 会写入"
-            !fix.source.isInferred -> "原图坐标"
+            !fix.source.isInferred -> "原生位置"
             willWrite -> "会写入"
             fix.source.isLow -> "低置信 · 仅手动选点"
             else -> "不写入"

@@ -336,6 +336,14 @@ fun MapStage(
      * 参考图密集或和落点挨得很近时，缩略图会压住真正要看的位置；
      * 默认不藏（依据先给全），需要时一键收起来。
      */
+    var pinPlaceName by remember(pin?.wgs) { mutableStateOf<String?>(null) }
+    LaunchedEffect(pin?.wgs) {
+        val g = pin?.wgs
+        pinPlaceName = if (g != null && g.isValid) {
+            com.alpher.phototime.GeoCoder.resolve(ctx, g)
+        } else null
+    }
+
     var hideRefs by rememberSaveable { mutableStateOf(false) }
     /** 「拍摄位置」模式是否叠加显示该照片前后邻近的照片，所有照片共享这一份状态 */
     var showNearby by remember { mutableStateOf(prefs.getBoolean(KEY_SHOW_NEARBY, false)) }
@@ -610,7 +618,7 @@ fun MapStage(
                 }
             },
             title = {
-                Column {
+                Column(Modifier.padding(end = 6.dp)) {
                     Text(
                         when {
                             picking != null || evidence != null -> "位置选点"
@@ -627,9 +635,10 @@ fun MapStage(
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     val sub = when {
-                        pickingMode -> "点击地图选择拍摄位置"
+                        picking != null || evidence != null || pickingMode -> "在地图中点击选择地点"
                         dots != null -> "点击地图标记可查看对应时段"
                         !trail.none() -> trail?.title?.takeIf { it.isNotBlank() } ?: "点击停留点可查看照片"
+                        pin != null -> pinPlaceName
                         else -> null
                     }
                     sub?.let {
@@ -638,6 +647,7 @@ fun MapStage(
                             fontSize = AppText.Micro,
                             lineHeight = AppText.MicroLine,
                             maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             color = appColors.text3
                         )
                     }

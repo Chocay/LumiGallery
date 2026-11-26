@@ -73,7 +73,7 @@ import kotlin.math.roundToInt
  */
 enum class PreviewStatusFilter(val label: String, val shortLabel: String) {
     AUTO("自动推算", "自动推算"),
-    LOW("低置信推算", "低置信"),
+    LOW("低置信推算", "低置信度"),
     SKIP("无法推算", "无法推算");
 
     fun matches(fix: GpsCluster.Fix): Boolean = when (this) {

@@ -1531,34 +1531,29 @@ private fun LocationCard(
             }
             if (known) {
                 Spacer(Modifier.height(10.dp))
+                val sourceLabel = p.gpsSourceLabel
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (sourceLabel != null) 10.dp else 16.dp)
                 ) {
                     GeoCell(
                         label = "经纬度",
                         value = coord!!,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(if (sourceLabel != null) 1.7f else 1f),
                         compactCoord = true
                     )
                     GeoCell(
                         label = "海拔",
                         value = ParamsFormat.altitudeDisplay(p.altitude)?.takeIf { it != "—" } ?: "-",
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(if (sourceLabel != null) 0.75f else 1f)
                     )
-                }
-                if (p.gpsSourceLabel != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
+                    if (sourceLabel != null) {
                         GeoCell(
                             label = "来源",
-                            value = p.gpsSourceLabel!!,
-                            modifier = Modifier.weight(1f)
+                            value = sourceLabel,
+                            modifier = Modifier.weight(0.95f),
+                            compactCoord = true
                         )
-                        Spacer(Modifier.weight(1f))
                     }
                 }
             }

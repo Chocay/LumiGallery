@@ -228,7 +228,7 @@ fun GpsSheet(
                 .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
         ) {
             Text(
-                "轨迹识别：${plan.segments.size} 个区域（$staySegments 处停留 · $moveSegments 段移动）",
+                "轨迹识别到 ${plan.segments.size} 个区域，其中 $staySegments 处停留，$moveSegments 段移动",
                 style = AppTnum.primary,
                 fontWeight = FontWeight.Medium,
                 color = colors.text1

@@ -1405,7 +1405,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             return
         }
         if (item.params.gpsSourceLabel == null) {
-            message = "这是原图自带的位置，不可清除。\n" +
+            message = "这是照片原生位置，不可清除。\n" +
                 "只可清除本应用写入的位置信息"
             return
         }
@@ -3795,7 +3795,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             text = {
                 Column {
                     Text(
-                        "仅清除本应用写入的位置信息，原图自带位置不受影响。",
+                        "仅清除本应用写入的位置信息，原生位置不受影响。",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
                         color = appColors.text2

@@ -174,10 +174,15 @@ object GpsFixer {
             var error: String? = null
             var warning: String? = null
             try {
-                // 清位置同样要先备份：原图本来就没有坐标的话，备份里也记着「没有」
-                val keep = PtBackup.prepare(path)
+                // 若照片与备份相比仅位置不同（原图本无坐标），清除位置后即完全回到原状，
+                // 搭在同一次 saveAttributes() 里把元数据备份一并清除（有评论则仅保留评论）。
+                val plan = PtBackup.planForClearGps(path)
                 val mtimeOk = MtimeKeeper.keep(java.io.File(path)) {
-                    ExifOps.clearGps(path, keep).getOrThrow()
+                    ExifOps.clearGps(
+                        path,
+                        backup = plan.replacement,
+                        dropBackup = plan.clearTag
+                    ).getOrThrow()
                 }
                 if (!mtimeOk) warning = appendWarning(warning, "文件修改时间没能保住")
                 val mediaOk = runCatching {

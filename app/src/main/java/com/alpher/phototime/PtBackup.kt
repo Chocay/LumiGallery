@@ -113,6 +113,25 @@ object PtBackup {
         val hasGps: Boolean get() = lat != null && lon != null
     }
 
+    /** 用于比对当前照片与 [Data] 之间是否「只有位置不同」的当前元数据快照 */
+    data class Snapshot(
+        val name: String,
+        val shot: LocalDateTime?,
+        val mtime: Long,
+        val shotOriginal: LocalDateTime? = null,
+        val shotDigitized: LocalDateTime? = null,
+        val shotDateTime: LocalDateTime? = null,
+        val offsetOriginal: String? = null,
+        val offsetDigitized: String? = null,
+        val offsetDateTime: String? = null
+    )
+
+    /** 清除位置时对 `UserComment` 的处理方案 */
+    data class ClearGpsUserCommentPlan(
+        val replacement: String?,
+        val clearTag: Boolean
+    )
+
     // ------------------------------------------------------------------ 编解码
 
     fun encode(d: Data): String {
@@ -267,46 +286,112 @@ object PtBackup {
         // 批量改几百张时那是实打实的时间。
         val e = runCatching { ExifInterface(path) }.getOrNull() ?: return null
         val raw = runCatching { e.getAttribute(ExifInterface.TAG_USER_COMMENT) }.getOrNull()
+        return prepareFrom(f, e, raw)
+    }
+
+    /**
+     * 判断备份 [backup] 与当前照片除 GPS 外的元数据 [current] 是否一致：
+     * - 备份原本不能带有位置（若原图自带坐标，清空位置会让文件偏离原备份）
+     * - 文件名、拍摄时间（含三个分字段及 v3 时区偏移）、文件修改时间都未变化
+     */
+    fun onlyLocationChanged(backup: Data, current: Snapshot): Boolean {
+        if (backup.hasGps) return false
+        if (backup.name != current.name) return false
+        val timesMatch = if (backup.perTagTimes) {
+            backup.shotOriginal == current.shotOriginal &&
+                backup.shotDigitized == current.shotDigitized &&
+                backup.shotDateTime == current.shotDateTime &&
+                (!backup.offsetsStored || (
+                    backup.offsetOriginal == current.offsetOriginal &&
+                        backup.offsetDigitized == current.offsetDigitized &&
+                        backup.offsetDateTime == current.offsetDateTime
+                    ))
+        } else {
+            backup.shot == current.shot
+        }
+        if (!timesMatch) return false
+        if (backup.mtime > 0L) {
+            if (current.mtime <= 0L) return false
+            // FAT32 等文件系统存在 2 秒精度舍入，沿用 FileTimeSetter 的 2000ms 容差
+            if (kotlin.math.abs(current.mtime - backup.mtime) > 2000L) return false
+        }
+        return true
+    }
+
+    /**
+     * 准备「清除位置」时对 `UserComment` 的处理计划：
+     * - 若已有备份且与当前文件相比**只有位置不同**，清位置后即完全回到原状，连带清掉元数据备份
+     *   （若备份里还附带评论，则只剥离备份字段、保留 `PTF1:` 纯评论载荷）；
+     * - 若还改过文件名/拍摄时间/修改时间或原图自带坐标，则原样保留备份；
+     * - 若尚无备份，沿用 `prepare()` 在清位置前记录当前原始快照。
+     */
+    fun planForClearGps(path: String): ClearGpsUserCommentPlan {
+        val f = File(path)
+        if (!f.isFile) return ClearGpsUserCommentPlan(null, false)
+        val ext = f.extension.lowercase()
+        if (MediaExt.isVideo(ext) || !MediaExt.writable(ext)) {
+            return ClearGpsUserCommentPlan(null, false)
+        }
+        val e = runCatching { ExifInterface(path) }.getOrNull()
+            ?: return ClearGpsUserCommentPlan(null, false)
+        val raw = runCatching { e.getAttribute(ExifInterface.TAG_USER_COMMENT) }.getOrNull()
+        val existing = decode(raw)
+            ?: return ClearGpsUserCommentPlan(prepareFrom(f, e, raw), false)
+        val snap = snapshotFrom(f, e)
+        if (!onlyLocationChanged(existing, snap)) {
+            return ClearGpsUserCommentPlan(null, false)
+        }
+        val remainingComment = encodeCommentsOnly(existing.comments)
+        return ClearGpsUserCommentPlan(
+            replacement = remainingComment,
+            clearTag = remainingComment == null
+        )
+    }
+
+    private fun snapshotFrom(f: File, e: ExifInterface): Snapshot {
+        val orig = ExifOps.parseExifDate(
+            runCatching { e.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) }.getOrNull()
+        )
+        val digi = ExifOps.parseExifDate(
+            runCatching { e.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED) }.getOrNull()
+        )
+        val full = ExifOps.parseExifDate(
+            runCatching { e.getAttribute(ExifInterface.TAG_DATETIME) }.getOrNull()
+        )
+        fun offAttr(tag: String): String? =
+            runCatching { e.getAttribute(tag) }.getOrNull()?.takeIf { it.isNotBlank() }
+        return Snapshot(
+            name = f.name,
+            shot = orig ?: digi ?: full,
+            mtime = f.lastModified(),
+            shotOriginal = orig,
+            shotDigitized = digi,
+            shotDateTime = full,
+            offsetOriginal = offAttr(ExifInterface.TAG_OFFSET_TIME_ORIGINAL),
+            offsetDigitized = offAttr(ExifInterface.TAG_OFFSET_TIME_DIGITIZED),
+            offsetDateTime = offAttr(ExifInterface.TAG_OFFSET_TIME)
+        )
+    }
+
+    private fun prepareFrom(f: File, e: ExifInterface, raw: String?): String? {
         if (decode(raw) != null) return null
         val existingComments = decodeComments(raw)
+        val snap = snapshotFrom(f, e)
         val ll = runCatching { e.latLong }.getOrNull()
         val valid = ll != null && ll.size >= 2 && GeoPoint(ll[0], ll[1]).isValid
         return encode(
             Data(
-                name = f.name,
-                // 三个时间字段分开取：有的相机/修图软件只写 DateTime 或 DateTimeDigitized，
-                // 分开记才能原样还原（合并成一个会在恢复时把三者写成同一个值）
-                shotOriginal = ExifOps.parseExifDate(
-                    runCatching { e.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) }.getOrNull()
-                ),
-                shotDigitized = ExifOps.parseExifDate(
-                    runCatching { e.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED) }.getOrNull()
-                ),
-                shotDateTime = ExifOps.parseExifDate(
-                    runCatching { e.getAttribute(ExifInterface.TAG_DATETIME) }.getOrNull()
-                ),
-                // 与界面显示一致的那一个（兜底链）
-                shot = ExifOps.parseExifDate(
-                    runCatching {
-                        e.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
-                            ?: e.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
-                            ?: e.getAttribute(ExifInterface.TAG_DATETIME)
-                    }.getOrNull()
-                ),
+                name = snap.name,
+                shotOriginal = snap.shotOriginal,
+                shotDigitized = snap.shotDigitized,
+                shotDateTime = snap.shotDateTime,
+                shot = snap.shot,
                 perTagTimes = true,
-                // 时区串也各存各的：原图可能是异地时区（+09:00），
-                // 不存的话恢复时只能按手机当前时区重算，改完再还原就对不上了
-                offsetOriginal = runCatching {
-                    e.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
-                }.getOrNull(),
-                offsetDigitized = runCatching {
-                    e.getAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED)
-                }.getOrNull(),
-                offsetDateTime = runCatching {
-                    e.getAttribute(ExifInterface.TAG_OFFSET_TIME)
-                }.getOrNull(),
+                offsetOriginal = snap.offsetOriginal,
+                offsetDigitized = snap.offsetDigitized,
+                offsetDateTime = snap.offsetDateTime,
                 offsetsStored = true,
-                mtime = f.lastModified(),
+                mtime = snap.mtime,
                 lat = if (valid) ll!![0] else null,
                 lon = if (valid) ll!![1] else null,
                 altitude = runCatching { e.getAltitude(Double.NaN) }.getOrNull()

@@ -222,4 +222,35 @@ class PtBackupTest {
         assertEquals(emptyList<PtBackup.CommentEntry>(), PtBackup.decodeComments(clearedBackup))
         assertNull(PtBackup.updateCommentsInPayload(commentsOnly, emptyList()))
     }
+
+    @Test
+    fun onlyLocationChanged_detects_exact_match_and_any_other_diff() {
+        val noGpsBackup = sample().copy(lat = null, lon = null, altitude = null, gpsMarker = null)
+        val matchingSnap = PtBackup.Snapshot(
+            name = noGpsBackup.name,
+            shot = noGpsBackup.shot,
+            mtime = noGpsBackup.mtime + 1500L, // 2 秒 FAT32 容差内视为未变
+            shotOriginal = noGpsBackup.shotOriginal,
+            shotDigitized = noGpsBackup.shotDigitized,
+            shotDateTime = noGpsBackup.shotDateTime,
+            offsetOriginal = noGpsBackup.offsetOriginal,
+            offsetDigitized = noGpsBackup.offsetDigitized,
+            offsetDateTime = noGpsBackup.offsetDateTime
+        )
+        assertTrue(PtBackup.onlyLocationChanged(noGpsBackup, matchingSnap))
+
+        // 原图本身自带位置时，清位置会偏离原图，不能清掉备份
+        assertFalse(PtBackup.onlyLocationChanged(sample(), matchingSnap))
+
+        // 文件名、拍摄时间、时区或修改时间任一项变过，都不能清掉备份
+        assertFalse(PtBackup.onlyLocationChanged(noGpsBackup, matchingSnap.copy(name = "RENAMED.jpg")))
+        assertFalse(
+            PtBackup.onlyLocationChanged(
+                noGpsBackup,
+                matchingSnap.copy(shotOriginal = noGpsBackup.shotOriginal!!.plusSeconds(1))
+            )
+        )
+        assertFalse(PtBackup.onlyLocationChanged(noGpsBackup, matchingSnap.copy(offsetOriginal = "+08:00")))
+        assertFalse(PtBackup.onlyLocationChanged(noGpsBackup, matchingSnap.copy(mtime = noGpsBackup.mtime + 5000L)))
+    }
 }

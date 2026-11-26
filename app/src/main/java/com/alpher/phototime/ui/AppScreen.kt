@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.aspectRatio
@@ -106,6 +107,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
@@ -674,7 +676,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var progressDone by remember { mutableStateOf(0) }
     var progressTotal by remember { mutableStateOf(0) }
     var outcome by remember { mutableStateOf<Applier.Outcome?>(null) }
-    // 单张诊断面板的文本；null = 不显示
+    // 单张诊断面板（结构化分段列表）/ 崩溃日志文本；null = 不显示
+    var diagReport by remember { mutableStateOf<Diagnose.Report?>(null) }
     var diagText by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var deletePending by remember { mutableStateOf<List<PhotoItem>?>(null) }
@@ -2954,7 +2957,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             onDelete = { item -> deletePending = listOf(item) },
                             onDiagnose = { item ->
                                 scope.launch {
-                                    diagText = withContext(Dispatchers.IO) { Diagnose.text(ctx, item) }
+                                    diagReport = withContext(Dispatchers.IO) { Diagnose.report(ctx, item) }
                                 }
                             },
                             // 左滑翻页后把当前页回写：被地图压住再回来时 PhotoViewer 会重建，
@@ -3948,7 +3951,22 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         toast(m)
     }
 
-    // 诊断面板：把三处原始值一次摊开，可整段复制发出来
+    // 结构化诊断信息弹窗：分组卡片 + 对齐键值行，减少长文本换行
+    diagReport?.let { rep ->
+        DiagnoseReportDialog(
+            report = rep,
+            onCopy = {
+                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                    as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("诊断信息", rep.copyText))
+                diagReport = null
+                message = "已复制完整诊断信息"
+            },
+            onDismiss = { diagReport = null }
+        )
+    }
+
+    // 崩溃日志等纯文本弹窗
     diagText?.let { t ->
         AppAlertDialog(
             onDismissRequest = { diagText = null },
@@ -3992,6 +4010,152 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 )
             }
         )
+    }
+}
+
+/**
+ * 结构化诊断信息弹窗：宽框 + 分组圆角卡 + 左右对齐键值行，减少长文本换行，点击底部按钮可复制完整文本。
+ */
+@Composable
+private fun DiagnoseReportDialog(
+    report: Diagnose.Report,
+    onCopy: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = AppColor.colors
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 520.dp),
+            shape = RoundedCornerShape(AppRadius.sheet),
+            color = colors.surfaceChrome,
+            tonalElevation = 0.dp,
+            shadowElevation = 10.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = report.title,
+                        fontSize = AppText.Title,
+                        lineHeight = AppText.TitleLine,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.text1,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(AppRadius.ctrl))
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "关闭",
+                            tint = colors.text2,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                SelectionContainer {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 460.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        report.sections.forEach { sec ->
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = sec.title,
+                                    fontSize = AppText.Micro,
+                                    lineHeight = AppText.MicroLine,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.text3,
+                                    modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(AppRadius.card),
+                                    color = colors.surfaceCard,
+                                    border = BorderStroke(0.5.dp, colors.line)
+                                ) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        sec.rows.forEachIndexed { idx, row ->
+                                            if (idx > 0) {
+                                                Box(
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 12.dp)
+                                                        .height(0.5.dp)
+                                                        .background(colors.line)
+                                                )
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            ) {
+                                                Text(
+                                                    text = row.label,
+                                                    fontSize = AppText.Micro,
+                                                    lineHeight = AppText.MicroLine,
+                                                    color = colors.text3,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(0.38f)
+                                                )
+                                                Text(
+                                                    text = row.value,
+                                                    style = AppTnum.micro,
+                                                    color = if (row.value == "空" || row.value == "无记录") colors.text4 else colors.text1,
+                                                    textAlign = TextAlign.End,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(0.62f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AppButton(
+                        text = "关闭",
+                        onClick = onDismiss,
+                        style = AppButtonStyle.Secondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    AppButton(
+                        text = "复制完整信息",
+                        onClick = onCopy,
+                        style = AppButtonStyle.Primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
     }
 }
 

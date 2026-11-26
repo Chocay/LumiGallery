@@ -25,6 +25,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -105,6 +106,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -121,6 +123,8 @@ import com.alpher.phototime.GeoPoint
 import com.alpher.phototime.ImageLoader
 import com.alpher.phototime.MotionPhoto
 import com.alpher.phototime.ParamsFormat
+import com.alpher.phototime.R
+import com.alpher.phototime.formatDuration
 import com.alpher.phototime.PtBackup
 import com.alpher.phototime.PhotoComment
 import com.alpher.phototime.PhotoItem
@@ -194,6 +198,7 @@ fun PhotoViewer(
     val start = initialIndex.coerceIn(0, items.lastIndex)
     val pagerState = rememberPagerState(initialPage = start) { items.size }
     var zoomed by remember { mutableStateOf(false) }
+    var scrubbing by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     val current = items.getOrNull(pagerState.currentPage) ?: items[start]
     val ctx = LocalContext.current
@@ -443,7 +448,7 @@ fun PhotoViewer(
             ) {
                 HorizontalPager(
                     state = pagerState,
-                    userScrollEnabled = !zoomed,
+                    userScrollEnabled = !zoomed && !scrubbing,
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
                     val pageItem = items[page]
@@ -451,7 +456,11 @@ fun PhotoViewer(
                     if (pageItem.isVideo) {
                         VideoStage(
                             path = pageItem.path,
-                            isCurrentPage = isCurrent
+                            initialDurationMs = pageItem.durationMs,
+                            isCurrentPage = isCurrent,
+                            onScrubbingChanged = { s ->
+                                if (pagerState.currentPage == page) scrubbing = s
+                            }
                         )
                     } else {
                         MotionPhotoStage(
@@ -2224,7 +2233,11 @@ private fun MotionPhotoStage(
                     .clickable { motionPlaying = !motionPlaying }
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
-                MotionPhotoIcon(tint = Color.White, modifier = Modifier.size(14.dp))
+                Image(
+                    painter = painterResource(R.drawable.ic_badge_motion),
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp)
+                )
                 Text(
                     text = if (motionPlaying) "停止" else "动态",
                     fontSize = AppText.Micro,
@@ -2361,7 +2374,9 @@ private fun MotionClipLayer(
 @Composable
 private fun VideoStage(
     path: String,
-    isCurrentPage: Boolean
+    initialDurationMs: Long,
+    isCurrentPage: Boolean,
+    onScrubbingChanged: (Boolean) -> Unit
 ) {
     val poster = rememberImage(path, ImageLoader.PREVIEW_PX)
     var prepared by remember(path) { mutableStateOf(false) }
@@ -2370,7 +2385,12 @@ private fun VideoStage(
     var firstFrameReady by remember(path) { mutableStateOf(false) }
     var videoW by remember(path) { mutableIntStateOf(0) }
     var videoH by remember(path) { mutableIntStateOf(0) }
+    var durationMs by remember(path) { mutableIntStateOf(initialDurationMs.toInt().coerceAtLeast(0)) }
+    var positionMs by remember(path) { mutableIntStateOf(0) }
+    var dragging by remember(path) { mutableStateOf(false) }
+    var dragFrac by remember(path) { mutableFloatStateOf(0f) }
     val currentIsCurrent by rememberUpdatedState(isCurrentPage)
+    val onScrubLatest by rememberUpdatedState(onScrubbingChanged)
 
     val holder = remember(path) {
         object {
@@ -2379,11 +2399,30 @@ private fun VideoStage(
         }
     }
 
+    LaunchedEffect(playing, prepared, dragging, path) {
+        if (!playing || !prepared || dragging) return@LaunchedEffect
+        while (playing && !dragging) {
+            val mp = holder.player ?: break
+            runCatching {
+                val dur = mp.duration
+                if (dur > 0) durationMs = dur
+                positionMs = mp.currentPosition.coerceIn(0, dur.coerceAtLeast(0))
+            }
+            delay(100)
+        }
+    }
+
     LaunchedEffect(isCurrentPage) {
-        if (!isCurrentPage && playing) {
-            runCatching { holder.player?.pause() }
-            playing = false
-            wantPlay = false
+        if (!isCurrentPage) {
+            if (playing) {
+                runCatching { holder.player?.pause() }
+                playing = false
+                wantPlay = false
+            }
+            if (dragging) {
+                dragging = false
+                onScrubLatest(false)
+            }
         }
     }
 
@@ -2413,8 +2452,12 @@ private fun VideoStage(
                         videoW = p.videoWidth
                         videoH = p.videoHeight
                     }
+                    if (p.duration > 0) durationMs = p.duration
                     holder.surface?.let { s -> runCatching { p.setSurface(s) } }
                     prepared = true
+                    if (positionMs > 0) {
+                        runCatching { p.seekTo(positionMs) }
+                    }
                     if (wantPlay && currentIsCurrent) {
                         runCatching {
                             p.start()
@@ -2425,6 +2468,7 @@ private fun VideoStage(
                 mp.setOnCompletionListener { p ->
                     playing = false
                     wantPlay = false
+                    positionMs = 0
                     runCatching { p.seekTo(0) }
                 }
                 mp.setOnErrorListener { _, _, _ ->
@@ -2441,6 +2485,11 @@ private fun VideoStage(
                 playing = false
                 wantPlay = false
                 prepared = false
+                firstFrameReady = false
+                if (dragging) {
+                    dragging = false
+                    onScrubLatest(false)
+                }
                 runCatching { holder.player?.stop() }
                 runCatching { holder.player?.release() }
                 holder.player = null
@@ -2465,6 +2514,14 @@ private fun VideoStage(
             }
         } else {
             wantPlay = !wantPlay
+        }
+    }
+
+    fun seekToMs(ms: Int) {
+        val target = ms.coerceIn(0, durationMs.coerceAtLeast(0))
+        positionMs = target
+        if (prepared) {
+            runCatching { holder.player?.seekTo(target.toLong(), MediaPlayer.SEEK_CLOSEST) }
         }
     }
 
@@ -2543,6 +2600,106 @@ private fun VideoStage(
                 } else {
                     SolidPlayIcon(tint = Color.White, modifier = Modifier.size(24.dp))
                 }
+            }
+        }
+
+        if (durationMs > 0) {
+            val shownFrac = if (dragging) dragFrac else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+            val shownPosMs = if (dragging) (dragFrac * durationMs).toInt() else positionMs
+            val barColor = AppColor.colors.primary
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.44f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = formatDuration(shownPosMs.toLong()),
+                    style = AppTnum.micro,
+                    color = Color.White,
+                    maxLines = 1
+                )
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(28.dp)
+                        .pointerInput(durationMs) {
+                            detectTapGestures { offset ->
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val frac = (offset.x / w).coerceIn(0f, 1f)
+                                seekToMs((frac * durationMs).toInt())
+                            }
+                        }
+                        .pointerInput(durationMs) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { offset ->
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    dragging = true
+                                    dragFrac = (offset.x / w).coerceIn(0f, 1f)
+                                    onScrubLatest(true)
+                                },
+                                onDragEnd = {
+                                    seekToMs((dragFrac * durationMs).toInt())
+                                    dragging = false
+                                    onScrubLatest(false)
+                                },
+                                onDragCancel = {
+                                    dragging = false
+                                    onScrubLatest(false)
+                                },
+                                onHorizontalDrag = { change, _ ->
+                                    change.consume()
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    dragFrac = (change.position.x / w).coerceIn(0f, 1f)
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(Modifier.fillMaxWidth().height(16.dp)) {
+                        val cy = size.height / 2f
+                        val pad = 6.dp.toPx()
+                        val trackW = (size.width - pad * 2f).coerceAtLeast(1f)
+                        val trackH = 3.dp.toPx()
+                        val activeW = trackW * shownFrac
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.30f),
+                            topLeft = Offset(pad, cy - trackH / 2f),
+                            size = Size(trackW, trackH),
+                            cornerRadius = CornerRadius(trackH / 2f)
+                        )
+                        if (activeW > 0f) {
+                            drawRoundRect(
+                                color = barColor,
+                                topLeft = Offset(pad, cy - trackH / 2f),
+                                size = Size(activeW, trackH),
+                                cornerRadius = CornerRadius(trackH / 2f)
+                            )
+                        }
+                        val thumbR = if (dragging) 7.dp.toPx() else 5.5.dp.toPx()
+                        drawCircle(
+                            color = Color.White,
+                            radius = thumbR,
+                            center = Offset(pad + activeW, cy)
+                        )
+                    }
+                }
+                Text(
+                    text = formatDuration(durationMs.toLong()),
+                    style = AppTnum.micro,
+                    color = Color.White.copy(alpha = 0.80f),
+                    maxLines = 1
+                )
             }
         }
     }

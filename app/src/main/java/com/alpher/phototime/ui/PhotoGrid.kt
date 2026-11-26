@@ -59,7 +59,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -68,6 +70,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -80,6 +83,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import com.alpher.phototime.PhotoItem
 import com.alpher.phototime.PhotoRotation
 import com.alpher.phototime.GroupMode
+import com.alpher.phototime.R
 import com.alpher.phototime.groupModeOf
 import com.alpher.phototime.formatDuration
 import com.alpher.phototime.rememberImage
@@ -963,7 +967,7 @@ private fun PhotoCell(
             )
         }
 
-        // 视频：播放图标 + 时长统一放在左下角暗色胶囊内，右上角不再放时长
+        // 视频：左下角直接放播放角标 + 时长（无背景色）
         if (item.isVideo && showTags) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -971,18 +975,25 @@ private fun PhotoCell(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 4.dp, bottom = 4.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(Color.Black.copy(alpha = 0.50f))
-                    .padding(horizontal = 5.dp, vertical = 2.dp)
             ) {
-                SolidPlayIcon(tint = Color.White, modifier = Modifier.size(9.dp))
+                Image(
+                    painter = painterResource(R.drawable.ic_badge_video),
+                    contentDescription = "视频",
+                    modifier = Modifier.size(14.dp)
+                )
                 if (item.durationMs > 0) {
                     Text(
                         formatDuration(item.durationMs),
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         lineHeight = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        style = AppTnum.micro,
+                        style = AppTnum.micro.copy(
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.55f),
+                                offset = Offset(0f, 1f),
+                                blurRadius = 3f
+                            )
+                        ),
                         color = Color.White,
                         maxLines = 1
                     )
@@ -990,19 +1001,16 @@ private fun PhotoCell(
             }
         }
 
-        // 动态照片：左下角放置饱满几何风格的动态标志
+        // 动态照片：左下角直接放动态角标（无背景色）
         if (!item.isVideo && item.isMotionPhoto && showTags) {
-            Box(
+            Image(
+                painter = painterResource(R.drawable.ic_badge_motion),
+                contentDescription = "动态照片",
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 4.dp, bottom = 4.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(Color.Black.copy(alpha = 0.50f))
-                    .padding(horizontal = 4.dp, vertical = 3.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                MotionPhotoIcon(tint = Color.White, modifier = Modifier.size(11.dp))
-            }
+                    .size(15.dp)
+            )
         }
 
         if (!item.isVideo && item.hasGps && !selectionMode && showTags) {

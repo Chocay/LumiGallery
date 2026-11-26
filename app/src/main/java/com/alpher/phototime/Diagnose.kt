@@ -20,63 +20,122 @@ object Diagnose {
 
     private val FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
-    fun text(ctx: Context, item: PhotoItem): String = buildString {
-        val f = item.file
+    data class Row(val label: String, val value: String)
+    data class Section(val title: String, val rows: List<Row>)
+    data class Report(
+        val title: String,
+        val sections: List<Section>,
+        val copyText: String
+    )
 
-        appendLine("文件：${item.name}")
-        appendLine("路径：${item.path}")
-        appendLine("大小：${f.length()} 字节")
-        appendLine("扩展名：.${f.extension}  →  ${if (item.writable) "允许写内部时间" else "只读格式（只能改 mtime）"}")
-        appendLine("真实格式：${sniff(f)}")
-        appendLine("文件 mtime：${fmt(f.lastModified())}")
-        appendLine()
+    fun text(ctx: Context, item: PhotoItem): String = report(ctx, item).copyText
+
+    fun report(ctx: Context, item: PhotoItem): Report {
+        val f = item.file
+        val sections = ArrayList<Section>(6)
+        val rawUserComment = if (item.isVideo) null else ExifOps.readRaw(f.absolutePath, ExifInterface.TAG_USER_COMMENT)
+
+        sections.add(
+            Section(
+                title = "基本信息",
+                rows = listOf(
+                    Row("文件名", item.name),
+                    Row("目录", f.parent.orEmpty().ifBlank { "-" }),
+                    Row("格式与大小", "${ParamsFormat.formatBytes(f.length())} · ${sniff(f)}"),
+                    Row("扩展名写入", ".${f.extension} · ${if (item.writable) "支持写内部时间" else "只读（仅改 mtime）"}"),
+                    Row("文件 mtime", fmt(f.lastModified()))
+                )
+            )
+        )
 
         if (item.isVideo) {
-            appendLine("—— MP4 容器 ——")
-            appendLine("mvhd creation_time：${Mp4Time.read(f.absolutePath)?.format(FMT) ?: "读不到"}")
-            appendLine("mvhd 原始秒数（1904 基准）：${Mp4Time.readSeconds(f.absolutePath) ?: "无"}")
+            sections.add(
+                Section(
+                    title = "MP4 容器",
+                    rows = listOf(
+                        Row("mvhd 拍摄时间", Mp4Time.read(f.absolutePath)?.format(FMT) ?: "读不到"),
+                        Row("1904 基准秒数", Mp4Time.readSeconds(f.absolutePath)?.toString() ?: "无")
+                    )
+                )
+            )
         } else {
-            appendLine("—— EXIF ——")
-            EXIF_TAGS.forEach { (label, tag) ->
-                appendLine("$label：${ExifOps.readRaw(f.absolutePath, tag) ?: "空"}")
+            val exifRows = EXIF_TAGS.map { (label, tag) ->
+                val v = if (tag == ExifInterface.TAG_USER_COMMENT) {
+                    summarizeUserComment(rawUserComment)
+                } else {
+                    ExifOps.readRaw(f.absolutePath, tag) ?: "空"
+                }
+                Row(label, v)
             }
-            appendLine()
-            // 位置单列一段：这里是「补位置到底写进去没有」唯一的现场证据。
-            // ProcessingMethod 的原文必须原样打出来 —— 它前面可能挂着 NUL 或 ASCII 前缀，
-            // 而这正是「补过却筛不出推断位置」的根因。
-            appendLine("—— GPS ——")
-            appendLine("GPSLatitude：${visible(ExifOps.readRaw(f.absolutePath, ExifInterface.TAG_GPS_LATITUDE))}")
-            appendLine("GPSLongitude：${visible(ExifOps.readRaw(f.absolutePath, ExifInterface.TAG_GPS_LONGITUDE))}")
-            appendLine(
-                "GPSProcessingMethod：${
-                    visible(ExifOps.readRaw(f.absolutePath, ExifInterface.TAG_GPS_PROCESSING_METHOD))
-                }"
+            sections.add(Section(title = "EXIF 信息", rows = exifRows))
+
+            val gpsGeo = ExifOps.readGps(f.absolutePath)?.first
+            val coordText = gpsGeo?.let { "%.6f, %.6f".format(it.lat, it.lon) } ?: "空"
+            val procRaw = ExifOps.readRaw(f.absolutePath, ExifInterface.TAG_GPS_PROCESSING_METHOD)
+            val gpsJudgment = item.params.gpsSourceLabel
+                ?: if (item.params.hasGps) "原图坐标（无推算标记）" else "无坐标"
+            sections.add(
+                Section(
+                    title = "GPS 位置",
+                    rows = listOf(
+                        Row("坐标", coordText),
+                        Row("来源标记", visible(procRaw)),
+                        Row("应用判定", gpsJudgment)
+                    )
+                )
             )
-            appendLine(
-                "判定：${
-                    item.params.gpsSourceLabel
-                        ?: if (item.params.hasGps) "原图坐标（无推算标记）" else "没有坐标"
-                }"
-            )
-            appendLine()
-            appendLine("—— JPEG 段结构 ——")
-            jpegSegments(f).forEach { appendLine("  $it") }
+
+            val segRows = jpegSegmentRows(f)
+            if (segRows.isNotEmpty()) {
+                sections.add(Section(title = "JPEG 段结构", rows = segRows))
+            }
         }
 
-        appendLine()
-        appendLine("—— 媒体库 ——")
         val st = runCatching { MediaRefresh.storedOf(ctx, item.path, item.isVideo) }.getOrNull()
-        if (st == null) {
-            appendLine("媒体库里没有此行")
-        } else {
-            appendLine("DATE_TAKEN（相册的「拍摄时间」）：${st.dateTaken?.let { fmt(it) } ?: "空"}  [${st.dateTaken ?: "-"}]")
-            appendLine("DATE_MODIFIED（相册排序用）：${st.dateModified?.let { fmt(it * 1000L) } ?: "空"}  [${st.dateModified ?: "-"}]")
+        val mediaTaken = st?.dateTaken?.let { fmt(it) } ?: if (st == null) "无记录" else "空"
+        val mediaMod = st?.dateModified?.let { fmt(it * 1000L) } ?: if (st == null) "无记录" else "空"
+        sections.add(
+            Section(
+                title = "媒体库与扫描",
+                rows = listOf(
+                    Row("Media DATE_TAKEN", mediaTaken),
+                    Row("Media DATE_MODIFIED", mediaMod),
+                    Row("扫描 exifTime", item.exifTime?.format(FMT) ?: "空"),
+                    Row("扫描 mediaModify", item.mediaModify?.format(FMT) ?: "空"),
+                    Row("扫描 guessTime", "${item.guessTime?.format(FMT) ?: "空"} (${item.guessSource.label})")
+                )
+            )
+        )
+
+        val copyText = buildString {
+            sections.forEachIndexed { idx, s ->
+                if (idx > 0) appendLine()
+                appendLine("—— ${s.title} ——")
+                s.rows.forEach { r ->
+                    appendLine("${r.label}：${r.value}")
+                }
+            }
+            appendLine()
+            appendLine("完整路径：${item.path}")
+            if (!rawUserComment.isNullOrBlank()) {
+                appendLine("原始 UserComment：$rawUserComment")
+            }
+        }.trimEnd()
+
+        return Report(title = "诊断信息", sections = sections, copyText = copyText)
+    }
+
+    internal fun summarizeUserComment(raw: String?): String {
+        if (raw.isNullOrBlank()) return "空"
+        PtBackup.decode(raw)?.let { d ->
+            val cmtPart = if (d.comments.isNotEmpty()) " · ${d.comments.size}条评论" else ""
+            return "元数据备份(PTF1)$cmtPart · ${raw.length}B"
         }
-        appendLine()
-        appendLine("—— app 扫描时的结果 ——")
-        appendLine("exifTime：${item.exifTime?.format(FMT) ?: "空"}")
-        appendLine("mediaModify：${item.mediaModify?.format(FMT) ?: "空"}")
-        appendLine("guessTime：${item.guessTime?.format(FMT) ?: "空"}（${item.guessSource ?: "-"}）")
+        val comments = PtBackup.decodeComments(raw)
+        if (comments.isNotEmpty()) {
+            return "内嵌评论(PTC1) · ${comments.size}条 · ${raw.length}B"
+        }
+        return visible(raw)
     }
 
     private val EXIF_TAGS = listOf(
@@ -139,9 +198,11 @@ object Diagnose {
      * 一个文件里出现两个 Exif APP1 时，写入改的往往不是相册读的那个，
      * 于是「写成功、读回来还是旧值」。
      */
-    fun jpegSegments(f: File, maxSegments: Int = 20): List<String> {
-        val out = ArrayList<String>(maxSegments)
+    /** 结构化 JPEG 段行，保证单行紧凑对齐 */
+    fun jpegSegmentRows(f: File, maxSegments: Int = 20): List<Row> {
+        val out = ArrayList<Row>(maxSegments)
         val limit = minOf(f.length(), 512L * 1024)
+        var exifCount = 0
         runCatching {
             RandomAccessFile(f, "r").use { raf ->
                 var pos = 0L
@@ -149,7 +210,7 @@ object Diagnose {
                     raf.seek(pos)
                     val b0 = raf.readUnsignedByte()
                     if (b0 != 0xFF) {
-                        out.add("@$pos 不是标记（0x%02X），结构异常".format(b0))
+                        out.add(Row("@$pos", "异常字节 0x%02X".format(b0)))
                         break
                     }
                     val marker = raf.readUnsignedByte()
@@ -157,30 +218,35 @@ object Diagnose {
                         pos += 2; continue
                     }
                     if (marker == 0xD9) {
-                        out.add("@$pos EOI 结束"); break
+                        out.add(Row("@$pos", "EOI")); break
                     }
                     val len = raf.readUnsignedShort()
                     val name = markerName(marker)
                     val head = ByteArray(minOf(12, maxOf(0, len - 2)))
                     raf.readFully(head)
                     val tag = when {
-                        marker == 0xE1 && head.startsWithAscii("Exif") -> "Exif（第 ${out.count { it.contains("APP1") } + 1} 个 APP1）"
+                        marker == 0xE1 && head.startsWithAscii("Exif") -> {
+                            exifCount++
+                            "Exif #$exifCount"
+                        }
                         marker == 0xE1 -> "XMP/其它"
-                        marker == 0xE2 && head.startsWithAscii("ICC_PROFILE") -> "ICC 色彩配置"
-                        marker == 0xED -> "Photoshop IRB"
+                        marker == 0xE2 && head.startsWithAscii("ICC_PROFILE") -> "ICC"
+                        marker == 0xED -> "Photoshop"
                         else -> ""
                     }
-                    out.add("@$pos $name 长度 $len ${if (tag.isEmpty()) "" else "· $tag"}")
-                    if (marker == 0xDA) {          // SOS 之后是压缩数据，不再逐段遍历
-                        out.add("    （SOS 之后是图像数据）")
-                        break
-                    }
+                    val label = if (tag.isEmpty()) name else "$name ($tag)"
+                    val sizeText = ParamsFormat.formatBytes(len.toLong())
+                    out.add(Row(label, "@$pos · $sizeText"))
+                    if (marker == 0xDA) break
                     pos += 2 + len
                 }
             }
-        }.onFailure { out.add("解析中断：${it.message}") }
+        }.onFailure { out.add(Row("解析中断", it.message ?: "未知")) }
         return out
     }
+
+    fun jpegSegments(f: File, maxSegments: Int = 20): List<String> =
+        jpegSegmentRows(f, maxSegments).map { "${it.label}：${it.value}" }
 
     private fun markerName(m: Int): String = when (m) {
         0xE0 -> "APP0"

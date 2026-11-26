@@ -187,4 +187,56 @@ class PhotoStageGeometryTest {
         val t = snapTotal(from = 1.2f, end = 1.6f, need = 1.55f, p = 0.2f, zoomed = true)
         assertTrue(t >= 1.55f - 0.0001f)
     }
+
+    @Test
+    fun clampPanWithFloor_allows_panning_clipped_bottom_when_drawer_is_raised() {
+        // 灯箱地板 800，但抽屉拉高后可见高度仅 400；放大后内容高 1200：
+        // 向下可拖回 (1200-800)/2 = 200，向上需允许把被遮住的底部 (800+1200)/2 - 400 = 600 全拉进视野
+        val outDown = clampPanWithFloor(
+            off = Offset(0f, 999f),
+            contentW = 1000f,
+            contentH = 1200f,
+            rotationDeg = 0f,
+            box = IntSize(1080, 400),
+            floorHeightPx = 800
+        )
+        val outUp = clampPanWithFloor(
+            off = Offset(0f, -999f),
+            contentW = 1000f,
+            contentH = 1200f,
+            rotationDeg = 0f,
+            box = IntSize(1080, 400),
+            floorHeightPx = 800
+        )
+        assertEquals(200f, outDown.y, 0.01f)
+        assertEquals(-600f, outUp.y, 0.01f)
+    }
+
+    @Test
+    fun flexible_location_columns_keep_coord_and_alt_complete_while_expanding_source() {
+        // 空间充足时三列均分剩余宽度
+        val wide = computeFlexibleColumnWidths(availWidth = 900, gap = 20, naturalWidths = intArrayOf(300, 100, 160))
+        // usable = 900 - 40 = 860, extra = 300 -> 每列 +100
+        assertEquals(listOf(400, 200, 260), wide.toList())
+
+        // 来源文本很长超出总宽时，保证前两列（经纬度 + 海拔）完整，剩余全部分配给来源
+        val tight = computeFlexibleColumnWidths(availWidth = 700, gap = 20, naturalWidths = intArrayOf(340, 110, 420))
+        // usable = 660, 经纬度 340 与 海拔 110 原样保住，来源拿走 660 - 450 = 210
+        assertEquals(listOf(340, 110, 210), tight.toList())
+    }
+
+    @Test
+    fun sheet_snap_target_honors_fling_direction_and_nearest_anchor() {
+        val min = 100f
+        val def = 500f
+        val max = 900f
+        // 在中档与顶档之间稍微往下一点，但快速向下轻扫 → 直接吸到中档（再向下从中档吸到底档）
+        assertEquals(def, resolveSheetSnapTarget(860f, velocityY = 900f, min, def, max), 0.01f)
+        assertEquals(min, resolveSheetSnapTarget(480f, velocityY = 900f, min, def, max), 0.01f)
+        // 快速向上轻扫 → 推进到更高一档
+        assertEquals(def, resolveSheetSnapTarget(140f, velocityY = -900f, min, def, max), 0.01f)
+        assertEquals(max, resolveSheetSnapTarget(540f, velocityY = -900f, min, def, max), 0.01f)
+        // 慢松手 → 吸到最近档位
+        assertEquals(max, resolveSheetSnapTarget(820f, velocityY = 0f, min, def, max), 0.01f)
+    }
 }

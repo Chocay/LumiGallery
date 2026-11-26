@@ -244,11 +244,7 @@ object GpsEvidence {
                 willWrite = willWrite,
                 low = fix.source.isLow,
                 accuracyMeters = if (willWrite && !manual) fix.accuracyMeters else null,
-                title = when {
-                    manual -> "手动调整 · 会写入"
-                    fix.source.isLow -> "${fix.source.label} · 仅手动选点"
-                    else -> "${fix.source.label} · ${if (willWrite) "会写入" else "不写入"}"
-                },
+                title = if (manual) "手动位置" else fix.source.label,
                 snippet = buildString {
                     append(Geo.format(g))
                     if (!manual) {
@@ -256,7 +252,6 @@ object GpsEvidence {
                             append(" · ±").append(GpsCluster.describeDistance(it))
                         }
                     }
-                    append("\n").append(if (manual) "手动调整 · 会写入" else stateLabel)
                 },
                 bias = if (manual) null else bias
             )

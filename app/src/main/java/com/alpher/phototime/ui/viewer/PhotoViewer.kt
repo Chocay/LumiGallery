@@ -408,16 +408,15 @@ fun PhotoViewer(
         }
 
         // 参数区滚到顶后继续下拉 → 无缝接管为「往下收抽屉」；
-        // 同一手势内反手回拉或抽屉未展开到顶时上滑，也先平滑调整抽屉高度。
+        // 抽屉在默认中部位置时，参数区内部上滑应先滚参数而不是直接拉高抽屉到顶部。
         val paramScroll = rememberScrollState()
         var draggingSheetViaScroll by remember { mutableStateOf(false) }
+        var dragCeilingPx by remember { mutableFloatStateOf(defaultPx) }
         val sheetScroll = object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
-                if (paramScroll.value <= 0 &&
-                    (draggingSheetViaScroll || (available.y < 0f && sheetPx < maxPx - 0.5f))
-                ) {
-                    if (available.y < 0f && sheetPx >= maxPx) {
+                if (paramScroll.value <= 0 && draggingSheetViaScroll) {
+                    if (available.y < 0f && sheetPx >= dragCeilingPx - 0.5f) {
                         draggingSheetViaScroll = false
                         return Offset.Zero
                     }
@@ -425,10 +424,10 @@ fun PhotoViewer(
                         return Offset.Zero
                     }
                     sheetJob?.cancel()
-                    val next = (sheetPx - available.y).coerceIn(minPx, maxPx)
+                    val next = (sheetPx - available.y).coerceIn(minPx, dragCeilingPx)
                     val consumedY = sheetPx - next
                     sheetPx = next
-                    draggingSheetViaScroll = next < maxPx
+                    draggingSheetViaScroll = next < dragCeilingPx - 0.5f
                     return Offset(0f, consumedY)
                 }
                 return Offset.Zero
@@ -441,6 +440,9 @@ fun PhotoViewer(
             ): Offset {
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
                 if (available.y > 0f && paramScroll.value <= 0 && sheetPx > minPx) {
+                    if (!draggingSheetViaScroll) {
+                        dragCeilingPx = if (sheetPx > defaultPx + 12f) maxPx else defaultPx
+                    }
                     sheetJob?.cancel()
                     val dy = minOf(available.y, sheetPx - minPx)
                     sheetPx -= dy
@@ -451,10 +453,8 @@ fun PhotoViewer(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (draggingSheetViaScroll ||
-                    (paramScroll.value <= 0 && sheetPx > minPx + 0.5f && sheetPx < maxPx - 0.5f)
-                ) {
-                    snapSheet(available.y)
+                if (draggingSheetViaScroll) {
+                    snapSheetTo(resolveSheetSnapTarget(sheetPx, available.y, minPx, defaultPx, dragCeilingPx))
                     draggingSheetViaScroll = false
                     return available
                 }
@@ -468,9 +468,10 @@ fun PhotoViewer(
                     draggingSheetViaScroll = false
                     return available
                 }
-                if (sheetPx > minPx + 0.5f && sheetPx < maxPx - 0.5f &&
-                    kotlin.math.abs(sheetPx - defaultPx) > 0.5f
-                ) {
+                val nearAnchor = kotlin.math.abs(sheetPx - minPx) <= 0.5f ||
+                    kotlin.math.abs(sheetPx - defaultPx) <= 0.5f ||
+                    kotlin.math.abs(sheetPx - maxPx) <= 0.5f
+                if (!nearAnchor) {
                     snapSheet(available.y)
                 }
                 draggingSheetViaScroll = false
@@ -485,13 +486,13 @@ fun PhotoViewer(
         val atPeek = !draggingSheetViaScroll && sheetPx <= minPx + 2f
 
         Box(Modifier.fillMaxSize().background(stageBg)) {
-            // ---- 图 / 视频（全屏时随 fsProgress 平滑铺满上下空间，底色同步过渡到纯黑）----
+            // ---- 图 / 视频（全屏时随 fsProgress 平滑铺满上下空间，抽屉向上超中档时不压缩画布避免缩放倍率剧变闪动）----
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(
                         top = with(density) { (topBarPx * (1f - fsProgress)).toDp() },
-                        bottom = with(density) { (sheetPx * (1f - fsProgress)).toDp() }
+                        bottom = with(density) { (minOf(sheetPx, defaultPx) * (1f - fsProgress)).toDp() }
                     )
                     .background(stageBg)
                     // 放大后的照片必须被裁在这块灯箱里，否则会画到顶栏和抽屉上

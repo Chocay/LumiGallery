@@ -50,7 +50,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * 覆盖层节点避让区域（屏幕像素坐标），用于将缩略图节点或定位针从连线覆盖层上挖空，
+ * 覆盖层节点避让区域（屏幕像素坐标），用于将缩略图节点从连线覆盖层上挖空，
  * 使连线视觉上自然穿行于节点边缘之间而不遮盖照片。
  */
 @Immutable
@@ -76,12 +76,12 @@ fun projectLatLngTrack(latLngs: List<LatLng>, projection: Projection?): List<Poi
 }
 
 /**
- * 极简扁平风格、带内部脉冲光波与沿切线方向箭头的有向轨迹连线覆盖层。
+ * 极简扁平风格、带条形脉冲光波与缓慢流动切线方向箭头的有向轨迹连线覆盖层。
  *
  * 三层纯扁平绘制（无外描边、无阴影）：
  * 1. 主体底线层：纯色圆头圆角粗线（默认高德绿 `#00C46B`）；
- * 2. 内部脉冲光波层：基于 `PathMeasure.getSegment` 分段渐显，形成头尾自然衰减的流动高光；
- * 3. 切线方向箭头层：基于 `PathMeasure.getPosTan` 精确对齐切线，随脉冲扫过同步提亮与微弱放大回弹。
+ * 2. 内部条形脉冲层：基于 `PathMeasure.getSegment` + 平顶矩形渐变包络绘制连续条形光波（无圆点接缝）；
+ * 3. 切线方向箭头层：基于 `PathMeasure.getPosTan` 精确对齐切线缓慢向前游动，脉冲扫过时同步提亮并轻微放大回弹。
  */
 @Composable
 fun DirectedTrackOverlay(
@@ -103,18 +103,25 @@ fun DirectedTrackOverlay(
     // 复用所有绘制对象，保证 DrawScope 每帧零堆分配
     val cache = remember { DirectedTrackCache() }
 
-    val transition = rememberInfiniteTransition(label = "directed_track_pulse")
+    val transition = rememberInfiniteTransition(label = "directed_track_anim")
+    val pulseDur = pulseDurationMillis.coerceIn(600, 6000)
     val progress = transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = pulseDurationMillis.coerceIn(600, 6000),
-                easing = LinearEasing
-            ),
+            animation = tween(durationMillis = pulseDur, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "pulse_progress"
+    ).value
+    val chevronFlowProgress = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = (pulseDur * 1.6f).roundToInt(), easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "chevron_flow_progress"
     ).value
 
     val pointsSig = remember(points, cornerPx) {
@@ -163,8 +170,8 @@ fun DirectedTrackOverlay(
             cache.basePaint.strokeWidth = strokePx
             native.drawPath(cache.basePath, cache.basePaint)
 
-            // 第 2 层：内部脉冲光波（按正弦包络分成多段平滑渐变，绕过弯道时不截断）
-            val waveLen = (totalLen * 0.30f).coerceIn(strokePx * 3.5f, max(strokePx * 10f, totalLen * 0.45f))
+            // 第 2 层：内部连续条形脉冲光波（平端 Cap.BUTT + 平顶渐变包络，消除圆点接缝）
+            val waveLen = (totalLen * 0.34f).coerceIn(strokePx * 4.2f, max(strokePx * 11f, totalLen * 0.48f))
             val halfWave = waveLen * 0.5f
             val travelSpan = totalLen + waveLen
             val centerD = if (reversed) {
@@ -172,10 +179,19 @@ fun DirectedTrackOverlay(
             } else {
                 -halfWave + progress * travelSpan
             }
-            drawPulseWave(native, cache, totalLen, strokePx, centerD, halfWave)
+            drawBarPulseWave(native, cache, totalLen, strokePx, centerD, halfWave)
 
-            // 第 3 层：沿切线排列的白色半透明 V 形方向箭头 + 脉冲共振高亮
-            drawDirectionChevrons(native, cache, totalLen, strokePx, centerD, halfWave, reversed)
+            // 第 3 层：沿切线缓慢游动的白色半透明 V 形方向箭头 + 脉冲共振高亮
+            drawMovingChevrons(
+                canvas = native,
+                cache = cache,
+                totalLen = totalLen,
+                strokePx = strokePx,
+                centerD = centerD,
+                halfWave = halfWave,
+                flowProgress = chevronFlowProgress,
+                reversed = reversed
+            )
 
             if (saved != -1) {
                 native.restoreToCount(saved)
@@ -184,7 +200,11 @@ fun DirectedTrackOverlay(
     }
 }
 
-private fun drawPulseWave(
+/**
+ * 绘制连续条形高亮光波：中段为统一透明度的无缝条形主段，头尾各用窄渐隐切片柔和收尾，
+ * 全程使用 `Cap.BUTT` 避免圆帽重叠产生圆点感。
+ */
+private fun drawBarPulseWave(
     canvas: AndroidCanvas,
     cache: DirectedTrackCache,
     totalLen: Float,
@@ -196,44 +216,79 @@ private fun drawPulseWave(
     val endBound = (centerD + halfWave).coerceAtMost(totalLen)
     if (endBound - startBound <= 1f) return
 
-    val slices = 10
-    val step = (endBound - startBound) / slices
-    cache.pulsePaint.strokeWidth = strokePx * 0.76f
-    for (i in 0 until slices) {
-        val s = startBound + i * step
-        val e = if (i == slices - 1) endBound else s + step + 0.8f
-        val mid = (s + e) * 0.5f
-        val normDist = (abs(mid - centerD) / halfWave).coerceIn(0f, 1f)
-        // 余弦平方钟形包络：两端自然渐隐到 0，中心柔和提亮
-        val envelope = (1.0 + cos(PI * normDist)) * 0.5
-        val alpha = (envelope * envelope * 112.0).toInt().coerceIn(0, 255)
-        if (alpha <= 2) continue
+    cache.pulsePaint.strokeWidth = strokePx * 0.72f
+    val maxAlpha = 104
+    val rampLen = halfWave * 0.54f
+    val flatStart = (centerD - halfWave + rampLen).coerceIn(0f, totalLen)
+    val flatEnd = (centerD + halfWave - rampLen).coerceIn(0f, totalLen)
+
+    // 尾部渐入条（startBound -> flatStart）
+    val tailSpan = flatStart - startBound
+    if (tailSpan > 0.8f) {
+        val steps = 8
+        val step = tailSpan / steps
+        for (i in 0 until steps) {
+            val s = startBound + i * step
+            val e = if (i == steps - 1) flatStart else s + step
+            val u = ((s + e) * 0.5f - (centerD - halfWave)) / rampLen
+            val a = (sin(u.coerceIn(0f, 1f) * (PI * 0.5)) * maxAlpha).toInt().coerceIn(0, maxAlpha)
+            if (a <= 2) continue
+            cache.subPath.rewind()
+            if (cache.pathMeasure.getSegment(s, e, cache.subPath, true)) {
+                cache.pulsePaint.alpha = a
+                canvas.drawPath(cache.subPath, cache.pulsePaint)
+            }
+        }
+    }
+
+    // 核心连续条形主段（flatStart -> flatEnd，单次连续绘制零接缝）
+    if (flatEnd - flatStart > 0.8f) {
         cache.subPath.rewind()
-        if (cache.pathMeasure.getSegment(s, e, cache.subPath, true)) {
-            cache.pulsePaint.alpha = alpha
+        if (cache.pathMeasure.getSegment(flatStart, flatEnd, cache.subPath, true)) {
+            cache.pulsePaint.alpha = maxAlpha
             canvas.drawPath(cache.subPath, cache.pulsePaint)
+        }
+    }
+
+    // 头部渐出条（flatEnd -> endBound）
+    val headSpan = endBound - flatEnd
+    if (headSpan > 0.8f) {
+        val steps = 8
+        val step = headSpan / steps
+        for (i in 0 until steps) {
+            val s = flatEnd + i * step
+            val e = if (i == steps - 1) endBound else s + step
+            val u = ((centerD + halfWave) - (s + e) * 0.5f) / rampLen
+            val a = (sin(u.coerceIn(0f, 1f) * (PI * 0.5)) * maxAlpha).toInt().coerceIn(0, maxAlpha)
+            if (a <= 2) continue
+            cache.subPath.rewind()
+            if (cache.pathMeasure.getSegment(s, e, cache.subPath, true)) {
+                cache.pulsePaint.alpha = a
+                canvas.drawPath(cache.subPath, cache.pulsePaint)
+            }
         }
     }
 }
 
-private fun drawDirectionChevrons(
+private fun drawMovingChevrons(
     canvas: AndroidCanvas,
     cache: DirectedTrackCache,
     totalLen: Float,
     strokePx: Float,
     centerD: Float,
     halfWave: Float,
+    flowProgress: Float,
     reversed: Boolean
 ) {
-    val spacing = max(strokePx * 2.75f, 34f)
-    val margin = strokePx * 0.85f
+    val spacing = max(strokePx * 3.0f, 38f)
+    val margin = strokePx * 0.7f
     val usable = totalLen - margin * 2f
     if (usable <= spacing * 0.35f) return
 
-    val count = max(1, (usable / spacing).roundToInt())
-    val step = usable / (count + 1)
+    val fadeMargin = min(spacing * 0.55f, usable * 0.25f).coerceAtLeast(6f)
+    val shift = (if (reversed) (1f - flowProgress) else flowProgress) * spacing
 
-    // 预构建单个居中 V 形箭头路径（尺寸随 strokePx 归一化，复用对象）
+    // 预构建单个居中 V 形箭头路径（复用对象）
     val arm = strokePx * 0.25f
     cache.chevronPath.rewind()
     cache.chevronPath.moveTo(-arm * 0.65f, -arm)
@@ -241,24 +296,31 @@ private fun drawDirectionChevrons(
     cache.chevronPath.lineTo(-arm * 0.65f, arm)
     cache.chevronPaint.strokeWidth = (strokePx * 0.145f).coerceAtLeast(2.2f)
 
-    for (i in 1..count) {
-        val d = margin + i * step
-        if (!cache.pathMeasure.getPosTan(d, cache.pos, cache.tan)) continue
-        var angleDeg = (atan2(cache.tan[1].toDouble(), cache.tan[0].toDouble()) * 180.0 / PI).toFloat()
-        if (reversed) angleDeg += 180f
+    var d = margin + shift
+    while (d <= totalLen - margin) {
+        if (cache.pathMeasure.getPosTan(d, cache.pos, cache.tan)) {
+            var angleDeg = (atan2(cache.tan[1].toDouble(), cache.tan[0].toDouble()) * 180.0 / PI).toFloat()
+            if (reversed) angleDeg += 180f
 
-        val distNorm = if (halfWave > 0f) (abs(d - centerD) / halfWave).coerceIn(0f, 1f) else 1f
-        val boost = if (distNorm < 1f) ((1.0 + cos(PI * distNorm)) * 0.5).toFloat() else 0f
-        val alpha = ((0.55f + 0.43f * boost) * 255f).toInt().coerceIn(0, 255)
-        val scale = 1f + 0.28f * boost
-
-        cache.chevronPaint.alpha = alpha
-        canvas.save()
-        canvas.translate(cache.pos[0], cache.pos[1])
-        canvas.rotate(angleDeg)
-        if (scale != 1f) canvas.scale(scale, scale)
-        canvas.drawPath(cache.chevronPath, cache.chevronPaint)
-        canvas.restore()
+            val edgeFade = min(
+                ((d - margin) / fadeMargin).coerceIn(0f, 1f),
+                ((totalLen - margin - d) / fadeMargin).coerceIn(0f, 1f)
+            )
+            val distNorm = if (halfWave > 0f) (abs(d - centerD) / halfWave).coerceIn(0f, 1f) else 1f
+            val boost = if (distNorm < 1f) ((1.0 + cos(PI * distNorm)) * 0.5).toFloat() else 0f
+            val alpha = (((0.55f + 0.43f * boost) * edgeFade) * 255f).toInt().coerceIn(0, 255)
+            if (alpha > 4) {
+                val scale = 1f + 0.26f * boost
+                cache.chevronPaint.alpha = alpha
+                canvas.save()
+                canvas.translate(cache.pos[0], cache.pos[1])
+                canvas.rotate(angleDeg)
+                if (scale != 1f) canvas.scale(scale, scale)
+                canvas.drawPath(cache.chevronPath, cache.chevronPaint)
+                canvas.restore()
+            }
+        }
+        d += spacing
     }
 }
 
@@ -279,7 +341,7 @@ private class DirectedTrackCache {
     }
     val pulsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
+        strokeCap = Paint.Cap.BUTT
         strokeJoin = Paint.Join.ROUND
         color = android.graphics.Color.WHITE
     }

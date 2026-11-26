@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -377,12 +378,19 @@ fun MapStage(
     var inferCircle by remember { mutableStateOf<Circle?>(null) }
     /** 推断针本身：点地图改位置时要把它挪过去，不能重画整张图（会跳视野） */
     var inferMarker by remember { mutableStateOf<Marker?>(null) }
-    /** 叠加在地图上方的 Compose 有向轨迹覆盖层状态（缩放/拖拽时由 Projection 同步屏幕坐标） */
+    /** 叠加在地图上方的 Compose 有向轨迹覆盖层与置顶定位针状态（由 Projection 同步屏幕坐标） */
     val activeTrackLatLngs = remember { ArrayList<LatLng>() }
     val activeExcludeNodes = remember { ArrayList<ExcludeNodeSpec>() }
+    val pinGeoRef = remember { arrayOfNulls<LatLng>(1) }
     var overlayTrackPoints by remember { mutableStateOf<List<PointF>>(emptyList()) }
     var overlayTrackColor by remember { mutableStateOf(androidx.compose.ui.graphics.Color(0xFF00C46B)) }
     var overlayExcludeRects by remember { mutableStateOf<List<TrackExcludeRect>>(emptyList()) }
+    var pinScreenPt by remember { mutableStateOf<PointF?>(null) }
+    var pinBubbleOpen by remember(evidence?.targetKey, pin?.path, picking?.photoPath) {
+        mutableStateOf(false)
+    }
+    var pinBubbleTitle by remember { mutableStateOf("") }
+    var pinBubbleSnippet by remember { mutableStateOf("") }
     val latestMap = remember { arrayOfNulls<AMap>(1) }
     val trailStopStates = remember { ArrayList<TrailStopState>() }
     val trailLineStates = remember { ArrayList<TrailLineState>() }
@@ -413,14 +421,24 @@ fun MapStage(
     val stopMarkerPx = with(density) { STOP_MARKER_DP.dp.roundToPx() }
     val redPinWPx = with(density) { RED_PIN_W_DP.dp.roundToPx() }
     val redPinHPx = with(density) { RED_PIN_H_DP.dp.roundToPx() }
+    val composePinBmp = remember(redPinWPx, redPinHPx) {
+        redPinBitmap(redPinWPx, redPinHPx)?.asImageBitmap()
+    }
 
     fun syncOverlayProjection(map: AMap) {
+        val proj = runCatching { map.projection }.getOrNull()
+        val pGeo = pinGeoRef[0]
+        pinScreenPt = if (trail.none() && dots.isNullOrEmpty() && pGeo != null && proj != null) {
+            runCatching { proj.toScreenLocation(pGeo) }.getOrNull()
+                ?.let { PointF(it.x.toFloat(), it.y.toFloat()) }
+        } else null
+
         if (!trail.none() || hideRefs || activeTrackLatLngs.size < 2) {
             if (overlayTrackPoints.isNotEmpty()) overlayTrackPoints = emptyList()
             if (overlayExcludeRects.isNotEmpty()) overlayExcludeRects = emptyList()
             return
         }
-        val proj = runCatching { map.projection }.getOrNull() ?: return
+        if (proj == null) return
         val pts = projectLatLngTrack(activeTrackLatLngs, proj)
         if (pts.size < 2) {
             if (overlayTrackPoints.isNotEmpty()) overlayTrackPoints = emptyList()
@@ -459,6 +477,15 @@ fun MapStage(
         val g = Geo.wgs84ToGcj02(c)
         val llPos = LatLng(g.lat, g.lon)
         runCatching { m.position = llPos }
+        pinGeoRef[0] = llPos
+        val inf = evidence?.inferred
+        if (inf != null && inf.wgs == c) {
+            pinBubbleTitle = inf.title
+            pinBubbleSnippet = inf.snippet
+        } else {
+            pinBubbleTitle = "手动位置"
+            pinBubbleSnippet = Geo.format(c)
+        }
         val pinIdx = activeExcludeNodes.indexOfFirst { it.isPin }
         if (pinIdx >= 0) {
             activeExcludeNodes[pinIdx] = activeExcludeNodes[pinIdx].copy(pos = llPos)
@@ -1127,6 +1154,7 @@ fun MapStage(
                                     }
                                     activeTrackLatLngs.clear()
                                     activeExcludeNodes.clear()
+                                    pinGeoRef[0] = null
                                     trailStopStates.clear()
                                     trailLineStates.clear()
                                     inferCircle = null
@@ -1475,25 +1503,30 @@ fun MapStage(
                                                     )
                                                 }
                                                 map.setOnMapClickListener { latLng ->
+                                                    pinBubbleOpen = false
                                                     picking.onPoint(toWgs(latLng))
                                                 }
                                                 // 点到「建筑名 / 地点名」这类 POI 时，高德**不会**回调 onMapClick，
                                                 // 只回调 POI 点击 —— 不接这个监听，表现就是"点了没反应"。
                                                 // 低缩放级别下这些标签又大又密，所以感觉是"不放大就点不动"。
                                                 map.setOnPOIClickListener { poi ->
+                                                    pinBubbleOpen = false
                                                     poi?.coordinate?.let { picking.onPoint(toWgs(it)) }
                                                 }
                                             } else {
-                                                map.setOnMapClickListener(null)
+                                                map.setOnMapClickListener { pinBubbleOpen = false }
                                                 // 同一个 MapView 一直复用，POI 监听不清就会留着上一页的回调
                                                 map.setOnPOIClickListener(null)
                                             }
-                                            // 点缩略图 = 打开这张照片。返回 true 表示事件已被吃掉，
-                                            // 高德就不会再弹它自己的信息窗（那个窗会把缩略图顶掉）。
-                                            if (onOpenPhoto != null) {
-                                                map.setOnMarkerClickListener { marker ->
+                                            // 点红针切换内置 Compose 气泡（严格画在脉冲连线上方），点缩略图打开照片
+                                            map.setOnMarkerClickListener { marker ->
+                                                if (marker == inferMarker) {
+                                                    pinBubbleOpen = !pinBubbleOpen
+                                                    true
+                                                } else {
+                                                    pinBubbleOpen = false
                                                     val key = resolveTopMarkerKey(marker)
-                                                    if (key != null) {
+                                                    if (key != null && onOpenPhoto != null) {
                                                         onOpenPhoto.invoke(key)
                                                         true
                                                     } else {
@@ -1508,25 +1541,39 @@ fun MapStage(
                                             if (dragCb != null) {
                                                 map.setOnMarkerDragListener(
                                                     object : AMap.OnMarkerDragListener {
-                                                        override fun onMarkerDragStart(marker: Marker?) = Unit
-                                                        override fun onMarkerDrag(marker: Marker?) = Unit
+                                                        override fun onMarkerDragStart(marker: Marker?) {
+                                                            pinBubbleOpen = false
+                                                        }
+
+                                                        override fun onMarkerDrag(marker: Marker?) {
+                                                            val mp = marker?.position ?: return
+                                                            pinGeoRef[0] = mp
+                                                            val pinIdx = activeExcludeNodes.indexOfFirst { it.isPin }
+                                                            if (pinIdx >= 0) {
+                                                                activeExcludeNodes[pinIdx] = activeExcludeNodes[pinIdx].copy(pos = mp)
+                                                            }
+                                                            syncOverlayProjection(map)
+                                                        }
+
                                                         override fun onMarkerDragEnd(marker: Marker?) {
                                                             val mp = marker?.position ?: return
                                                             // 圈跟着针走，否则「针在新位置、圈还在老位置」
                                                             runCatching {
                                                                 inferCircle?.let { it.center = mp }
                                                             }
+                                                            pinGeoRef[0] = mp
+                                                            val wgs = Geo.gcj02ToWgs84(
+                                                                GeoPoint(mp.latitude, mp.longitude)
+                                                            )
+                                                            pinBubbleTitle = "手动位置"
+                                                            pinBubbleSnippet = Geo.format(wgs)
                                                             val pinIdx = activeExcludeNodes.indexOfFirst { it.isPin }
                                                             if (pinIdx >= 0) {
                                                                 activeExcludeNodes[pinIdx] = activeExcludeNodes[pinIdx].copy(pos = mp)
                                                             }
                                                             syncOverlayProjection(map)
                                                             // 地图上是 GCJ-02，写回 EXIF 要 WGS-84
-                                                            dragCb.invoke(
-                                                                Geo.gcj02ToWgs84(
-                                                                    GeoPoint(mp.latitude, mp.longitude)
-                                                                )
-                                                            )
+                                                            dragCb.invoke(wgs)
                                                         }
                                                     }
                                                 )
@@ -1590,10 +1637,12 @@ fun MapStage(
                                                 // 缩略图只留给参考照片 —— 它们才是判断依据。
                                                 // 目标定位针：比高德默认红针略大一点，固定置于最顶层以免被参考图/连线覆盖
                                                 val pinIcon = redPinIcon(redPinWPx, redPinHPx)
+                                                val bubbleTitle = if (inf != null && inf.wgs == drawAt) inf.title else "手动位置"
+                                                val bubbleSnippet = if (inf != null && inf.wgs == drawAt) inf.snippet else Geo.format(drawAt)
                                                 val mOpts = MarkerOptions()
                                                     .position(pos)
-                                                    .title(inf?.title ?: "手动选点")
-                                                    .snippet(inf?.snippet ?: Geo.format(drawAt))
+                                                    .title(bubbleTitle)
+                                                    .snippet(bubbleSnippet)
                                                     .draggable(picking != null || onInferredMoved != null)
                                                     .zIndex(10f)
                                                 if (pinIcon != null) {
@@ -1605,7 +1654,12 @@ fun MapStage(
                                                         )
                                                     )
                                                 }
-                                                inferMarker = map.addMarker(mOpts)
+                                                inferMarker = map.addMarker(mOpts)?.also { im ->
+                                                    runCatching { im.isInfoWindowEnable = false }
+                                                }
+                                                pinGeoRef[0] = pos
+                                                pinBubbleTitle = bubbleTitle
+                                                pinBubbleSnippet = bubbleSnippet
                                                 activeExcludeNodes.add(
                                                     ExcludeNodeSpec(
                                                         pos = pos,
@@ -1779,6 +1833,67 @@ fun MapStage(
                             excludeRects = overlayExcludeRects,
                             modifier = Modifier.fillMaxSize()
                         )
+                    }
+                    // ---- 定位针与简洁文本气泡层（严格绘制在脉冲有向线段上方） ----
+                    val activePinPt = pinScreenPt
+                    if (overlayReady && activePinPt != null && overlayTrackPoints.size >= 2) {
+                        composePinBmp?.let { pinImg ->
+                            Image(
+                                bitmap = pinImg,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .offset {
+                                        androidx.compose.ui.unit.IntOffset(
+                                            (activePinPt.x - redPinWPx * 0.5f).toInt(),
+                                            (activePinPt.y - redPinHPx * 0.94f).toInt()
+                                        )
+                                    }
+                                    .size(RED_PIN_W_DP.dp, RED_PIN_H_DP.dp)
+                            )
+                        }
+                    }
+                    if (overlayReady && activePinPt != null && pinBubbleOpen && pinBubbleTitle.isNotEmpty()) {
+                        var bubbleW by remember { mutableStateOf(0) }
+                        var bubbleH by remember { mutableStateOf(0) }
+                        val gapPx = with(density) { 6.dp.roundToPx() }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = appColors.surfaceCard,
+                            border = BorderStroke(0.5.dp, appColors.line),
+                            shadowElevation = 3.dp,
+                            modifier = Modifier
+                                .onSizeChanged {
+                                    bubbleW = it.width
+                                    bubbleH = it.height
+                                }
+                                .offset {
+                                    androidx.compose.ui.unit.IntOffset(
+                                        (activePinPt.x.toInt() - bubbleW / 2),
+                                        ((activePinPt.y - redPinHPx * 0.94f).toInt() - gapPx - bubbleH)
+                                    )
+                                }
+                                .clickable { pinBubbleOpen = false }
+                        ) {
+                            Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                Text(
+                                    pinBubbleTitle,
+                                    fontSize = AppText.Secondary,
+                                    lineHeight = AppText.SecondaryLine,
+                                    fontWeight = FontWeight.Medium,
+                                    color = appColors.text1,
+                                    maxLines = 1
+                                )
+                                if (pinBubbleSnippet.isNotEmpty()) {
+                                    Spacer(Modifier.height(1.dp))
+                                    Text(
+                                        pinBubbleSnippet,
+                                        style = AppTnum.micro,
+                                        color = appColors.text3,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                     // ---- 淡入遮罩 ----
                     // 盖一层极短的底色过渡罩，等首帧落地即快速淡掉。
@@ -2791,11 +2906,11 @@ private data class ExcludeNodeSpec(
     val isPin: Boolean = false
 )
 
+private val redPinBitmapCache = HashMap<String, Bitmap?>()
 private val redPinCache = HashMap<String, BitmapDescriptor?>()
 
-/** 高德风格红色定位针：比默认原生红针略饱满一点，带微白边与内圆孔，清晰又不抢缩略图焦点 */
-private fun redPinIcon(wPx: Int, hPx: Int): BitmapDescriptor? =
-    redPinCache.getOrPut("$wPx|$hPx") {
+private fun redPinBitmap(wPx: Int, hPx: Int): Bitmap? =
+    redPinBitmapCache.getOrPut("$wPx|$hPx") {
         runCatching {
             if (wPx <= 0 || hPx <= 0) return@runCatching null
             val out = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
@@ -2826,8 +2941,14 @@ private fun redPinIcon(wPx: Int, hPx: Int): BitmapDescriptor? =
             c.drawPath(pin, p)
             p.color = 0xFFFDFDFE.toInt()
             c.drawCircle(cx, topY, r * 0.36f, p)
-            BitmapDescriptorFactory.fromBitmap(out)
+            out
         }.getOrNull()
+    }
+
+/** 高德风格红色定位针：比默认原生红针略饱满一点，带微白边与内圆孔，清晰又不抢缩略图焦点 */
+private fun redPinIcon(wPx: Int, hPx: Int): BitmapDescriptor? =
+    redPinCache.getOrPut("$wPx|$hPx") {
+        redPinBitmap(wPx, hPx)?.let { runCatching { BitmapDescriptorFactory.fromBitmap(it) }.getOrNull() }
     }
 
 /**

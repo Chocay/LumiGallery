@@ -2,6 +2,7 @@ package com.alpher.phototime.location
 
 import android.app.Activity
 import android.content.Context
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import com.amap.api.maps.MapView
@@ -55,6 +56,8 @@ object MapCore {
     private var mapView: MapView? = null
     private var resumed = false
     private var host: Activity? = null
+    private var lastWidth = 0
+    private var lastHeight = 0
 
     /** 建过一次就失败了：不再反复尝试，避免「点一次崩一次」 */
     var broken: Boolean = false
@@ -114,8 +117,10 @@ object MapCore {
         // 而重建一个实例又要重新加载 so、重新建 GL 线程，得不偿失。
         // 宿主 Activity 被重建时 Context 确实旧了，但同一个 app、同一套主题，实际无碍。
         if (existing != null) {
-            // 先从上一个父容器摘干净，否则 Compose 重新挂载时会
-            // 因为 "already has a parent" 抛 IllegalStateException
+            // 跨页复用前必须先暂停再摘下：若上一页仍在转场未走 release，resumed 还是 true，
+            // 不先 pause 的话新页 attach 时 resume() 会被跳过，导致 GLSurfaceView 仍停在上一页尺寸，
+            // 底栏变矮后下方露出一条未重绘的黑色区域（虽能触摸却黑块）。
+            pause()
             detach(existing)
             host = activity
             return existing
@@ -141,13 +146,69 @@ object MapCore {
         host = activity
         resumed = false
         loadedOnce = false
+        lastWidth = 0
+        lastHeight = 0
+        installListeners(mv)
         detach(mv)
         return mv
     }
 
+    private fun installListeners(mv: MapView) {
+        mv.addOnAttachStateChangeListener(
+            object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    resume()
+                }
+
+                override fun onViewDetachedFromWindow(v: View) = Unit
+            }
+        )
+        mv.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            val w = right - left
+            val h = bottom - top
+            if (w <= 0 || h <= 0) return@addOnLayoutChangeListener
+            if (w == lastWidth && h == lastHeight) return@addOnLayoutChangeListener
+            val hadSize = lastWidth > 0 && lastHeight > 0
+            lastWidth = w
+            lastHeight = h
+            syncChildSurfaceSize(mv)
+            // 不同底栏高度的地图页切换后，AMap 内部 GLSurfaceView 在尺寸变大时偶发未重绑新视口；
+            // 在布局宽高落地后补一次轻量 pause+resume，强制把 GL 表面同步到当前容器大小。
+            if (hadSize && resumed && mv.isAttachedToWindow) {
+                mv.post {
+                    if (mv === mapView && mv.isAttachedToWindow && owner != null) {
+                        pause()
+                        resume()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun syncChildSurfaceSize(group: ViewGroup) {
+        for (i in 0 until group.childCount) {
+            val child = group.getChildAt(i)
+            val lp = child.layoutParams
+            if (lp == null || lp.width != ViewGroup.LayoutParams.MATCH_PARENT ||
+                lp.height != ViewGroup.LayoutParams.MATCH_PARENT
+            ) {
+                child.layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+            if (child is SurfaceView) {
+                runCatching { child.holder.setSizeFromLayout() }
+            }
+            child.requestLayout()
+            child.invalidate()
+            if (child is ViewGroup) syncChildSurfaceSize(child)
+        }
+    }
+
     fun resume() {
         val v = mapView ?: return
-        if (resumed) return
+        if (resumed || !v.isAttachedToWindow) return
         runCatching { v.onResume() }
         resumed = true
     }

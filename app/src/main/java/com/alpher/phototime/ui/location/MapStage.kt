@@ -779,21 +779,13 @@ fun MapStage(
                             if (mv == null) {
                                 FrameLayout(c)
                             } else {
-                                // 认领使用权：之后上一页被销毁时就不会再把它 pause 掉
-                                MapCore.claim(ownerToken, activity)
-                                // onResume 只能在**挂回窗口之后**调：之前调不会重建 GL 表面，
-                                // 从详情页返回时就是一张空白地图（路网、marker 全没有）。
-                                // 也不能放在 update 里 —— update 可能早于 attach，提前把
-                                // resumed 置 true，attach 时就不再 resume 了，一样白屏。
-                                mv.addOnAttachStateChangeListener(
-                                    object : android.view.View.OnAttachStateChangeListener {
-                                        override fun onViewAttachedToWindow(v: android.view.View) {
-                                            MapCore.resume()
-                                        }
-
-                                        override fun onViewDetachedFromWindow(v: android.view.View) = Unit
-                                    }
+                                mv.layoutParams = android.view.ViewGroup.LayoutParams(
+                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT
                                 )
+                                // 认领使用权：之后上一页被销毁时就不会再把它 pause 掉；
+                                // attach/layout 同步由 MapCore 单次挂监听统一负责，避免跨页重复叠监听。
+                                MapCore.claim(ownerToken, activity)
                                 step(prefs, "create:ok")
                                 mv
                             }

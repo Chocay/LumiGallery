@@ -30,6 +30,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -99,6 +100,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -312,7 +314,7 @@ fun PhotoViewer(
             cachedStatusBarPx = statusBarNowPx
         }
         val view = LocalView.current
-        DisposableEffect(fullscreen) {
+        LaunchedEffect(fullscreen) {
             val activity = generateSequence(view.context) { (it as? ContextWrapper)?.baseContext }
                 .filterIsInstance<Activity>()
                 .firstOrNull()
@@ -323,7 +325,6 @@ fun PhotoViewer(
                 if (fullscreen) controller.hide(WindowInsetsCompat.Type.statusBars())
                 else controller.show(WindowInsetsCompat.Type.statusBars())
             }
-            onDispose { }
         }
         DisposableEffect(Unit) {
             onDispose {
@@ -337,9 +338,10 @@ fun PhotoViewer(
         }
         val fsProgress by animateFloatAsState(
             targetValue = if (fullscreen) 1f else 0f,
-            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
             label = "viewerFullscreen"
         )
+        val stageBg = lerp(lightbox, Color.Black, fsProgress)
 
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val navBottomPx = with(density) { navBottom.toPx() }
@@ -362,15 +364,38 @@ fun PhotoViewer(
             sheetPx = sheetPx.coerceIn(minPx, maxPx)
         }
 
-        /** 松手或快速轻扫后吸到目标档位（最低 / 中 / 最高） */
-        fun snapSheet(velocityY: Float = 0f) {
+        fun snapSheetTo(goal: Float) {
             sheetJob?.cancel()
-            val goal = resolveSheetSnapTarget(sheetPx, velocityY, minPx, defaultPx, maxPx)
             sheetJob = scope.launch {
                 try {
                     animate(sheetPx, goal) { v, _ -> sheetPx = v }
                 } finally {
                     sheetJob = null
+                }
+            }
+        }
+
+        /** 松手或快速轻扫后吸到目标档位（最低 / 中 / 最高） */
+        fun snapSheet(velocityY: Float = 0f) {
+            snapSheetTo(resolveSheetSnapTarget(sheetPx, velocityY, minPx, defaultPx, maxPx))
+        }
+
+        // 缩放与抽屉联动：
+        // - 抽屉在中档默认位置时放大照片 → 自动收起抽屉吸附到底部；
+        // - 抽屉在底部或因全屏隐藏时缩小照片 → 自动将抽屉恢复到中部默认位置。
+        var wasZoomed by remember { mutableStateOf(false) }
+        LaunchedEffect(zoomed) {
+            if (zoomed == wasZoomed) return@LaunchedEffect
+            wasZoomed = zoomed
+            if (zoomed) {
+                if (!fullscreen && kotlin.math.abs(sheetPx - defaultPx) <= 36f) {
+                    snapSheetTo(minPx)
+                }
+            } else {
+                val atBottom = kotlin.math.abs(sheetPx - minPx) <= 36f
+                if (fullscreen || atBottom) {
+                    if (fullscreen) fullscreen = false
+                    snapSheetTo(defaultPx)
                 }
             }
         }
@@ -457,8 +482,8 @@ fun PhotoViewer(
         val floorPx = (fullPx - topBarPx - defaultPx).toInt().coerceAtLeast(1)
         val atPeek = !draggingSheetViaScroll && sheetPx <= minPx + 2f
 
-        Box(Modifier.fillMaxSize()) {
-            // ---- 图 / 视频（全屏时随 fsProgress 平滑铺满上下空间）----
+        Box(Modifier.fillMaxSize().background(stageBg)) {
+            // ---- 图 / 视频（全屏时随 fsProgress 平滑铺满上下空间，底色同步过渡到纯黑）----
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -466,7 +491,7 @@ fun PhotoViewer(
                         top = with(density) { (topBarPx * (1f - fsProgress)).toDp() },
                         bottom = with(density) { (sheetPx * (1f - fsProgress)).toDp() }
                     )
-                    .background(lightbox)
+                    .background(stageBg)
                     // 放大后的照片必须被裁在这块灯箱里，否则会画到顶栏和抽屉上
                     .clipToBounds()
             ) {
@@ -1104,16 +1129,27 @@ private fun PhotoPage(
                 modifier = Modifier
                     .fillMaxSize()
                     .onSizeChanged { box = it }
-                    // 单击全屏 / 双击放大或还原
+                    // 单击全屏 / 双击放大或还原：把双击等待窗口压到 190ms（默认 300ms 太拖沓），让单击全屏更跟手
                     .pointerInput(path) {
-                        detectTapGestures(
-                            onTap = { latestOnToggleFullscreen() },
-                            onDoubleTap = { pos ->
-                                val fill = fillFor(rotation)
-                                if (isAtFill()) animateZoomTo(fill * DOUBLE_TAP_ZOOM, pos)
-                                else animateZoomTo(fill, null)
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = true)
+                            val firstUp = waitForUpOrCancellation() ?: return@awaitEachGesture
+                            firstUp.consume()
+                            val secondDown = withTimeoutOrNull(190L) {
+                                awaitFirstDown(requireUnconsumed = true)
                             }
-                        )
+                            if (secondDown == null) {
+                                latestOnToggleFullscreen()
+                            } else {
+                                val secondUp = waitForUpOrCancellation()
+                                if (secondUp != null) {
+                                    secondUp.consume()
+                                    val fill = fillFor(rotation)
+                                    if (isAtFill()) animateZoomTo(fill * DOUBLE_TAP_ZOOM, secondDown.position)
+                                    else animateZoomTo(fill, null)
+                                }
+                            }
+                        }
                     }
                     // 手势在所有图形变换**之外**：pointerInput 拿到的是所在层的坐标系，
                     // 挂在旋转层里面时右拖会沿"旋转后的轴"走。

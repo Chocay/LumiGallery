@@ -2,11 +2,10 @@ package com.alpher.phototime.location
 
 import android.app.Activity
 import android.content.Context
-import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
-import com.amap.api.maps.MapView
 import com.amap.api.maps.MapsInitializer
+import com.amap.api.maps.TextureMapView
 
 /**
  * 进程内**唯一**的那个高德 MapView。
@@ -53,11 +52,9 @@ import com.amap.api.maps.MapsInitializer
  */
 object MapCore {
 
-    private var mapView: MapView? = null
+    private var mapView: TextureMapView? = null
     private var resumed = false
     private var host: Activity? = null
-    private var lastWidth = 0
-    private var lastHeight = 0
 
     /** 建过一次就失败了：不再反复尝试，避免「点一次崩一次」 */
     var broken: Boolean = false
@@ -72,7 +69,7 @@ object MapCore {
     var loadedOnce: Boolean = false
 
     /** 当前实例，可能为 null */
-    val current: MapView?
+    val current: TextureMapView?
         get() = mapView
 
     /** 用来判断某个 View 是不是当前这个实例 —— 释放之后不能再碰 AMap */
@@ -109,7 +106,7 @@ object MapCore {
      * 注意顺序：`updatePrivacyShow` / `updatePrivacyAgree` 必须在**创建之前**，
      * 且整个创建过程都可能抛（so 没加载、key 非法），异常交给调用方显示。
      */
-    fun obtain(ctx: Context, activity: Activity?): MapView? {
+    fun obtain(ctx: Context, activity: Activity?): TextureMapView? {
         if (broken) return null
 
         val existing = mapView
@@ -117,19 +114,20 @@ object MapCore {
         // 而重建一个实例又要重新加载 so、重新建 GL 线程，得不偿失。
         // 宿主 Activity 被重建时 Context 确实旧了，但同一个 app、同一套主题，实际无碍。
         if (existing != null) {
-            // 跨页复用前必须先暂停再摘下：若上一页仍在转场未走 release，resumed 还是 true，
-            // 不先 pause 的话新页 attach 时 resume() 会被跳过，导致 GLSurfaceView 仍停在上一页尺寸，
-            // 底栏变矮后下方露出一条未重绘的黑色区域（虽能触摸却黑块）。
+            // 跨页复用前先暂停并从原容器摘干净，确保重新挂载到新窗口后稳定恢复渲染
             pause()
             detach(existing)
             host = activity
             return existing
         }
-        var built: MapView? = null
+        var built: TextureMapView? = null
         val err = runCatching {
             MapsInitializer.updatePrivacyShow(ctx, true, true)
             MapsInitializer.updatePrivacyAgree(ctx, true)
-            val mv = MapView(ctx)
+            // 使用 TextureMapView 替代 SurfaceView 版 MapView：
+            // TextureView 参与应用正常 View/Compose 绘制树，跨不同底栏高度页面复用时
+            // 随容器高度变化即时重建视口，彻底消除 SurfaceView 视口错位黑块与 R 角裁切问题。
+            val mv = TextureMapView(ctx)
             built = mv
             mv.onCreate(null)
         }.exceptionOrNull()
@@ -146,14 +144,6 @@ object MapCore {
         host = activity
         resumed = false
         loadedOnce = false
-        lastWidth = 0
-        lastHeight = 0
-        installListeners(mv)
-        detach(mv)
-        return mv
-    }
-
-    private fun installListeners(mv: MapView) {
         mv.addOnAttachStateChangeListener(
             object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(v: View) {
@@ -163,47 +153,8 @@ object MapCore {
                 override fun onViewDetachedFromWindow(v: View) = Unit
             }
         )
-        mv.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
-            val w = right - left
-            val h = bottom - top
-            if (w <= 0 || h <= 0) return@addOnLayoutChangeListener
-            if (w == lastWidth && h == lastHeight) return@addOnLayoutChangeListener
-            val hadSize = lastWidth > 0 && lastHeight > 0
-            lastWidth = w
-            lastHeight = h
-            syncChildSurfaceSize(mv)
-            // 不同底栏高度的地图页切换后，AMap 内部 GLSurfaceView 在尺寸变大时偶发未重绑新视口；
-            // 在布局宽高落地后补一次轻量 pause+resume，强制把 GL 表面同步到当前容器大小。
-            if (hadSize && resumed && mv.isAttachedToWindow) {
-                mv.post {
-                    if (mv === mapView && mv.isAttachedToWindow && owner != null) {
-                        pause()
-                        resume()
-                    }
-                }
-            }
-        }
-    }
-
-    private fun syncChildSurfaceSize(group: ViewGroup) {
-        for (i in 0 until group.childCount) {
-            val child = group.getChildAt(i)
-            val lp = child.layoutParams
-            if (lp == null || lp.width != ViewGroup.LayoutParams.MATCH_PARENT ||
-                lp.height != ViewGroup.LayoutParams.MATCH_PARENT
-            ) {
-                child.layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-            }
-            if (child is SurfaceView) {
-                runCatching { child.holder.setSizeFromLayout() }
-            }
-            child.requestLayout()
-            child.invalidate()
-            if (child is ViewGroup) syncChildSurfaceSize(child)
-        }
+        detach(mv)
+        return mv
     }
 
     fun resume() {

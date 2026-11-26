@@ -98,7 +98,7 @@ import com.alpher.phototime.ui.theme.AppText
 import com.alpher.phototime.ui.theme.AppTnum
 import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
-import com.amap.api.maps.MapView
+import com.amap.api.maps.TextureMapView
 import com.amap.api.maps.model.BitmapDescriptor
 import com.amap.api.maps.model.BitmapDescriptorFactory
 import com.amap.api.maps.model.CameraPosition
@@ -798,7 +798,7 @@ fun MapStage(
                         update = { view ->
                             // 地图已经被释放/换掉之后，任何 AMap 调用都会落进原生层
                             if (!MapCore.isCurrent(view)) return@AndroidView
-                            val map: AMap = runCatching { (view as MapView).map }.getOrNull()
+                            val map: AMap = runCatching { (view as TextureMapView).map }.getOrNull()
                                 ?: return@AndroidView
                             // 已有位置（原图坐标 / 之前写过的）优先当视野中心：
                             // 从详情页直接进来时可能一张参考照片都没有，全靠这个点定位

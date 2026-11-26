@@ -68,14 +68,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -121,11 +117,17 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -1656,12 +1658,15 @@ private fun LocationCard(
                         }
                     }
                 ) { measurables, constraints ->
-                    val loose = constraints.copy(minWidth = 0, minHeight = 0)
-                    val probe = measurables.map { it.measure(loose) }
+                    // 通过 maxIntrinsicWidth 估算自然列宽，绝不提前 measure()，
+                    // 避免同一个 Measurable 被 measure 两次触发 IllegalStateException。
+                    val naturalWidths = IntArray(measurables.size) { i ->
+                        measurables[i].maxIntrinsicWidth(constraints.maxHeight)
+                    }
                     val targetWidths = computeFlexibleColumnWidths(
                         availWidth = constraints.maxWidth,
                         gap = gapPx,
-                        naturalWidths = IntArray(probe.size) { i -> probe[i].width }
+                        naturalWidths = naturalWidths
                     )
                     val placeables = measurables.mapIndexed { i, m ->
                         val w = targetWidths[i].coerceAtLeast(0)
@@ -1923,9 +1928,11 @@ private fun ParamCell(
 }
 
 /**
- * 统一的长按溢出提示容器：仅当内容实际发生视觉截断时启用整格（标签 + 值）长按弹出 tooltip。
+ * 统一的长按溢出提示容器：
+ * - 严格仅当文本实际出现省略号（`isLineEllipsized(0)`）时挂载长按手势，未省略格子完全不响应；
+ * - 使用原生 [Popup] 自主管理显隐，避免 Material3 TooltipBox 自带长按且关闭后状态锁死的问题，
+ *   点击外部关闭后可任意次再次长按弹出。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun OverflowTooltipCell(
     label: String,
@@ -1934,67 +1941,103 @@ private fun OverflowTooltipCell(
     content: @Composable (pressModifier: Modifier, onValueLayout: (TextLayoutResult) -> Unit) -> Unit
 ) {
     var truncated by remember(value) { mutableStateOf(false) }
-    val tip = rememberTooltipState()
-    val scope = rememberCoroutineScope()
-    var dismissJob by remember { mutableStateOf<Job?>(null) }
+    var visible by remember(value) { mutableStateOf(false) }
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
+        delay(3000)
+        visible = false
+    }
 
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(TIP_GAP),
-        tooltip = {
-            val colors = AppColor.colors
-            Surface(
-                shape = RoundedCornerShape(AppRadius.card),
-                color = colors.toastBg,
-                contentColor = colors.toastFg,
-                border = BorderStroke(
-                    width = 0.5.dp,
-                    color = if (colors.isDark) Color.White.copy(alpha = 0.14f)
-                    else Color.White.copy(alpha = 0.18f)
-                ),
-                shadowElevation = 10.dp,
-                modifier = Modifier.widthIn(min = 120.dp, max = 280.dp)
-            ) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Text(
-                        text = label,
-                        fontSize = AppText.Micro,
-                        lineHeight = AppText.MicroLine,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.toastFg.copy(alpha = 0.65f),
-                        maxLines = 1
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = value,
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
-                        style = AppTnum.secondary,
-                        color = colors.toastFg
+    val density = LocalDensity.current
+    val gapPx = with(density) { TIP_GAP.roundToPx() }
+    val marginPx = with(density) { 12.dp.roundToPx() }
+    val positionProvider = remember(gapPx, marginPx) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize
+            ): IntOffset {
+                val rawX = anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2
+                val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+                val x = rawX.coerceIn(marginPx, maxX)
+                val yAbove = anchorBounds.top - popupContentSize.height - gapPx
+                val y = if (yAbove >= marginPx) {
+                    yAbove
+                } else {
+                    (anchorBounds.bottom + gapPx).coerceAtMost(
+                        (windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(0)
                     )
                 }
+                return IntOffset(x, y)
             }
-        },
-        state = tip,
-        focusable = false,
-        // weight 必须挂在 TooltipBox 这一层：它内部的内容会套进一个 Box，
-        // 挂在里面的 Column 上就成了"非 Row 子项"的 weight，会被直接忽略（两列会塌成内容宽）
-        modifier = modifier
-    ) {
-        val pressModifier = Modifier.pointerInput(value, truncated) {
-            if (!truncated) return@pointerInput
-            detectTapGestures(
-                onLongPress = {
-                    dismissJob?.cancel()
-                    scope.launch { tip.show() }
-                    dismissJob = scope.launch {
-                        delay(2800)
-                        tip.dismiss()
-                    }
-                }
-            )
+        }
+    }
+
+    Box(modifier = modifier) {
+        val pressModifier = if (truncated) {
+            Modifier.pointerInput(value) {
+                detectTapGestures(onLongPress = { visible = true })
+            }
+        } else {
+            Modifier
         }
         content(pressModifier) { layout ->
-            truncated = layout.hasVisualOverflow
+            val ellipsized = layout.lineCount > 0 && layout.isLineEllipsized(0)
+            truncated = ellipsized
+            if (!ellipsized) visible = false
+        }
+
+        if (visible) {
+            Popup(
+                popupPositionProvider = positionProvider,
+                onDismissRequest = { visible = false },
+                properties = PopupProperties(
+                    focusable = false,
+                    dismissOnBackPress = true,
+                    dismissOnClickOutside = true
+                )
+            ) {
+                val colors = AppColor.colors
+                Surface(
+                    shape = RoundedCornerShape(AppRadius.card),
+                    color = colors.toastBg,
+                    contentColor = colors.toastFg,
+                    border = BorderStroke(
+                        width = 0.5.dp,
+                        color = if (colors.isDark) Color.White.copy(alpha = 0.14f)
+                        else Color.White.copy(alpha = 0.18f)
+                    ),
+                    shadowElevation = 10.dp,
+                    modifier = Modifier
+                        .widthIn(min = 120.dp, max = 280.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { visible = false }
+                        )
+                ) {
+                    Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Text(
+                            text = label,
+                            fontSize = AppText.Micro,
+                            lineHeight = AppText.MicroLine,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.toastFg.copy(alpha = 0.65f),
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = value,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
+                            style = AppTnum.secondary,
+                            color = colors.toastFg
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -1,0 +1,268 @@
+package com.alpher.phototime.media
+
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.provider.MediaStore
+import android.util.Log
+import com.alpher.phototime.model.Geo
+import com.alpher.phototime.model.GeoPoint
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * 写盘之后必须同步媒体库，否则相册看到的还是旧值。
+ *
+ * 两列各管一件事：
+ *  - DATE_TAKEN     ← EXIF 拍摄时间（视频则是 mvhd 的 creation_time），相册「拍摄时间」显示的就是它
+ *  - DATE_MODIFIED  ← 文件修改时间，**小米相册的时间线分组按它排**
+ *
+ * 照片在 `Images` 表，视频在 `Video` 表 —— 两个集合必须分开查，混在一起查不到。
+ *
+ * 顺序：库里已有记录就精确 update；没有就先触发扫描插入记录，再 update。
+ * 只 scanFile 不 update 是不行的 —— 扫描器会按自己的规则覆盖这几列。
+ */
+object MediaRefresh {
+
+    private const val TAG = "MediaRefresh"
+    private const val SCAN_WAIT_MS = 3000L
+    private const val QUERY_CHUNK = 400
+
+    private fun collection(video: Boolean): Uri =
+        if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+
+    /** 媒体库里现存的时间，单位毫秒 */
+    data class Stored(
+        val dateTaken: Long?,
+        val dateModified: Long?
+    )
+
+    /** 回读结果：两列各自是否真的落成了目标值 */
+    data class Outcome(
+        val takenOk: Boolean,
+        val modifiedOk: Boolean,
+        val stored: Stored?
+    )
+
+    private const val TAKEN_SLACK_MS = 1_500L
+
+    /**
+     * 按文件绝对路径批量读出媒体库里的时间。
+     * 一次查一批，避免逐张 query 把扫描拖慢。
+     *
+     * @param videoPaths 这批路径里哪些是视频（决定去 Images 还是 Video 表查）
+     */
+    fun loadAll(
+        ctx: Context,
+        paths: List<String>,
+        videoPaths: Collection<String> = emptyList()
+    ): Map<String, Stored> {
+        if (paths.isEmpty()) return emptyMap()
+        val videoSet = videoPaths.toHashSet()
+        val out = HashMap<String, Stored>(paths.size * 2)
+        val resolver = ctx.contentResolver
+        val proj = arrayOf(
+            MediaStore.MediaColumns.DATA,
+            MediaStore.MediaColumns.DATE_TAKEN,
+            MediaStore.MediaColumns.DATE_MODIFIED
+        )
+
+        paths.groupBy { it in videoSet }.forEach { (isVideo, group) ->
+            val col = collection(isVideo)
+            group.chunked(QUERY_CHUNK).forEach { chunk ->
+                val placeholders = chunk.joinToString(",") { "?" }
+                val sel = "${MediaStore.MediaColumns.DATA} IN ($placeholders)"
+                runCatching {
+                    resolver.query(col, proj, sel, chunk.toTypedArray(), null)?.use { c ->
+                        while (c.moveToNext()) {
+                            val path = c.getString(0) ?: continue
+                            out[path] = Stored(
+                                dateTaken = c.getLongOrNull(1),
+                                dateModified = c.getLongOrNull(2)
+                            )
+                        }
+                    }
+                }.onFailure { Log.w(TAG, "loadAll failed", it) }
+            }
+        }
+        return out
+    }
+
+    /**
+     * 把时间写回媒体库，并**回读确认**。
+     *
+     * 这一步以前是「update 完就不管了」，问题在于 MediaProvider 完全可能
+     * 返回 0 行（无权改、行不存在、ROM 拦截），相册于是继续显示旧时间，
+     * 而 app 这边以为成功了。现在：update → 回读 → 不一致就同步重扫再试一次。
+     *
+     * @param takenMillis    拍摄时间，null = 不改这一列
+     * @param modifiedMillis 修改时间（传文件 mtime 对应的毫秒），null = 不改
+     * @param video          走 Video 表还是 Images 表
+     */
+    fun refresh(
+        ctx: Context,
+        path: String,
+        takenMillis: Long?,
+        modifiedMillis: Long?,
+        video: Boolean = false
+    ): Outcome {
+        if (takenMillis == null && modifiedMillis == null) return Outcome(true, true, null)
+
+        var stored: Stored? = null
+        repeat(2) { attempt ->
+            var uri = findByPath(ctx, path, video)
+            if (uri == null) {
+                // 库里没这行（新导入 / 刚被移走），先扫出来
+                uri = scanBlocking(ctx, path)
+            }
+            if (uri == null) {
+                Log.w(TAG, "no media row for $path")
+                return@repeat
+            }
+
+            val cv = ContentValues()
+            if (takenMillis != null) cv.put(MediaStore.MediaColumns.DATE_TAKEN, takenMillis)
+            if (modifiedMillis != null) cv.put(MediaStore.MediaColumns.DATE_MODIFIED, modifiedMillis / 1000L)
+
+            val rows = runCatching { ctx.contentResolver.update(uri, cv, null, null) }.getOrDefault(0)
+            stored = storedOf(ctx, path, video)
+
+            val takenOk = takenMillis == null || nearMillis(stored?.dateTaken, takenMillis, TAKEN_SLACK_MS)
+            val modOk = modifiedMillis == null ||
+                nearSeconds(stored?.dateModified, modifiedMillis / 1000L)
+            if (takenOk && modOk) return Outcome(takenOk, modOk, stored)
+
+            Log.w(
+                TAG,
+                "update mismatch for $path (rows=$rows, want taken=$takenMillis mod=${modifiedMillis?.div(1000)}, " +
+                    "got taken=${stored?.dateTaken} mod=${stored?.dateModified})"
+            )
+            if (attempt == 0) {
+                // 第 2 轮：让系统扫描器按文件当前内容重算这两列，然后再覆盖一次
+                scanBlocking(ctx, path)
+            }
+        }
+
+        val takenOk = takenMillis == null || nearMillis(stored?.dateTaken, takenMillis, TAKEN_SLACK_MS)
+        val modOk = modifiedMillis == null || nearSeconds(stored?.dateModified, modifiedMillis / 1000L)
+        return Outcome(takenOk, modOk, stored)
+    }
+
+    /** 单张照片/视频在媒体库里的两列；没有记录返回 null */
+    @Suppress("DEPRECATION")
+    fun storedOf(ctx: Context, path: String, video: Boolean): Stored? = runCatching {
+        val col = collection(video)
+        val proj = arrayOf(
+            MediaStore.MediaColumns.DATE_TAKEN,
+            MediaStore.MediaColumns.DATE_MODIFIED
+        )
+        val sel = "${MediaStore.MediaColumns.DATA} = ?"
+        ctx.contentResolver.query(col, proj, sel, arrayOf(path), null)?.use { c ->
+            if (c.moveToFirst()) Stored(c.getLongOrNull(0), c.getLongOrNull(1)) else null
+        }
+    }.getOrNull()
+
+    /** 列名用字面量：`LATITUDE` / `LONGITUDE` 定义在 ImageColumns 而不是 MediaColumns，
+     *  且在 API 29 被标记废弃；字面量与数据库里的实际列名一致，跨版本都成立 */
+    private const val COL_LAT = "latitude"
+    private const val COL_LON = "longitude"
+
+    /**
+     * 把坐标同步进媒体库的 LATITUDE / LONGITUDE 两列，并回读确认。
+     *
+     * 这两列是 API 1 就有的老字段，官方标了废弃但各家 ROM 仍然靠它给照片做地图聚合
+     * —— 文件里写好了 EXIF 而库里没更新，会出现「文件里有位置、相册地图上没有」。
+     *
+     * 直接 update 比 `scanFile` 快得多（扫描是异步的，几百张会拖上几分钟），
+     * 代价是个别 ROM 会忽略这次 update，所以必须回读，读不回来就如实报否。
+     */
+    fun updateGps(ctx: Context, path: String, geo: GeoPoint, video: Boolean = false): Boolean {
+        val uri = findByPath(ctx, path, video) ?: scanBlocking(ctx, path) ?: return false
+        val cv = ContentValues().apply {
+            put(COL_LAT, geo.lat)
+            put(COL_LON, geo.lon)
+        }
+        runCatching { ctx.contentResolver.update(uri, cv, null, null) }.getOrDefault(0)
+        return storedGps(ctx, path, video)?.let {
+            Geo.distanceMeters(it, geo) < 5.0
+        } ?: false
+    }
+
+    /**
+     * 把媒体库里的坐标**清空**（`latitude` / `longitude` 置 NULL）。
+     *
+     * 和 [updateGps] 是配对的：文件里删了 EXIF 而库里还留着两列，
+     * 系统相册的地图聚合仍然会把这张算在那个位置上 —— 只删一半等于没删。
+     *
+     * 库里没有这条记录也算成功：本来就没有可清的东西。
+     */
+    @Suppress("DEPRECATION")
+    fun clearGps(ctx: Context, path: String, video: Boolean = false): Boolean {
+        val uri = findByPath(ctx, path, video) ?: return true
+        val cv = ContentValues().apply {
+            putNull(COL_LAT)
+            putNull(COL_LON)
+        }
+        runCatching { ctx.contentResolver.update(uri, cv, null, null) }.getOrDefault(0)
+        return storedGps(ctx, path, video) == null
+    }
+
+    /** 媒体库里现存的坐标；没有记录或没写返回 null */
+    fun storedGps(ctx: Context, path: String, video: Boolean = false): GeoPoint? = runCatching {
+        val proj = arrayOf(COL_LAT, COL_LON)
+        val sel = "${MediaStore.MediaColumns.DATA} = ?"
+        ctx.contentResolver.query(collection(video), proj, sel, arrayOf(path), null)?.use { c ->
+            if (!c.moveToFirst() || c.isNull(0) || c.isNull(1)) return@use null
+            GeoPoint(c.getDouble(0), c.getDouble(1)).takeIf { it.isValid }
+        }
+    }.getOrNull()
+
+    /** DATE_TAKEN 各家实现精度不同（有的按秒截断），留 1.5 秒余量 */
+    private fun nearMillis(got: Long?, want: Long, slack: Long = 1_500L): Boolean =
+        got != null && kotlin.math.abs(got - want) <= slack
+
+    private fun nearSeconds(got: Long?, want: Long): Boolean =
+        got != null && kotlin.math.abs(got - want) <= 1L
+
+    /** 触发扫描并等待回调，拿到新插入记录的 uri；超时返回 null */
+    private fun scanBlocking(ctx: Context, path: String): Uri? {
+        // 回调在 binder 线程，用原子引用避免可见性问题
+        val found = java.util.concurrent.atomic.AtomicReference<Uri?>(null)
+        val latch = CountDownLatch(1)
+        runCatching {
+            MediaScannerConnection.scanFile(ctx, arrayOf(path), null) { _, uri ->
+                if (uri != null) found.set(uri)
+                latch.countDown()
+            }
+        }.onFailure { Log.w(TAG, "scanFile failed: $path", it) }
+
+        runCatching { latch.await(SCAN_WAIT_MS, TimeUnit.MILLISECONDS) }
+        return found.get() ?: run {
+            // 扫描回调没等到（超时或没回调），两张表都试一下
+            findByPath(ctx, path, false) ?: findByPath(ctx, path, true)
+        }
+    }
+
+    /** 给重命名用：按旧路径找媒体行；媒体库里没有返回 null */
+    fun findUri(ctx: Context, path: String, video: Boolean): Uri? = findByPath(ctx, path, video)
+
+    /** 给重命名用：同步扫一次，拿到新路径那一行（最多等 3 秒） */
+    fun rescan(ctx: Context, path: String): Uri? = scanBlocking(ctx, path)
+
+    @Suppress("DEPRECATION")
+    private fun findByPath(ctx: Context, path: String, video: Boolean): Uri? {        val col = collection(video)
+        return runCatching {
+            val proj = arrayOf(MediaStore.MediaColumns._ID)
+            val sel = "${MediaStore.MediaColumns.DATA} = ?"
+            ctx.contentResolver.query(col, proj, sel, arrayOf(path), null)?.use { c ->
+                if (c.moveToFirst()) ContentUris.withAppendedId(col, c.getLong(0)) else null
+            }
+        }.getOrNull()
+    }
+
+    private fun android.database.Cursor.getLongOrNull(idx: Int): Long? =
+        if (isNull(idx)) null else getLong(idx).takeIf { it > 0L }
+}

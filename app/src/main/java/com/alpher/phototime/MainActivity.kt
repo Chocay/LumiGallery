@@ -7,8 +7,8 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -17,8 +17,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
-import com.alpher.phototime.ui.AppScreen
-import com.alpher.phototime.ui.AppTheme
+import com.alpher.phototime.diag.CrashLog
+import com.alpher.phototime.location.MapCore
+import com.alpher.phototime.media.ImageLoader
+import com.alpher.phototime.ui.screens.AppScreen
+import com.alpher.phototime.ui.theme.AppTheme
 
 class MainActivity : ComponentActivity() {
 

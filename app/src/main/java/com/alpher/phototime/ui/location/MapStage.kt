@@ -309,13 +309,13 @@ fun MapStage(
         // TextureMapView 参与 Compose 正常绘制树，不再需要像 SurfaceView 那样遮挡 1.2s 等首帧：
         // 只保留极短过渡等待即可及时露出底图与渐进加载的足迹图层。
         var waited = 0L
-        val maxWaitMs = if (MapCore.loadedOnce) 90L else 240L
+        val maxWaitMs = if (MapCore.loadedOnce) 60L else 140L
         while (waited < maxWaitMs) {
             if (loaded) break
-            delay(45L)
-            waited += 45L
+            delay(35L)
+            waited += 35L
         }
-        coverAlpha.animateTo(0f, tween(160, easing = LinearEasing))
+        coverAlpha.animateTo(0f, tween(140, easing = LinearEasing))
         covered = false
     }
 
@@ -374,22 +374,27 @@ fun MapStage(
     var inferCircle by remember { mutableStateOf<Circle?>(null) }
     /** 推断针本身：点地图改位置时要把它挪过去，不能重画整张图（会跳视野） */
     var inferMarker by remember { mutableStateOf<Marker?>(null) }
-    /** 随地图缩放动态分布的方向尖角标记集合（支持双点插值走廊与停留簇多段时序连线） */
+    /** 随地图缩放动态分布的方向尖角标记集合（支持走廊、停留簇以及地图足迹的时序方向流） */
     val activeCorridorSpecs = remember { ArrayList<CorridorSpec>() }
     val corridorSegments = remember { ArrayList<CorridorSegmentState>() }
     val corridorTargetRef = remember { arrayOfNulls<LatLng>(1) }
     val lastChevronZoom = remember { FloatArray(1) { Float.NaN } }
     val latestMap = remember { arrayOfNulls<AMap>(1) }
     val chevronPhase = remember { FloatArray(1) { 0f } }
-    // 参考照片先按同一片区域合并：同一地点几十张时，各画一个缩略图只会互相盖住
-    val refClusters = remember(evidence) {
-        clusterRefs(evidence?.refs ?: emptyList())
+    val trailStopStates = remember { ArrayList<TrailStopState>() }
+    val currentTrailStopDp = remember { IntArray(1) { 14 } }
+    var clusterCellMeters by remember(evidence?.targetKey, pin?.path, picking?.photoPath) {
+        mutableStateOf(30.0)
     }
-    val contextRefClusters = remember(evidence) {
-        clusterRefs(evidence?.contextRefs ?: emptyList())
+    // 参考照片按当前缩放比例尺自适应合并：远景维持 30 米防重叠，持续放大到街景/8米级时逐步拆分成单张
+    val refClusters = remember(evidence, clusterCellMeters) {
+        clusterRefs(evidence?.refs ?: emptyList(), cellMeters = clusterCellMeters)
     }
-    val pinNearbyClusters = remember(pin?.nearby) {
-        clusterRefs(pin?.nearby ?: emptyList())
+    val contextRefClusters = remember(evidence, clusterCellMeters) {
+        clusterRefs(evidence?.contextRefs ?: emptyList(), cellMeters = clusterCellMeters)
+    }
+    val pinNearbyClusters = remember(pin?.nearby, clusterCellMeters) {
+        clusterRefs(pin?.nearby ?: emptyList(), cellMeters = clusterCellMeters)
     }
     // 上一次画图时的「指纹」。缩略图到齐后要重画一遍（针换成图），
     // 又不能让每次重组都重画 —— 那会把用户的平移和缩放拽回初始视野。
@@ -457,7 +462,14 @@ fun MapStage(
         corridorSegments.clear()
         if (activeCorridorSpecs.isEmpty()) return
         val proj = runCatching { map.projection }.getOrNull() ?: return
+        var budget = if (activeCorridorSpecs.any { it.style == ChevronStyle.TRAIL_SOLID || it.style == ChevronStyle.TRAIL_BROKEN }) {
+            120
+        } else {
+            Int.MAX_VALUE
+        }
         for (spec in activeCorridorSpecs) {
+            if (budget <= 0) break
+            val isTrailSpec = spec.style == ChevronStyle.TRAIL_SOLID || spec.style == ChevronStyle.TRAIL_BROKEN
             val pa = runCatching { proj.toScreenLocation(spec.from) }.getOrNull() ?: continue
             val pz = runCatching { proj.toScreenLocation(spec.to) }.getOrNull() ?: continue
             val dx = (pz.x - pa.x).toFloat()
@@ -465,9 +477,12 @@ fun MapStage(
             val distPx = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
             if (distPx < chevronEndMarginPx * 2f + 16f) continue
             val usablePx = distPx - chevronEndMarginPx * 2f
-            val count = (usablePx / chevronGapPx).toInt().coerceIn(2, 8)
+            val count = (usablePx / chevronGapPx).toInt()
+                .coerceIn(if (isTrailSpec) 1 else 2, if (isTrailSpec) 4 else 8)
+                .coerceAtMost(budget)
+            if (count <= 0) continue
             val angleDeg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
-            val desc = arrowMarkerIcon(spec.kind, arrowPx, angleDeg) ?: continue
+            val desc = arrowMarkerIcon(spec.style, arrowPx, angleDeg) ?: continue
             val list = ArrayList<Marker>(count)
             repeat(count) {
                 map.addMarker(
@@ -482,6 +497,7 @@ fun MapStage(
                     list.add(m)
                 }
             }
+            budget -= list.size
             corridorSegments.add(CorridorSegmentState(spec, list))
         }
         updateCorridorChevronFrame(map, chevronPhase[0])
@@ -492,18 +508,20 @@ fun MapStage(
     val isDarkMap = AppColor.colors.isDark
     val pickPoint = picked
 
-    // 沿有向连线持续流动的动态尖角动画：仅在走廊或停留簇连线可见且地图就绪时驱动
+    // 沿有向连线持续流动的动态尖角动画：支持走廊、停留簇及地图足迹连线
     LaunchedEffect(
         settled,
         hideRefs,
+        trail?.photos?.size,
         evidence?.targetKey,
         evidence?.corridor?.from,
         evidence?.corridor?.to,
         evidence?.corridor?.kind,
         evidence?.refs?.size
     ) {
-        val hasDirectedLines = evidence?.corridor != null || (evidence?.refs?.size ?: 0) >= 2
-        if (!settled || hideRefs || !hasDirectedLines) return@LaunchedEffect
+        val hasDirectedLines = !trail.none() ||
+            (!hideRefs && (evidence?.corridor != null || (evidence?.refs?.size ?: 0) >= 2))
+        if (!settled || !hasDirectedLines) return@LaunchedEffect
         var lastNs = 0L
         while (true) {
             withFrameNanos { now ->
@@ -513,7 +531,7 @@ fun MapStage(
                 }
                 lastNs = now
                 latestMap[0]?.let { m ->
-                    if (activeCorridorSpecs.isNotEmpty()) {
+                    if (corridorSegments.isNotEmpty()) {
                         updateCorridorChevronFrame(m, chevronPhase[0])
                     }
                 }
@@ -840,6 +858,7 @@ fun MapStage(
                                 append(if (picking?.current == null) "none" else "has").append('|')
                                 append(if (hideRefs) "hide" else "show").append('|')
                                 append(thumbs.size).append('|')
+                                append(if (trail.none()) clusterCellMeters else 0.0).append('|')
                                 append(picked?.toString() ?: "-")
                                 // 图层就绪前后各画一遍：转场先铺基础图，停稳后再上线点
                                 append(if (overlayReady) "|R" else "|P")
@@ -864,19 +883,46 @@ fun MapStage(
                                         MapCameraMemo.center != null
                                     if (restored) {
                                         runCatching {
-                                            map.moveCamera(
-                                                CameraUpdateFactory.newLatLngZoom(
-                                                    MapCameraMemo.center!!,
-                                                    MapCameraMemo.zoom
+                                            val curCam = map.cameraPosition
+                                            val memoCenter = MapCameraMemo.center!!
+                                            if (curCam == null ||
+                                                curCam.target != memoCenter ||
+                                                kotlin.math.abs(curCam.zoom - MapCameraMemo.zoom) > 0.01f
+                                            ) {
+                                                map.moveCamera(
+                                                    CameraUpdateFactory.newLatLngZoom(
+                                                        memoCenter,
+                                                        MapCameraMemo.zoom
+                                                    )
                                                 )
-                                            )
+                                            }
                                         }
                                     }
-                                    // 每次停手记一份，供下次回来复原
+                                    fun syncTrailStopIconsForZoom(zoom: Float) {
+                                        if (trailStopStates.isEmpty()) return
+                                        val nextDp = trailStopDpForZoom(zoom)
+                                        if (nextDp == currentTrailStopDp[0]) return
+                                        currentTrailStopDp[0] = nextDp
+                                        val nextPx = with(density) { nextDp.dp.roundToPx() }
+                                        val showCount = nextDp >= 18
+                                        trailStopStates.forEach { st ->
+                                            stopMarkerIcon(st.color, st.count, nextPx, showCount)?.let { desc ->
+                                                runCatching { st.marker.setIcon(desc) }
+                                            }
+                                            markerInfos[st.marker]?.let { info ->
+                                                markerInfos[st.marker] = info.copy(
+                                                    widthPx = nextPx.toFloat(),
+                                                    heightPx = nextPx.toFloat()
+                                                )
+                                            }
+                                        }
+                                    }
+                                    // 每次停手记一份，供下次回来复原；同步处理缩放相关的停留点大小与参考图网格拆分
                                     map.setOnCameraChangeListener(
                                         object : AMap.OnCameraChangeListener {
                                             override fun onCameraChange(p: CameraPosition?) {
                                                 val z = p?.zoom ?: return
+                                                syncTrailStopIconsForZoom(z)
                                                 if (activeCorridorSpecs.isNotEmpty() &&
                                                     (lastChevronZoom[0].isNaN() || kotlin.math.abs(z - lastChevronZoom[0]) >= 0.35f)
                                                 ) {
@@ -890,6 +936,16 @@ fun MapStage(
                                                 MapCameraMemo.key = camKey
                                                 MapCameraMemo.center = c.target
                                                 MapCameraMemo.zoom = c.zoom
+                                                syncTrailStopIconsForZoom(c.zoom)
+                                                if (trail.none()) {
+                                                    val nextCell = clusterCellMetersForScale(
+                                                        runCatching { map.scalePerPixel }.getOrNull(),
+                                                        markerPx
+                                                    )
+                                                    if (nextCell != clusterCellMeters) {
+                                                        clusterCellMeters = nextCell
+                                                    }
+                                                }
                                                 if (activeCorridorSpecs.isNotEmpty()) {
                                                     lastChevronZoom[0] = c.zoom
                                                     refreshCorridorChevrons(map)
@@ -954,6 +1010,7 @@ fun MapStage(
                                     }
                                     corridorSegments.clear()
                                     activeCorridorSpecs.clear()
+                                    trailStopStates.clear()
                                     corridorTargetRef[0] = null
                                     lastChevronZoom[0] = Float.NaN
                                     inferCircle = null
@@ -1012,81 +1069,79 @@ fun MapStage(
                                             growJob?.cancel()
                                             growJob = null
 
-                                            // 相邻的连续段**合并成一条折线**再画。
-                                            // 一段一次 addPolyline 是跨 JNI 的：几百张照片就是几百段，
-                                            // 合并后通常只剩几条（连续/中断各若干串）。
-                                            val solidRuns = ArrayList<MutableList<LatLng>>()
-                                            val brokenRuns = ArrayList<MutableList<LatLng>>()
-                                            fun push(runs: ArrayList<MutableList<LatLng>>, a: LatLng, z: LatLng) {
-                                                val cur = runs.lastOrNull()
+                                            // 按时间先后合并连续/断开段，保留严格时序以实现连续插值动画与流向箭头
+                                            val legs = trail?.legs.orEmpty()
+                                            val runSpecs = ArrayList<TrailRunBuilder>()
+                                            legs.forEach { leg ->
+                                                val a = ll(leg.from.wgs)
+                                                val z = ll(leg.to.wgs)
+                                                val segW = kotlin.math.sqrt(leg.meters.coerceAtLeast(20.0))
+                                                val cur = runSpecs.lastOrNull()
                                                 if (cur != null &&
-                                                    cur.last().latitude == a.latitude &&
-                                                    cur.last().longitude == a.longitude
+                                                    cur.continuous == leg.continuous &&
+                                                    cur.pts.last().latitude == a.latitude &&
+                                                    cur.pts.last().longitude == a.longitude
                                                 ) {
-                                                    cur.add(z)
+                                                    cur.pts.add(z)
+                                                    cur.segWeights.add(segW)
                                                 } else {
-                                                    runs.add(mutableListOf(a, z))
+                                                    runSpecs.add(
+                                                        TrailRunBuilder(
+                                                            continuous = leg.continuous,
+                                                            pts = mutableListOf(a, z),
+                                                            segWeights = mutableListOf(segW)
+                                                        )
+                                                    )
                                                 }
-                                            }
-                                            trail?.legs?.forEach { leg ->
-                                                push(
-                                                    if (leg.continuous) solidRuns else brokenRuns,
-                                                    ll(leg.from.wgs),
-                                                    ll(leg.to.wgs)
+                                                activeCorridorSpecs.add(
+                                                    CorridorSpec(
+                                                        a,
+                                                        z,
+                                                        if (leg.continuous) ChevronStyle.TRAIL_SOLID else ChevronStyle.TRAIL_BROKEN
+                                                    )
                                                 )
                                             }
-                                            // 线与停留点按时间顺序同步"长"出来：
-                                            // 统一由单个协程推进所有分段与停留点，避免多段互相 cancel 或一次 addMarker 阻塞首帧。
-                                            val grow = !grewOnce
-                                            val animatedRuns = ArrayList<TrailGrowRun>()
-                                            fun drawRun(
-                                                pts: List<LatLng>,
-                                                color: Int,
-                                                width: Float,
-                                                dotted: Boolean,
-                                                haloColor: Int? = null
-                                            ) {
-                                                if (pts.size < 2) return
-                                                val animateThis = grow && pts.size > 4
-                                                val initCount = if (animateThis) 2 else pts.size
-                                                val head = ArrayList(pts.subList(0, initCount))
-                                                val halo = if (haloColor != null) {
-                                                    map.addPolyline(
-                                                        PolylineOptions().addAll(head)
-                                                            .color(haloColor)
-                                                            .width(trailHaloPx)
-                                                            .lineCapType(PolylineOptions.LineCapType.LineCapRound)
-                                                            .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
-                                                            .zIndex(0.2f)
-                                                    )
-                                                } else null
-                                                val opts = PolylineOptions().addAll(head)
-                                                    .color(color)
-                                                    .width(width)
-                                                    .lineCapType(PolylineOptions.LineCapType.LineCapRound)
-                                                    .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
-                                                    .zIndex(if (dotted) 0.3f else 0.4f)
-                                                if (dotted) {
-                                                    opts.setDottedLine(true)
-                                                        .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_CIRCLE)
-                                                }
-                                                val poly = map.addPolyline(opts)
-                                                if (animateThis) {
-                                                    animatedRuns.add(TrailGrowRun(pts, poly, halo, initCount))
-                                                }
-                                            }
-                                            solidRuns.forEach { drawRun(it, LEG_SOLID, trailSolidPx, false, LEG_SOLID_HALO) }
-                                            brokenRuns.forEach { drawRun(it, LEG_BROKEN, trailBrokenPx, true) }
 
-                                            fun addStopMarker(i: Int, st: TrailTrack.Stop) {
+                                            // 计算每段顶点和各停留点在全局时间线 [0f, 1f] 上的归一化进度
+                                            val totalW = runSpecs.sumOf { it.segWeights.sum() }.coerceAtLeast(1.0)
+                                            var accW = 0.0
+                                            val vertTimelines = ArrayList<FloatArray>(runSpecs.size)
+                                            for (spec in runSpecs) {
+                                                val vt = FloatArray(spec.pts.size)
+                                                vt[0] = (accW / totalW).toFloat().coerceIn(0f, 1f)
+                                                for (k in spec.segWeights.indices) {
+                                                    accW += spec.segWeights[k]
+                                                    vt[k + 1] = (accW / totalW).toFloat().coerceIn(0f, 1f)
+                                                }
+                                                vertTimelines.add(vt)
+                                            }
+                                            val photoTriggerT = HashMap<String, Float>(legs.size * 2 + 2)
+                                            accW = 0.0
+                                            for (leg in legs) {
+                                                val t0 = (accW / totalW).toFloat().coerceIn(0f, 1f)
+                                                accW += kotlin.math.sqrt(leg.meters.coerceAtLeast(20.0))
+                                                val t1 = (accW / totalW).toFloat().coerceIn(0f, 1f)
+                                                photoTriggerT.putIfAbsent(leg.from.key, t0)
+                                                photoTriggerT.putIfAbsent(leg.to.key, t1)
+                                            }
+
+                                            val grow = !grewOnce
+                                            val initZoom = map.cameraPosition?.zoom ?: 10f
+                                            val initStopDp = trailStopDpForZoom(initZoom)
+                                            currentTrailStopDp[0] = initStopDp
+                                            val initStopPx = with(density) { initStopDp.dp.roundToPx() }
+                                            val initShowCount = initStopDp >= 18
+
+                                            fun addStopMarker(i: Int, st: TrailTrack.Stop, alpha: Float): Marker? {
                                                 val pos = ll(st.wgs)
-                                                // 首尾用不同颜色：一眼看出从哪开始、在哪结束
                                                 val color = when {
                                                     stops.size == 1 -> STOP_MID
                                                     i == 0 -> STOP_START
                                                     i == stops.lastIndex -> STOP_END
                                                     else -> STOP_MID
                                                 }
+                                                val curDp = currentTrailStopDp[0]
+                                                val curPx = with(density) { curDp.dp.roundToPx() }
                                                 val first = st.photos.first()
                                                 val z = (if (i == 0 || i == stops.lastIndex) 2f else 1f) + i * 0.001f
                                                 val opts = MarkerOptions()
@@ -1094,11 +1149,13 @@ fun MapStage(
                                                     .title("${i + 1}. ${TrailTrack.caption(st)}")
                                                     .snippet(first.name)
                                                     .zIndex(z)
+                                                    .alpha(alpha)
                                                     .anchor(0.5f, 0.5f)
                                                 stopMarkerIcon(
                                                     color,
                                                     st.photos.size,
-                                                    stopMarkerPx
+                                                    curPx,
+                                                    showCount = curDp >= 18
                                                 )?.let { opts.icon(it) }
                                                 val m = map.addMarker(opts)
                                                 if (m != null) {
@@ -1110,56 +1167,159 @@ fun MapStage(
                                                         position = pos,
                                                         zIndex = z,
                                                         order = markerOrder++,
-                                                        widthPx = stopMarkerPx.toFloat(),
-                                                        heightPx = stopMarkerPx.toFloat(),
+                                                        widthPx = curPx.toFloat(),
+                                                        heightPx = curPx.toFloat(),
                                                         anchorY = 0.5f
+                                                    )
+                                                    trailStopStates.add(TrailStopState(m, color, st.photos.size))
+                                                }
+                                                return m
+                                            }
+
+                                            val animatedRuns = ArrayList<TrailGrowRun>(runSpecs.size)
+                                            runSpecs.forEachIndexed { idx, spec ->
+                                                val pts = spec.pts
+                                                if (pts.size < 2) return@forEachIndexed
+                                                val initPts = if (grow) listOf(pts[0], pts[0]) else ArrayList(pts)
+                                                val color = if (spec.continuous) LEG_SOLID else LEG_BROKEN
+                                                val width = if (spec.continuous) trailSolidPx else trailBrokenPx
+                                                val halo = if (spec.continuous) {
+                                                    map.addPolyline(
+                                                        PolylineOptions().addAll(initPts)
+                                                            .color(LEG_SOLID_HALO)
+                                                            .width(trailHaloPx)
+                                                            .lineCapType(PolylineOptions.LineCapType.LineCapRound)
+                                                            .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
+                                                            .visible(!grow)
+                                                            .zIndex(0.2f)
+                                                    )
+                                                } else null
+                                                val opts = PolylineOptions().addAll(initPts)
+                                                    .color(color)
+                                                    .width(width)
+                                                    .lineCapType(PolylineOptions.LineCapType.LineCapRound)
+                                                    .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
+                                                    .visible(!grow)
+                                                    .zIndex(if (spec.continuous) 0.4f else 0.3f)
+                                                if (!spec.continuous) {
+                                                    opts.setDottedLine(true)
+                                                        .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_CIRCLE)
+                                                }
+                                                val poly = map.addPolyline(opts)
+                                                if (grow) {
+                                                    animatedRuns.add(
+                                                        TrailGrowRun(
+                                                            pts = pts,
+                                                            vertT = vertTimelines[idx],
+                                                            poly = poly,
+                                                            halo = halo
+                                                        )
                                                     )
                                                 }
                                             }
 
-                                            val animateStops = grow && stops.size > 3
-                                            val steps = 10
-                                            var drawnStops = if (animateStops) {
-                                                (stops.size / steps).coerceAtLeast(1)
-                                            } else {
-                                                stops.size
-                                            }
-                                            for (i in 0 until drawnStops) {
-                                                addStopMarker(i, stops[i])
-                                            }
-                                            if (grow && (animatedRuns.isNotEmpty() || drawnStops < stops.size)) {
-                                                growJob = scope.launch {
-                                                    for (stepIdx in 1..steps) {
-                                                        delay(40L)
-                                                        for (run in animatedRuns) {
-                                                            val nextCount = if (stepIdx == steps) {
-                                                                run.pts.size
-                                                            } else {
-                                                                (run.pts.size * stepIdx / steps).coerceIn(2, run.pts.size)
-                                                            }
-                                                            if (nextCount > run.drawnCount) {
-                                                                val subPts = ArrayList(run.pts.subList(0, nextCount))
-                                                                runCatching {
-                                                                    run.halo?.points = subPts
-                                                                    run.poly.points = subPts
-                                                                }
-                                                                run.drawnCount = nextCount
-                                                            }
-                                                        }
-                                                        if (drawnStops < stops.size) {
-                                                            val nextStops = if (stepIdx == steps) {
-                                                                stops.size
-                                                            } else {
-                                                                (stops.size * (stepIdx + 1) / (steps + 1))
-                                                                    .coerceIn(drawnStops, stops.size)
-                                                            }
-                                                            for (i in drawnStops until nextStops) {
-                                                                addStopMarker(i, stops[i])
-                                                            }
-                                                            drawnStops = nextStops
-                                                        }
+                                            if (grow && (animatedRuns.isNotEmpty() || stops.isNotEmpty())) {
+                                                val stopTriggers = FloatArray(stops.size) { i ->
+                                                    if (i == 0) 0f
+                                                    else stops[i].photos.mapNotNull { photoTriggerT[it.key] }.minOrNull()
+                                                        ?: (i.toFloat() / stops.lastIndex.coerceAtLeast(1))
+                                                }
+                                                val stopOrder = stops.indices.sortedBy { stopTriggers[it] }
+                                                val fadeStops = ArrayList<Pair<Marker, Float>>(stops.size)
+                                                var nextStopPtr = 0
+                                                while (nextStopPtr < stopOrder.size && stopTriggers[stopOrder[nextStopPtr]] <= 0.001f) {
+                                                    val idx = stopOrder[nextStopPtr++]
+                                                    addStopMarker(idx, stops[idx], alpha = 0f)?.let { m ->
+                                                        fadeStops.add(m to 0f)
                                                     }
                                                 }
+                                                val drawDurSec = (0.72f + runSpecs.size * 0.04f + stops.size * 0.008f)
+                                                    .coerceIn(0.8f, 1.35f)
+                                                val fadeSec = 0.16f
+                                                growJob = scope.launch {
+                                                    var startNs = 0L
+                                                    var finishedChevrons = false
+                                                    while (true) {
+                                                        var doneAll = false
+                                                        withFrameNanos { now ->
+                                                            if (startNs == 0L) startNs = now
+                                                            val elapsed = (now - startNs) / 1_000_000_000f
+                                                            val raw = (elapsed / drawDurSec).coerceIn(0f, 1f)
+                                                            val p = raw * raw * (3f - 2f * raw)
+                                                            for (run in animatedRuns) {
+                                                                val s0 = run.vertT.first()
+                                                                val s1 = run.vertT.last()
+                                                                if (p <= s0) continue
+                                                                if (p >= s1) {
+                                                                    if (!run.completed) {
+                                                                        val fullPts = ArrayList(run.pts)
+                                                                        runCatching {
+                                                                            run.halo?.apply {
+                                                                                points = fullPts
+                                                                                isVisible = true
+                                                                            }
+                                                                            run.poly.apply {
+                                                                                points = fullPts
+                                                                                isVisible = true
+                                                                            }
+                                                                        }
+                                                                        run.completed = true
+                                                                    }
+                                                                    continue
+                                                                }
+                                                                val vt = run.vertT
+                                                                var seg = 0
+                                                                while (seg + 1 < vt.size && vt[seg + 1] < p) seg++
+                                                                val tA = vt[seg]
+                                                                val tB = vt[(seg + 1).coerceAtMost(vt.lastIndex)]
+                                                                val frac = if (tB > tA) ((p - tA) / (tB - tA)).coerceIn(0f, 1f) else 1f
+                                                                val aPt = run.pts[seg]
+                                                                val bPt = run.pts[(seg + 1).coerceAtMost(run.pts.lastIndex)]
+                                                                val tip = LatLng(
+                                                                    aPt.latitude + (bPt.latitude - aPt.latitude) * frac,
+                                                                    aPt.longitude + (bPt.longitude - aPt.longitude) * frac
+                                                                )
+                                                                val subPts = ArrayList<LatLng>(seg + 2)
+                                                                for (k in 0..seg) subPts.add(run.pts[k])
+                                                                subPts.add(tip)
+                                                                runCatching {
+                                                                    run.halo?.apply {
+                                                                        points = subPts
+                                                                        isVisible = true
+                                                                    }
+                                                                    run.poly.apply {
+                                                                        points = subPts
+                                                                        isVisible = true
+                                                                    }
+                                                                }
+                                                            }
+                                                            while (nextStopPtr < stopOrder.size && stopTriggers[stopOrder[nextStopPtr]] <= p) {
+                                                                val idx = stopOrder[nextStopPtr++]
+                                                                addStopMarker(idx, stops[idx], alpha = 0f)?.let { m ->
+                                                                    fadeStops.add(m to elapsed)
+                                                                }
+                                                            }
+                                                            var allOpaque = true
+                                                            for ((m, tAppear) in fadeStops) {
+                                                                val a = ((elapsed - tAppear) / fadeSec).coerceIn(0f, 1f)
+                                                                runCatching { m.alpha = a }
+                                                                if (a < 1f) allOpaque = false
+                                                            }
+                                                            if (raw >= 1f && !finishedChevrons) {
+                                                                finishedChevrons = true
+                                                                refreshCorridorChevrons(map)
+                                                            }
+                                                            doneAll = raw >= 1f && nextStopPtr >= stopOrder.size && allOpaque
+                                                        }
+                                                        if (doneAll) break
+                                                    }
+                                                }
+                                            } else {
+                                                // 重画时直接补齐所有停留点与流向箭头
+                                                if (initStopPx > 0 && initShowCount == (initStopDp >= 18)) {
+                                                    stops.forEachIndexed { i, st -> addStopMarker(i, st, alpha = 1f) }
+                                                }
+                                                refreshCorridorChevrons(map)
                                             }
                                             if (grow) grewOnce = true
                                         }
@@ -1284,7 +1444,7 @@ fun MapStage(
                                                         .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
                                                         .zIndex(0.4f)
                                                     map.addPolyline(opts)
-                                                    activeCorridorSpecs.add(CorridorSpec(a, z, c.kind))
+                                                    activeCorridorSpecs.add(CorridorSpec(a, z, chevronStyleOf(c.kind)))
                                                     corridorTargetRef[0] = drawAt?.let { ll(it) }
                                                 }
                                             } else if (ev.refs.size >= 2 && !hideRefs) {
@@ -1316,7 +1476,7 @@ fun MapStage(
                                                     )
                                                     for (i in 0 until pts.lastIndex) {
                                                         activeCorridorSpecs.add(
-                                                            CorridorSpec(pts[i], pts[i + 1], GpsEvidence.CorridorKind.AUTO)
+                                                            CorridorSpec(pts[i], pts[i + 1], ChevronStyle.CORRIDOR_AUTO)
                                                         )
                                                     }
                                                     corridorTargetRef[0] = drawAt?.let { ll(it) }
@@ -2378,8 +2538,15 @@ private val STOP_END = 0xFFC42B2B.toInt()
  */
 private val stopIconCache = HashMap<String, BitmapDescriptor?>()
 
-private fun stopMarkerIcon(color: Int, count: Int, sizePx: Int): BitmapDescriptor? =
-    stopIconCache.getOrPut("$color|$count|$sizePx") { buildStopMarkerIcon(color, count, sizePx) }
+private fun stopMarkerIcon(
+    color: Int,
+    count: Int,
+    sizePx: Int,
+    showCount: Boolean = true
+): BitmapDescriptor? =
+    stopIconCache.getOrPut("$color|$count|$sizePx|$showCount") {
+        buildStopMarkerIcon(color, count, sizePx, showCount)
+    }
 
 @Composable
 private fun TrailLegendDot(color: androidx.compose.ui.graphics.Color, label: String) {
@@ -2424,7 +2591,12 @@ private fun TrailLegendLine(dashed: Boolean, label: String) {
     }
 }
 
-private fun buildStopMarkerIcon(color: Int, count: Int, sizePx: Int): BitmapDescriptor? =
+private fun buildStopMarkerIcon(
+    color: Int,
+    count: Int,
+    sizePx: Int,
+    showCount: Boolean = true
+): BitmapDescriptor? =
     runCatching {
         if (sizePx <= 0) return@runCatching null
         val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
@@ -2442,7 +2614,7 @@ private fun buildStopMarkerIcon(color: Int, count: Int, sizePx: Int): BitmapDesc
         p.color = 0xFFFFFFFF.toInt()
         p.textAlign = Paint.Align.CENTER
         p.isFakeBoldText = false
-        if (count > 1) {
+        if (count > 1 && showCount) {
             // 两位数略收字号，保持简洁不拥挤
             p.textSize = if (count > 9) sizePx * 0.31f else sizePx * 0.38f
             val baseline = cy - (p.descent() + p.ascent()) / 2f
@@ -2503,17 +2675,77 @@ internal fun clusterRefs(
     return buckets.values.map { g -> RefCluster(g.first().wgs, g) }
 }
 
+/**
+ * 根据地图当前比例尺动态计算参考照片合并网格边长（米）：
+ * 视野较远时维持 30 米防重叠，持续放大到街景 / 8 米级别时逐步拆分为 18/10/6/3 米，让折点单张照片显露出来。
+ */
+internal fun clusterCellMetersForScale(
+    metersPerPx: Float?,
+    markerPx: Int,
+    defaultMeters: Double = 30.0
+): Double {
+    val scale = metersPerPx?.toDouble() ?: return defaultMeters
+    if (!scale.isFinite() || scale <= 0.0 || markerPx <= 0) return defaultMeters
+    val footprint = scale * markerPx * 0.72
+    return when {
+        footprint >= 24.0 -> defaultMeters
+        footprint >= 14.0 -> 18.0
+        footprint >= 9.0 -> 10.0
+        footprint >= 5.0 -> 6.0
+        else -> 3.0
+    }.coerceAtMost(defaultMeters)
+}
+
+/**
+ * 地图足迹停留点随缩放的尺寸（dp）：
+ * 初始远景使用 14dp 避免密集拥挤，随放大平滑增大到 28dp，继续放大保持 28dp 不变。
+ */
+internal fun trailStopDpForZoom(zoom: Float): Int {
+    if (!zoom.isFinite() || zoom <= 6f) return 14
+    if (zoom >= 14f) return 28
+    val frac = (zoom - 6f) / (14f - 6f)
+    val raw = 14f + frac * 14f
+    return (kotlin.math.round(raw / 2f) * 2f).toInt().coerceIn(14, 28)
+}
+
+private data class TrailRunBuilder(
+    val continuous: Boolean,
+    val pts: MutableList<LatLng>,
+    val segWeights: MutableList<Double>
+)
+
 private data class TrailGrowRun(
     val pts: List<LatLng>,
+    val vertT: FloatArray,
     val poly: Polyline,
     val halo: Polyline?,
-    var drawnCount: Int
+    var completed: Boolean = false
 )
+
+private data class TrailStopState(
+    val marker: Marker,
+    val color: Int,
+    val count: Int
+)
+
+private enum class ChevronStyle {
+    CORRIDOR_AUTO,
+    CORRIDOR_LOW,
+    CORRIDOR_NONE,
+    TRAIL_SOLID,
+    TRAIL_BROKEN
+}
+
+private fun chevronStyleOf(kind: GpsEvidence.CorridorKind): ChevronStyle = when (kind) {
+    GpsEvidence.CorridorKind.AUTO -> ChevronStyle.CORRIDOR_AUTO
+    GpsEvidence.CorridorKind.LOW -> ChevronStyle.CORRIDOR_LOW
+    GpsEvidence.CorridorKind.NONE -> ChevronStyle.CORRIDOR_NONE
+}
 
 private data class CorridorSpec(
     val from: LatLng,
     val to: LatLng,
-    val kind: GpsEvidence.CorridorKind
+    val style: ChevronStyle
 )
 
 private data class CorridorSegmentState(
@@ -2566,13 +2798,13 @@ private fun redPinIcon(wPx: Int, hPx: Int): BitmapDescriptor? =
 private val chevronIconCache = HashMap<String, BitmapDescriptor?>()
 
 private fun arrowMarkerIcon(
-    kind: GpsEvidence.CorridorKind,
+    chevronStyle: ChevronStyle,
     sizePx: Int,
     angleDeg: Float
 ): BitmapDescriptor? {
     if (sizePx <= 0) return null
     val qDeg = kotlin.math.round(angleDeg).toInt()
-    val cacheKey = "$kind|$sizePx|$qDeg"
+    val cacheKey = "$chevronStyle|$sizePx|$qDeg"
     if (chevronIconCache.size > 128) chevronIconCache.clear()
     return chevronIconCache.getOrPut(cacheKey) {
         runCatching {
@@ -2592,16 +2824,18 @@ private fun arrowMarkerIcon(
                 lineTo(sizePx * 0.68f, cy)
                 lineTo(sizePx * 0.36f, sizePx * 0.68f)
             }
-            val haloColor = when (kind) {
-                GpsEvidence.CorridorKind.AUTO -> 0x6616794B
-                GpsEvidence.CorridorKind.LOW -> 0x66B85D00
-                GpsEvidence.CorridorKind.NONE -> 0x666B7280
+            val haloColor = when (chevronStyle) {
+                ChevronStyle.CORRIDOR_AUTO -> 0x6616794B
+                ChevronStyle.CORRIDOR_LOW -> 0x66B85D00
+                ChevronStyle.CORRIDOR_NONE -> 0x666B7280
+                ChevronStyle.TRAIL_SOLID -> 0x722F6BFF
+                ChevronStyle.TRAIL_BROKEN -> 0x666B7280
             }
             p.strokeWidth = (sizePx * 0.24f).coerceAtLeast(3.2f)
             p.color = haloColor
             c.drawPath(chevron, p)
             p.strokeWidth = (sizePx * 0.14f).coerceAtLeast(1.9f)
-            p.color = 0xFAFFFFFF.toInt()
+            p.color = if (chevronStyle == ChevronStyle.TRAIL_BROKEN) 0xEEFFFFFF.toInt() else 0xFAFFFFFF.toInt()
             c.drawPath(chevron, p)
             c.restore()
             BitmapDescriptorFactory.fromBitmap(out)

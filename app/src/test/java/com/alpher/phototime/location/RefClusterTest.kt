@@ -1,7 +1,9 @@
 package com.alpher.phototime.location
 
 import com.alpher.phototime.model.GeoPoint
+import com.alpher.phototime.ui.location.clusterCellMetersForScale
 import com.alpher.phototime.ui.location.clusterRefs
+import com.alpher.phototime.ui.location.trailStopDpForZoom
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -67,5 +69,34 @@ class RefClusterTest {
         val all = clusterRefs(refs).flatMap { it.refs }
         assertEquals(7, all.size)
         assertEquals(refs.map { it.key }.toSet(), all.map { it.key }.toSet())
+    }
+
+    @Test
+    fun 放大到8米参考比例时拆分拐点缩略图() {
+        val markerPx = 144
+        // 远景（缩略图约覆盖 50 米）：保持 30 米网格
+        assertEquals(30.0, clusterCellMetersForScale(50f / markerPx, markerPx), 1e-6)
+        // 缩略图约为 8 米比例（如 max zoom）时，网格自动细化到 6 米，相距 10~20 米的折点会各自显露
+        val fineCell = clusterCellMetersForScale(8f / markerPx, markerPx)
+        assertEquals(6.0, fineCell, 1e-6)
+        val bendRefs = listOf(
+            ref("p1", 31.23000, 121.47000),
+            ref("p2", 31.23011, 121.47000) // ~12.2 米，30m 时合并、放大到 8m 比例后拆开
+        )
+        assertEquals(1, clusterRefs(bendRefs, cellMeters = 30.0).size)
+        assertEquals(2, clusterRefs(bendRefs, cellMeters = fineCell).size)
+    }
+
+    @Test
+    fun 足迹点大小随地图缩放平滑递增并封顶() {
+        assertEquals(14, trailStopDpForZoom(4f))
+        assertEquals(14, trailStopDpForZoom(6f))
+        val midLow = trailStopDpForZoom(8f)
+        val midHigh = trailStopDpForZoom(11f)
+        assertTrue(midLow in 16..20)
+        assertTrue(midHigh in 22..26)
+        assertTrue(midHigh > midLow)
+        assertEquals(28, trailStopDpForZoom(14f))
+        assertEquals(28, trailStopDpForZoom(19f))
     }
 }

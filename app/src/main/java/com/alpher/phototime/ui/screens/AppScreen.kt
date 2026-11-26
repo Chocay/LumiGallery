@@ -749,21 +749,20 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var backupEpoch by remember { mutableStateOf(0) }
 
     /**
-     * 相册切换用的 key：`""` = 相册列表，其余 = 那本相册的路径。
+     * 相册切换用的 key：`""` = 相册列表，其余 = `AlbumEntry.key`（"全部照片" 为 `"@all"`，单相册为目录路径）。
      *
-     * 相册列表 ⇄ 相册网格现在也是**整页切换**（同一个 [SlideStack]，同一套几何），
-     * 所以这里只需要一个能标识"哪一页"的值。
+     * 与 [filtersByAlbum] 保持同一套 key，确保切换相册与「全部照片」筛选项读写一致且不与根目录同名相册冲突。
      */
-    val albumKey = currentAlbum?.path ?: ""
+    val albumKey = currentAlbum?.key ?: ""
 
     /**
-     * 见过的相册（path → AlbumEntry）。
+     * 见过的相册（key → AlbumEntry）。
      *
      * 离场的那一帧还要按自己那本相册渲染：切走之后 `currentAlbum` 已经是 null / 另一本了，
      * 光靠它拿不到旧的那本。这里留一份引用，离场页才画得出来。
      */
     val albumMemo = remember { HashMap<String, AlbumEntry>() }
-    currentAlbum?.let { albumMemo[it.path] = it }
+    currentAlbum?.let { albumMemo[it.key] = it }
 
     var gpsWorking by remember { mutableStateOf(false) }
     var locMenuOpen by remember { mutableStateOf(false) }
@@ -1583,7 +1582,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // 不能在点击回调里直接 scrollToItem(0)：LazyGrid 是**按 key 记住可见项**的，
     // 顺序一变它会把原来那张"追"到新位置 —— 图片少的时候就是"停在最底部"。
     // 放到 LaunchedEffect 里，等新顺序重组、且锚点重算完之后再归零，才是真的顶部。
-    LaunchedEffect(filters, sortKey, newestFirst, album?.path) {
+    LaunchedEffect(filters, sortKey, newestFirst, album?.key) {
         gridState.scrollToItem(0)
     }
 
@@ -3166,7 +3165,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         // 离场的那一帧必须用旧相册的数据，否则切走的一瞬间网格就被清空、闪一下空白。
                         SlideStack(state = albumKey, forward = navForward) { key ->
                             val album = if (key.isEmpty()) null
-                            else (currentAlbum?.takeIf { it.path == key } ?: albumMemo[key])
+                            else (currentAlbum?.takeIf { it.key == key } ?: albumMemo[key])
                             // 当前相册这一页直接复用外面那份：
                             // ① `albumPhotos` 不必再 filter 一遍一万张；
                             // ② `order` 不必再重算 —— 这一条是"从详情页返回很卡"的主因。

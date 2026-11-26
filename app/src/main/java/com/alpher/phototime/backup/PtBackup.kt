@@ -4,6 +4,7 @@ import androidx.exifinterface.media.ExifInterface
 import com.alpher.phototime.file.MediaExt
 import com.alpher.phototime.media.ExifOps
 import com.alpher.phototime.model.GeoPoint
+import com.alpher.phototime.model.ShootingParams
 import java.io.File
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -113,7 +114,7 @@ object PtBackup {
         /** 附带在照片 EXIF 里的多条评论/备忘；恢复元数据并清掉备份时需单独保留 */
         val comments: List<CommentEntry> = emptyList()
     ) {
-        val hasGps: Boolean get() = lat != null && lon != null
+        val hasGps: Boolean get() = lat != null && lon != null && GeoPoint(lat, lon).isValid
     }
 
     /** 用于比对当前照片与 [Data] 之间是否「只有位置不同」的当前元数据快照 */
@@ -322,11 +323,20 @@ object PtBackup {
     }
 
     /**
+     * 判断 `GPSProcessingMethod` 原始值是否属于本应用写入的来源标记（推断 / 手动）。
+     * 本应用写入的位置不能当作"原图位置"写进元数据备份，否则清空或恢复时会把后加的坐标误当成原图事实。
+     */
+    fun isAppWrittenGpsMarker(raw: String?): Boolean {
+        val m = ShootingParams.markerOf(raw) ?: return false
+        return "INFERRED" in m || "MANUAL" in m
+    }
+
+    /**
      * 准备「清除位置」时对 `UserComment` 的处理计划：
+     * - 若尚无备份，清除本应用写入的位置时**绝不**把待清除的新位置记成备份，仅原样保留 `UserComment`；
      * - 若已有备份且与当前文件相比**只有位置不同**，清位置后即完全回到原状，连带清掉元数据备份
      *   （若备份里还附带评论，则只剥离备份字段、保留 `PTF1:` 纯评论载荷）；
-     * - 若还改过文件名/拍摄时间/修改时间或原图自带坐标，则原样保留备份；
-     * - 若尚无备份，沿用 `prepare()` 在清位置前记录当前原始快照。
+     * - 若还改过文件名/拍摄时间/修改时间或原图自带坐标，则原样保留备份。
      */
     fun planForClearGps(path: String): ClearGpsUserCommentPlan {
         val f = File(path)
@@ -338,9 +348,24 @@ object PtBackup {
         val e = runCatching { ExifInterface(path) }.getOrNull()
             ?: return ClearGpsUserCommentPlan(null, false)
         val raw = runCatching { e.getAttribute(ExifInterface.TAG_USER_COMMENT) }.getOrNull()
-        val existing = decode(raw)
-            ?: return ClearGpsUserCommentPlan(prepareFrom(f, e, raw), false)
-        val snap = snapshotFrom(f, e)
+        return planForClearGpsFrom(f, e, raw)
+    }
+
+    /**
+     * 供单元测试与 [planForClearGps] 共用：基于已读取的 [ExifInterface] 计算清位置时的 `UserComment` 处理计划。
+     */
+    internal fun planForClearGpsFrom(
+        f: File,
+        e: ExifInterface,
+        raw: String?
+    ): ClearGpsUserCommentPlan = planForClearGpsFromSnapshot(snapshotFrom(f, e), raw)
+
+    /** 纯 JVM 可测的清位置 `UserComment` 计划计算 */
+    internal fun planForClearGpsFromSnapshot(
+        snap: Snapshot,
+        raw: String?
+    ): ClearGpsUserCommentPlan {
+        val existing = decode(raw) ?: return ClearGpsUserCommentPlan(null, false)
         if (!onlyLocationChanged(existing, snap)) {
             return ClearGpsUserCommentPlan(null, false)
         }
@@ -376,12 +401,34 @@ object PtBackup {
         )
     }
 
-    private fun prepareFrom(f: File, e: ExifInterface, raw: String?): String? {
+    internal fun prepareFrom(f: File, e: ExifInterface, raw: String?): String? {
         if (decode(raw) != null) return null
-        val existingComments = decodeComments(raw)
         val snap = snapshotFrom(f, e)
         val ll = runCatching { e.latLong }.getOrNull()
-        val valid = ll != null && ll.size >= 2 && GeoPoint(ll[0], ll[1]).isValid
+        val lat = ll?.takeIf { it.size >= 2 }?.get(0)
+        val lon = ll?.takeIf { it.size >= 2 }?.get(1)
+        val altitude = runCatching { e.getAltitude(Double.NaN) }.getOrNull()?.takeIf { !it.isNaN() }
+        val rawGpsMarker = runCatching {
+            e.getAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD)
+        }.getOrNull()
+        return prepareFromSnapshot(snap, raw, lat, lon, altitude, rawGpsMarker)
+    }
+
+    /** 纯 JVM 可测的备份串生成：过滤无效坐标与本应用写入的定位标记 */
+    internal fun prepareFromSnapshot(
+        snap: Snapshot,
+        raw: String?,
+        lat: Double?,
+        lon: Double?,
+        altitude: Double?,
+        rawGpsMarker: String?
+    ): String? {
+        if (decode(raw) != null) return null
+        val existingComments = decodeComments(raw)
+        val hasOriginalGps = lat != null &&
+            lon != null &&
+            GeoPoint(lat, lon).isValid &&
+            !isAppWrittenGpsMarker(rawGpsMarker)
         return encode(
             Data(
                 name = snap.name,
@@ -395,13 +442,10 @@ object PtBackup {
                 offsetDateTime = snap.offsetDateTime,
                 offsetsStored = true,
                 mtime = snap.mtime,
-                lat = if (valid) ll!![0] else null,
-                lon = if (valid) ll!![1] else null,
-                altitude = runCatching { e.getAltitude(Double.NaN) }.getOrNull()
-                    ?.takeIf { !it.isNaN() },
-                gpsMarker = runCatching {
-                    e.getAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD)
-                }.getOrNull(),
+                lat = if (hasOriginalGps) lat else null,
+                lon = if (hasOriginalGps) lon else null,
+                altitude = if (hasOriginalGps) altitude?.takeIf { !it.isNaN() } else null,
+                gpsMarker = if (hasOriginalGps) rawGpsMarker else null,
                 savedAt = System.currentTimeMillis(),
                 comments = existingComments
             )

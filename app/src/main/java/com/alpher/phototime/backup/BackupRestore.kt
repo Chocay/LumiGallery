@@ -7,6 +7,9 @@ import com.alpher.phototime.media.ExifOps
 import com.alpher.phototime.media.MediaRefresh
 import com.alpher.phototime.model.GeoPoint
 import java.io.File
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -125,16 +128,33 @@ object BackupRestore {
                 } else {
                     MediaRefresh.clearGps(appCtx, cur.absolutePath)
                 }
+                val restoredShot: LocalDateTime? = if (d.perTagTimes) {
+                    d.shotOriginal ?: d.shotDigitized ?: d.shotDateTime ?: d.shot
+                } else {
+                    d.shot
+                }
+                val restoredOffset: String? = if (d.perTagTimes && d.offsetsStored) {
+                    d.offsetOriginal ?: d.offsetDigitized ?: d.offsetDateTime
+                } else null
+                val takenMillis = restoredShot?.let { dt ->
+                    val offset = restoredOffset?.let { runCatching { ZoneOffset.of(it) }.getOrNull() }
+                        ?: ZoneId.systemDefault().rules.getOffset(dt)
+                    dt.toInstant(offset).toEpochMilli()
+                }
+                val modifiedMillis = cur.lastModified().takeIf { it > 0L }
+                MediaRefresh.refresh(appCtx, cur.absolutePath, takenMillis, modifiedMillis, false)
             }
-            if (cur.absolutePath != src.absolutePath) {
-                // 改名后必须让扫描器把旧记录换成新路径，否则相册里点开是空的
+            if (cur.absolutePath != src.absolutePath || d.shot == null && !d.perTagTimes ||
+                (d.perTagTimes && d.shotOriginal == null && d.shotDigitized == null && d.shotDateTime == null)
+            ) {
+                // 改名后（或拍摄时间被清空后）让扫描器重扫，同步最新路径与清空后的时间列
                 runCatching {
-                    MediaScannerConnection.scanFile(
-                        appCtx,
-                        arrayOf(src.absolutePath, cur.absolutePath),
-                        null,
-                        null
-                    )
+                    val paths = if (cur.absolutePath != src.absolutePath) {
+                        arrayOf(src.absolutePath, cur.absolutePath)
+                    } else {
+                        arrayOf(cur.absolutePath)
+                    }
+                    MediaScannerConnection.scanFile(appCtx, paths, null, null)
                 }
             }
 

@@ -253,4 +253,143 @@ class PtBackupTest {
         assertFalse(PtBackup.onlyLocationChanged(noGpsBackup, matchingSnap.copy(offsetOriginal = "+08:00")))
         assertFalse(PtBackup.onlyLocationChanged(noGpsBackup, matchingSnap.copy(mtime = noGpsBackup.mtime + 5000L)))
     }
+
+    private fun testSnap(mtime: Long = 1_715_991_153_000L) = PtBackup.Snapshot(
+        name = "IMG_0001.jpg",
+        shot = LocalDateTime.of(2026, 5, 18, 9, 12, 33),
+        mtime = mtime,
+        shotOriginal = LocalDateTime.of(2026, 5, 18, 9, 12, 33),
+        shotDigitized = LocalDateTime.of(2026, 5, 18, 9, 12, 33),
+        shotDateTime = LocalDateTime.of(2026, 5, 18, 9, 12, 33),
+        offsetOriginal = "+08:00",
+        offsetDigitized = "+08:00",
+        offsetDateTime = "+08:00"
+    )
+
+    @Test
+    fun prepare_from_photo_without_gps_keeps_backup_location_and_altitude_empty() {
+        val keep = PtBackup.prepareFromSnapshot(
+            snap = testSnap(),
+            raw = null,
+            lat = null,
+            lon = null,
+            altitude = 12.0,
+            rawGpsMarker = "GPS"
+        )!!
+        val backedUp = PtBackup.decode(keep)!!
+        assertFalse(backedUp.hasGps)
+        assertNull(backedUp.lat)
+        assertNull(backedUp.lon)
+        assertNull(backedUp.altitude)
+        assertNull(backedUp.gpsMarker)
+
+        // (0, 0) 无效坐标同样不得当作有效位置写进备份
+        val zeroKeep = PtBackup.prepareFromSnapshot(
+            snap = testSnap(),
+            raw = null,
+            lat = 0.0,
+            lon = 0.0,
+            altitude = 0.0,
+            rawGpsMarker = "GPS"
+        )!!
+        val zeroData = PtBackup.decode(zeroKeep)!!
+        assertFalse(zeroData.hasGps)
+        assertNull(zeroData.lat)
+        assertNull(zeroData.lon)
+        assertNull(zeroData.altitude)
+        assertNull(zeroData.gpsMarker)
+    }
+
+    @Test
+    fun prepare_never_backs_up_app_written_location() {
+        assertTrue(PtBackup.isAppWrittenGpsMarker("MANUAL_PICK"))
+        assertTrue(PtBackup.isAppWrittenGpsMarker("ASCII\u0000\u0000\u0000INFERRED_STAY;ACC=30"))
+        assertFalse(PtBackup.isAppWrittenGpsMarker("GPS"))
+        assertFalse(PtBackup.isAppWrittenGpsMarker("NETWORK"))
+        assertFalse(PtBackup.isAppWrittenGpsMarker(null))
+
+        val keep = PtBackup.prepareFromSnapshot(
+            snap = testSnap(),
+            raw = null,
+            lat = 31.2304,
+            lon = 121.4737,
+            altitude = 10.0,
+            rawGpsMarker = "ASCII\u0000\u0000\u0000INFERRED_STAY;ACC=30"
+        )!!
+        val data = PtBackup.decode(keep)!!
+        assertFalse(data.hasGps)
+        assertNull(data.lat)
+        assertNull(data.lon)
+        assertNull(data.altitude)
+        assertNull(data.gpsMarker)
+    }
+
+    @Test
+    fun prepare_keeps_original_camera_gps_and_marker() {
+        val keep = PtBackup.prepareFromSnapshot(
+            snap = testSnap(),
+            raw = null,
+            lat = 39.9042,
+            lon = 116.4074,
+            altitude = 52.5,
+            rawGpsMarker = "GPS"
+        )!!
+        val data = PtBackup.decode(keep)!!
+        assertTrue(data.hasGps)
+        assertEquals(39.9042, data.lat!!, 1e-6)
+        assertEquals(116.4074, data.lon!!, 1e-6)
+        assertEquals(52.5, data.altitude!!, 1e-6)
+        assertEquals("GPS", data.gpsMarker)
+    }
+
+    @Test
+    fun clearGps_without_existing_backup_never_saves_added_location_as_backup() {
+        val snap = testSnap()
+        val commentOnly = PtBackup.encodeCommentsOnly(
+            listOf(PtBackup.CommentEntry("2026-11-27 01:20", "海边备注"))
+        )
+        // 无备份时清位置，既不覆盖原有评论，也绝不把待清除的位置写进备份
+        assertEquals(
+            PtBackup.ClearGpsUserCommentPlan(replacement = null, clearTag = false),
+            PtBackup.planForClearGpsFromSnapshot(snap, raw = null)
+        )
+        assertEquals(
+            PtBackup.ClearGpsUserCommentPlan(replacement = null, clearTag = false),
+            PtBackup.planForClearGpsFromSnapshot(snap, raw = commentOnly)
+        )
+    }
+
+    @Test
+    fun clearGps_when_only_location_changed_drops_backup_and_preserves_comments() {
+        val snap = testSnap()
+        val commentOnly = PtBackup.encodeCommentsOnly(
+            listOf(PtBackup.CommentEntry("2026-11-27 01:20", "海边备注"))
+        )
+        val keep = PtBackup.prepareFromSnapshot(
+            snap = snap,
+            raw = commentOnly,
+            lat = null,
+            lon = null,
+            altitude = null,
+            rawGpsMarker = null
+        )!!
+        val prepared = PtBackup.decode(keep)!!
+        assertFalse(prepared.hasGps)
+        assertEquals(1, prepared.comments.size)
+
+        // 若此前无评论，清位置后完全恢复原状 → 直接删除 UserComment 标签
+        val bareKeep = PtBackup.prepareFromSnapshot(snap, null, null, null, null, null)!!
+        assertEquals(
+            PtBackup.ClearGpsUserCommentPlan(replacement = null, clearTag = true),
+            PtBackup.planForClearGpsFromSnapshot(snap, raw = bareKeep)
+        )
+
+        // 若此前带评论，清位置后剥离元数据备份字段并保留纯评论载体
+        val plan = PtBackup.planForClearGpsFromSnapshot(snap, raw = keep)
+        assertFalse(plan.clearTag)
+        assertNull(PtBackup.decode(plan.replacement))
+        val remainingComments = PtBackup.decodeComments(plan.replacement)
+        assertEquals(1, remainingComments.size)
+        assertEquals("海边备注", remainingComments[0].text)
+    }
 }

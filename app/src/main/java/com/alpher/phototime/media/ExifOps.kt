@@ -166,6 +166,9 @@ object ExifOps {
                     "EXIF 写入未生效：回读 DateTimeOriginal=${got ?: "空"}，期望 $s"
                 )
             }
+            if (backup != null) {
+                verifyUserComment(path, expectedPayload = backup, dropped = false, label = "元数据备份写入")
+            }
         }
     }
 
@@ -245,8 +248,14 @@ object ExifOps {
             ExifInterface.TAG_OFFSET_TIME
         ).forEach { e.setAttribute(it, null) }
         e.saveAttributes()
-        val got = readRaw(path, ExifInterface.TAG_DATETIME_ORIGINAL)
-        if (got != null) throw java.io.IOException("拍摄时间没清掉：回读仍是 $got")
+        listOf(
+            ExifInterface.TAG_DATETIME_ORIGINAL,
+            ExifInterface.TAG_DATETIME_DIGITIZED,
+            ExifInterface.TAG_DATETIME
+        ).forEach { tag ->
+            val got = readRaw(path, tag)
+            if (got != null) throw java.io.IOException("拍摄时间没清掉：$tag 回读仍是 $got")
+        }
     }
 
     /** 只读某个 tag 的原始字符串；读不到返回 null（不抛异常） */
@@ -305,6 +314,14 @@ object ExifOps {
                 "GPS 写入与预期不符：回读 ${Geo.format(back)}，期望 ${Geo.format(geo)}"
             )
         }
+        if (backup != null || dropBackup) {
+            verifyUserComment(
+                path = path,
+                expectedPayload = if (dropBackup) null else backup,
+                dropped = dropBackup,
+                label = "元数据备份写入"
+            )
+        }
     }
 
     /**
@@ -347,6 +364,18 @@ object ExifOps {
                 "坐标没清掉：回读仍是 ${Geo.format(GeoPoint(got[0], got[1]))}"
             )
         }
+        val markerLeft = readRaw(path, ExifInterface.TAG_GPS_PROCESSING_METHOD)
+        if (!markerLeft.isNullOrBlank()) {
+            throw java.io.IOException("位置来源标记没清掉：回读仍是 $markerLeft")
+        }
+        if (backup != null || dropBackup) {
+            verifyUserComment(
+                path = path,
+                expectedPayload = if (dropBackup) null else backup,
+                dropped = dropBackup,
+                label = "元数据备份更新"
+            )
+        }
     }
 
     /**
@@ -357,8 +386,7 @@ object ExifOps {
         val e = ExifInterface(path)
         e.setAttribute(ExifInterface.TAG_USER_COMMENT, backup)
         e.saveAttributes()
-        PtBackup.decode(readRaw(path, ExifInterface.TAG_USER_COMMENT))
-            ?: throw java.io.IOException("元数据备份写入未生效")
+        verifyUserComment(path, expectedPayload = backup, dropped = false, label = "元数据备份写入")
     }
 
     /**
@@ -368,19 +396,41 @@ object ExifOps {
         val e = ExifInterface(path)
         e.setAttribute(ExifInterface.TAG_USER_COMMENT, payload)
         e.saveAttributes()
+        verifyUserComment(
+            path = path,
+            expectedPayload = payload,
+            dropped = payload == null,
+            label = "评论"
+        )
+    }
+
+    /** 回读并校验 `UserComment` 中 `PTF1:` 备份与内嵌评论确实按预期落盘或清除 */
+    private fun verifyUserComment(
+        path: String,
+        expectedPayload: String?,
+        dropped: Boolean,
+        label: String
+    ) {
         val got = readRaw(path, ExifInterface.TAG_USER_COMMENT)
-        if (payload == null) {
+        if (dropped || expectedPayload == null) {
             if (PtBackup.decode(got) != null || PtBackup.decodeComments(got).isNotEmpty()) {
-                throw java.io.IOException("评论清除未生效")
+                throw java.io.IOException("${label}清除未生效")
             }
-        } else {
-            val expectedComments = PtBackup.decodeComments(payload)
-            if (PtBackup.decodeComments(got) != expectedComments) {
-                throw java.io.IOException("评论写入未生效")
+            return
+        }
+        val expectedComments = PtBackup.decodeComments(expectedPayload)
+        if (PtBackup.decodeComments(got) != expectedComments) {
+            throw java.io.IOException("${label}未生效")
+        }
+        val expectedBackup = PtBackup.decode(expectedPayload)
+        if (expectedBackup != null) {
+            val actualBackup = PtBackup.decode(got)
+                ?: throw java.io.IOException("${label}未生效")
+            if (actualBackup != expectedBackup) {
+                throw java.io.IOException("${label}内容回读不一致")
             }
-            if (PtBackup.decode(payload) != null && PtBackup.decode(got) == null) {
-                throw java.io.IOException("评论写入未覆盖确认原备份")
-            }
+        } else if (PtBackup.decode(got) != null) {
+            throw java.io.IOException("${label}未清除原备份")
         }
     }
 

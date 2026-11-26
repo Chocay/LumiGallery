@@ -1254,7 +1254,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             if (newPath != item.path) {
                 viewerPaths = viewerPaths?.map { if (it == item.path) newPath else it }
                 gpsOverrides.remove(item.path)
+                cacheMtime.remove(item.path)
+                ImageLoader.invalidate(item.path)
             }
+            val restoredMtime = runCatching { File(newPath).lastModified() }.getOrDefault(0L)
+            if (restoredMtime > 0L) cacheMtime[newPath] = restoredMtime
             // 这张又变回「有/没有坐标」的原始状态，补位置/落点预览的计划过期了
             refreshGpsPlan()
             saveCache()

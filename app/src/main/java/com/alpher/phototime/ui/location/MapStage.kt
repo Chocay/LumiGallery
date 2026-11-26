@@ -2157,6 +2157,13 @@ fun MapStage(
                                                         override fun onMarkerDragStart(marker: Marker?) {
                                                             pinBubbleOpen = false
                                                             isPinDragging = true
+                                                            val mp = marker?.position ?: return
+                                                            pinGeoRef[0] = mp
+                                                            val pinIdx = activeExcludeNodes.indexOfFirst { it.isPin }
+                                                            if (pinIdx >= 0) {
+                                                                activeExcludeNodes[pinIdx] = activeExcludeNodes[pinIdx].copy(pos = mp)
+                                                            }
+                                                            syncOverlayProjection(map)
                                                         }
 
                                                         override fun onMarkerDrag(marker: Marker?) {

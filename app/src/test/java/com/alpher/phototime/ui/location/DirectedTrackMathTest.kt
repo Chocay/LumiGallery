@@ -127,4 +127,15 @@ class DirectedTrackMathTest {
         // 卡片范围外不命中
         assertEquals(null, pickTopmostMarkerKey(listOf(box), tapX = 100f, tapY = 140f, allowSlop = false))
     }
+
+    @Test
+    fun teardropPinLiftGlidesHighEnoughAboveFingerDuringDrag() {
+        val idleTop = teardropPinLiftDp(floatPhase = 1f, dragProgress = 0f)
+        val mid = teardropPinLiftDp(floatPhase = 1f, dragProgress = 0.5f)
+        val fullDrag = teardropPinLiftDp(floatPhase = 1f, dragProgress = 1f)
+        assertEquals(-6f, idleTop, 1e-4f)
+        assertEquals(-22f, mid, 1e-4f)
+        assertEquals(-38f, fullDrag, 1e-4f)
+        assertTrue(fullDrag < -30f)
+    }
 }

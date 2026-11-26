@@ -17,6 +17,7 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FloatSpringSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
@@ -405,6 +406,7 @@ fun MapStage(
     var mapViewportH by remember { mutableStateOf(0) }
     var lastOrbitSolveSig by remember { mutableStateOf("") }
     var isPinDragging by remember { mutableStateOf(false) }
+    val dragMapOffsetY = remember { Animatable(0f) }
     val lastMapTouch = remember { arrayOfNulls<PointF>(1) }
     val lastMapTouchMs = remember { LongArray(1) }
     /** 拖推断针时要让误差圈跟着走，否则会「针在这、圈在那」 */
@@ -602,8 +604,23 @@ fun MapStage(
         val proj = runCatching { map.projection }.getOrNull()
         val pGeo = pinGeoRef[0]
         pinScreenPt = if (trail.none() && dots.isNullOrEmpty() && pGeo != null && proj != null) {
-            runCatching { proj.toScreenLocation(pGeo) }.getOrNull()
-                ?.let { PointF(it.x.toFloat(), it.y.toFloat()) }
+            runCatching { proj.toScreenLocation(pGeo) }.getOrNull()?.let { scr ->
+                val curOffsetY = if (isPinDragging) dragMapOffsetY.value else 0f
+                val shiftedY = shiftedDragScreenY(scr.y.toFloat(), isPinDragging, curOffsetY)
+                if (isPinDragging && curOffsetY != 0f) {
+                    val shiftedGeo = runCatching {
+                        proj.fromScreenLocation(Point(scr.x, kotlin.math.round(shiftedY).toInt()))
+                    }.getOrNull()
+                    if (shiftedGeo != null) {
+                        runCatching { inferCircle?.let { it.center = shiftedGeo } }
+                        val pinIdx = activeExcludeNodes.indexOfFirst { it.isPin }
+                        if (pinIdx >= 0) {
+                            activeExcludeNodes[pinIdx] = activeExcludeNodes[pinIdx].copy(pos = shiftedGeo)
+                        }
+                    }
+                }
+                PointF(scr.x.toFloat(), shiftedY)
+            }
         } else null
 
         if (proj != null && trail.none() && dots.isNullOrEmpty() && !hideRefs && renderClusterNodes.isNotEmpty()) {
@@ -698,6 +715,22 @@ fun MapStage(
 
     LaunchedEffect(overlayReady, hideRefs) {
         latestMap[0]?.let { syncOverlayProjection(it) }
+    }
+
+    // 长按拖动开始时，将二维地图上的落点平滑上移 52dp 以避让手指触点；松手后按最终落点写入
+    LaunchedEffect(isPinDragging) {
+        if (isPinDragging) {
+            val targetOffsetPx = -with(density) { PIN_DRAG_2D_CLEARANCE_DP.dp.toPx() }
+            dragMapOffsetY.snapTo(0f)
+            dragMapOffsetY.animateTo(
+                targetValue = targetOffsetPx,
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+            ) {
+                latestMap[0]?.let { syncOverlayProjection(it) }
+            }
+        } else {
+            dragMapOffsetY.snapTo(0f)
+        }
     }
 
     // 在 composable 作用域里读出来，update 回调才会跟着重组触发
@@ -1662,6 +1695,7 @@ fun MapStage(
                                     orbitAnimJob?.cancel()
                                     orbitAnimJob = null
                                     lastOrbitSolveSig = ""
+                                    isPinDragging = false
                                     fadingOutClusterMarkers.clear()
                                     activeClusterEntries.clear()
                                     renderClusterNodes.clear()
@@ -2159,26 +2193,39 @@ fun MapStage(
                                                             isPinDragging = true
                                                             val mp = marker?.position ?: return
                                                             pinGeoRef[0] = mp
-                                                            val pinIdx = activeExcludeNodes.indexOfFirst { it.isPin }
-                                                            if (pinIdx >= 0) {
-                                                                activeExcludeNodes[pinIdx] = activeExcludeNodes[pinIdx].copy(pos = mp)
-                                                            }
                                                             syncOverlayProjection(map)
                                                         }
 
                                                         override fun onMarkerDrag(marker: Marker?) {
                                                             val mp = marker?.position ?: return
                                                             pinGeoRef[0] = mp
-                                                            val pinIdx = activeExcludeNodes.indexOfFirst { it.isPin }
-                                                            if (pinIdx >= 0) {
-                                                                activeExcludeNodes[pinIdx] = activeExcludeNodes[pinIdx].copy(pos = mp)
-                                                            }
                                                             syncOverlayProjection(map)
                                                         }
 
                                                         override fun onMarkerDragEnd(marker: Marker?) {
+                                                            val rawMp = marker?.position ?: pinGeoRef[0] ?: run {
+                                                                isPinDragging = false
+                                                                return
+                                                            }
+                                                            val proj = runCatching { map.projection }.getOrNull()
+                                                            val liftAtRelease = if (isPinDragging) dragMapOffsetY.value else 0f
+                                                            val mp = if (proj != null && liftAtRelease != 0f) {
+                                                                val scr = runCatching { proj.toScreenLocation(rawMp) }.getOrNull()
+                                                                if (scr != null) {
+                                                                    val shiftedY = shiftedDragScreenY(
+                                                                        rawY = scr.y.toFloat(),
+                                                                        isDragging = true,
+                                                                        dragOffsetYPx = liftAtRelease
+                                                                    )
+                                                                    runCatching {
+                                                                        proj.fromScreenLocation(
+                                                                            Point(scr.x, kotlin.math.round(shiftedY).toInt())
+                                                                        )
+                                                                    }.getOrNull() ?: rawMp
+                                                                } else rawMp
+                                                            } else rawMp
                                                             isPinDragging = false
-                                                            val mp = marker?.position ?: return
+                                                            runCatching { marker?.position = mp }
                                                             // 圈跟着针走，否则「针在新位置、圈还在老位置」
                                                             runCatching {
                                                                 inferCircle?.let { it.center = mp }
@@ -3430,6 +3477,14 @@ private const val MARKER_DP = 48
 private const val CONTEXT_MARKER_DP = 48
 private const val RED_PIN_W_DP = 28
 private const val RED_PIN_H_DP = 38
+private const val PIN_DRAG_2D_CLEARANCE_DP = 52f
+
+/** 长按拖动定位针时，将二维地图上的落点屏幕 Y 坐标上移（减小），避开手指触点 */
+internal fun shiftedDragScreenY(
+    rawY: Float,
+    isDragging: Boolean,
+    dragOffsetYPx: Float
+): Float = if (isDragging) rawY + dragOffsetYPx else rawY
 
 /** 缩略图解码目标长边（像素）。44dp 在 xxxhdpi 上约 176px，取 192 够用又不占内存 */
 private const val MARKER_THUMB_PX = 192

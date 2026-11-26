@@ -129,13 +129,10 @@ class DirectedTrackMathTest {
     }
 
     @Test
-    fun teardropPinLiftGlidesHighEnoughAboveFingerDuringDrag() {
-        val idleTop = teardropPinLiftDp(floatPhase = 1f, dragProgress = 0f)
-        val mid = teardropPinLiftDp(floatPhase = 1f, dragProgress = 0.5f)
-        val fullDrag = teardropPinLiftDp(floatPhase = 1f, dragProgress = 1f)
-        assertEquals(-6f, idleTop, 1e-4f)
-        assertEquals(-22f, mid, 1e-4f)
-        assertEquals(-38f, fullDrag, 1e-4f)
-        assertTrue(fullDrag < -30f)
+    fun shiftedDragScreenYOffsetsPinUpwardAboveFingerOnlyWhileDragging() {
+        // 拖动期间：二维地图屏幕落点向上（Y 减小）避让手指触点
+        assertEquals(350f, shiftedDragScreenY(rawY = 500f, isDragging = true, dragOffsetYPx = -150f), 1e-4f)
+        // 非拖动状态（已落定到最终坐标后）：不再重复叠加偏移
+        assertEquals(500f, shiftedDragScreenY(rawY = 500f, isDragging = false, dragOffsetYPx = -150f), 1e-4f)
     }
 }

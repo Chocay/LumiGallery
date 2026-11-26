@@ -12,10 +12,13 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
@@ -47,10 +50,10 @@ fun MapTeardropPin(
     gradientBottom: Color = Color(0xFF1B4FD8)
 ) {
     val density = LocalDensity.current
-    val canvasWDp = 60.dp
-    val canvasHDp = 104.dp
-    // 针尖在画布中的基准 Y：上方预留 88dp 容纳 40dp*1.10 针体 + 38dp 拖动抬升 + 描边阴影；下方预留 16dp 容纳雷达扩散圈
-    val tipYDp = 88.dp
+    val canvasWDp = 56.dp
+    val canvasHDp = 68.dp
+    // 针尖在画布中的基准 Y：上方预留 52dp 容纳 40dp 针体 + 8dp 抬升 + 描边；下方预留 16dp 容纳 2.5x 扁平雷达扩散圈
+    val tipYDp = 52.dp
     val canvasWPx = with(density) { canvasWDp.roundToPx() }
     val canvasHPx = with(density) { canvasHDp.roundToPx() }
     val tipYPx = with(density) { tipYDp.roundToPx() }
@@ -76,17 +79,28 @@ fun MapTeardropPin(
     )
 
     val radarEasing = remember { CubicBezierEasing(0.2f, 0.75f, 0.35f, 1f) }
-    val dragProgress by animateFloatAsState(
-        targetValue = if (isDragging) 1f else 0f,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-        label = "teardrop_drag"
+    val targetLiftDp = if (isDragging) (-8).dp else (-6f * floatPhase).dp
+    val liftDp by animateDpAsState(
+        targetValue = targetLiftDp,
+        animationSpec = if (isDragging) {
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+        } else {
+            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+        },
+        label = "teardrop_lift"
     )
-    val liftDp = teardropPinLiftDp(floatPhase, dragProgress).dp
-    val bodyScale = 1f + 0.10f * dragProgress
+    val bodyScale by animateFloatAsState(
+        targetValue = if (isDragging) 1.05f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "teardrop_scale"
+    )
 
-    val idleLiftFactor = (floatPhase * (1f - dragProgress)).coerceIn(0f, 1f)
-    val shadowScale = (1f - 0.18f * idleLiftFactor - 0.34f * dragProgress).coerceIn(0.48f, 1f)
-    val shadowAlpha = (0.30f - 0.10f * idleLiftFactor - 0.13f * dragProgress).coerceIn(0.07f, 0.30f)
+    val liftFactor = ((-liftDp.value) / 6f).coerceIn(0f, 1.35f)
+    val shadowScale = (1f - 0.28f * liftFactor).coerceIn(0.64f, 1f)
+    val shadowAlpha = (0.30f - 0.16f * liftFactor).coerceIn(0.11f, 0.30f)
 
     val primaryArgb = primaryColor.toArgb()
     val topArgb = gradientTop.toArgb()
@@ -140,17 +154,6 @@ fun MapTeardropPin(
                     cache.groundShadowPaint.alpha = (shadowAlpha * 255f).toInt().coerceIn(0, 255)
                     native.drawCircle(0f, 0f, shadowRx, cache.groundShadowPaint)
                     native.restore()
-
-                    // 2b. 长按拖动抬起期间，地面落点中心淡入清晰准星圆点，避免手指或阴影遮挡实际落点
-                    if (dragProgress > 0.02f) {
-                        val targetAlpha = (dragProgress * 255f).toInt().coerceIn(0, 255)
-                        cache.innerDotPaint.alpha = targetAlpha
-                        native.drawCircle(tipX, tipY, 3.8.dp.toPx(), cache.innerDotPaint)
-                        cache.innerDotPaint.alpha = 255
-                        cache.rippleFillPaint.color = primaryArgb
-                        cache.rippleFillPaint.alpha = targetAlpha
-                        native.drawCircle(tipX, tipY, 2.5.dp.toPx(), cache.rippleFillPaint)
-                    }
 
                     // 3. 导航蓝修长水滴针体（30dp x 40dp + 柔和投影 + 线性渐变 + 白描边 + 内白圆心 + 左上弧面高光）
                     val liftPx = liftDp.toPx()
@@ -293,12 +296,4 @@ private class TeardropPinDrawCache {
         val b = ((c0 and 0xFF) + (((c1 and 0xFF) - (c0 and 0xFF)) * t)).toInt() and 0xFF
         return (a shl 24) or (r shl 16) or (g shl 8) or b
     }
-}
-
-/**
- * 计算定位针垂直抬升高度（dp）：空闲态在 `[0, -6dp]` 柔和呼吸悬浮，拖动时平滑过渡抬升至 `-38dp` 避让手指。
- */
-internal fun teardropPinLiftDp(floatPhase: Float, dragProgress: Float): Float {
-    val p = dragProgress.coerceIn(0f, 1f)
-    return (-6f * floatPhase) * (1f - p) + (-38f) * p
 }

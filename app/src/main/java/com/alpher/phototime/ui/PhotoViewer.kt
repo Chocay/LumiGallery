@@ -204,6 +204,14 @@ fun PhotoViewer(
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
+    var motionRange by remember(current.path) { mutableStateOf<MotionPhoto.VideoRange?>(null) }
+    var motionPlaying by remember(current.path) { mutableStateOf(false) }
+    LaunchedEffect(current.path, current.isMotionPhoto) {
+        motionRange = if (!current.isVideo && current.isMotionPhoto) {
+            withContext(Dispatchers.IO) { MotionPhoto.findEmbeddedMp4(java.io.File(current.path)) }
+        } else null
+    }
+
     // 本次浏览里手动转过的角度：**只在内存里**，不点「保存旋转」就随组合一起丢掉。
     val pendingRotation = remember { mutableStateMapOf<String, Int>() }
     val savedRotation = PhotoRotation.of(ctx, current.path)
@@ -356,6 +364,34 @@ fun PhotoViewer(
                             modifier = Modifier.padding(end = 6.dp).size(16.dp)
                         )
                     }
+                    if (!current.isVideo && motionRange != null) {
+                        AppTopBarIconButton(onClick = { motionPlaying = !motionPlaying }) {
+                            if (motionPlaying) {
+                                Canvas(Modifier.size(20.dp)) {
+                                    val s = size.minDimension
+                                    drawCircle(
+                                        color = appColors.primary,
+                                        radius = s * 0.40f,
+                                        style = Stroke(width = 1.9.dp.toPx())
+                                    )
+                                    val side = s * 0.28f
+                                    drawRoundRect(
+                                        color = appColors.primary,
+                                        topLeft = Offset(center.x - side / 2f, center.y - side / 2f),
+                                        size = Size(side, side),
+                                        cornerRadius = CornerRadius(1.5.dp.toPx())
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_badge_video),
+                                    contentDescription = "播放动态照片",
+                                    tint = appColors.text1,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
                     Box {
                         AppTopBarIconButton(onClick = { menuOpen = true }) {
                             Icon(Icons.Filled.MoreVert, contentDescription = "更多")
@@ -465,8 +501,9 @@ fun PhotoViewer(
                     } else {
                         MotionPhotoStage(
                             path = pageItem.path,
-                            isMotionPhoto = pageItem.isMotionPhoto,
-                            isCurrentPage = isCurrent,
+                            motionRange = if (isCurrent) motionRange else null,
+                            motionPlaying = isCurrent && motionPlaying,
+                            onStopMotion = { motionPlaying = false },
                             initialRotation = pendingRotation[pageItem.path]
                                 ?: PhotoRotation.of(ctx, pageItem.path),
                             floorHeightPx = floorPx,
@@ -2178,30 +2215,19 @@ internal fun snapTotal(from: Float, end: Float, need: Float, p: Float, zoomed: B
 }
 
 /**
- * 动态照片灯箱容器：非播放态完全复用可缩放/可旋转的 [PhotoPage]；
- * 检测到内嵌 MP4 后左下角显示「动态」胶囊，点击即可在当前页就地播放动态片段，播完或点击自动回到静帧。
+ * 动态照片灯箱容器：播放按钮已放在顶栏，图片区仅在播放时叠加无边框内嵌 MP4 播放层，播完或点击回到静帧。
  */
 @Composable
 private fun MotionPhotoStage(
     path: String,
-    isMotionPhoto: Boolean,
-    isCurrentPage: Boolean,
+    motionRange: MotionPhoto.VideoRange?,
+    motionPlaying: Boolean,
+    onStopMotion: () -> Unit,
     initialRotation: Int,
     floorHeightPx: Int,
     onRotationSettled: (Int) -> Unit,
     onZoomChanged: (Boolean) -> Unit
 ) {
-    var range by remember(path) { mutableStateOf<MotionPhoto.VideoRange?>(null) }
-    var motionPlaying by remember(path) { mutableStateOf(false) }
-
-    LaunchedEffect(path, isMotionPhoto) {
-        range = if (!isMotionPhoto) null
-        else withContext(Dispatchers.IO) { MotionPhoto.findEmbeddedMp4(java.io.File(path)) }
-    }
-    LaunchedEffect(isCurrentPage) {
-        if (!isCurrentPage) motionPlaying = false
-    }
-
     Box(Modifier.fillMaxSize()) {
         PhotoPage(
             path = path,
@@ -2210,42 +2236,13 @@ private fun MotionPhotoStage(
             onRotationSettled = onRotationSettled,
             onZoomChanged = onZoomChanged
         )
-        val activeRange = range
-        if (motionPlaying && activeRange != null && isCurrentPage) {
+        if (motionPlaying && motionRange != null) {
             MotionClipLayer(
                 path = path,
-                range = activeRange,
+                range = motionRange,
                 rotationDeg = initialRotation,
-                onStop = { motionPlaying = false }
+                onStop = onStopMotion
             )
-        }
-        if (activeRange != null) {
-            val colors = AppColor.colors
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 12.dp, bottom = 12.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(if (motionPlaying) colors.primary else Color.Black.copy(alpha = 0.54f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
-                    .clickable { motionPlaying = !motionPlaying }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_badge_motion),
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = if (motionPlaying) "停止" else "动态",
-                    fontSize = AppText.Micro,
-                    lineHeight = AppText.MicroLine,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White
-                )
-            }
         }
     }
 }
@@ -2606,32 +2603,34 @@ private fun VideoStage(
         if (durationMs > 0) {
             val shownFrac = if (dragging) dragFrac else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
             val shownPosMs = if (dragging) (dragFrac * durationMs).toInt() else positionMs
-            val barColor = AppColor.colors.primary
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.Black.copy(alpha = 0.44f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    )
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
-                Text(
-                    text = formatDuration(shownPosMs.toLong()),
-                    style = AppTnum.micro,
-                    color = Color.White,
-                    maxLines = 1
-                )
+                // 仅在拖动进度条时才在上方浮出当前时间 / 总时长的时间胶囊
+                if (dragging) {
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 8.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xEB14161A))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "${formatDuration(shownPosMs.toLong())} / ${formatDuration(durationMs.toLong())}",
+                            style = AppTnum.micro,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
                 BoxWithConstraints(
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .height(28.dp)
                         .pointerInput(durationMs) {
                             detectTapGestures { offset ->
@@ -2666,40 +2665,45 @@ private fun VideoStage(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(Modifier.fillMaxWidth().height(16.dp)) {
+                    // 无底盒、无圆点，面性纯白填充条 + 柔和投影（白底背景下依然清晰可见）
+                    Canvas(Modifier.fillMaxWidth().height(18.dp)) {
                         val cy = size.height / 2f
-                        val pad = 6.dp.toPx()
-                        val trackW = (size.width - pad * 2f).coerceAtLeast(1f)
-                        val trackH = 3.dp.toPx()
-                        val activeW = trackW * shownFrac
-                        drawRoundRect(
-                            color = Color.White.copy(alpha = 0.30f),
-                            topLeft = Offset(pad, cy - trackH / 2f),
-                            size = Size(trackW, trackH),
-                            cornerRadius = CornerRadius(trackH / 2f)
-                        )
-                        if (activeW > 0f) {
+                        val trackW = size.width.coerceAtLeast(1f)
+                        val trackH = if (dragging) 7.5.dp.toPx() else 6.dp.toPx()
+                        val topY = cy - trackH / 2f
+                        val r = CornerRadius(trackH / 2f)
+
+                        // 多层柔和投影轮廓
+                        for ((spreadDp, alpha) in listOf(3.5f to 0.08f, 2f to 0.14f, 0.8f to 0.22f)) {
+                            val sp = spreadDp.dp.toPx()
                             drawRoundRect(
-                                color = barColor,
-                                topLeft = Offset(pad, cy - trackH / 2f),
-                                size = Size(activeW, trackH),
-                                cornerRadius = CornerRadius(trackH / 2f)
+                                color = Color.Black.copy(alpha = alpha),
+                                topLeft = Offset(-sp * 0.35f, topY - sp * 0.25f + 1.dp.toPx()),
+                                size = Size(trackW + sp * 0.7f, trackH + sp * 0.8f),
+                                cornerRadius = CornerRadius((trackH + sp) / 2f)
                             )
                         }
-                        val thumbR = if (dragging) 7.dp.toPx() else 5.5.dp.toPx()
-                        drawCircle(
-                            color = Color.White,
-                            radius = thumbR,
-                            center = Offset(pad + activeW, cy)
+
+                        // 灰底轨
+                        drawRoundRect(
+                            color = Color(0xB86E737B),
+                            topLeft = Offset(0f, topY),
+                            size = Size(trackW, trackH),
+                            cornerRadius = r
                         )
+                        // 纯白面性进度条
+                        val activeW = (trackW * shownFrac).coerceIn(0f, trackW)
+                        if (activeW > 0f) {
+                            val drawW = if (activeW < trackH) trackH.coerceAtMost(trackW) else activeW
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = 0.96f),
+                                topLeft = Offset(0f, topY),
+                                size = Size(drawW, trackH),
+                                cornerRadius = r
+                            )
+                        }
                     }
                 }
-                Text(
-                    text = formatDuration(durationMs.toLong()),
-                    style = AppTnum.micro,
-                    color = Color.White.copy(alpha = 0.80f),
-                    maxLines = 1
-                )
             }
         }
     }

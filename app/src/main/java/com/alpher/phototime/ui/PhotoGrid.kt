@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -967,7 +968,7 @@ private fun PhotoCell(
             )
         }
 
-        // 视频：左下角直接放播放角标 + 时长（无背景色）
+        // 视频：左下角直接放矢量播放角标 + 时长（无背景色，带柔和阴影防白底看不清）
         if (item.isVideo && showTags) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -976,11 +977,20 @@ private fun PhotoCell(
                     .align(Alignment.BottomStart)
                     .padding(start = 4.dp, bottom = 4.dp)
             ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_badge_video),
-                    contentDescription = "视频",
-                    modifier = Modifier.size(14.dp)
-                )
+                Box(Modifier.size(14.dp)) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_badge_video),
+                        contentDescription = null,
+                        tint = Color.Black.copy(alpha = 0.42f),
+                        modifier = Modifier.fillMaxSize().offset(y = 0.6.dp)
+                    )
+                    Icon(
+                        painter = painterResource(R.drawable.ic_badge_video),
+                        contentDescription = "视频",
+                        tint = Color.White.copy(alpha = 0.96f),
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 if (item.durationMs > 0) {
                     Text(
                         formatDuration(item.durationMs),
@@ -1001,16 +1011,27 @@ private fun PhotoCell(
             }
         }
 
-        // 动态照片：左下角直接放动态角标（无背景色）
+        // 动态照片：左下角直接放矢量动态角标（无背景色，带柔和阴影）
         if (!item.isVideo && item.isMotionPhoto && showTags) {
-            Image(
-                painter = painterResource(R.drawable.ic_badge_motion),
-                contentDescription = "动态照片",
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 4.dp, bottom = 4.dp)
                     .size(15.dp)
-            )
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_badge_motion),
+                    contentDescription = null,
+                    tint = Color.Black.copy(alpha = 0.42f),
+                    modifier = Modifier.fillMaxSize().offset(y = 0.6.dp)
+                )
+                Icon(
+                    painter = painterResource(R.drawable.ic_badge_motion),
+                    contentDescription = "动态照片",
+                    tint = Color.White.copy(alpha = 0.96f),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         if (!item.isVideo && item.hasGps && !selectionMode && showTags) {

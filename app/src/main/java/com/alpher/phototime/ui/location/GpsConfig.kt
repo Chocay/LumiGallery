@@ -274,7 +274,7 @@ fun GpsConfigScreen(
         // ---- 分组 5：地图辅助参考 ----
         ParamGroupCard(
             title = "地图辅助参考",
-            subtitle = "统一控制「位置选点」与「拍摄位置」地图周边展示数量"
+            subtitle = "统一控制「添加位置」与「拍摄位置」地图周边展示数量"
         ) {
             ParamSliderRow(
                 label = "前后邻近位置上限",

@@ -174,6 +174,8 @@ data class PickState(
     val name: String,
     /** 这张照片的拍摄时间，底栏拿它当主标题（证据为空时也能显示） */
     val timeText: String = "",
+    /** 顶栏标题：添加位置 / 修改位置 */
+    val title: String = "添加位置",
     /**
      * 目标照片自己的路径。底栏的缩略图是**这张照片本身**，跟有没有参考图无关：
      * 没有参考（原图坐标、或没法推断）时 evidence 为 null，仍要能从它解出缩略图。
@@ -842,7 +844,8 @@ fun MapStage(
                 Column(Modifier.padding(end = 6.dp)) {
                     Text(
                         when {
-                            picking != null || evidence != null -> "位置选点"
+                            picking != null -> picking.title
+                            evidence != null -> "添加位置"
                             pickingMode -> "选择位置"
                             !trail.none() -> "地图足迹"
                             dots != null -> "落点预览"
@@ -1133,7 +1136,10 @@ fun MapStage(
                                                     )
                                                 }
                                                 val z = 1f + idx * 0.001f
-                                                val hitIcon = transparentSquareIcon(contextMarkerPx)
+                                                val hitIcon = transparentRectIcon(
+                                                    kotlin.math.round(card.widthPx).toInt().coerceAtLeast(1),
+                                                    kotlin.math.round(card.cardHeightPx).toInt().coerceAtLeast(1)
+                                                )
                                                 val opts = MarkerOptions()
                                                     .position(pos)
                                                     .title(
@@ -1143,9 +1149,9 @@ fun MapStage(
                                                     .snippet(first.snippet)
                                                     .zIndex(z)
                                                 if (hitIcon != null) {
-                                                    opts.icon(hitIcon).anchor(0.5f, card.thumbHitAnchorY)
+                                                    opts.icon(hitIcon).anchor(0.5f, 0.5f)
                                                 } else {
-                                                    opts.alpha(0f).anchor(0.5f, card.thumbHitAnchorY)
+                                                    opts.alpha(0f).anchor(0.5f, 0.5f)
                                                 }
                                                 desired.add(
                                                     DesiredClusterMarker(
@@ -1155,9 +1161,9 @@ fun MapStage(
                                                         memberKeys = cl.refs.mapTo(HashSet()) { it.key },
                                                         zIndex = z,
                                                         opts = opts,
-                                                        hitWidthPx = card.thumbSizePx,
-                                                        hitHeightPx = card.thumbSizePx,
-                                                        hitAnchorY = card.thumbHitAnchorY,
+                                                        hitWidthPx = card.widthPx,
+                                                        hitHeightPx = card.cardHeightPx,
+                                                        hitAnchorY = 0.5f,
                                                         card = card,
                                                         showAnchorDot = true,
                                                         anchorArgb = 0xFF8C96A5.toInt(),
@@ -1183,7 +1189,10 @@ fun MapStage(
                                                     )
                                                 }
                                                 val z = 2f + idx * 0.001f
-                                                val hitIcon = transparentSquareIcon(markerPx)
+                                                val hitIcon = transparentRectIcon(
+                                                    kotlin.math.round(card.widthPx).toInt().coerceAtLeast(1),
+                                                    kotlin.math.round(card.cardHeightPx).toInt().coerceAtLeast(1)
+                                                )
                                                 val opts = MarkerOptions()
                                                     .position(pos)
                                                     .title(
@@ -1193,9 +1202,9 @@ fun MapStage(
                                                     .snippet(first.snippet)
                                                     .zIndex(z)
                                                 if (hitIcon != null) {
-                                                    opts.icon(hitIcon).anchor(0.5f, card.thumbHitAnchorY)
+                                                    opts.icon(hitIcon).anchor(0.5f, 0.5f)
                                                 } else {
-                                                    opts.alpha(0f).anchor(0.5f, card.thumbHitAnchorY)
+                                                    opts.alpha(0f).anchor(0.5f, 0.5f)
                                                 }
                                                 desired.add(
                                                     DesiredClusterMarker(
@@ -1205,9 +1214,9 @@ fun MapStage(
                                                         memberKeys = cl.refs.mapTo(HashSet()) { it.key },
                                                         zIndex = z,
                                                         opts = opts,
-                                                        hitWidthPx = card.thumbSizePx,
-                                                        hitHeightPx = card.thumbSizePx,
-                                                        hitAnchorY = card.thumbHitAnchorY,
+                                                        hitWidthPx = card.widthPx,
+                                                        hitHeightPx = card.cardHeightPx,
+                                                        hitAnchorY = 0.5f,
                                                         card = card,
                                                         showAnchorDot = true,
                                                         anchorArgb = overlayTrackColorArgb,
@@ -1237,7 +1246,10 @@ fun MapStage(
                                                     )
                                                 }
                                                 val z = 1f + idx * 0.001f
-                                                val hitIcon = transparentSquareIcon(contextMarkerPx)
+                                                val hitIcon = transparentRectIcon(
+                                                    kotlin.math.round(card.widthPx).toInt().coerceAtLeast(1),
+                                                    kotlin.math.round(card.cardHeightPx).toInt().coerceAtLeast(1)
+                                                )
                                                 val opts = MarkerOptions()
                                                     .position(pos)
                                                     .title(
@@ -1247,9 +1259,9 @@ fun MapStage(
                                                     .snippet(first.snippet)
                                                     .zIndex(z)
                                                 if (hitIcon != null) {
-                                                    opts.icon(hitIcon).anchor(0.5f, card.thumbHitAnchorY)
+                                                    opts.icon(hitIcon).anchor(0.5f, 0.5f)
                                                 } else {
-                                                    opts.alpha(0f).anchor(0.5f, card.thumbHitAnchorY)
+                                                    opts.alpha(0f).anchor(0.5f, 0.5f)
                                                 }
                                                 desired.add(
                                                     DesiredClusterMarker(
@@ -1259,9 +1271,9 @@ fun MapStage(
                                                         memberKeys = cl.refs.mapTo(HashSet()) { it.key },
                                                         zIndex = z,
                                                         opts = opts,
-                                                        hitWidthPx = card.thumbSizePx,
-                                                        hitHeightPx = card.thumbSizePx,
-                                                        hitAnchorY = card.thumbHitAnchorY,
+                                                        hitWidthPx = card.widthPx,
+                                                        hitHeightPx = card.cardHeightPx,
+                                                        hitAnchorY = 0.5f,
                                                         card = card,
                                                         showAnchorDot = true,
                                                         anchorArgb = 0xFF2F6BFF.toInt(),
@@ -1675,11 +1687,11 @@ fun MapStage(
                                                 MarkerHitBox(
                                                     key = node.key,
                                                     screenX = node.screenX + node.curOffsetX,
-                                                    screenY = node.screenY + node.curOffsetY + node.card.thumbCenterOffsetYFromCardCenterPx,
+                                                    screenY = node.screenY + node.curOffsetY,
                                                     zIndex = node.zIndex,
                                                     order = idx,
-                                                    widthPx = node.thumbSizePx,
-                                                    heightPx = node.thumbSizePx,
+                                                    widthPx = node.card.widthPx,
+                                                    heightPx = node.card.cardHeightPx,
                                                     anchorY = 0.5f
                                                 )
                                             }
@@ -3968,21 +3980,43 @@ private fun photoCardRenderBitmap(
 
     val thumbLeft = (totalW - safeSize) / 2f
     val radius = 9f * scaleFactor
-    // 2dp 纯白外描边
+    val hasTwoToneRing = ring != 0xFFFFFFFF.toInt()
+    // 总边框厚度保持不变（约 2.55dp）：双层组合时外白更细、内层彩色（金黄/浅灰）更粗且不重叠
+    val totalBorder = if (hasTwoToneRing) {
+        (2.55f * scaleFactor).coerceAtLeast(2.5f)
+    } else {
+        (2f * scaleFactor).coerceAtLeast(2f)
+    }
+    val outerWhiteStroke = if (hasTwoToneRing) {
+        (0.85f * scaleFactor).coerceAtLeast(0.85f)
+    } else {
+        totalBorder
+    }
+
     p.color = 0xFFFFFFFF.toInt()
     c.drawRoundRect(
         RectF(thumbLeft, 0f, thumbLeft + safeSize, safeSize.toFloat()),
         radius, radius, p
     )
+    if (hasTwoToneRing) {
+        val ringRect = RectF(
+            thumbLeft + outerWhiteStroke,
+            outerWhiteStroke,
+            thumbLeft + safeSize - outerWhiteStroke,
+            safeSize - outerWhiteStroke
+        )
+        val ringR = (radius - outerWhiteStroke * 0.7f).coerceAtLeast(2.5f)
+        p.color = ring
+        c.drawRoundRect(ringRect, ringR, ringR, p)
+    }
 
-    val whiteStroke = (2f * scaleFactor).coerceAtLeast(2f)
     val inner = RectF(
-        thumbLeft + whiteStroke,
-        whiteStroke,
-        thumbLeft + safeSize - whiteStroke,
-        safeSize - whiteStroke
+        thumbLeft + totalBorder,
+        totalBorder,
+        thumbLeft + safeSize - totalBorder,
+        safeSize - totalBorder
     )
-    val innerR = (radius - whiteStroke * 0.7f).coerceAtLeast(2f)
+    val innerR = (radius - totalBorder * 0.7f).coerceAtLeast(2f)
     if (src != null) {
         val side = inner.width().toInt().coerceAtLeast(1)
         val square = centerSquare(src)
@@ -3998,15 +4032,6 @@ private fun photoCardRenderBitmap(
     } else {
         p.color = 0xFFE8ECF2.toInt()
         c.drawRoundRect(inner, innerR, innerR, p)
-    }
-
-    // 核心参考图保留纤细主题金黄内环以区分外围参考
-    if (ring != 0xFFFFFFFF.toInt()) {
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = (1.1f * scaleFactor).coerceAtLeast(1f)
-        p.color = ring
-        c.drawRoundRect(inner, innerR, innerR, p)
-        p.style = Paint.Style.FILL
     }
 
     if (badge > 1) {

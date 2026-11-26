@@ -1106,7 +1106,7 @@ private fun PreviewRow(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "位置选点",
+                        text = "添加位置",
                         fontSize = AppText.Micro,
                         lineHeight = AppText.MicroLine,
                         fontWeight = FontWeight.Medium,

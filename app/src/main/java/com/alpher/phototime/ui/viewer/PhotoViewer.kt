@@ -16,10 +16,12 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -214,7 +216,9 @@ fun PhotoViewer(
     /** 翻页时把当前页回给上层，供地图/选点返回后恢复位置 */
     onPageChanged: (Int) -> Unit,
     onSetLocation: (PhotoItem) -> Unit,
+    onModifyLocation: (PhotoItem) -> Unit,
     onClearLocation: (PhotoItem) -> Unit,
+    onRestoreLocation: (PhotoItem) -> Unit,
     /** 「恢复原始数据」：按文件里的备份（EXIF UserComment）把名字/时间/位置改回去 */
     onRestoreBackup: (PhotoItem) -> Unit,
     /**
@@ -251,13 +255,19 @@ fun PhotoViewer(
     val savedRotation = remember(current.path, rotationEpoch) { PhotoRotation.of(ctx, current.path) }
     val shownRotation = pendingRotation[current.path] ?: savedRotation
 
-    // 当前这张有没有「原始数据」备份：有才在菜单里给「恢复原始数据」。
-    // 每次翻页重读（读的是 EXIF 的一个 tag，代价可以忽略），这样刚改完的那张
-    // 不用重启 app 也能立刻出现这个入口。
-    var hasBackup by remember(current.path) { mutableStateOf(false) }
+    // 当前这张有没有「原始数据」备份：有才在菜单里给「恢复元数据」；
+    // 若备份里有原生位置且与当前位置不同，还在菜单里给「还原位置」。
+    var backupData by remember(current.path) { mutableStateOf<PtBackup.Data?>(null) }
     LaunchedEffect(current.path, backupEpoch) {
-        hasBackup = withContext(Dispatchers.IO) { PtBackup.read(current.path) != null }
+        backupData = withContext(Dispatchers.IO) { PtBackup.read(current.path) }
     }
+    val hasBackup = backupData != null
+    val canRestoreLoc = !current.isVideo && PtBackup.canRestoreOriginalLocation(
+        backup = backupData,
+        curLat = current.params.lat,
+        curLon = current.params.lon,
+        curGpsMarker = current.params.gpsSource
+    )
     var restoreConfirmPending by remember { mutableStateOf<PhotoItem?>(null) }
     val scope = rememberCoroutineScope()
     var commentEpoch by remember { mutableIntStateOf(0) }
@@ -687,7 +697,15 @@ fun PhotoViewer(
                                         if (!r.ok) onMessage(r.message ?: "无法打开此文件")
                                     }
                                 )
-                                if (current.params.gpsSourceLabel != null) {
+                                if (canRestoreLoc) {
+                                    AppDropdownMenuItem(
+                                        text = "还原位置",
+                                        onClick = {
+                                            menuOpen = false
+                                            onRestoreLocation(current)
+                                        }
+                                    )
+                                } else if (current.params.gpsSourceLabel != null && backupData?.hasGps != true) {
                                     AppDropdownMenuItem(
                                         text = "清除位置",
                                         onClick = {
@@ -800,7 +818,8 @@ fun PhotoViewer(
                             item = current,
                             place = place,
                             onShowMap = { onShowMap(current) },
-                            onSetLocation = { onSetLocation(current) }
+                            onSetLocation = { onSetLocation(current) },
+                            onModifyLocation = { onModifyLocation(current) }
                         )
                         GridCard(
                             rows = paramGridRows(current.params),
@@ -1606,13 +1625,15 @@ private fun TimeTile(
     }
 }
 
-/** 位置：一行地名（点开地图），下面一行经纬度 / 海拔 */
+/** 位置：一行地名（点开地图，已有位置且为照片时支持长按修改位置），下面一行经纬度 / 海拔 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LocationCard(
     item: PhotoItem,
     place: Pair<Boolean, String?>,
     onShowMap: () -> Unit,
-    onSetLocation: () -> Unit
+    onSetLocation: () -> Unit,
+    onModifyLocation: () -> Unit
 ) {
     val p = item.params
     val coord = p.gpsLabel
@@ -1625,11 +1646,12 @@ private fun LocationCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(if (pressed && (known || !item.isVideo)) colors.surfacePressed else colors.surfaceCard)
-                .clickable(
+                .combinedClickable(
                     enabled = known || !item.isVideo,
                     interactionSource = interaction,
                     indication = null,
-                    onClick = { if (known) onShowMap() else onSetLocation() }
+                    onClick = { if (known) onShowMap() else onSetLocation() },
+                    onLongClick = if (known && !item.isVideo) onModifyLocation else null
                 )
                 .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
         ) {

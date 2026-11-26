@@ -106,4 +106,25 @@ class DirectedTrackMathTest {
         assertTrue(tri[1].latitude > tri[0].latitude)
         assertTrue(tri[1].latitude > tri[2].latitude)
     }
+
+    @Test
+    fun markerHitBoxIncludesBottomTimeCapsuleOfUnifiedCard() {
+        // 整体卡片：48px 高缩略图 + 下方骑跨胶囊总高 66px、宽 56px，居中于 (100, 100)
+        val box = MarkerHitBox(
+            key = "photo.jpg",
+            screenX = 100f,
+            screenY = 100f,
+            zIndex = 2f,
+            order = 0,
+            widthPx = 56f,
+            heightPx = 66f,
+            anchorY = 0.5f
+        )
+        // 点击缩略图区域命中
+        assertEquals("photo.jpg", pickTopmostMarkerKey(listOf(box), tapX = 100f, tapY = 85f, allowSlop = false))
+        // 点击下方时间胶囊区域（y=128 在 100+33=133 内）同样命中
+        assertEquals("photo.jpg", pickTopmostMarkerKey(listOf(box), tapX = 124f, tapY = 128f, allowSlop = false))
+        // 卡片范围外不命中
+        assertEquals(null, pickTopmostMarkerKey(listOf(box), tapX = 100f, tapY = 140f, allowSlop = false))
+    }
 }

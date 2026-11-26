@@ -775,6 +775,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // 旧的单点选点模式（pickTarget / pickCenter）已无入口，v2.26 一并删除。
     // 待确认「清空位置」的那张。删坐标是改原图且不可撤销，必须问一次
     var clearLocPending by remember { mutableStateOf<PhotoItem?>(null) }
+    // 待确认「还原位置」的那张（原图备份带有原生位置，且当前位置被修改过）
+    var restoreLocPending by remember { mutableStateOf<PhotoItem?>(null) }
     // 「清空本相册全部推断位置」要清的那批；非 null = 确认框开着
     var clearAllPending by remember { mutableStateOf<List<PhotoItem>?>(null) }
     /** 「清除本相册的位置」确认框里的两个勾选：推断默认勾，手动默认不勾 */
@@ -804,6 +806,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // ---- 选择位置 ----
     /** 「选择位置」正在处理的那张；非 null = 页面开着 */
     var positionTarget by remember { mutableStateOf<PhotoItem?>(null) }
+    /** true = 从详情页长按位置卡片进入「修改位置」；false = 「添加位置」 */
+    var positionModifying by remember { mutableStateOf(false) }
     /** 页面打开时的落点：用户改过的 override > 照片现有坐标 > 算法值 */
     var positionAuto by remember { mutableStateOf<GeoPoint?>(null) }
     /**
@@ -1297,6 +1301,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         params = photos[idx].params.copy(
                             lat = geo.lat,
                             lon = geo.lon,
+                            altitude = null,
                             gpsSource = marker
                         )
                     )
@@ -1353,6 +1358,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             params = photos[idx].params.copy(
                                 lat = geo.lat,
                                 lon = geo.lon,
+                                altitude = null,
                                 gpsSource = "MANUAL_PICK"
                             )
                         )
@@ -1422,6 +1428,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             params = photos[idx].params.copy(
                                 lat = geo.lat,
                                 lon = geo.lon,
+                                altitude = null,
                                 gpsSource = marker
                             )
                         )
@@ -1492,6 +1499,49 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 toast("已清空位置")
             } else {
                 message = if (r.ok) (r.warning ?: "已清除位置") else "位置清除失败"
+            }
+        }
+    }
+
+    /**
+     * 还原一张照片的原生位置：将备份里的原生坐标、海拔与来源标记写回文件；
+     * 若照片仅有位置与备份不同，同时移除备份标记（保留内嵌评论）。
+     */
+    fun runRestoreLocation(item: PhotoItem) {
+        if (item.isVideo) {
+            message = "视频不支持还原位置"
+            return
+        }
+        if (gpsWorking || applying) return
+        gpsWorking = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                GpsFixer.restoreLocation(ctx, item.path, item.isVideo)
+            }
+            if (r.ok && r.geo != null) {
+                val idx = photos.indexOfFirst { it.path == item.path }
+                if (idx >= 0) {
+                    photos[idx] = photos[idx].copy(
+                        hasGps = true,
+                        params = photos[idx].params.copy(
+                            lat = r.geo.lat,
+                            lon = r.geo.lon,
+                            altitude = r.altitudeText,
+                            gpsSource = r.marker
+                        )
+                    )
+                }
+                refreshGpsPlan()
+                gpsOverrides.remove(item.path)
+                backupEpoch++
+                saveCache()
+            }
+            gpsWorking = false
+            restoreLocPending = null
+            if (r.ok && r.warning == null) {
+                toast("已还原位置")
+            } else {
+                message = if (r.ok) (r.warning ?: "已还原位置") else (r.error ?: "位置还原失败")
             }
         }
     }
@@ -1697,7 +1747,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         go(AppRoute.PICK)
     }
 
-    fun openPickPosition(item: PhotoItem) {
+    fun openPickPosition(item: PhotoItem, modifyLocation: Boolean = false) {
         if (item.isVideo) {
             toast("视频不参与位置推算")
             return
@@ -1710,10 +1760,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         }?.takeIf { it.isValid }
         // 算法值：只有「推断出来的坐标」才算，原图坐标不是推断结果
         val algo = fix?.geo?.takeIf { it.isValid }?.takeIf { fix?.source?.isInferred == true }
-        val auto = gpsOverrides[item.path] ?: existing ?: algo
+        // 修改位置时定位针默认落在待修改照片当前坐标；添加位置时保留草稿优先
+        val auto = if (modifyLocation) (existing ?: algo) else (gpsOverrides[item.path] ?: existing ?: algo)
         val samples = gpsSamples()
 
         positionTarget = item
+        positionModifying = modifyLocation
         positionAuto = auto
         positionAlgo = algo
         positionDraft = auto
@@ -1727,7 +1779,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 plan = plan,
                 params = gpsParams,
                 writeLow = false,
-                override = gpsOverrides[item.path]
+                override = if (modifyLocation) existing else gpsOverrides[item.path]
             )
         } else {
             null
@@ -2775,6 +2827,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             onDispose {
                                 if (AppRoute.PICK !in backStack) {
                                     positionTarget = null
+                                    positionModifying = false
                                     positionBatch = null
                                     positionDraft = null
                                     gpsEvidence = null
@@ -2867,6 +2920,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             picking = PickState(
                                 name = target.name,
                                 timeText = target.displayTime?.format(PICK_TIME_FMT) ?: "无时间",
+                                title = if (positionModifying) "修改位置" else "添加位置",
                                 photoPath = target.path,
                                 current = positionDraft,
                                 auto = positionAuto,
@@ -2877,10 +2931,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                     positionDraft = geo
                                 },
                                 onReset = {
-                                    // 回到参考图算出来的位置；没有参考就清空。
-                                    // 注意用的是 positionAlgo 而不是 positionAuto ——
-                                    // 后者可能是这张照片原本就有的坐标（原图 / 之前写过的）。
-                                    positionDraft = positionAlgo
+                                    // 修改位置时重置回该照片当前位置；添加位置时回到参考图算出来的位置
+                                    val existing = target.params.lat?.let { la ->
+                                        target.params.lon?.let { lo -> GeoPoint(la, lo) }
+                                    }?.takeIf { it.isValid }
+                                    positionDraft = if (positionModifying) (existing ?: positionAlgo) else positionAlgo
                                     gpsOverrides.remove(target.path)
                                 },
                                 onConfirm = {
@@ -2900,7 +2955,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                             // 原样确认一个已经存在的坐标：没变化，别把原图坐标改标成手动
                                             existing != null && g == existing -> null
                                             // 指针没动，用的就是高置信算法的落点
-                                            inferred != null && positionAlgo != null && g == positionAlgo ->
+                                            !positionModifying && inferred != null && positionAlgo != null && g == positionAlgo ->
                                                 inferred.source.tag +
                                                     (inferred.accuracyMeters?.let { ";ACC=" + it.roundToInt() } ?: "")
                                             else -> "MANUAL_PICK"
@@ -3034,7 +3089,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             },
                             onShowMap = { item -> openMap(item) },
                             onSetLocation = { item -> openPickPosition(item) },
+                            onModifyLocation = { item -> openPickPosition(item, modifyLocation = true) },
                             onClearLocation = { item -> clearLocPending = item },
+                            onRestoreLocation = { item -> restoreLocPending = item },
                             onRestoreBackup = { item -> restoreBackup(item) },
                             backupEpoch = backupEpoch,
                             onMessage = { message = it },
@@ -3933,6 +3990,44 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 AppButton(
                     text = "取消",
                     onClick = { clearLocPending = null },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
+            }
+        )
+    }
+
+    // ---- 还原原生位置确认 ----
+    restoreLocPending?.let { item ->
+        AppAlertDialog(
+            onDismissRequest = { restoreLocPending = null },
+            title = { Text("还原此照片的位置？") },
+            text = {
+                Column {
+                    Text(
+                        item.name,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = appColors.text3
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text("将恢复备份中的原生位置信息与海拔；若照片仅修改过位置，将同时移除备份标记。")
+                }
+            },
+            confirmButton = {
+                AppButton(
+                    text = "还原",
+                    onClick = { runRestoreLocation(item) },
+                    style = AppButtonStyle.Primary,
+                    fillWidth = true
+                )
+            },
+            dismissButton = {
+                AppButton(
+                    text = "取消",
+                    onClick = { restoreLocPending = null },
                     style = AppButtonStyle.Secondary,
                     fillWidth = true
                 )

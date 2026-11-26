@@ -3,6 +3,7 @@ package com.alpher.phototime.backup
 import androidx.exifinterface.media.ExifInterface
 import com.alpher.phototime.file.MediaExt
 import com.alpher.phototime.media.ExifOps
+import com.alpher.phototime.model.Geo
 import com.alpher.phototime.model.GeoPoint
 import com.alpher.phototime.model.ShootingParams
 import java.io.File
@@ -132,6 +133,13 @@ object PtBackup {
 
     /** 清除位置时对 `UserComment` 的处理方案 */
     data class ClearGpsUserCommentPlan(
+        val replacement: String?,
+        val clearTag: Boolean
+    )
+
+    /** 还原原生位置时，除位置外的元数据对比结果及 `UserComment` 处理方案 */
+    data class RestoreGpsUserCommentPlan(
+        val data: Data,
         val replacement: String?,
         val clearTag: Boolean
     )
@@ -294,12 +302,10 @@ object PtBackup {
     }
 
     /**
-     * 判断备份 [backup] 与当前照片除 GPS 外的元数据 [current] 是否一致：
-     * - 备份原本不能带有位置（若原图自带坐标，清空位置会让文件偏离原备份）
-     * - 文件名、拍摄时间（含三个分字段及 v3 时区偏移）、文件修改时间都未变化
+     * 判断备份 [backup] 与当前照片除 GPS 外的元数据 [current] 是否完全一致
+     * （文件名、拍摄时间含三个分字段及 v3 时区偏移、文件修改时间）。
      */
-    fun onlyLocationChanged(backup: Data, current: Snapshot): Boolean {
-        if (backup.hasGps) return false
+    fun matchesExceptLocation(backup: Data, current: Snapshot): Boolean {
         if (backup.name != current.name) return false
         val timesMatch = if (backup.perTagTimes) {
             backup.shotOriginal == current.shotOriginal &&
@@ -320,6 +326,68 @@ object PtBackup {
             if (kotlin.math.abs(current.mtime - backup.mtime) > 2000L) return false
         }
         return true
+    }
+
+    /**
+     * 判断备份 [backup] 与当前照片除 GPS 外的元数据 [current] 是否一致：
+     * - 备份原本不能带有位置（若原图自带坐标，清空位置会让文件偏离原备份）
+     * - 文件名、拍摄时间（含三个分字段及 v3 时区偏移）、文件修改时间都未变化
+     */
+    fun onlyLocationChanged(backup: Data, current: Snapshot): Boolean {
+        if (backup.hasGps) return false
+        return matchesExceptLocation(backup, current)
+    }
+
+    /**
+     * 判断当前照片是否满足「还原位置」条件：
+     * 备份里带有原生位置，且当前位置与备份原生位置不同（坐标缺失、相差 > 1m，或来源标记被改为本应用写入）。
+     */
+    fun canRestoreOriginalLocation(
+        backup: Data?,
+        curLat: Double?,
+        curLon: Double?,
+        curGpsMarker: String?
+    ): Boolean {
+        if (backup == null || !backup.hasGps) return false
+        val orig = GeoPoint(backup.lat!!, backup.lon!!)
+        val cur = curLat?.let { la -> curLon?.let { lo -> GeoPoint(la, lo) } }?.takeIf { it.isValid }
+            ?: return true
+        if (Geo.distanceMeters(cur, orig) > 1.0) return true
+        return isAppWrittenGpsMarker(curGpsMarker) && !isAppWrittenGpsMarker(backup.gpsMarker)
+    }
+
+    /**
+     * 准备「还原位置」时对 `UserComment` 的处理计划：
+     * - 备份不存在或不含原生位置 → null；
+     * - 仅位置与备份不同时，还原位置即完全回到原状，连带清掉元数据备份（保留纯评论载荷）；
+     * - 若文件名/拍摄时间/修改时间也改过，则保留元数据备份不删。
+     */
+    fun planForRestoreGps(path: String): RestoreGpsUserCommentPlan? {
+        val f = File(path)
+        if (!f.isFile) return null
+        val ext = f.extension.lowercase()
+        if (MediaExt.isVideo(ext) || !MediaExt.writable(ext)) return null
+        val e = runCatching { ExifInterface(path) }.getOrNull() ?: return null
+        val raw = runCatching { e.getAttribute(ExifInterface.TAG_USER_COMMENT) }.getOrNull()
+        return planForRestoreGpsFromSnapshot(snapshotFrom(f, e), raw)
+    }
+
+    /** 纯 JVM 可测的还原位置 `UserComment` 计划计算 */
+    internal fun planForRestoreGpsFromSnapshot(
+        snap: Snapshot,
+        raw: String?
+    ): RestoreGpsUserCommentPlan? {
+        val existing = decode(raw) ?: return null
+        if (!existing.hasGps) return null
+        if (!matchesExceptLocation(existing, snap)) {
+            return RestoreGpsUserCommentPlan(data = existing, replacement = null, clearTag = false)
+        }
+        val remainingComment = encodeCommentsOnly(existing.comments)
+        return RestoreGpsUserCommentPlan(
+            data = existing,
+            replacement = remainingComment,
+            clearTag = remainingComment == null
+        )
     }
 
     /**

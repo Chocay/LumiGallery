@@ -293,8 +293,14 @@ object ExifOps {
         e.setLatLong(geo.lat, geo.lon)
         e.setAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD, marker)
         e.setAttribute(ExifInterface.TAG_GPS_MAP_DATUM, "WGS-84")
-        // setAltitude 会连 ALTITUDE_REF（海平面以上/以下）一起写，别只写数值
-        if (altitude != null && !altitude.isNaN()) e.setAltitude(altitude)
+        // setAltitude 会连 ALTITUDE_REF（海平面以上/以下）一起写，别只写数值；
+        // 未传海拔（手动/推断二维位置）时移除旧海拔，避免把上一地点的海拔串挂到新坐标上
+        if (altitude != null && !altitude.isNaN()) {
+            e.setAltitude(altitude)
+        } else {
+            e.setAttribute(ExifInterface.TAG_GPS_ALTITUDE, null)
+            e.setAttribute(ExifInterface.TAG_GPS_ALTITUDE_REF, null)
+        }
         if (backup != null) e.setAttribute(ExifInterface.TAG_USER_COMMENT, backup)
         if (dropBackup) e.setAttribute(ExifInterface.TAG_USER_COMMENT, null)
         e.saveAttributes()

@@ -7,6 +7,7 @@ import com.alpher.phototime.file.MtimeKeeper
 import com.alpher.phototime.media.ExifOps
 import com.alpher.phototime.media.MediaRefresh
 import com.alpher.phototime.model.GeoPoint
+import com.alpher.phototime.model.ParamsFormat
 import com.alpher.phototime.model.PhotoItem
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -177,6 +178,9 @@ object GpsFixer {
             if (isVideo) {
                 return@withContext SingleResult(false, "视频里没有可清除的位置", null)
             }
+            if (PtBackup.read(path)?.hasGps == true) {
+                return@withContext SingleResult(false, "该照片原有原生位置，请在详情页「还原位置」", null)
+            }
             var error: String? = null
             var warning: String? = null
             try {
@@ -199,6 +203,68 @@ object GpsFixer {
                 error = t.message ?: t.javaClass.simpleName
             }
             SingleResult(error == null, error, warning)
+        }
+
+    /** 还原原生位置的结果 */
+    data class RestoreResult(
+        val ok: Boolean,
+        val geo: GeoPoint? = null,
+        val altitudeText: String? = null,
+        val marker: String? = null,
+        val backupDropped: Boolean = false,
+        val error: String? = null,
+        val warning: String? = null
+    )
+
+    /**
+     * 把修改过位置的照片还原回元数据备份中的原生位置。
+     *
+     * 若照片仅有位置与备份不同，则在同一次 `saveAttributes()` 里一并清除元数据备份（保留评论）；
+     * 若文件名/拍摄时间/修改时间也改过，则保留备份供完整「恢复元数据」使用。
+     */
+    suspend fun restoreLocation(ctx: Context, path: String, isVideo: Boolean): RestoreResult =
+        withContext(Dispatchers.IO) {
+            if (isVideo) {
+                return@withContext RestoreResult(ok = false, error = "视频不支持还原位置")
+            }
+            val plan = PtBackup.planForRestoreGps(path)
+                ?: return@withContext RestoreResult(ok = false, error = "备份里没有可还原的原生位置")
+            val data = plan.data
+            val geo = GeoPoint(data.lat!!, data.lon!!)
+            val targetMarker = data.gpsMarker ?: "GPS"
+            var warning: String? = null
+            try {
+                val mtimeOk = MtimeKeeper.keep(java.io.File(path)) {
+                    ExifOps.writeGps(
+                        path = path,
+                        geo = geo,
+                        marker = targetMarker,
+                        backup = plan.replacement,
+                        altitude = data.altitude,
+                        dropBackup = plan.clearTag
+                    ).getOrThrow()
+                }
+                if (!mtimeOk) warning = appendWarning(warning, "文件修改时间没能保住")
+                val mediaOk = runCatching {
+                    MediaRefresh.updateGps(ctx.applicationContext, path, geo, video = false)
+                }.getOrDefault(false)
+                if (!mediaOk) Log.w("GpsFixer", "media gps restore failed: $path")
+                val freshParams = ExifOps.read(path).params
+                val altText = freshParams.altitude
+                    ?: data.altitude?.let { a ->
+                        if (kotlin.math.round(a).toInt() == 0) "—" else String.format("%.0f m", a)
+                    }
+                RestoreResult(
+                    ok = true,
+                    geo = geo,
+                    altitudeText = altText,
+                    marker = freshParams.gpsSource ?: targetMarker,
+                    backupDropped = plan.clearTag || plan.replacement != null,
+                    warning = warning
+                )
+            } catch (t: Throwable) {
+                RestoreResult(ok = false, error = t.message ?: t.javaClass.simpleName)
+            }
         }
 
     private fun appendWarning(existing: String?, more: String): String =

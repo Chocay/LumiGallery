@@ -392,4 +392,100 @@ class PtBackupTest {
         assertEquals(1, remainingComments.size)
         assertEquals("海边备注", remainingComments[0].text)
     }
+
+    @Test
+    fun canRestoreOriginalLocation_requires_backup_gps_and_difference() {
+        val snap = testSnap()
+        val withOrigGps = PtBackup.prepareFromSnapshot(
+            snap = snap,
+            raw = null,
+            lat = 39.9042,
+            lon = 116.4074,
+            altitude = 52.5,
+            rawGpsMarker = "GPS"
+        )!!
+        val backup = PtBackup.decode(withOrigGps)!!
+
+        // 位置与来源均未变 → 不显示「还原位置」
+        assertFalse(
+            PtBackup.canRestoreOriginalLocation(
+                backup = backup,
+                curLat = 39.9042,
+                curLon = 116.4074,
+                curGpsMarker = "GPS"
+            )
+        )
+        // 修改了坐标 → 允许「还原位置」
+        assertTrue(
+            PtBackup.canRestoreOriginalLocation(
+                backup = backup,
+                curLat = 39.9100,
+                curLon = 116.4100,
+                curGpsMarker = "MANUAL_PICK"
+            )
+        )
+        // 原坐标被本应用覆写（哪怕落在 1m 内）→ 允许「还原位置」
+        assertTrue(
+            PtBackup.canRestoreOriginalLocation(
+                backup = backup,
+                curLat = 39.9042,
+                curLon = 116.4074,
+                curGpsMarker = "ASCII\u0000\u0000\u0000MANUAL_PICK"
+            )
+        )
+        // 原图无坐标的备份 → 不提供「还原位置」
+        assertFalse(
+            PtBackup.canRestoreOriginalLocation(
+                backup = backup.copy(lat = null, lon = null, altitude = null, gpsMarker = null),
+                curLat = 31.2304,
+                curLon = 121.4737,
+                curGpsMarker = "MANUAL_PICK"
+            )
+        )
+    }
+
+    @Test
+    fun restoreGps_drops_backup_when_only_location_differs_and_keeps_when_other_fields_changed() {
+        val snap = testSnap()
+        val commentOnly = PtBackup.encodeCommentsOnly(
+            listOf(PtBackup.CommentEntry("2026-11-27 02:10", "山顶打卡"))
+        )
+        val bareBackup = PtBackup.prepareFromSnapshot(
+            snap = snap,
+            raw = null,
+            lat = 39.9042,
+            lon = 116.4074,
+            altitude = 52.5,
+            rawGpsMarker = "GPS"
+        )!!
+        val withCommentBackup = PtBackup.prepareFromSnapshot(
+            snap = snap,
+            raw = commentOnly,
+            lat = 39.9042,
+            lon = 116.4074,
+            altitude = 52.5,
+            rawGpsMarker = "GPS"
+        )!!
+
+        // 1) 仅位置改变、其余元数据与备份一致 → 还原位置后直接删除备份标签
+        val dropPlan = PtBackup.planForRestoreGpsFromSnapshot(snap, bareBackup)!!
+        assertTrue(dropPlan.clearTag)
+        assertNull(dropPlan.replacement)
+        assertEquals(39.9042, dropPlan.data.lat!!, 1e-6)
+        assertEquals(52.5, dropPlan.data.altitude!!, 1e-6)
+
+        // 2) 若带有评论且仅位置改变 → 剥离备份字段但保留纯评论载荷
+        val keepCmtPlan = PtBackup.planForRestoreGpsFromSnapshot(snap, withCommentBackup)!!
+        assertFalse(keepCmtPlan.clearTag)
+        assertNull(PtBackup.decode(keepCmtPlan.replacement))
+        assertEquals("山顶打卡", PtBackup.decodeComments(keepCmtPlan.replacement).single().text)
+
+        // 3) 若还改过文件名 / 拍摄时间 / mtime → 保留原元数据备份不删
+        val keepAllPlan = PtBackup.planForRestoreGpsFromSnapshot(
+            snap.copy(name = "RENAMED.jpg"),
+            bareBackup
+        )!!
+        assertFalse(keepAllPlan.clearTag)
+        assertNull(keepAllPlan.replacement)
+    }
 }

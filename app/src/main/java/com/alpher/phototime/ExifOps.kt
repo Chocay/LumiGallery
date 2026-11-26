@@ -356,6 +356,29 @@ object ExifOps {
             ?: throw java.io.IOException("元数据备份写入未生效")
     }
 
+    /**
+     * 更新 `UserComment` 载体（供内嵌评论增删使用；若原图含元数据备份会通过 [payload] 一并保留）。
+     */
+    fun writeRawUserComment(path: String, payload: String?): Result<Unit> = runCatching {
+        val e = ExifInterface(path)
+        e.setAttribute(ExifInterface.TAG_USER_COMMENT, payload)
+        e.saveAttributes()
+        val got = readRaw(path, ExifInterface.TAG_USER_COMMENT)
+        if (payload == null) {
+            if (PtBackup.decode(got) != null || PtBackup.decodeComments(got).isNotEmpty()) {
+                throw java.io.IOException("评论清除未生效")
+            }
+        } else {
+            val expectedComments = PtBackup.decodeComments(payload)
+            if (PtBackup.decodeComments(got) != expectedComments) {
+                throw java.io.IOException("评论写入未生效")
+            }
+            if (PtBackup.decode(payload) != null && PtBackup.decode(got) == null) {
+                throw java.io.IOException("评论写入未覆盖确认原备份")
+            }
+        }
+    }
+
     /** 读坐标；顺带把来源标记带出来（原图是 `GPS`，推断的是 `INFERRED_*`） */
     fun readGps(path: String): Pair<GeoPoint, String?>? = runCatching {
         val e = ExifInterface(path)

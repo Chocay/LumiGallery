@@ -21,14 +21,14 @@ object MediaExt {
     /** 其他容器（Matroska/AVI/WebM…）：结构完全不同，只能改 mtime + 媒体库 */
     val VIDEO_READONLY = setOf("mkv", "avi", "webm", "wmv", "flv", "ts", "mts", "m2ts", "mpg", "mpeg", "rmvb")
 
-    fun isImage(ext: String) = ext in IMAGE_WRITABLE || ext in IMAGE_READONLY
+    fun isImage(ext: String) = ext.lowercase().let { it in IMAGE_WRITABLE || it in IMAGE_READONLY }
 
-    fun isVideo(ext: String) = ext in VIDEO_WRITABLE || ext in VIDEO_READONLY
+    fun isVideo(ext: String) = ext.lowercase().let { it in VIDEO_WRITABLE || it in VIDEO_READONLY }
 
     fun isMedia(ext: String) = isImage(ext) || isVideo(ext)
 
     /** 该格式能不能写「文件内部的拍摄时间」（照片=EXIF，视频=mvhd） */
-    fun writable(ext: String) = ext in IMAGE_WRITABLE || ext in VIDEO_WRITABLE
+    fun writable(ext: String) = ext.lowercase().let { it in IMAGE_WRITABLE || it in VIDEO_WRITABLE }
 
     // ---------------------------------------------------------- 回收站与隐藏文件
 

@@ -87,7 +87,8 @@ object Diagnose {
         "Software" to ExifInterface.TAG_SOFTWARE,
         "Make" to ExifInterface.TAG_MAKE,
         "Model" to ExifInterface.TAG_MODEL,
-        "Orientation" to ExifInterface.TAG_ORIENTATION
+        "Orientation" to ExifInterface.TAG_ORIENTATION,
+        "UserComment" to ExifInterface.TAG_USER_COMMENT
     )
 
     fun fmt(millis: Long): String =

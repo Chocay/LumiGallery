@@ -47,6 +47,13 @@ class MediaExtTest {
     fun jpeg_can_be_written() {
         assertTrue(MediaExt.isImage("jpg"))
         assertTrue(MediaExt.writable("jpg"))
+        // 相机原生常导出大写扩展名（如 DSC00001.JPG / IMG_0001.JPEG / C0001.MP4）
+        assertTrue(MediaExt.isImage("JPG"))
+        assertTrue(MediaExt.writable("JPG"))
+        assertTrue(MediaExt.writable("JPEG"))
+        assertFalse(MediaExt.isVideo("JPG"))
+        assertTrue(MediaExt.isVideo("MP4"))
+        assertTrue(MediaExt.writable("MP4"))
     }
 
     @Test

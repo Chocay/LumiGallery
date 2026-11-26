@@ -205,10 +205,14 @@ fun PhotoViewer(
         hasBackup = withContext(Dispatchers.IO) { PtBackup.read(current.path) != null }
     }
     var restoreConfirmPending by remember { mutableStateOf<PhotoItem?>(null) }
+    val scope = rememberCoroutineScope()
     var commentEpoch by remember { mutableIntStateOf(0) }
     var commentEditorOpen by remember { mutableStateOf(false) }
-    val commentText = remember(current.path, commentEpoch) {
-        PhotoComment.of(ctx, current.path)
+    var commentSaving by remember { mutableStateOf(false) }
+    var deleteCommentIndex by remember(current.path) { mutableStateOf<Int?>(null) }
+    var comments by remember(current.path) { mutableStateOf<List<PtBackup.CommentEntry>>(emptyList()) }
+    LaunchedEffect(current.path, commentEpoch) {
+        comments = PhotoComment.load(ctx, current.path)
     }
 
     // 「地点」：坐标逆地理编码成地名。翻页 / 换坐标都重算；GeoCoder 内部按坐标缓存。
@@ -269,7 +273,6 @@ fun PhotoViewer(
         LaunchedEffect(minPx, maxPx) {
             sheetPx = sheetPx.coerceIn(minPx, maxPx)
         }
-        val scope = rememberCoroutineScope()
 
         /** 松手后吸到最近档位（最低 / 中 / 最高） */
         fun snapSheet() {
@@ -369,7 +372,7 @@ fun PhotoViewer(
                                 AppDropdownDivider()
                             }
                             AppDropdownMenuItem(
-                                text = if (commentText == null) "添加评论" else "编辑评论",
+                                text = "添加评论",
                                 onClick = {
                                     menuOpen = false
                                     commentEditorOpen = true
@@ -530,10 +533,6 @@ fun PhotoViewer(
                             onShowMap = { onShowMap(current) },
                             onSetLocation = { onSetLocation(current) }
                         )
-                        CommentCard(
-                            comment = commentText,
-                            onClick = { commentEditorOpen = true }
-                        )
                         GridCard(
                             rows = paramGridRows(current.params),
                             modifier = Modifier.padding(top = SHEET_GAP)
@@ -544,6 +543,11 @@ fun PhotoViewer(
                                 clipboard.setText(AnnotatedString(current.path))
                                 onMessage("已复制此路径")
                             }
+                        )
+                        CommentCard(
+                            comments = comments,
+                            onAdd = { commentEditorOpen = true },
+                            onDelete = { idx -> deleteCommentIndex = idx }
                         )
                         Spacer(Modifier.height(26.dp + navBottom))
                     }
@@ -588,15 +592,82 @@ fun PhotoViewer(
 
     if (commentEditorOpen) {
         CommentEditorDialog(
-            initial = commentText.orEmpty(),
             subject = current.name,
-            onDismiss = { commentEditorOpen = false },
+            saving = commentSaving,
+            onDismiss = { if (!commentSaving) commentEditorOpen = false },
             onSave = { next ->
-                val trimmed = PhotoComment.normalize(next)
-                PhotoComment.set(ctx, current.path, trimmed)
-                commentEpoch++
-                commentEditorOpen = false
-                onMessage(if (trimmed == null) "已清除评论" else "已保存评论")
+                if (commentSaving) return@CommentEditorDialog
+                val targetPath = current.path
+                commentSaving = true
+                scope.launch {
+                    val res = PhotoComment.add(ctx, targetPath, next)
+                    commentSaving = false
+                    commentEditorOpen = false
+                    if (res.ok) {
+                        commentEpoch++
+                        onMessage(
+                            if (res.savedInFile) "已添加评论并写入照片"
+                            else "已添加评论（当前格式不支持内嵌 EXIF，已存于本机）"
+                        )
+                    } else {
+                        onMessage("评论内容不能为空")
+                    }
+                }
+            }
+        )
+    }
+
+    val pendingDelete = deleteCommentIndex?.let { idx -> comments.getOrNull(idx)?.let { idx to it } }
+    if (pendingDelete != null) {
+        val (idx, entry) = pendingDelete
+        val preview = entry.text.replace('\n', ' ').let { s ->
+            if (s.length > 40) s.take(40) + "…" else s
+        }
+        AppAlertDialog(
+            onDismissRequest = { if (!commentSaving) deleteCommentIndex = null },
+            title = { Text("确认删除评论？") },
+            text = {
+                Text(
+                    buildString {
+                        append("将删除")
+                        if (entry.time.isNotBlank()) append("于 ${entry.time} 添加的")
+                        append("评论：「$preview」")
+                    },
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = AppColor.colors.text2
+                )
+            },
+            confirmButton = {
+                AppButton(
+                    text = "删除",
+                    enabled = !commentSaving,
+                    onClick = {
+                        if (commentSaving) return@AppButton
+                        val targetPath = current.path
+                        commentSaving = true
+                        scope.launch {
+                            val res = PhotoComment.deleteAt(ctx, targetPath, idx)
+                            commentSaving = false
+                            deleteCommentIndex = null
+                            if (res.ok) {
+                                commentEpoch++
+                                onMessage("已删除评论")
+                            }
+                        }
+                    },
+                    style = AppButtonStyle.Danger,
+                    fillWidth = true
+                )
+            },
+            dismissButton = {
+                AppButton(
+                    text = "取消",
+                    enabled = !commentSaving,
+                    onClick = { deleteCommentIndex = null },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
             }
         )
     }
@@ -1383,105 +1454,142 @@ private fun LocationCard(
                     modifier = Modifier.padding(start = 4.dp).size(15.dp)
                 )
             }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                GeoCell(
-                    label = "经纬度",
-                    value = coord ?: "-",
-                    modifier = Modifier.weight(1f),
-                    compactCoord = known
-                )
-                GeoCell(
-                    label = "海拔",
-                    value = if (known) {
-                        ParamsFormat.altitudeDisplay(p.altitude)?.takeIf { it != "—" } ?: "-"
-                    } else "-",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            if (known && p.gpsSourceLabel != null) {
-                Spacer(Modifier.height(8.dp))
+            if (known) {
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     GeoCell(
-                        label = "来源",
-                        value = p.gpsSourceLabel!!,
+                        label = "经纬度",
+                        value = coord!!,
+                        modifier = Modifier.weight(1f),
+                        compactCoord = true
+                    )
+                    GeoCell(
+                        label = "海拔",
+                        value = ParamsFormat.altitudeDisplay(p.altitude)?.takeIf { it != "—" } ?: "-",
                         modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.weight(1f))
+                }
+                if (p.gpsSourceLabel != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        GeoCell(
+                            label = "来源",
+                            value = p.gpsSourceLabel!!,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.weight(1f))
+                    }
                 }
             }
         }
     }
 }
 
-/** 评论/备忘卡：与位置卡片同款圆角白卡与点击反馈 */
+/** 评论/备忘卡：放在详情抽屉最底部，支持多条时间戳评论的追加与删除 */
 @Composable
 private fun CommentCard(
-    comment: String?,
-    onClick: () -> Unit
+    comments: List<PtBackup.CommentEntry>,
+    onAdd: () -> Unit,
+    onDelete: (Int) -> Unit
 ) {
     val colors = AppColor.colors
-    val hasComment = !comment.isNullOrBlank()
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
+    val hasComments = comments.isNotEmpty()
+    val headerInteraction = remember { MutableInteractionSource() }
+    val headerPressed by headerInteraction.collectIsPressedAsState()
     InfoCard(Modifier.padding(top = SHEET_GAP)) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(if (pressed) colors.surfacePressed else colors.surfaceCard)
-                .clickable(
-                    interactionSource = interaction,
-                    indication = null,
-                    onClick = onClick
-                )
-                .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.fillMaxWidth().background(colors.surfaceCard)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (headerPressed) colors.surfacePressed else colors.surfaceCard)
+                    .clickable(
+                        interactionSource = headerInteraction,
+                        indication = null,
+                        onClick = onAdd
+                    )
+                    .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
+            ) {
                 CommentOutlineIcon(
-                    tint = if (hasComment) colors.primary else colors.text4,
+                    tint = if (hasComments) colors.primary else colors.text4,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = if (hasComment) "评论与备忘" else "暂无评论",
+                    text = if (hasComments) "评论与备忘 (${comments.size})" else "暂无评论",
                     fontSize = AppText.Primary,
                     lineHeight = AppText.PrimaryLine,
                     fontWeight = FontWeight.Medium,
-                    color = if (hasComment) colors.text1 else colors.text3,
+                    color = if (hasComments) colors.text1 else colors.text3,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = if (hasComment) "编辑评论" else "添加评论",
+                    text = "+ 添加评论",
                     fontSize = AppText.Primary,
                     lineHeight = AppText.PrimaryLine,
                     fontWeight = FontWeight.Medium,
                     color = colors.primary
                 )
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = colors.text3,
-                    modifier = Modifier.padding(start = 4.dp).size(15.dp)
-                )
+                if (!hasComments) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colors.text3,
+                        modifier = Modifier.padding(start = 4.dp).size(15.dp)
+                    )
+                }
             }
-            if (hasComment) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = comment!!,
-                    fontSize = AppText.Primary,
-                    lineHeight = AppText.PrimaryLine,
-                    color = colors.text1,
-                    maxLines = 6,
-                    overflow = TextOverflow.Ellipsis
+            comments.forEachIndexed { idx, entry ->
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppSize.cardPadH)
+                        .height(0.5.dp)
+                        .background(colors.line)
                 )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = entry.time.ifBlank { "早先评论" },
+                            style = AppTnum.micro,
+                            color = colors.text3,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "删除",
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.danger,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable { onDelete(idx) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = entry.text,
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine,
+                        color = colors.text1
+                    )
+                }
             }
         }
     }
@@ -1512,17 +1620,16 @@ private fun CommentOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(1
 
 @Composable
 private fun CommentEditorDialog(
-    initial: String,
     subject: String,
+    saving: Boolean,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit
 ) {
     val colors = AppColor.colors
-    var text by remember(initial) { mutableStateOf(initial) }
-    val hasInitial = initial.isNotBlank()
+    var text by remember { mutableStateOf("") }
     AppAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (hasInitial) "编辑评论" else "添加评论") },
+        title = { Text("添加评论") },
         text = {
             Column {
                 Text(
@@ -1573,40 +1680,21 @@ private fun CommentEditorDialog(
         },
         confirmButton = {
             AppButton(
-                text = "保存",
+                text = if (saving) "写入中…" else "保存",
                 onClick = { onSave(text) },
-                enabled = hasInitial || text.isNotBlank(),
+                enabled = !saving && text.isNotBlank(),
                 style = AppButtonStyle.Primary,
                 fillWidth = true
             )
         },
         dismissButton = {
-            if (hasInitial) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    AppButton(
-                        text = "清空",
-                        onClick = { onSave("") },
-                        style = AppButtonStyle.Danger,
-                        modifier = Modifier.weight(1f)
-                    )
-                    AppButton(
-                        text = "取消",
-                        onClick = onDismiss,
-                        style = AppButtonStyle.Secondary,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            } else {
-                AppButton(
-                    text = "取消",
-                    onClick = onDismiss,
-                    style = AppButtonStyle.Secondary,
-                    fillWidth = true
-                )
-            }
+            AppButton(
+                text = "取消",
+                onClick = onDismiss,
+                enabled = !saving,
+                style = AppButtonStyle.Secondary,
+                fillWidth = true
+            )
         }
     )
 }

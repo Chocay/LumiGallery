@@ -48,6 +48,19 @@ object PtBackup {
     /** 认领前缀；改格式就改这里的版本号（PTF2:），老版本读到新串会当成没有备份 */
     private const val PREFIX = "PTF1:"
 
+    /** 仅保存评论/备忘时的认领前缀（没有原始元数据备份，不触发「恢复元数据」入口） */
+    private const val COMMENT_PREFIX = "PTC1:"
+
+    /**
+     * 一条照片评论 / 备忘。
+     *
+     * @param time 写入时格式化的本地时间（`yyyy-MM-dd HH:mm`）；为空代表无时间戳的旧迁移条目
+     */
+    data class CommentEntry(
+        val time: String,
+        val text: String
+    )
+
     /**
      * 当前格式版本。
      *
@@ -93,7 +106,9 @@ object PtBackup {
         val offsetDigitized: String? = null,
         val offsetDateTime: String? = null,
         /** true = v3 格式，恢复时按记下的偏移写；false = 按手机当前时区重算 */
-        val offsetsStored: Boolean = false
+        val offsetsStored: Boolean = false,
+        /** 附带在照片 EXIF 里的多条评论/备忘；恢复元数据并清掉备份时需单独保留 */
+        val comments: List<CommentEntry> = emptyList()
     ) {
         val hasGps: Boolean get() = lat != null && lon != null
     }
@@ -119,24 +134,51 @@ object PtBackup {
         d.altitude?.let { sb.append("alt=").append(it).append('\n') }
         d.gpsMarker?.let { sb.append("gps=").append(esc(it)).append('\n') }
         sb.append("saved=").append(d.savedAt)
+        d.comments.forEach { c ->
+            sb.append('\n').append("cmt=").append(esc(c.time)).append('|').append(esc(c.text))
+        }
         val body = Base64.getEncoder().encodeToString(sb.toString().toByteArray(Charsets.UTF_8))
         return PREFIX + body
     }
 
-    fun decode(raw: String?): Data? {
+    /** 仅编码评论列表（无备份数据时写进 UserComment，避免被误认成有元数据备份） */
+    fun encodeCommentsOnly(comments: List<CommentEntry>): String? {
+        if (comments.isEmpty()) return null
+        val text = comments.joinToString("\n") { c -> "cmt=${esc(c.time)}|${esc(c.text)}" }
+        val body = Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
+        return COMMENT_PREFIX + body
+    }
+
+    private fun extractBody(raw: String?, prefix: String): String? {
         if (raw == null) return null
         val s = raw.trim()
         // ExifInterface 有时会在前面带 "ASCII\0\0\0" / "UNICODE\0" 之类的字符集前缀，
-        // 也可能带引号，所以按「从 PTF1: 开始」来截
-        val at = s.indexOf(PREFIX)
+        // 也可能带引号，所以按「从前缀开始」来截
+        val at = s.indexOf(prefix)
         if (at < 0) return null
-        val body = s.substring(at + PREFIX.length).trim().trim('"')
-        val text = runCatching {
+        val body = s.substring(at + prefix.length).trim().trim('"')
+        return runCatching {
             String(Base64.getDecoder().decode(body), Charsets.UTF_8)
-        }.getOrNull() ?: return null
+        }.getOrNull()
+    }
+
+    private fun parseCommentLines(text: String): List<CommentEntry> =
+        text.lineSequence().mapNotNull { line ->
+            if (!line.startsWith("cmt=")) return@mapNotNull null
+            val payload = line.removePrefix("cmt=")
+            val sep = payload.indexOf('|')
+            if (sep < 0) return@mapNotNull null
+            val time = unesc(payload.substring(0, sep))
+            val comment = unesc(payload.substring(sep + 1)).trim()
+            if (comment.isEmpty()) null else CommentEntry(time = time, text = comment)
+        }.toList()
+
+    fun decode(raw: String?): Data? {
+        val text = extractBody(raw, PREFIX) ?: return null
 
         val map = HashMap<String, String>(12)
         text.lineSequence().forEach { line ->
+            if (line.startsWith("cmt=")) return@forEach
             val i = line.indexOf('=')
             if (i <= 0) return@forEach
             map[line.substring(0, i)] = line.substring(i + 1)
@@ -168,8 +210,29 @@ object PtBackup {
             offsetOriginal = if (withOffsets) off("offOrig") else null,
             offsetDigitized = if (withOffsets) off("offDigi") else null,
             offsetDateTime = if (withOffsets) off("offFull") else null,
-            offsetsStored = withOffsets
+            offsetsStored = withOffsets,
+            comments = parseCommentLines(text)
         )
+    }
+
+    /** 从 `PTF1:`（备份+评论）或 `PTC1:`（纯评论）载体中解码评论列表 */
+    fun decodeComments(raw: String?): List<CommentEntry> {
+        val text = extractBody(raw, PREFIX) ?: extractBody(raw, COMMENT_PREFIX) ?: return emptyList()
+        return parseCommentLines(text)
+    }
+
+    /**
+     * 更新评论列表时生成新的 UserComment 串：
+     * - 原本有备份（`PTF1:`）则原地保留全部备份字段，仅替换 `comments`；
+     * - 原本没有备份则返回纯评论载体（`PTC1:`），全删空时返回 `null`。
+     */
+    fun updateCommentsInPayload(raw: String?, comments: List<CommentEntry>): String? {
+        val existingBackup = decode(raw)
+        return if (existingBackup != null) {
+            encode(existingBackup.copy(comments = comments))
+        } else {
+            encodeCommentsOnly(comments)
+        }
     }
 
     /** URL 编码：文件名里可能有空格、`=`、`&`、中文，全部转义后再进 `key=value` */
@@ -196,14 +259,16 @@ object PtBackup {
     fun prepare(path: String): String? {
         val f = File(path)
         if (!f.isFile) return null
-        if (MediaExt.isVideo(f.extension)) return null
-        if (!MediaExt.writable(f.extension)) return null
+        val ext = f.extension.lowercase()
+        if (MediaExt.isVideo(ext)) return null
+        if (!MediaExt.writable(ext)) return null
         // 只开一次 EXIF：既要判断有没有备份，也要把当前值取出来。
         // 逐个字段各开一次 ExifInterface 会把这步骤的耗时乘四 ——
         // 批量改几百张时那是实打实的时间。
         val e = runCatching { ExifInterface(path) }.getOrNull() ?: return null
         val raw = runCatching { e.getAttribute(ExifInterface.TAG_USER_COMMENT) }.getOrNull()
         if (decode(raw) != null) return null
+        val existingComments = decodeComments(raw)
         val ll = runCatching { e.latLong }.getOrNull()
         val valid = ll != null && ll.size >= 2 && GeoPoint(ll[0], ll[1]).isValid
         return encode(
@@ -249,7 +314,8 @@ object PtBackup {
                 gpsMarker = runCatching {
                     e.getAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD)
                 }.getOrNull(),
-                savedAt = System.currentTimeMillis()
+                savedAt = System.currentTimeMillis(),
+                comments = existingComments
             )
         )
     }

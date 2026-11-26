@@ -193,4 +193,28 @@ class PtBackupTest {
         val quoted = PtBackup.decode("\"$payload\"")
         assertEquals(sample(), quoted)
     }
+
+    @Test
+    fun comments_round_trip_with_backup_and_alone() {
+        val comments = listOf(
+            PtBackup.CommentEntry(time = "2026-11-26 15:00", text = "海边落日，风很大\n第二行备注=100%"),
+            PtBackup.CommentEntry(time = "2026-11-26 15:12", text = "补充：Sony A7M4 实拍")
+        )
+        // 1) 仅有评论（无备份）不应被 decode() 当成有元数据备份
+        val commentsOnly = PtBackup.encodeCommentsOnly(comments)!!
+        assertTrue(commentsOnly.startsWith("PTC1:"))
+        assertNull(PtBackup.decode(commentsOnly))
+        assertEquals(comments, PtBackup.decodeComments(commentsOnly))
+
+        // 2) 带评论的备份编解码完整保留两套数据，且追加/修改评论不丢原备份
+        val updated = PtBackup.updateCommentsInPayload(PtBackup.encode(sample()), comments)!!
+        assertEquals(sample().copy(comments = comments), PtBackup.decode(updated))
+        assertEquals(comments, PtBackup.decodeComments(updated))
+
+        // 3) 清空评论后备份仍在；仅清纯评论则返回 null
+        val clearedBackup = PtBackup.updateCommentsInPayload(updated, emptyList())!!
+        assertEquals(sample(), PtBackup.decode(clearedBackup))
+        assertEquals(emptyList<PtBackup.CommentEntry>(), PtBackup.decodeComments(clearedBackup))
+        assertNull(PtBackup.updateCommentsInPayload(commentsOnly, emptyList()))
+    }
 }

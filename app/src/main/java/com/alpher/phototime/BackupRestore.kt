@@ -87,17 +87,23 @@ object BackupRestore {
             // 备份本身要不要删：只有在「前面几步都成功」时才删，否则留着让用户能再试一次。
             // 删除动作搭在这次 GPS 写入的 saveAttributes() 里，不额外重写文件。
             val dropBackup = notes.isEmpty()
+            val remainingComment = if (dropBackup) PtBackup.encodeCommentsOnly(d.comments) else null
+            val clearTag = dropBackup && remainingComment == null
             if (d.hasGps) {
                 val geo = GeoPoint(d.lat!!, d.lon!!)
                 // 海拔也一起还原：相机写的那一份是真的，缺了就会显示成 "-"
                 ExifOps.writeGps(
                     cur.absolutePath, geo, d.gpsMarker ?: "GPS",
                     altitude = d.altitude,
-                    dropBackup = dropBackup
+                    backup = remainingComment,
+                    dropBackup = clearTag
                 ).onFailure { notes.add("位置没写回去") }
             } else {
-                ExifOps.clearGps(cur.absolutePath, dropBackup = dropBackup)
-                    .onFailure { notes.add("位置没清掉") }
+                ExifOps.clearGps(
+                    cur.absolutePath,
+                    backup = remainingComment,
+                    dropBackup = clearTag
+                ).onFailure { notes.add("位置没清掉") }
             }
 
             // ---- 4) 文件修改时间（必须最后设：前面都在改文件）----

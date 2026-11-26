@@ -46,12 +46,13 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * 覆盖层节点避让区域（屏幕像素坐标），用于将缩略图节点从连线覆盖层上挖空，
- * 使连线视觉上自然穿行于节点边缘之间而不遮盖照片。
+ * 覆盖层节点避让区域（屏幕像素坐标），用于将缩略图卡片从连线覆盖层上挖空，
+ * 保持「上卡片下锚点」的防遮挡层次。
  */
 @Immutable
 data class TrackExcludeRect(
@@ -61,6 +62,126 @@ data class TrackExcludeRect(
     val height: Float,
     val cornerRadius: Float
 )
+
+/** 节点过滤与路径算法使用的纯数值坐标（便于纯 JVM 单元测试与无分配复用）。 */
+internal data class SplineQuadControl(val cx: Float, val cy: Float)
+
+internal data class SplineCubicSegment(
+    val p1x: Float,
+    val p1y: Float,
+    val c1x: Float,
+    val c1y: Float,
+    val c2x: Float,
+    val c2y: Float,
+    val p2x: Float,
+    val p2y: Float
+)
+
+/**
+ * 折叠连续重合的屏幕点（间距 < [coincidentPx]），防止零长度线段导致法线或切线除零与抖动；
+ * 当尾节点贴近前一个中间点时用尾节点替换之，确保轨迹精准收尾。
+ */
+internal fun collapseCoincidentTrackPoints(
+    xs: FloatArray,
+    ys: FloatArray,
+    coincidentPx: Float,
+    outX: MutableList<Float>,
+    outY: MutableList<Float>
+) {
+    outX.clear()
+    outY.clear()
+    val n = min(xs.size, ys.size)
+    for (i in 0 until n) {
+        val px = xs[i]
+        val py = ys[i]
+        if (!px.isFinite() || !py.isFinite()) continue
+        if (outX.isEmpty()) {
+            outX.add(px)
+            outY.add(py)
+        } else {
+            val prevX = outX.last()
+            val prevY = outY.last()
+            val d = hypot((px - prevX).toDouble(), (py - prevY).toDouble()).toFloat()
+            if (d >= coincidentPx) {
+                outX.add(px)
+                outY.add(py)
+            } else if (i == n - 1 && outX.size >= 2) {
+                outX[outX.lastIndex] = px
+                outY[outY.lastIndex] = py
+            }
+        }
+    }
+}
+
+/** 2 节点二次贝塞尔曲线控制点：沿两锚点连线中点的垂直法线偏移 `min(maxOffsetPx, distance * 0.24f)`。 */
+internal fun computeTwoNodeQuadControl(
+    p0x: Float,
+    p0y: Float,
+    p1x: Float,
+    p1y: Float,
+    maxOffsetPx: Float
+): SplineQuadControl {
+    val dx = p1x - p0x
+    val dy = p1y - p0y
+    val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+    if (dist <= 1e-4f) {
+        return SplineQuadControl((p0x + p1x) * 0.5f, (p0y + p1y) * 0.5f)
+    }
+    val offset = min(maxOffsetPx, dist * 0.24f)
+    val nx = -dy / dist
+    val ny = dx / dist
+    return SplineQuadControl(
+        cx = (p0x + p1x) * 0.5f + nx * offset,
+        cy = (p0y + p1y) * 0.5f + ny * offset
+    )
+}
+
+/**
+ * 3+ 节点 Catmull-Rom 样条转三次贝塞尔控制点（严格经过 P1..P2 且切线连续），
+ * 并对每个句柄长度施加 `<= 0.4f * dist(P1, P2)` 钳制，防止段距差异较大时甩尾打结。
+ */
+internal fun computeCatmullRomSegment(
+    p0x: Float,
+    p0y: Float,
+    p1x: Float,
+    p1y: Float,
+    p2x: Float,
+    p2y: Float,
+    p3x: Float,
+    p3y: Float
+): SplineCubicSegment {
+    val d12 = hypot((p2x - p1x).toDouble(), (p2y - p1y).toDouble()).toFloat()
+    if (d12 <= 1e-4f) {
+        return SplineCubicSegment(p1x, p1y, p1x, p1y, p2x, p2y, p2x, p2y)
+    }
+    var t1x = (p2x - p0x) / 6f
+    var t1y = (p2y - p0y) / 6f
+    var t2x = (p3x - p1x) / 6f
+    var t2y = (p3y - p1y) / 6f
+    val maxHandle = 0.4f * d12
+    val len1 = hypot(t1x.toDouble(), t1y.toDouble()).toFloat()
+    if (len1 > maxHandle && len1 > 1e-4f) {
+        val s = maxHandle / len1
+        t1x *= s
+        t1y *= s
+    }
+    val len2 = hypot(t2x.toDouble(), t2y.toDouble()).toFloat()
+    if (len2 > maxHandle && len2 > 1e-4f) {
+        val s = maxHandle / len2
+        t2x *= s
+        t2y *= s
+    }
+    return SplineCubicSegment(
+        p1x = p1x,
+        p1y = p1y,
+        c1x = p1x + t1x,
+        c1y = p1y + t1y,
+        c2x = p2x - t2x,
+        c2y = p2y - t2y,
+        p2x = p2x,
+        p2y = p2y
+    )
+}
 
 /**
  * 使用高德 [Projection] 将经纬度路径点映射为当前地图容器内的屏幕坐标列表。
@@ -76,12 +197,14 @@ fun projectLatLngTrack(latLngs: List<LatLng>, projection: Projection?): List<Poi
 }
 
 /**
- * 极简扁平风格、带条形脉冲光波与缓慢流动切线方向箭头的有向轨迹连线覆盖层。
+ * 极简扁平风格、带多锚点平滑样条、条形脉冲光波与切线方向箭头的有向轨迹连线覆盖层。
  *
- * 三层纯扁平绘制（无外描边、无阴影）：
- * 1. 主体底线层：纯色圆头圆角粗线（默认高德绿 `#00C46B`）；
- * 2. 内部条形脉冲层：基于 `PathMeasure.getSegment` + 平顶矩形渐变包络绘制连续条形光波（无圆点接缝）；
- * 3. 切线方向箭头层：基于 `PathMeasure.getPosTan` 精确对齐切线缓慢向前游动，脉冲扫过时同步提亮并轻微放大回弹。
+ * 渲染层级（从下到上）：
+ * 1. 主体底线层：合并为同一条连续平滑路径（2 点二次贝塞尔 / 3+ 点防甩尾 Catmull-Rom 三次贝塞尔）；
+ * 2. 内部条形脉冲层：基于 `PathMeasure.getSegment` + 平顶渐隐包络绘制无缝条形光波；
+ * 3. 切线方向箭头层：基于 `PathMeasure.getPosTan` 对齐切线缓慢游动，避让所有节点底部锚点圆心周围；
+ * 4. 端头涟漪层：仅在整条轨迹首节点出发时与尾节点抵达时扩散（中间锚点不触发）；
+ * 5. 锚点圆点最上层：所有节点底部地理锚点（实心主题色 + 2dp 纯白外圈），干净压住线段接口。
  */
 @Composable
 fun DirectedTrackOverlay(
@@ -91,14 +214,19 @@ fun DirectedTrackOverlay(
     strokeWidth: Dp = 11.dp,
     pulseDurationMillis: Int = 2100,
     reversed: Boolean = false,
-    cornerRadius: Dp = 18.dp,
+    anchorRadius: Dp = 5.5.dp,
+    anchorRingWidth: Dp = 2.dp,
     excludeRects: List<TrackExcludeRect> = emptyList()
 ) {
     if (points.size < 2) return
 
     val density = LocalDensity.current
     val strokePx = with(density) { strokeWidth.toPx() }.coerceAtLeast(4f)
-    val cornerPx = with(density) { cornerRadius.toPx() }.coerceAtLeast(0f)
+    val twoNodeMaxOffsetPx = with(density) { 68.dp.toPx() }
+    val coincidentPx = with(density) { 2.dp.toPx() }.coerceAtLeast(2f)
+    val anchorRadiusPx = with(density) { anchorRadius.toPx() }.coerceAtLeast(3f)
+    val anchorRingPx = with(density) { anchorRingWidth.toPx() }.coerceAtLeast(1.5f)
+    val chevronAvoidPx = anchorRadiusPx + with(density) { 6.dp.toPx() }
 
     // 复用所有绘制对象，保证 DrawScope 每帧零堆分配
     val cache = remember { DirectedTrackCache() }
@@ -124,9 +252,9 @@ fun DirectedTrackOverlay(
         label = "chevron_flow_progress"
     ).value
 
-    val pointsSig = remember(points, cornerPx) {
-        buildString(points.size * 16) {
-            append(cornerPx).append(':')
+    val pointsSig = remember(points, reversed, twoNodeMaxOffsetPx, coincidentPx) {
+        buildString(points.size * 16 + 24) {
+            append(reversed).append(':').append(twoNodeMaxOffsetPx).append(':')
             for (p in points) {
                 append(p.x).append(',').append(p.y).append(';')
             }
@@ -146,11 +274,11 @@ fun DirectedTrackOverlay(
 
     Canvas(modifier = modifier) {
         if (cache.lastPointsSig != pointsSig) {
-            cache.rebuildTrack(points, cornerPx)
+            cache.rebuildTrack(points, twoNodeMaxOffsetPx, coincidentPx)
             cache.lastPointsSig = pointsSig
         }
         val totalLen = cache.totalLength
-        if (totalLen <= 2f) return@Canvas
+        if (totalLen <= 2f || cache.anchorCount < 2) return@Canvas
 
         if (cache.lastExcludeSig != excludeSig) {
             cache.rebuildExclude(excludeRects)
@@ -170,7 +298,7 @@ fun DirectedTrackOverlay(
             cache.basePaint.strokeWidth = strokePx
             native.drawPath(cache.basePath, cache.basePaint)
 
-            // 第 2 层：内部连续条形脉冲光波（平端 Cap.BUTT + 平顶渐变包络，消除圆点接缝）
+            // 第 2 层：内部连续条形脉冲光波（平端 Cap.BUTT + 平顶渐隐包络，消除圆点接缝）
             val waveLen = (totalLen * 0.34f).coerceIn(strokePx * 4.2f, max(strokePx * 11f, totalLen * 0.48f))
             val halfWave = waveLen * 0.5f
             val travelSpan = totalLen + waveLen
@@ -181,7 +309,7 @@ fun DirectedTrackOverlay(
             }
             drawBarPulseWave(native, cache, totalLen, strokePx, centerD, halfWave)
 
-            // 第 3 层：沿切线缓慢游动的白色半透明 V 形方向箭头 + 脉冲共振高亮
+            // 第 3 层：沿切线缓慢游动的白色半透明 V 形方向箭头（避让所有锚点圆心）
             drawMovingChevrons(
                 canvas = native,
                 cache = cache,
@@ -190,12 +318,33 @@ fun DirectedTrackOverlay(
                 centerD = centerD,
                 halfWave = halfWave,
                 flowProgress = chevronFlowProgress,
+                reversed = reversed,
+                avoidRadiusPx = chevronAvoidPx
+            )
+
+            // 第 4 层：端头涟漪（仅首节点出发时与尾节点抵达时触发，中间锚点不触发）
+            drawEndpointRipples(
+                canvas = native,
+                cache = cache,
+                argb = argb,
+                strokePx = strokePx,
+                anchorRadiusPx = anchorRadiusPx,
+                progress = progress,
                 reversed = reversed
             )
 
             if (saved != -1) {
                 native.restoreToCount(saved)
             }
+
+            // 第 5 层（最顶层，不被卡片避让区裁剪）：所有节点底部地理锚点（实心主题色 + 2dp 纯白外圈）
+            drawAnchorDots(
+                canvas = native,
+                cache = cache,
+                argb = argb,
+                anchorRadiusPx = anchorRadiusPx,
+                anchorRingPx = anchorRingPx
+            )
         }
     }
 }
@@ -278,7 +427,8 @@ private fun drawMovingChevrons(
     centerD: Float,
     halfWave: Float,
     flowProgress: Float,
-    reversed: Boolean
+    reversed: Boolean,
+    avoidRadiusPx: Float
 ) {
     val spacing = max(strokePx * 3.0f, 38f)
     val margin = strokePx * 0.7f
@@ -287,6 +437,7 @@ private fun drawMovingChevrons(
 
     val fadeMargin = min(spacing * 0.55f, usable * 0.25f).coerceAtLeast(6f)
     val shift = (if (reversed) (1f - flowProgress) else flowProgress) * spacing
+    val avoidSq = avoidRadiusPx * avoidRadiusPx
 
     // 预构建单个居中 V 形箭头路径（复用对象）
     val arm = strokePx * 0.25f
@@ -299,28 +450,99 @@ private fun drawMovingChevrons(
     var d = margin + shift
     while (d <= totalLen - margin) {
         if (cache.pathMeasure.getPosTan(d, cache.pos, cache.tan)) {
-            var angleDeg = (atan2(cache.tan[1].toDouble(), cache.tan[0].toDouble()) * 180.0 / PI).toFloat()
-            if (reversed) angleDeg += 180f
+            val cx = cache.pos[0]
+            val cy = cache.pos[1]
+            var nearAnchor = false
+            for (i in 0 until cache.anchorCount) {
+                val dx = cx - cache.anchorX[i]
+                val dy = cy - cache.anchorY[i]
+                if (dx * dx + dy * dy < avoidSq) {
+                    nearAnchor = true
+                    break
+                }
+            }
+            if (!nearAnchor) {
+                var angleDeg = (atan2(cache.tan[1].toDouble(), cache.tan[0].toDouble()) * 180.0 / PI).toFloat()
+                if (reversed) angleDeg += 180f
 
-            val edgeFade = min(
-                ((d - margin) / fadeMargin).coerceIn(0f, 1f),
-                ((totalLen - margin - d) / fadeMargin).coerceIn(0f, 1f)
-            )
-            val distNorm = if (halfWave > 0f) (abs(d - centerD) / halfWave).coerceIn(0f, 1f) else 1f
-            val boost = if (distNorm < 1f) ((1.0 + cos(PI * distNorm)) * 0.5).toFloat() else 0f
-            val alpha = (((0.55f + 0.43f * boost) * edgeFade) * 255f).toInt().coerceIn(0, 255)
-            if (alpha > 4) {
-                val scale = 1f + 0.26f * boost
-                cache.chevronPaint.alpha = alpha
-                canvas.save()
-                canvas.translate(cache.pos[0], cache.pos[1])
-                canvas.rotate(angleDeg)
-                if (scale != 1f) canvas.scale(scale, scale)
-                canvas.drawPath(cache.chevronPath, cache.chevronPaint)
-                canvas.restore()
+                val edgeFade = min(
+                    ((d - margin) / fadeMargin).coerceIn(0f, 1f),
+                    ((totalLen - margin - d) / fadeMargin).coerceIn(0f, 1f)
+                )
+                val distNorm = if (halfWave > 0f) (abs(d - centerD) / halfWave).coerceIn(0f, 1f) else 1f
+                val boost = if (distNorm < 1f) ((1.0 + cos(PI * distNorm)) * 0.5).toFloat() else 0f
+                val alpha = (((0.55f + 0.43f * boost) * edgeFade) * 255f).toInt().coerceIn(0, 255)
+                if (alpha > 4) {
+                    val scale = 1f + 0.26f * boost
+                    cache.chevronPaint.alpha = alpha
+                    canvas.save()
+                    canvas.translate(cx, cy)
+                    canvas.rotate(angleDeg)
+                    if (scale != 1f) canvas.scale(scale, scale)
+                    canvas.drawPath(cache.chevronPath, cache.chevronPaint)
+                    canvas.restore()
+                }
             }
         }
         d += spacing
+    }
+}
+
+private fun drawEndpointRipples(
+    canvas: AndroidCanvas,
+    cache: DirectedTrackCache,
+    argb: Int,
+    strokePx: Float,
+    anchorRadiusPx: Float,
+    progress: Float,
+    reversed: Boolean
+) {
+    val count = cache.anchorCount
+    if (count < 2) return
+    val startIdx = if (reversed) count - 1 else 0
+    val endIdx = if (reversed) 0 else count - 1
+    val maxExpand = max(strokePx * 1.15f, anchorRadiusPx * 2.1f)
+    cache.ripplePaint.color = argb
+    cache.ripplePaint.strokeWidth = (strokePx * 0.22f).coerceAtLeast(2.2f)
+
+    // 首节点出发涟漪
+    if (progress in 0f..0.42f) {
+        val u = (progress / 0.42f).coerceIn(0f, 1f)
+        val a = ((1f - u).toDouble().pow(1.45) * 0.56 * 255.0).toInt().coerceIn(0, 255)
+        if (a > 4) {
+            cache.ripplePaint.alpha = a
+            val r = anchorRadiusPx + maxExpand * u
+            canvas.drawCircle(cache.anchorX[startIdx], cache.anchorY[startIdx], r, cache.ripplePaint)
+        }
+    }
+
+    // 尾节点抵达涟漪
+    if (progress in 0.58f..1.0f) {
+        val u = ((progress - 0.58f) / 0.42f).coerceIn(0f, 1f)
+        val a = ((1f - u).toDouble().pow(1.45) * 0.56 * 255.0).toInt().coerceIn(0, 255)
+        if (a > 4) {
+            cache.ripplePaint.alpha = a
+            val r = anchorRadiusPx + maxExpand * u
+            canvas.drawCircle(cache.anchorX[endIdx], cache.anchorY[endIdx], r, cache.ripplePaint)
+        }
+    }
+}
+
+private fun drawAnchorDots(
+    canvas: AndroidCanvas,
+    cache: DirectedTrackCache,
+    argb: Int,
+    anchorRadiusPx: Float,
+    anchorRingPx: Float
+) {
+    val outerR = anchorRadiusPx + anchorRingPx
+    for (i in 0 until cache.anchorCount) {
+        val ax = cache.anchorX[i]
+        val ay = cache.anchorY[i]
+        cache.anchorFillPaint.color = android.graphics.Color.WHITE
+        canvas.drawCircle(ax, ay, outerR, cache.anchorFillPaint)
+        cache.anchorFillPaint.color = argb
+        canvas.drawCircle(ax, ay, anchorRadiusPx, cache.anchorFillPaint)
     }
 }
 
@@ -333,6 +555,13 @@ private class DirectedTrackCache {
     val pos = FloatArray(2)
     val tan = FloatArray(2)
     val tempRect = RectF()
+    val workX = ArrayList<Float>(16)
+    val workY = ArrayList<Float>(16)
+    var rawX = FloatArray(16)
+    var rawY = FloatArray(16)
+    var anchorX = FloatArray(16)
+    var anchorY = FloatArray(16)
+    var anchorCount: Int = 0
 
     val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -351,46 +580,75 @@ private class DirectedTrackCache {
         strokeJoin = Paint.Join.ROUND
         color = android.graphics.Color.WHITE
     }
+    val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    val anchorFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
 
     var lastPointsSig: String = ""
     var lastExcludeSig: String = ""
     var totalLength: Float = 0f
     var hasExcludes: Boolean = false
 
-    fun rebuildTrack(points: List<PointF>, cornerRadiusPx: Float) {
+    fun rebuildTrack(points: List<PointF>, twoNodeMaxOffsetPx: Float, coincidentPx: Float) {
         basePath.rewind()
-        if (points.size < 2) {
+        val rawN = points.size
+        if (rawN > rawX.size) {
+            rawX = FloatArray(rawN)
+            rawY = FloatArray(rawN)
+        }
+        for (i in 0 until rawN) {
+            rawX[i] = points[i].x
+            rawY[i] = points[i].y
+        }
+        val sliceX = if (rawX.size == rawN) rawX else rawX.copyOf(rawN)
+        val sliceY = if (rawY.size == rawN) rawY else rawY.copyOf(rawN)
+        collapseCoincidentTrackPoints(sliceX, sliceY, coincidentPx, workX, workY)
+
+        anchorCount = workX.size
+        if (anchorCount < 2) {
             pathMeasure.setPath(basePath, false)
             totalLength = 0f
             return
         }
-        basePath.moveTo(points[0].x, points[0].y)
-        if (points.size == 2 || cornerRadiusPx <= 0f) {
-            for (i in 1 until points.size) {
-                basePath.lineTo(points[i].x, points[i].y)
-            }
+        if (anchorCount > anchorX.size) {
+            anchorX = FloatArray(anchorCount)
+            anchorY = FloatArray(anchorCount)
+        }
+        for (i in 0 until anchorCount) {
+            anchorX[i] = workX[i]
+            anchorY[i] = workY[i]
+        }
+
+        basePath.moveTo(anchorX[0], anchorY[0])
+        if (anchorCount == 2) {
+            val q = computeTwoNodeQuadControl(
+                p0x = anchorX[0],
+                p0y = anchorY[0],
+                p1x = anchorX[1],
+                p1y = anchorY[1],
+                maxOffsetPx = twoNodeMaxOffsetPx
+            )
+            basePath.quadTo(q.cx, q.cy, anchorX[1], anchorY[1])
         } else {
-            // 拐角使用二次贝塞尔平滑圆角过渡
-            for (i in 1 until points.lastIndex) {
-                val prev = points[i - 1]
-                val cur = points[i]
-                val next = points[i + 1]
-                val d1 = hypot((cur.x - prev.x).toDouble(), (cur.y - prev.y).toDouble()).toFloat()
-                val d2 = hypot((next.x - cur.x).toDouble(), (next.y - cur.y).toDouble()).toFloat()
-                val r = min(cornerRadiusPx, min(d1, d2) * 0.42f)
-                if (r > 1f && d1 > 0f && d2 > 0f) {
-                    val inX = cur.x - (cur.x - prev.x) * (r / d1)
-                    val inY = cur.y - (cur.y - prev.y) * (r / d1)
-                    val outX = cur.x + (next.x - cur.x) * (r / d2)
-                    val outY = cur.y + (next.y - cur.y) * (r / d2)
-                    basePath.lineTo(inX, inY)
-                    basePath.quadTo(cur.x, cur.y, outX, outY)
-                } else {
-                    basePath.lineTo(cur.x, cur.y)
-                }
+            val lastIdx = anchorCount - 1
+            for (i in 0 until lastIdx) {
+                val i0 = max(0, i - 1)
+                val i3 = min(lastIdx, i + 2)
+                val seg = computeCatmullRomSegment(
+                    p0x = anchorX[i0],
+                    p0y = anchorY[i0],
+                    p1x = anchorX[i],
+                    p1y = anchorY[i],
+                    p2x = anchorX[i + 1],
+                    p2y = anchorY[i + 1],
+                    p3x = anchorX[i3],
+                    p3y = anchorY[i3]
+                )
+                basePath.cubicTo(seg.c1x, seg.c1y, seg.c2x, seg.c2y, seg.p2x, seg.p2y)
             }
-            val last = points.last()
-            basePath.lineTo(last.x, last.y)
         }
         pathMeasure.setPath(basePath, false)
         totalLength = pathMeasure.length
@@ -409,7 +667,7 @@ private class DirectedTrackCache {
 }
 
 /**
- * 最小可用演示示例：展示两个模拟照片气泡节点与中间的有向脉冲连线。
+ * 多锚点平滑脉冲连线演示：展示「上卡片下锚点」防遮挡结构、Catmull-Rom 样条曲线与端头涟漪动效。
  */
 @Composable
 fun DirectedTrackDemo(
@@ -418,16 +676,28 @@ fun DirectedTrackDemo(
     reversed: Boolean = false
 ) {
     val density = LocalDensity.current
-    val nodeSizeDp = 48.dp
+    val nodeSizeDp = 46.dp
     val nodePx = with(density) { nodeSizeDp.toPx() }
-    val pA = remember { PointF(140f, 340f) }
-    val pMid = remember { PointF(360f, 220f) }
-    val pB = remember { PointF(620f, 300f) }
-    val excludes = remember(nodePx) {
+    val stemPx = with(density) { 10.dp.toPx() }
+    val anchors = remember {
         listOf(
-            TrackExcludeRect(pA.x, pA.y, nodePx, nodePx, nodePx * 0.22f),
-            TrackExcludeRect(pB.x, pB.y, nodePx, nodePx, nodePx * 0.22f)
+            PointF(120f, 380f) to "10:12",
+            PointF(300f, 260f) to "10:18",
+            PointF(490f, 320f) to "10:22",
+            PointF(660f, 220f) to "10:28"
         )
+    }
+    val pts = remember(anchors) { anchors.map { it.first } }
+    val excludes = remember(pts, nodePx, stemPx) {
+        pts.map { p ->
+            TrackExcludeRect(
+                centerX = p.x,
+                centerY = p.y - stemPx - nodePx * 0.5f,
+                width = nodePx,
+                height = nodePx,
+                cornerRadius = nodePx * 0.22f
+            )
+        }
     }
 
     Box(
@@ -436,19 +706,20 @@ fun DirectedTrackDemo(
             .background(Color(0xFFF4F5F7))
     ) {
         DirectedTrackOverlay(
-            points = remember { listOf(pA, pMid, pB) },
+            points = pts,
             color = trackColor,
-            strokeWidth = 11.dp,
+            strokeWidth = 10.5.dp,
             pulseDurationMillis = 2100,
             reversed = reversed,
             excludeRects = excludes,
             modifier = Modifier.fillMaxSize()
         )
-        listOf(pA to "10:12", pB to "10:28").forEach { (pt, label) ->
+        anchors.forEach { (pt, label) ->
             val half = (nodePx * 0.5f).roundToInt()
+            val topY = (pt.y - stemPx - nodePx).roundToInt()
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(pt.x.roundToInt() - half, pt.y.roundToInt() - half) }
+                    .offset { IntOffset(pt.x.roundToInt() - half, topY) }
                     .size(nodeSizeDp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xFFFBBF24)),

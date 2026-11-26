@@ -19,6 +19,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -59,8 +61,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.Path as ComposePath
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -834,7 +841,8 @@ fun MapStage(
                                                     ring = RING_CONTEXT,
                                                     badge = cl.refs.size,
                                                     timeText = first.timeText,
-                                                    isPrimary = false
+                                                    isPrimary = false,
+                                                    anchorBelowCard = true
                                                 )
                                             }
                                             val z = 1f + idx * 0.001f
@@ -873,9 +881,10 @@ fun MapStage(
                                             activeExcludeNodes.add(
                                                 ExcludeNodeSpec(
                                                     pos = pos,
-                                                    widthPx = contextMarkerPx.toFloat(),
-                                                    heightPx = contextMarkerPx.toFloat(),
-                                                    cornerPx = contextMarkerPx * 0.22f
+                                                    widthPx = iconPair?.widthPx ?: contextMarkerPx.toFloat(),
+                                                    heightPx = iconPair?.cardHeightPx ?: contextMarkerPx.toFloat(),
+                                                    cornerPx = iconPair?.cardCornerPx ?: (contextMarkerPx * 0.22f),
+                                                    offsetYPx = iconPair?.cardOffsetYPx ?: 0f
                                                 )
                                             )
                                         }
@@ -889,7 +898,8 @@ fun MapStage(
                                                     ring = RING_CORE_REF,
                                                     badge = cl.refs.size,
                                                     timeText = first.timeText,
-                                                    isPrimary = true
+                                                    isPrimary = true,
+                                                    anchorBelowCard = true
                                                 )
                                             }
                                             val z = 2f + idx * 0.001f
@@ -928,9 +938,10 @@ fun MapStage(
                                             activeExcludeNodes.add(
                                                 ExcludeNodeSpec(
                                                     pos = pos,
-                                                    widthPx = markerPx.toFloat(),
-                                                    heightPx = markerPx.toFloat(),
-                                                    cornerPx = markerPx * 0.22f
+                                                    widthPx = iconPair?.widthPx ?: markerPx.toFloat(),
+                                                    heightPx = iconPair?.cardHeightPx ?: markerPx.toFloat(),
+                                                    cornerPx = iconPair?.cardCornerPx ?: (markerPx * 0.22f),
+                                                    offsetYPx = iconPair?.cardOffsetYPx ?: 0f
                                                 )
                                             )
                                         }
@@ -1855,12 +1866,16 @@ fun MapStage(
                     if (overlayReady && activePinPt != null && pinBubbleOpen && pinBubbleTitle.isNotEmpty()) {
                         var bubbleW by remember { mutableStateOf(0) }
                         var bubbleH by remember { mutableStateOf(0) }
-                        val gapPx = with(density) { 6.dp.roundToPx() }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = appColors.surfaceCard,
-                            border = BorderStroke(0.5.dp, appColors.line),
-                            shadowElevation = 3.dp,
+                        val gapPx = with(density) { 4.dp.roundToPx() }
+                        val accentColor = when {
+                            pinBubbleTitle == "手动位置" -> ComposeColor(0xFFEA3D35)
+                            evidence?.inferred?.low == true -> appColors.badgeWarnFg
+                            else -> appColors.primary
+                        }
+                        val cardBg = appColors.surfaceCard
+                        val borderColor = appColors.line
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .onSizeChanged {
                                     bubbleW = it.width
@@ -1874,24 +1889,69 @@ fun MapStage(
                                 }
                                 .clickable { pinBubbleOpen = false }
                         ) {
-                            Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                Text(
-                                    pinBubbleTitle,
-                                    fontSize = AppText.Secondary,
-                                    lineHeight = AppText.SecondaryLine,
-                                    fontWeight = FontWeight.Medium,
-                                    color = appColors.text1,
-                                    maxLines = 1
-                                )
-                                if (pinBubbleSnippet.isNotEmpty()) {
-                                    Spacer(Modifier.height(1.dp))
-                                    Text(
-                                        pinBubbleSnippet,
-                                        style = AppTnum.micro,
-                                        color = appColors.text3,
-                                        maxLines = 1
-                                    )
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = cardBg,
+                                border = BorderStroke(0.5.dp, borderColor),
+                                shadowElevation = 3.dp
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(accentColor)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = pinBubbleTitle,
+                                            fontSize = AppText.Secondary,
+                                            lineHeight = AppText.SecondaryLine,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = appColors.text1,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    if (pinBubbleSnippet.isNotEmpty()) {
+                                        Text(
+                                            text = pinBubbleSnippet,
+                                            style = AppTnum.micro,
+                                            color = appColors.text3,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
+                            }
+                            ComposeCanvas(
+                                modifier = Modifier
+                                    .offset(y = (-0.8).dp)
+                                    .size(width = 12.dp, height = 6.dp)
+                            ) {
+                                val fillPath = ComposePath().apply {
+                                    moveTo(0f, 0f)
+                                    lineTo(size.width, 0f)
+                                    lineTo(size.width * 0.5f, size.height)
+                                    close()
+                                }
+                                drawPath(path = fillPath, color = cardBg)
+                                val edgePath = ComposePath().apply {
+                                    moveTo(0.4f, 0f)
+                                    lineTo(size.width * 0.5f, size.height)
+                                    lineTo(size.width - 0.4f, 0f)
+                                }
+                                drawPath(
+                                    path = edgePath,
+                                    color = borderColor,
+                                    style = Stroke(
+                                        width = 0.6.dp.toPx(),
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round
+                                    )
+                                )
                             }
                         }
                     }
@@ -2371,7 +2431,10 @@ private data class MarkerIconBitmap(
     val descriptor: BitmapDescriptor,
     val anchorY: Float,
     val widthPx: Float,
-    val heightPx: Float
+    val heightPx: Float,
+    val cardHeightPx: Float = heightPx,
+    val cardOffsetYPx: Float = 0f,
+    val cardCornerPx: Float = 0f
 )
 
 private data class MarkerHitEntry(
@@ -2962,7 +3025,8 @@ private fun photoMarkerIcon(
     ring: Int,
     badge: Int = 0,
     timeText: String = "",
-    isPrimary: Boolean = true
+    isPrimary: Boolean = true,
+    anchorBelowCard: Boolean = false
 ): MarkerIconBitmap? =
     runCatching {
         if (sizePx <= 0) return@runCatching null
@@ -2977,8 +3041,10 @@ private fun photoMarkerIcon(
         val pillW = if (hasTime) {
             (textPaint.measureText(timeText) + sizePx * 0.30f).toInt().coerceAtLeast((sizePx * 0.85f).toInt())
         } else 0
+        val stemGapPx = if (anchorBelowCard) (sizePx * 0.22f).toInt().coerceAtLeast(10) else 0
+        val cardH = sizePx + gapPx + pillH
         val totalW = maxOf(sizePx, pillW)
-        val totalH = sizePx + gapPx + pillH
+        val totalH = cardH + stemGapPx
 
         val out = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
@@ -3057,12 +3123,16 @@ private fun photoMarkerIcon(
             c.drawText(timeText, totalW / 2f, textBase, textPaint)
         }
 
-        val anchorY = (sizePx / 2f) / totalH.toFloat()
+        val anchorY = if (anchorBelowCard) 1.0f else (sizePx / 2f) / totalH.toFloat()
+        val cardOffsetYPx = if (anchorBelowCard) stemGapPx + cardH * 0.5f else 0f
         MarkerIconBitmap(
             descriptor = BitmapDescriptorFactory.fromBitmap(out),
             anchorY = anchorY,
             widthPx = totalW.toFloat(),
-            heightPx = totalH.toFloat()
+            heightPx = totalH.toFloat(),
+            cardHeightPx = cardH.toFloat(),
+            cardOffsetYPx = cardOffsetYPx,
+            cardCornerPx = radius
         )
     }.getOrNull()
 

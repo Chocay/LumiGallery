@@ -408,13 +408,23 @@ fun PhotoViewer(
         }
 
         // 参数区滚到顶后继续下拉 → 无缝接管为「往下收抽屉」；
-        // 抽屉在默认中部位置时，参数区内部上滑应先滚参数而不是直接拉高抽屉到顶部。
+        // 抽屉在默认中部位置时，参数区内部上滑应先滚参数而不是直接拉高抽屉到顶部；
+        // 且单次从已滚动位置往下滑/轻扫时，最多只滚回参数区顶部，必须从顶部再次下拉才收起抽屉。
         val paramScroll = rememberScrollState()
         var draggingSheetViaScroll by remember { mutableStateOf(false) }
         var dragCeilingPx by remember { mutableFloatStateOf(defaultPx) }
+        var scrolledContentInGesture by remember { mutableStateOf(false) }
+        LaunchedEffect(paramScroll.isScrollInProgress, draggingSheetViaScroll) {
+            if (!paramScroll.isScrollInProgress && !draggingSheetViaScroll) {
+                scrolledContentInGesture = false
+            }
+        }
         val sheetScroll = object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (paramScroll.value > 0) {
+                    scrolledContentInGesture = true
+                }
                 if (paramScroll.value <= 0 && draggingSheetViaScroll) {
                     if (available.y < 0f && sheetPx >= dragCeilingPx - 0.5f) {
                         draggingSheetViaScroll = false
@@ -439,7 +449,14 @@ fun PhotoViewer(
                 source: NestedScrollSource
             ): Offset {
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
-                if (available.y > 0f && paramScroll.value <= 0 && sheetPx > minPx) {
+                if (consumed.y != 0f || paramScroll.value > 0) {
+                    scrolledContentInGesture = true
+                }
+                if (available.y > 0f &&
+                    paramScroll.value <= 0 &&
+                    (!scrolledContentInGesture || draggingSheetViaScroll) &&
+                    sheetPx > minPx
+                ) {
                     if (!draggingSheetViaScroll) {
                         dragCeilingPx = if (sheetPx > defaultPx + 12f) maxPx else defaultPx
                     }
@@ -456,16 +473,22 @@ fun PhotoViewer(
                 if (draggingSheetViaScroll) {
                     snapSheetTo(resolveSheetSnapTarget(sheetPx, available.y, minPx, defaultPx, dragCeilingPx))
                     draggingSheetViaScroll = false
+                    scrolledContentInGesture = false
                     return available
+                }
+                if (paramScroll.value > 0) {
+                    scrolledContentInGesture = true
                 }
                 draggingSheetViaScroll = false
                 return Velocity.Zero
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (paramScroll.value <= 0 && available.y > 300f && sheetPx > minPx) {
+                val blockedByContent = scrolledContentInGesture
+                scrolledContentInGesture = false
+                draggingSheetViaScroll = false
+                if (!blockedByContent && paramScroll.value <= 0 && available.y > 300f && sheetPx > minPx) {
                     snapSheet(available.y)
-                    draggingSheetViaScroll = false
                     return available
                 }
                 val nearAnchor = kotlin.math.abs(sheetPx - minPx) <= 0.5f ||
@@ -474,7 +497,6 @@ fun PhotoViewer(
                 if (!nearAnchor) {
                     snapSheet(available.y)
                 }
-                draggingSheetViaScroll = false
                 return Velocity.Zero
             }
         }
@@ -536,17 +558,21 @@ fun PhotoViewer(
                 }
             }
 
-            // ---- 顶栏（单击照片进入全屏时向上滑出并淡出）----
+            // ---- 顶栏与状态栏同色一体（单击照片进入全屏时向上滑出并淡出）----
             if (fsProgress < 0.999f) {
-                AppTopBar(
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
+                        .fillMaxWidth()
                         .graphicsLayer {
                             translationY = -topBarPx * fsProgress
                             alpha = 1f - fsProgress
                         }
-                        .padding(top = with(density) { cachedStatusBarPx.toDp() }),
-                    navigationIcon = {
+                        .background(pageBg)
+                        .padding(top = with(density) { cachedStatusBarPx.toDp() })
+                ) {
+                    AppTopBar(
+                        navigationIcon = {
                         AppTopBarIconButton(onClick = onClose, enabled = !fullscreen) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                         }
@@ -691,7 +717,8 @@ fun PhotoViewer(
                             }
                         }
                     }
-                )
+                    )
+                }
             }
 
             // ---- 抽屉（单击照片进入全屏时向下滑出并淡出）----

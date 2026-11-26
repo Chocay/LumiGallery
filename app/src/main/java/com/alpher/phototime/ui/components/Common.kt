@@ -1009,23 +1009,24 @@ fun TimeEditorDialog(
                 TimeEntryRow(
                     label = if (field == TimePart.BOTH) "拍摄时间" else null,
                     value = if (shotModeDynamic) "使用各自的推算时间" else shotText,
-                    onValueChange = { shotText = it },
+                    onValueChange = {
+                        shotText = it
+                        if (!isBatch && useGuess && it != guessFill) useGuess = false
+                    },
                     enabled = !shotModeDynamic,
                     isError = shotInvalid,
                     placeholder = "YYYY-MM-DD HH:MM",
                     actionLabel = "使用推算时间",
                     actionEnabled = isBatch || guessFill != null,
-                    actionActive = if (isBatch) useGuess else (guessFill != null && shotText == guessFill),
+                    // 默认不点亮：仅用户显式点击启用后才高亮（哪怕当前时间恰好等于推算时间）
+                    actionActive = useGuess,
                     onAction = {
                         if (isBatch) {
                             useGuess = !useGuess
                             if (useGuess) shotText = ""
                         } else if (guessFill != null) {
-                            shotText = if (shotText == guessFill) {
-                                if (initialShot != guessFill) initialShot else ""
-                            } else {
-                                guessFill
-                            }
+                            useGuess = !useGuess
+                            shotText = if (useGuess) guessFill else initialShot
                         }
                     }
                 )
@@ -1037,23 +1038,24 @@ fun TimeEditorDialog(
                 TimeEntryRow(
                     label = if (field == TimePart.BOTH) "修改时间" else null,
                     value = if (modifyModeDynamic) "跟随各自的拍摄时间" else modifyText,
-                    onValueChange = { modifyText = it },
+                    onValueChange = {
+                        modifyText = it
+                        if (!isBatch && followShot && it != followFill) followShot = false
+                    },
                     enabled = !modifyModeDynamic,
                     isError = modifyInvalid,
                     placeholder = "YYYY-MM-DD HH:MM",
                     actionLabel = "跟随拍摄时间",
                     actionEnabled = isBatch || followFill != null,
-                    actionActive = if (isBatch) followShot else (followFill != null && modifyText == followFill),
+                    // 默认不点亮：仅用户显式点击启用后才高亮（哪怕修改时间当前已与拍摄时间一致）
+                    actionActive = followShot,
                     onAction = {
                         if (isBatch) {
                             followShot = !followShot
                             if (followShot) modifyText = ""
                         } else if (followFill != null) {
-                            modifyText = if (modifyText == followFill) {
-                                if (initialModify != followFill) initialModify else ""
-                            } else {
-                                followFill
-                            }
+                            followShot = !followShot
+                            modifyText = if (followShot) followFill else initialModify
                         }
                     }
                 )

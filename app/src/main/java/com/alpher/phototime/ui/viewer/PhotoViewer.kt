@@ -54,6 +54,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -170,8 +171,8 @@ import kotlinx.coroutines.withContext
 /** 抽屉里卡片的圆角 */
 private val SHEET_CARD_CORNER = AppRadius.card
 
-/** tooltip 与手指/格子之间留的距离：贴着弹会被按压的手指挡住 */
-private val TIP_GAP = 26.dp
+/** tooltip 与参数格上缘的间距：贴近格子上方又刚好让开按压指尖 */
+private val TIP_GAP = 10.dp
 
 /** 抽屉内容的左右留白 */
 private val SHEET_PAD = 12.dp
@@ -1862,42 +1863,79 @@ private fun CommentEditorDialog(
 /**
  * 一格参数：小标签 + 单行值（超长省略）。
  *
- * 长按弹完整内容的开关 [tipOnLongPress] **默认关闭**：只有"确实会被截断、又确实需要看全"
- * 的格子（目前只有「拍摄设备」）才打开。给每一格都挂 tooltip 是噪音 ——
- * 大多数值本来就一眼看全，长按弹出跟眼前一样的内容，还多占一层手势。
+ * 统一仅在文本实际溢出省略（[TextLayoutResult.hasVisualOverflow]）时开启长按交互：
+ * 长按「参数名 + 参数值」整体区域即可弹出完整值 tooltip；未省略的格子不响应该手势。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ParamCell(
     label: String,
     value: String,
-    modifier: Modifier = Modifier,
-    tipOnLongPress: Boolean = false
+    modifier: Modifier = Modifier
 ) {
-    if (!tipOnLongPress) {
-        CellContent(label, value, modifier)
-        return
+    OverflowTooltipCell(
+        label = label,
+        value = value,
+        modifier = modifier
+    ) { pressModifier, onLayout ->
+        CellContent(
+            label = label,
+            value = value,
+            modifier = pressModifier,
+            onValueLayout = onLayout
+        )
     }
+}
+
+/**
+ * 统一的长按溢出提示容器：仅当内容实际发生视觉截断时启用整格（标签 + 值）长按弹出 tooltip。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OverflowTooltipCell(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    content: @Composable (pressModifier: Modifier, onValueLayout: (TextLayoutResult) -> Unit) -> Unit
+) {
     var truncated by remember(value) { mutableStateOf(false) }
     val tip = rememberTooltipState()
     val scope = rememberCoroutineScope()
+    var dismissJob by remember { mutableStateOf<Job?>(null) }
+
     TooltipBox(
-        // 浮层离手指远一点：贴着格子边缘弹的话，正好被按压的那根手指挡住
         positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(TIP_GAP),
         tooltip = {
             val colors = AppColor.colors
             Surface(
-                shape = RoundedCornerShape(AppRadius.toast),
+                shape = RoundedCornerShape(AppRadius.card),
                 color = colors.toastBg,
                 contentColor = colors.toastFg,
-                shadowElevation = 6.dp
+                border = BorderStroke(
+                    width = 0.5.dp,
+                    color = if (colors.isDark) Color.White.copy(alpha = 0.14f)
+                    else Color.White.copy(alpha = 0.18f)
+                ),
+                shadowElevation = 10.dp,
+                modifier = Modifier.widthIn(min = 120.dp, max = 280.dp)
             ) {
-                Text(
-                    value,
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                )
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Text(
+                        text = label,
+                        fontSize = AppText.Micro,
+                        lineHeight = AppText.MicroLine,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.toastFg.copy(alpha = 0.65f),
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = value,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        style = AppTnum.secondary,
+                        color = colors.toastFg
+                    )
+                }
             }
         },
         state = tip,
@@ -1906,24 +1944,22 @@ private fun ParamCell(
         // 挂在里面的 Column 上就成了"非 Row 子项"的 weight，会被直接忽略（两列会塌成内容宽）
         modifier = modifier
     ) {
-        CellContent(
-            label = label,
-            value = value,
-            // 整格（名称 + 值）都是长按区域：只压值那一行太细，手指按不准
-            modifier = Modifier.pointerInput(value, truncated) {
-                if (!truncated) return@pointerInput
-                detectTapGestures(
-                    onLongPress = {
-                        scope.launch { tip.show() }
-                        // 长按松手后 tooltip 自己也得退场，否则会一直挂在那儿
-                        scope.launch {
-                            delay(2600)
-                            tip.dismiss()
-                        }
+        val pressModifier = Modifier.pointerInput(value, truncated) {
+            if (!truncated) return@pointerInput
+            detectTapGestures(
+                onLongPress = {
+                    dismissJob?.cancel()
+                    scope.launch { tip.show() }
+                    dismissJob = scope.launch {
+                        delay(2800)
+                        tip.dismiss()
                     }
-                )
-            }
-        )
+                }
+            )
+        }
+        content(pressModifier) { layout ->
+            truncated = layout.hasVisualOverflow
+        }
     }
 }
 
@@ -1959,7 +1995,7 @@ private fun CellContent(
     }
 }
 
-/** 位置卡里的一小格「12sp 标签 + 13sp 小字值」（经纬度、海拔、来源统一用小字） */
+/** 位置卡里的一小格「12sp 标签 + 13sp 小字值」（经纬度、海拔、来源统一用小字；溢出时同样支持长按查看完整内容） */
 @Composable
 private fun GeoCell(
     label: String,
@@ -1968,25 +2004,32 @@ private fun GeoCell(
     isCoord: Boolean = false
 ) {
     val colors = AppColor.colors
-    Column(modifier) {
-        Text(
-            label,
-            fontSize = AppText.Micro,
-            lineHeight = AppText.MicroLine,
-            fontWeight = FontWeight.Medium,
-            color = colors.text3,
-            maxLines = 1
-        )
-        Spacer(Modifier.height(3.dp))
-        Text(
-            value,
-            fontSize = AppText.Secondary,
-            lineHeight = AppText.SecondaryLine,
-            style = if (isCoord) AppTnum.coord else AppTnum.secondary,
-            color = colors.text1,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+    OverflowTooltipCell(
+        label = label,
+        value = value,
+        modifier = modifier
+    ) { pressModifier, onLayout ->
+        Column(pressModifier.fillMaxWidth()) {
+            Text(
+                label,
+                fontSize = AppText.Micro,
+                lineHeight = AppText.MicroLine,
+                fontWeight = FontWeight.Medium,
+                color = colors.text3,
+                maxLines = 1
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                value,
+                fontSize = AppText.Secondary,
+                lineHeight = AppText.SecondaryLine,
+                style = if (isCoord) AppTnum.coord else AppTnum.secondary,
+                color = colors.text1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = onLayout
+            )
+        }
     }
 }
 
@@ -2038,7 +2081,7 @@ private fun GridCard(
     if (rows.isEmpty()) return
     InfoCard(modifier) {
         Column(Modifier.padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)) {
-            ParamGrid(rows, tipKeys = setOf(ShootingParams.ROW_DEVICE))
+            ParamGrid(rows)
         }
     }
 }
@@ -2047,7 +2090,7 @@ private fun GridCard(
  * 两列等宽网格（12dp 垂直间距、16dp 水平间距）。
  */
 @Composable
-private fun ParamGrid(rows: List<Pair<String, String>>, tipKeys: Set<String> = emptySet()) {
+private fun ParamGrid(rows: List<Pair<String, String>>) {
     Column(Modifier.fillMaxWidth()) {
         rows.chunked(2).forEach { line ->
             Row(
@@ -2059,8 +2102,7 @@ private fun ParamGrid(rows: List<Pair<String, String>>, tipKeys: Set<String> = e
                         line.getOrNull(i)?.let { row ->
                             ParamCell(
                                 label = row.first,
-                                value = row.second,
-                                tipOnLongPress = row.first in tipKeys
+                                value = row.second
                             )
                         }
                     }

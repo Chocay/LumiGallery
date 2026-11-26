@@ -377,6 +377,7 @@ fun MapStage(
     /** 随地图缩放动态分布的方向尖角标记集合（支持走廊、停留簇以及地图足迹的时序方向流） */
     val activeCorridorSpecs = remember { ArrayList<CorridorSpec>() }
     val corridorSegments = remember { ArrayList<CorridorSegmentState>() }
+    val trailStaticChevrons = remember { ArrayList<Marker>() }
     val corridorTargetRef = remember { arrayOfNulls<LatLng>(1) }
     val lastChevronZoom = remember { FloatArray(1) { Float.NaN } }
     val latestMap = remember { arrayOfNulls<AMap>(1) }
@@ -460,13 +461,14 @@ fun MapStage(
     fun refreshCorridorChevrons(map: AMap) {
         corridorSegments.forEach { seg -> seg.chevrons.forEach { runCatching { it.remove() } } }
         corridorSegments.clear()
+        trailStaticChevrons.forEach { runCatching { it.remove() } }
+        trailStaticChevrons.clear()
         if (activeCorridorSpecs.isEmpty()) return
         val proj = runCatching { map.projection }.getOrNull() ?: return
-        var budget = if (activeCorridorSpecs.any { it.style == ChevronStyle.TRAIL_SOLID || it.style == ChevronStyle.TRAIL_BROKEN }) {
-            120
-        } else {
-            Int.MAX_VALUE
+        val hasTrailSpecs = activeCorridorSpecs.any {
+            it.style == ChevronStyle.TRAIL_SOLID || it.style == ChevronStyle.TRAIL_BROKEN
         }
+        var budget = if (hasTrailSpecs) 48 else Int.MAX_VALUE
         for (spec in activeCorridorSpecs) {
             if (budget <= 0) break
             val isTrailSpec = spec.style == ChevronStyle.TRAIL_SOLID || spec.style == ChevronStyle.TRAIL_BROKEN
@@ -478,18 +480,28 @@ fun MapStage(
             if (distPx < chevronEndMarginPx * 2f + 16f) continue
             val usablePx = distPx - chevronEndMarginPx * 2f
             val count = (usablePx / chevronGapPx).toInt()
-                .coerceIn(if (isTrailSpec) 1 else 2, if (isTrailSpec) 4 else 8)
+                .coerceIn(if (isTrailSpec) 1 else 2, if (isTrailSpec) 2 else 8)
                 .coerceAtMost(budget)
             if (count <= 0) continue
             val angleDeg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
             val desc = arrowMarkerIcon(spec.style, arrowPx, angleDeg) ?: continue
             val list = ArrayList<Marker>(count)
-            repeat(count) {
+            for (idx in 0 until count) {
+                val frac = if (isTrailSpec) (idx + 1f) / (count + 1f) else 0f
+                val pos = if (isTrailSpec) {
+                    LatLng(
+                        spec.from.latitude + (spec.to.latitude - spec.from.latitude) * frac,
+                        spec.from.longitude + (spec.to.longitude - spec.from.longitude) * frac
+                    )
+                } else {
+                    spec.from
+                }
                 map.addMarker(
                     MarkerOptions()
-                        .position(spec.from)
+                        .position(pos)
                         .icon(desc)
                         .anchor(0.5f, 0.5f)
+                        .alpha(if (isTrailSpec) 0.92f else 1f)
                         .setFlat(true)
                         .zIndex(0.8f)
                 )?.let { m ->
@@ -498,9 +510,16 @@ fun MapStage(
                 }
             }
             budget -= list.size
-            corridorSegments.add(CorridorSegmentState(spec, list))
+            // 地图足迹使用静态方向箭头（零逐帧更新开销），仅走廊/停留簇加入流动动画列表
+            if (!isTrailSpec) {
+                corridorSegments.add(CorridorSegmentState(spec, list))
+            } else {
+                trailStaticChevrons.addAll(list)
+            }
         }
-        updateCorridorChevronFrame(map, chevronPhase[0])
+        if (corridorSegments.isNotEmpty()) {
+            updateCorridorChevronFrame(map, chevronPhase[0])
+        }
     }
 
     // 在 composable 作用域里读出来，update 回调才会跟着重组触发
@@ -508,7 +527,7 @@ fun MapStage(
     val isDarkMap = AppColor.colors.isDark
     val pickPoint = picked
 
-    // 沿有向连线持续流动的动态尖角动画：支持走廊、停留簇及地图足迹连线
+    // 沿有向连线持续流动的动态尖角动画：仅在走廊或停留簇连线（段数少）上运行；足迹采用静态箭头保持 60fps 流畅交互
     LaunchedEffect(
         settled,
         hideRefs,
@@ -519,9 +538,9 @@ fun MapStage(
         evidence?.corridor?.kind,
         evidence?.refs?.size
     ) {
-        val hasDirectedLines = !trail.none() ||
-            (!hideRefs && (evidence?.corridor != null || (evidence?.refs?.size ?: 0) >= 2))
-        if (!settled || !hasDirectedLines) return@LaunchedEffect
+        val hasFlowAnimation = trail.none() && !hideRefs &&
+            (evidence?.corridor != null || (evidence?.refs?.size ?: 0) >= 2)
+        if (!settled || !hasFlowAnimation) return@LaunchedEffect
         var lastNs = 0L
         while (true) {
             withFrameNanos { now ->
@@ -923,7 +942,8 @@ fun MapStage(
                                             override fun onCameraChange(p: CameraPosition?) {
                                                 val z = p?.zoom ?: return
                                                 syncTrailStopIconsForZoom(z)
-                                                if (activeCorridorSpecs.isNotEmpty() &&
+                                                // 足迹静态方向箭头只在停手时刷新，避免拖拽缩放途中增删 marker 造成掉帧
+                                                if (trail.none() && activeCorridorSpecs.isNotEmpty() &&
                                                     (lastChevronZoom[0].isNaN() || kotlin.math.abs(z - lastChevronZoom[0]) >= 0.35f)
                                                 ) {
                                                     lastChevronZoom[0] = z
@@ -1009,6 +1029,7 @@ fun MapStage(
                                         }
                                     }
                                     corridorSegments.clear()
+                                    trailStaticChevrons.clear()
                                     activeCorridorSpecs.clear()
                                     trailStopStates.clear()
                                     corridorTargetRef[0] = null

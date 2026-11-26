@@ -2752,7 +2752,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             onExportGpx = {
                                 exportTrail(
                                     if (ordered.any { it.params.hasGps }) ordered else albumPhotos,
-                                    t.title
+                                    "${t.title} 足迹"
                                 )
                             }
                         )
@@ -3289,7 +3289,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                 openTrail(
                                                                     if (ordered.any { it.params.hasGps }) ordered
                                                                     else albumPhotos,
-                                                                    (album?.name ?: "照片") + " 足迹"
+                                                                    album?.name ?: "照片"
                                                                 )
                                                             }
                                                         )

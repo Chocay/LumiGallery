@@ -62,7 +62,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -214,7 +213,8 @@ fun PhotoViewer(
 
     // 本次浏览里手动转过的角度：**只在内存里**，不点「保存旋转」就随组合一起丢掉。
     val pendingRotation = remember { mutableStateMapOf<String, Int>() }
-    val savedRotation = PhotoRotation.of(ctx, current.path)
+    var rotationEpoch by remember { mutableIntStateOf(0) }
+    val savedRotation = remember(current.path, rotationEpoch) { PhotoRotation.of(ctx, current.path) }
     val shownRotation = pendingRotation[current.path] ?: savedRotation
 
     // 当前这张有没有「原始数据」备份：有才在菜单里给「恢复原始数据」。
@@ -404,10 +404,21 @@ fun PhotoViewer(
                                 AppDropdownMenuItem(
                                     text = "保存旋转（${shownRotation}°）",
                                     onClick = {
-                                        PhotoRotation.set(ctx, current.path, shownRotation)
-                                        pendingRotation.remove(current.path)
+                                        val targetPath = current.path
+                                        val targetDeg = shownRotation
                                         menuOpen = false
-                                        onMessage("已保存当前方向")
+                                        scope.launch {
+                                            val res = PhotoRotation.saveOrientation(ctx, targetPath, targetDeg)
+                                            pendingRotation.remove(targetPath)
+                                            rotationEpoch++
+                                            onMessage(
+                                                when (res) {
+                                                    PhotoRotation.SaveOutcome.SAVED_IN_EXIF -> "已将旋转方向写入照片文件"
+                                                    PhotoRotation.SaveOutcome.SAVED_LOCAL_ONLY -> "当前格式不支持写 EXIF，已仅在本应用内保存"
+                                                    PhotoRotation.SaveOutcome.NO_CHANGE -> "方向未变化"
+                                                }
+                                            )
+                                        }
                                     }
                                 )
                                 AppDropdownMenuItem(
@@ -1471,8 +1482,9 @@ private fun LocationCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(if (pressed) colors.surfacePressed else colors.surfaceCard)
+                .background(if (pressed && (known || !item.isVideo)) colors.surfacePressed else colors.surfaceCard)
                 .clickable(
+                    enabled = known || !item.isVideo,
                     interactionSource = interaction,
                     indication = null,
                     onClick = { if (known) onShowMap() else onSetLocation() }
@@ -1481,7 +1493,7 @@ private fun LocationCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    Icons.Filled.Place,
+                    painter = painterResource(R.drawable.ic_badge_gps),
                     contentDescription = null,
                     tint = if (known) colors.primary else colors.text4,
                     modifier = Modifier.size(16.dp)
@@ -1501,19 +1513,21 @@ private fun LocationCard(
                 )
                 if (!known) {
                     Text(
-                        "添加位置",
+                        text = if (item.isVideo) "视频不支持添加" else "添加位置",
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
                         fontWeight = FontWeight.Medium,
-                        color = colors.primary
+                        color = if (item.isVideo) colors.text4 else colors.primary
                     )
                 }
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = colors.text3,
-                    modifier = Modifier.padding(start = 4.dp).size(15.dp)
-                )
+                if (known || !item.isVideo) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colors.text3,
+                        modifier = Modifier.padding(start = 4.dp).size(15.dp)
+                    )
+                }
             }
             if (known) {
                 Spacer(Modifier.height(10.dp))

@@ -32,9 +32,9 @@ object PhotoCache {
      *
      * v3：Make / Model 改成"发现 '?' 就按原始字节重解"（见 `decodeExifText`），
      * 旧缓存里存着的问号得丢掉重扫才能修好。
-     * v4：新增 isMotionPhoto 标志列，旧缓存需要重扫一次才能识别动态照片。
+     * v5：新增视频 `©xyz` GPS 经纬度读取，需重扫建立媒体坐标字段。
      */
-    private const val HEADER = "photoindex4"
+    private const val HEADER = "photoindex5"
 
     /** 一条缓存：条目本身 + 落盘那一刻的文件 mtime（判断外部有没有改过） */
     data class Cached(val item: PhotoItem, val mtimeMs: Long)

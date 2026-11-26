@@ -22,8 +22,21 @@ object VideoProbe {
     data class Info(
         val durationMs: Long = 0L,
         val width: Int = 0,
-        val height: Int = 0
+        val height: Int = 0,
+        val lat: Double? = null,
+        val lon: Double? = null
     )
+
+    private val ISO6709 = Regex("""^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)""")
+
+    /** 解析 MP4 `©xyz` / `METADATA_KEY_LOCATION`（ISO 6709 格式，如 `+29.7415+106.8040/`） */
+    fun parseIso6709(raw: String?): GeoPoint? {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val m = ISO6709.find(text) ?: return null
+        val lat = m.groupValues[1].toDoubleOrNull() ?: return null
+        val lon = m.groupValues[2].toDoubleOrNull() ?: return null
+        return GeoPoint(lat, lon).takeIf { it.isValid }
+    }
 
     fun read(path: String): Info {
         val r = MediaMetadataRetriever()
@@ -32,13 +45,18 @@ object VideoProbe {
             val rawW = r.intOf(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
             val rawH = r.intOf(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
             val rotation = r.intOf(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+            val loc = runCatching {
+                parseIso6709(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION))
+            }.getOrNull()
 
             // 竖着拍的视频容器里常是横的 + 一个 90 度旋转标记，显示方向要交换宽高
             val swap = rotation == 90 || rotation == 270
             Info(
                 durationMs = r.longOf(MediaMetadataRetriever.METADATA_KEY_DURATION),
                 width = if (swap) rawH else rawW,
-                height = if (swap) rawW else rawH
+                height = if (swap) rawW else rawH,
+                lat = loc?.lat,
+                lon = loc?.lon
             )
         } catch (t: Throwable) {
             Log.w(TAG, "probe failed: $path", t)

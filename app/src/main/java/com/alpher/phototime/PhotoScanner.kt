@@ -276,6 +276,8 @@ object PhotoScanner {
 
         val params = if (video) {
             ShootingParams(
+                lat = probe?.lat,
+                lon = probe?.lon,
                 width = probe?.width ?: 0,
                 height = probe?.height ?: 0,
                 format = ext,
@@ -290,7 +292,7 @@ object PhotoScanner {
             file = f,
             exifTime = shotInFile,
             mediaModify = modifyTime,
-            hasGps = meta?.hasGps ?: false,
+            hasGps = if (video) (probe?.lat != null && probe.lon != null) else (meta?.hasGps ?: false),
             guessTime = time,
             guessSource = source,
             guessNote = note,

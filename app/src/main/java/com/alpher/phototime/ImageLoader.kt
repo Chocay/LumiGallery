@@ -9,6 +9,7 @@ import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -301,9 +302,9 @@ object ImageLoader {
     /** 磁盘文件名：把"哪张图、哪一档、哪个版本"一起摘要掉 */
     private fun diskFile(path: String, src: File, bucket: Int): File? {
         val dir = diskDir ?: return null
-        // `v3|`：缩略图改成"短边对齐 + 中心裁方"了，同样数字对应的文件内容不一样，
-        // 不加这个盐会把旧文件当成新档位直接用（观感就是糊一档 + 比例不对）
-        val raw = "v3|$path@$bucket|${src.lastModified()}|${src.length()}"
+        // 视频曾存在双重旋转 bug，改用 v4v| 使旧视频磁盘缩略图失效并保留照片 v3| 缓存
+        val salt = if (MediaExt.isVideo(src.extension)) "v4v" else "v3"
+        val raw = "$salt|$path@$bucket|${src.lastModified()}|${src.length()}"
         val name = runCatching {
             MessageDigest.getInstance("SHA-1").digest(raw.toByteArray())
                 .joinToString("") { "%02x".format(it) }
@@ -406,22 +407,31 @@ object ImageLoader {
             val rotation = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                 ?.trim()?.toIntOrNull() ?: 0
 
+            val swap = rotation == 90 || rotation == 270
+            val dispW = if (swap) h else w
+            val dispH = if (swap) w else h
             val atUs = if (dur > 0) dur * 100L else 1_000_000L
-            // 和图片同一套口径：缩略图按短边，预览按长边
-            val base = if (byShort) minOf(w, h) else maxOf(w, h)
-            val frame = if (w > 0 && h > 0 && base > targetPx) {
+            // minSdk=30 起 MediaMetadataRetriever.getFrameAtTime/getScaledFrameAtTime 会自动按视频旋转角转正输出；
+            // 按显示宽高算缩放目标，且仅当某些奇特 ROM 未旋转时才兜底手转，避免双重旋转
+            val base = if (byShort) minOf(dispW, dispH) else maxOf(dispW, dispH)
+            val frame = if (dispW > 0 && dispH > 0 && base > targetPx) {
                 val scale = targetPx.toFloat() / base
                 mmr.getScaledFrameAtTime(
                     atUs,
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    (w * scale).toInt().coerceAtLeast(1),
-                    (h * scale).toInt().coerceAtLeast(1)
+                    (dispW * scale).toInt().coerceAtLeast(1),
+                    (dispH * scale).toInt().coerceAtLeast(1)
                 )
             } else {
                 mmr.getFrameAtTime(atUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: mmr.frameAtTime
             }
-            val upright = frame?.let { rotate(it, rotation) }
+            val alreadyRotated = if (swap && frame != null && w > 0 && h > 0 && w != h) {
+                (frame.width > frame.height) != (w > h)
+            } else {
+                true
+            }
+            val upright = if (frame != null && !alreadyRotated) rotate(frame, rotation) else frame
             // 和图片同一套：缩略图裁成正方形（旋转 90° 后中心那块不变，顺序无所谓）
             if (upright != null && byShort) squareCenter(upright) else upright
         } finally {
@@ -451,6 +461,23 @@ object ImageLoader {
      *
      * 磁盘那份不用管：文件名带着 mtime/大小，照片没了也命中不到，由 [pruneDisk] 淘汰。
      */
+    private val pathVersions = mutableStateMapOf<String, Int>()
+
+    /** 单路径版本号：写完 EXIF 旋转或清空磁盘缓存后递增，驱动界面缩略图与详情页立即重载 */
+    fun versionOf(path: String): Int = pathVersions[path] ?: 0
+
+    /** 彻底失效单张图（清内存 LRU + 删各档磁盘缩略图文件 + 触发界面重新解码） */
+    fun invalidate(path: String) {
+        forget(listOf(path))
+        val src = File(path)
+        for (bucket in DISK_BUCKETS) {
+            diskFile(path, src, bucket)?.let { f ->
+                runCatching { if (f.exists()) f.delete() }
+            }
+        }
+        pathVersions[path] = (pathVersions[path] ?: 0) + 1
+    }
+
     fun forget(paths: Collection<String>) {
         if (paths.isEmpty()) return
         val targets = paths.toHashSet()
@@ -489,9 +516,10 @@ object ImageLoader {
  */
 @Composable
 fun rememberImage(path: String, targetPx: Int): ImageBitmap? {
-    // 只按 path，不按 targetPx：换档位时这份 state 要保住，旧图接着用
-    var shown by remember(path) { mutableStateOf(ImageLoader.peek(path, targetPx)) }
-    LaunchedEffect(path, targetPx) {
+    val ver = ImageLoader.versionOf(path)
+    // 只按 path + ver，不按 targetPx：换档位时这份 state 要保住，旧图接着用；旋转落盘后 ver 递增即刻重读
+    var shown by remember(path, ver) { mutableStateOf(ImageLoader.peek(path, targetPx)) }
+    LaunchedEffect(path, targetPx, ver) {
         if (shown == null) shown = ImageLoader.peek(path, targetPx)
         val next = ImageLoader.load(path, targetPx)
         if (next != null) shown = next

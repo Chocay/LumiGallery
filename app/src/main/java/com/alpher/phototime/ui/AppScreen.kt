@@ -104,6 +104,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -145,6 +146,7 @@ import com.alpher.phototime.PhotoFilterGroup
 import com.alpher.phototime.PhotoItem
 import com.alpher.phototime.PhotoScanner
 import com.alpher.phototime.PhotoSync
+import com.alpher.phototime.R
 import com.alpher.phototime.RenameTemplate
 import com.alpher.phototime.SortKey
 import com.alpher.phototime.selectAllIn
@@ -3212,9 +3214,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         enabled = albumPhotos.isNotEmpty() && !applying && !renaming && !gpsWorking,
                                                         color = appColors.text1,
                                                         leadingIcon = {
-                                                            LocationOutlineIcon(
+                                                            Icon(
+                                                                painter = painterResource(R.drawable.ic_badge_gps),
+                                                                contentDescription = null,
                                                                 tint = if (albumPhotos.isNotEmpty() && !applying && !renaming && !gpsWorking)
-                                                                    appColors.text1 else appColors.text4
+                                                                    appColors.text1 else appColors.text4,
+                                                                modifier = Modifier.size(17.dp)
                                                             )
                                                         },
                                                         onClick = { locMenuOpen = true }
@@ -3281,6 +3286,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                             val active = k == sortKey
                                                             AppDropdownMenuItem(
                                                                 text = k.label,
+                                                                selected = active,
                                                                 leading = {
                                                                     Box(Modifier.width(20.dp)) {
                                                                         if (active) {
@@ -4337,30 +4343,6 @@ private fun SearchOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(14
             strokeWidth = sw,
             cap = StrokeCap.Round
         )
-    }
-}
-
-/** 极简线性定位图标：统一轻量圆角描边风格，适配顶栏操作 */
-@Composable
-private fun LocationOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(16.dp)) {
-    Canvas(modifier) {
-        val s = size.minDimension
-        val cx = size.width / 2f
-        val r = s * 0.31f
-        val cy = s * 0.39f
-        val pin = Path().apply {
-            moveTo(cx, s * 0.89f)
-            cubicTo(cx - r * 0.42f, s * 0.68f, cx - r, cy + r * 0.55f, cx - r, cy)
-            arcTo(
-                androidx.compose.ui.geometry.Rect(cx - r, cy - r, cx + r, cy + r),
-                180f, 180f, false
-            )
-            cubicTo(cx + r, cy + r * 0.55f, cx + r * 0.42f, s * 0.68f, cx, s * 0.89f)
-            close()
-        }
-        val sw = (s * 0.105f).coerceAtLeast(1.5f)
-        drawPath(pin, color = tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawCircle(color = tint, radius = s * 0.11f, center = Offset(cx, cy), style = Stroke(width = sw))
     }
 }
 

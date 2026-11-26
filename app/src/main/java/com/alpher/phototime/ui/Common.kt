@@ -548,6 +548,7 @@ fun AppDropdownMenuItem(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     danger: Boolean = false,
+    selected: Boolean = false,
     leading: (@Composable () -> Unit)? = null
 ) {
     val colors = AppColor.colors
@@ -557,6 +558,7 @@ fun AppDropdownMenuItem(
     val fg = when {
         !enabled -> colors.text4
         danger -> colors.danger
+        selected -> colors.primary
         else -> colors.text1
     }
 
@@ -583,6 +585,7 @@ fun AppDropdownMenuItem(
             text = text,
             fontSize = AppText.Primary,
             lineHeight = AppText.PrimaryLine,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

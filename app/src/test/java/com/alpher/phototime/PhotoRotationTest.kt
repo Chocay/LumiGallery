@@ -1,5 +1,6 @@
 package com.alpher.phototime
 
+import androidx.exifinterface.media.ExifInterface
 import com.alpher.phototime.ui.isIncidentalZoom
 import com.alpher.phototime.ui.nearestRightAngle
 import org.junit.Assert.assertEquals
@@ -67,5 +68,20 @@ class PhotoRotationTest {
         assertFalse(isIncidentalZoom(startScale = 1f, scale = 1.5f, turnedDeg = 90f))
         // 几乎没转（<12°）：只是捏合缩放，不能当误触
         assertFalse(isIncidentalZoom(startScale = 1f, scale = 1.05f, turnedDeg = 5f))
+    }
+
+    @Test
+    fun applyExifOrientation_advances_normal_and_flipped_cycles() {
+        assertEquals(ExifInterface.ORIENTATION_NORMAL, PhotoRotation.applyExifOrientation(ExifInterface.ORIENTATION_NORMAL, 0))
+        assertEquals(ExifInterface.ORIENTATION_ROTATE_90, PhotoRotation.applyExifOrientation(ExifInterface.ORIENTATION_NORMAL, 90))
+        assertEquals(ExifInterface.ORIENTATION_ROTATE_180, PhotoRotation.applyExifOrientation(ExifInterface.ORIENTATION_NORMAL, 180))
+        assertEquals(ExifInterface.ORIENTATION_ROTATE_270, PhotoRotation.applyExifOrientation(ExifInterface.ORIENTATION_NORMAL, 270))
+        assertEquals(ExifInterface.ORIENTATION_NORMAL, PhotoRotation.applyExifOrientation(ExifInterface.ORIENTATION_ROTATE_270, 90))
+
+        // 镜像原图同样按顺时针周期推进：2 -> 7 -> 4 -> 5 -> 2
+        assertEquals(ExifInterface.ORIENTATION_TRANSVERSE, PhotoRotation.applyExifOrientation(ExifInterface.ORIENTATION_FLIP_HORIZONTAL, 90))
+        assertEquals(ExifInterface.ORIENTATION_FLIP_VERTICAL, PhotoRotation.applyExifOrientation(ExifInterface.ORIENTATION_FLIP_HORIZONTAL, 180))
+        assertEquals(ExifInterface.ORIENTATION_TRANSPOSE, PhotoRotation.applyExifOrientation(ExifInterface.ORIENTATION_FLIP_HORIZONTAL, 270))
+        assertEquals(ExifInterface.ORIENTATION_FLIP_HORIZONTAL, PhotoRotation.applyExifOrientation(ExifInterface.ORIENTATION_TRANSPOSE, 90))
     }
 }

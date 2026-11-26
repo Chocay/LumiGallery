@@ -49,12 +49,19 @@ object Diagnose {
         )
 
         if (item.isVideo) {
+            val probe = VideoProbe.read(f.absolutePath)
+            val videoGps = if (probe.lat != null && probe.lon != null) {
+                "%.6f, %.6f".format(probe.lat, probe.lon)
+            } else {
+                "空"
+            }
             sections.add(
                 Section(
                     title = "MP4 容器",
                     rows = listOf(
                         Row("mvhd 拍摄时间", Mp4Time.read(f.absolutePath)?.format(FMT) ?: "读不到"),
-                        Row("1904 基准秒数", Mp4Time.readSeconds(f.absolutePath)?.toString() ?: "无")
+                        Row("1904 基准秒数", Mp4Time.readSeconds(f.absolutePath)?.toString() ?: "无"),
+                        Row("©xyz 位置", videoGps)
                     )
                 )
             )

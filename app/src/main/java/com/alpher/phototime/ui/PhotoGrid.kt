@@ -945,9 +945,10 @@ private fun PhotoCell(
     onToggle: () -> Unit
 ) {
     val bmp = rememberImage(item.path, thumbPx)
-    // 详情页里转正过的照片，网格也要跟着正 —— 否则列表里还是躺着的
+    val imgVer = ImageLoader.versionOf(item.path)
+    // 详情页保存旋转后（EXIF 写入或本机兜底）依赖 imgVer 立即更新缩略图方向
     val ctx = LocalContext.current
-    val rotation = remember(item.path) { PhotoRotation.of(ctx, item.path) }
+    val rotation = remember(item.path, imgVer) { PhotoRotation.of(ctx, item.path) }
 
     Box(
         modifier = modifier
@@ -1034,16 +1035,27 @@ private fun PhotoCell(
             }
         }
 
-        if (!item.isVideo && item.hasGps && !selectionMode && showTags) {
-            Text(
-                "GPS",
-                fontSize = AppText.Micro,
-                lineHeight = AppText.MicroLine,
-                color = CELL_TAG_COLOR,
+        // 右上角 GPS 矢量角标（照片与含定位视频统一展示，颜色尺寸与左下角角标一致）
+        if (item.hasGps && !selectionMode && showTags) {
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = CELL_TAG_PAD_V, end = CELL_TAG_PAD)
-            )
+                    .padding(top = 4.dp, end = 4.dp)
+                    .size(15.dp)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_badge_gps),
+                    contentDescription = null,
+                    tint = Color.Black.copy(alpha = 0.42f),
+                    modifier = Modifier.fillMaxSize().offset(y = 0.6.dp)
+                )
+                Icon(
+                    painter = painterResource(R.drawable.ic_badge_gps),
+                    contentDescription = "含位置信息",
+                    tint = Color.White.copy(alpha = 0.96f),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         if (selectionMode) {

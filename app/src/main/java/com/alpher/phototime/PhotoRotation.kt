@@ -2,25 +2,42 @@ package com.alpher.phototime
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.media.MediaScannerConnection
+import androidx.exifinterface.media.ExifInterface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * 照片的「显示方向」。
  *
- * 用双指旋转校正一张躺倒的照片后，这个角度要能留下来：下次打开、回到网格、
- * 甚至重装后（缓存还在时）都还是正的。存的是**顺时针角度，0/90/180/270**。
- *
- * 为什么不直接写 EXIF Orientation：
- *  - 只有 JPEG/HEIC 有这个标签，PNG/GIF/WebP 写了也没人认；
- *  - 写进文件是不可逆的（原图被改），而这个功能更多是「我这一边看着别扭」，
- *    不一定代表文件真的错了 —— 保存到本机比改原图安全。
- *
- * 键就用绝对路径：照片被外部替换时 mtime 会变，但方向留着也无害，
- * 大不了重新转一次；为它再存一份 mtime 反而让清理逻辑变复杂。
- * 界面层（详情页大图、网格缩略图）统一乘上这个角度，两边才不会一对一错。
+ * - 支持写 EXIF 的照片格式（jpg / jpeg / png / webp），点「保存旋转」时直接将顺时针旋转量
+ *   合并写入文件内部的 EXIF `Orientation` 标签（同时用 [MtimeKeeper] 保住文件修改时间），
+ *   **其他相册应用与系统文件管理器都能立即识别新方向**，同时清除旧本机偏移并刷新相册缩略图缓存；
+ * - 不支持写 EXIF 的只读格式（HEIC / DNG）退回本机持久化（顺时针 0/90/180/270）并触发界面刷新。
  */
 object PhotoRotation {
 
     private const val PREFS = "photo_rotation"
+    private val NORMAL_CYCLE = intArrayOf(
+        ExifInterface.ORIENTATION_NORMAL,      // 1 (0°)
+        ExifInterface.ORIENTATION_ROTATE_90,   // 6 (90° CW)
+        ExifInterface.ORIENTATION_ROTATE_180,  // 3 (180°)
+        ExifInterface.ORIENTATION_ROTATE_270   // 8 (270° CW)
+    )
+    private val FLIPPED_CYCLE = intArrayOf(
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL, // 2 (flipX + 0°)
+        ExifInterface.ORIENTATION_TRANSVERSE,      // 7 (flipX + 90° CW)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL,   // 4 (flipX + 180°)
+        ExifInterface.ORIENTATION_TRANSPOSE        // 5 (flipX + 270° CW)
+    )
+
+    enum class SaveOutcome {
+        NO_CHANGE,
+        SAVED_IN_EXIF,
+        SAVED_LOCAL_ONLY
+    }
+
     @Volatile
     private var prefs: SharedPreferences? = null
 
@@ -29,16 +46,84 @@ object PhotoRotation {
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .also { prefs = it }
 
-    /** 当前照片的方向（顺时针角度，已归一到 0/90/180/270） */
+    /** 当前本机兜底方向（顺时针角度，0/90/180/270；已写入 EXIF 的照片此处为 0） */
     fun of(ctx: Context, path: String): Int =
         normalize(prefsOf(ctx).getInt(key(path), 0))
 
-    /** 保存方向。传 0 等于清除（恢复成文件里原本的朝向） */
+    /** 仅保存本机方向。传 0 等于清除 */
     fun set(ctx: Context, path: String, degrees: Int) {
         val v = normalize(degrees)
         val e = prefsOf(ctx).edit()
         if (v == 0) e.remove(key(path)) else e.putInt(key(path), v)
         e.apply()
+    }
+
+    /** 根据当前 EXIF `Orientation` 与顺时针追加角度 [clockwiseDeltaDeg]，计算新的 EXIF `Orientation` 值 */
+    fun applyExifOrientation(currentExifOrientation: Int, clockwiseDeltaDeg: Int): Int {
+        val steps = normalize(clockwiseDeltaDeg) / 90
+        if (steps == 0) return currentExifOrientation
+        val nIdx = NORMAL_CYCLE.indexOf(currentExifOrientation)
+        if (nIdx >= 0) return NORMAL_CYCLE[(nIdx + steps) % 4]
+        val fIdx = FLIPPED_CYCLE.indexOf(currentExifOrientation)
+        if (fIdx >= 0) return FLIPPED_CYCLE[(fIdx + steps) % 4]
+        return NORMAL_CYCLE[steps % 4]
+    }
+
+    /**
+     * 持久化旋转方向：
+     * 优先写入照片文件 EXIF `Orientation`（保持原文件 mtime），并使 [ImageLoader] 缓存失效、
+     * 通知媒体库重新扫描；不支持写 EXIF 的图片则写入本机并同样递增版本号让网格立即更新。
+     */
+    suspend fun saveOrientation(
+        ctx: Context,
+        path: String,
+        targetRotationDeg: Int
+    ): SaveOutcome {
+        val delta = normalize(targetRotationDeg)
+        val f = File(path)
+        val ext = f.extension.lowercase()
+        val canWriteExif = f.isFile && MediaExt.isImage(ext) && MediaExt.writable(ext)
+
+        val outcome = withContext(Dispatchers.IO) {
+            if (canWriteExif) {
+                val ok = runCatching {
+                    MtimeKeeper.keep(f) {
+                        val e = ExifInterface(path)
+                        val cur = e.getAttributeInt(
+                            ExifInterface.TAG_ORIENTATION,
+                            ExifInterface.ORIENTATION_NORMAL
+                        )
+                        val next = applyExifOrientation(cur, delta)
+                        e.setAttribute(ExifInterface.TAG_ORIENTATION, next.toString())
+                        e.saveAttributes()
+                        val readBack = ExifInterface(path).getAttributeInt(
+                            ExifInterface.TAG_ORIENTATION,
+                            ExifInterface.ORIENTATION_UNDEFINED
+                        )
+                        if (readBack != next) {
+                            throw java.io.IOException("EXIF Orientation 写入未生效：$readBack != $next")
+                        }
+                    }
+                }.isSuccess
+                if (ok) {
+                    set(ctx, path, 0)
+                    runCatching {
+                        MediaScannerConnection.scanFile(
+                            ctx.applicationContext,
+                            arrayOf(path),
+                            null,
+                            null
+                        )
+                    }
+                    return@withContext SaveOutcome.SAVED_IN_EXIF
+                }
+            }
+            set(ctx, path, delta)
+            SaveOutcome.SAVED_LOCAL_ONLY
+        }
+
+        ImageLoader.invalidate(path)
+        return outcome
     }
 
     /** 把任意角度吸到最近的 90°，并归到 [0,360) */

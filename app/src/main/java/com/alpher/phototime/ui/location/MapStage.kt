@@ -363,30 +363,36 @@ fun MapStage(
     var showNearby by remember { mutableStateOf(prefs.getBoolean(KEY_SHOW_NEARBY, false)) }
     val pinPrevShowNearby = remember(pin?.path) { BooleanArray(1) { showNearby } }
     val pinCamReady = remember(pin?.path) { BooleanArray(1) { false } }
-    val pinPrevClusterCount = remember(pin?.path) { IntArray(1) { 0 } }
+    val pickCamReady = remember(evidence?.targetKey, picking?.name) { BooleanArray(1) { false } }
+    val pinPrevRawCount = remember(pin?.path) { IntArray(1) { 0 } }
     // marker → 照片路径。高德 Marker 没有可靠的扩展字段，用 identity map 记最稳：
     // 键是 addMarker 返回的那个对象本身，不依赖 equals 实现。
     val markerKeys = remember { IdentityHashMap<Marker, String>() }
     val markerInfos = remember { IdentityHashMap<Marker, MarkerHitEntry>() }
+    val markerOrderRef = remember { IntArray(1) { 0 } }
+    val photoClusterMarkers = remember { ArrayList<Marker>() }
     val lastMapTouch = remember { arrayOfNulls<PointF>(1) }
     val lastMapTouchMs = remember { LongArray(1) }
     /** 拖推断针时要让误差圈跟着走，否则会「针在这、圈在那」 */
     var inferCircle by remember { mutableStateOf<Circle?>(null) }
     /** 推断针本身：点地图改位置时要把它挪过去，不能重画整张图（会跳视野） */
     var inferMarker by remember { mutableStateOf<Marker?>(null) }
-    /** 随地图缩放动态分布的方向尖角标记集合（支持走廊、停留簇以及地图足迹的时序方向流） */
-    val activeCorridorSpecs = remember { ArrayList<CorridorSpec>() }
-    val corridorSegments = remember { ArrayList<CorridorSegmentState>() }
-    val corridorTargetRef = remember { arrayOfNulls<LatLng>(1) }
-    val lastChevronZoom = remember { FloatArray(1) { Float.NaN } }
+    /** 叠加在地图上方的 Compose 有向轨迹覆盖层状态（缩放/拖拽时由 Projection 同步屏幕坐标） */
+    val activeTrackLatLngs = remember { ArrayList<LatLng>() }
+    val activeExcludeNodes = remember { ArrayList<ExcludeNodeSpec>() }
+    var overlayTrackPoints by remember { mutableStateOf<List<PointF>>(emptyList()) }
+    var overlayTrackColor by remember { mutableStateOf(androidx.compose.ui.graphics.Color(0xFF00C46B)) }
+    var overlayExcludeRects by remember { mutableStateOf<List<TrackExcludeRect>>(emptyList()) }
     val latestMap = remember { arrayOfNulls<AMap>(1) }
-    val chevronPhase = remember { FloatArray(1) { 0f } }
     val trailStopStates = remember { ArrayList<TrailStopState>() }
     val trailLineStates = remember { ArrayList<TrailLineState>() }
     val currentTrailStopDp = remember { IntArray(1) { 14 } }
     val currentTrailBrokenDp = remember { FloatArray(1) { 4.5f } }
     var clusterCellMeters by remember(evidence?.targetKey, pin?.path, picking?.photoPath) {
         mutableStateOf(30.0)
+    }
+    val lastRenderedClusterCell = remember(evidence?.targetKey, pin?.path, picking?.photoPath) {
+        DoubleArray(1) { 30.0 }
     }
     // 参考照片按当前缩放比例尺自适应合并：远景维持 30 米防重叠，持续放大到街景/8米级时逐步拆分成单张
     val refClusters = remember(evidence, clusterCellMeters) {
@@ -404,128 +410,47 @@ fun MapStage(
     val density = LocalDensity.current
     val markerPx = with(density) { MARKER_DP.dp.roundToPx() }
     val contextMarkerPx = with(density) { CONTEXT_MARKER_DP.dp.roundToPx() }
-    val arrowPx = with(density) { ARROW_DP.dp.roundToPx() }
     val stopMarkerPx = with(density) { STOP_MARKER_DP.dp.roundToPx() }
     val redPinWPx = with(density) { RED_PIN_W_DP.dp.roundToPx() }
     val redPinHPx = with(density) { RED_PIN_H_DP.dp.roundToPx() }
-    val corridorSolidPx = with(density) { 5.dp.toPx() }
-    val chevronGapPx = with(density) { 88.dp.toPx() }
-    val chevronEndMarginPx = with(density) { 30.dp.toPx() }
-    val chevronPinClearPx = with(density) { 26.dp.toPx() }
-    fun updateCorridorChevronFrame(map: AMap, phase: Float) {
-        if (corridorSegments.isEmpty()) return
-        val proj = runCatching { map.projection }.getOrNull() ?: return
-        val pt = corridorTargetRef[0]?.let { runCatching { proj.toScreenLocation(it) }.getOrNull() }
-        for (seg in corridorSegments) {
-            val markers = seg.chevrons
-            if (markers.isEmpty()) continue
-            val spec = seg.spec
-            val pa = runCatching { proj.toScreenLocation(spec.from) }.getOrNull() ?: continue
-            val pz = runCatching { proj.toScreenLocation(spec.to) }.getOrNull() ?: continue
-            val dx = (pz.x - pa.x).toFloat()
-            val dy = (pz.y - pa.y).toFloat()
-            val distPx = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
-            if (distPx <= chevronEndMarginPx * 2f + 12f) {
-                markers.forEach { runCatching { it.isVisible = false } }
-                continue
-            }
-            val fStart = chevronEndMarginPx / distPx
-            val fEnd = 1f - fStart
-            val n = markers.size
-            for (i in 0 until n) {
-                val m = markers[i]
-                val u = ((i + phase) / n).coerceIn(0f, 1f)
-                val f = fStart + u * (fEnd - fStart)
-                val sx = pa.x + dx * f
-                val sy = pa.y + dy * f
-                val edgeAlpha = minOf((u / 0.14f).coerceIn(0f, 1f), ((1f - u) / 0.14f).coerceIn(0f, 1f))
-                val pinAlpha = if (pt == null) 1f else {
-                    val d = kotlin.math.hypot((sx - pt.x).toDouble(), (sy - pt.y).toDouble()).toFloat()
-                    ((d / chevronPinClearPx - 0.55f) / 0.45f).coerceIn(0f, 1f)
-                }
-                val a = (edgeAlpha * pinAlpha * 0.95f).coerceIn(0f, 1f)
-                runCatching {
-                    m.position = LatLng(
-                        spec.from.latitude + (spec.to.latitude - spec.from.latitude) * f,
-                        spec.from.longitude + (spec.to.longitude - spec.from.longitude) * f
-                    )
-                    m.isVisible = a > 0.04f
-                    m.alpha = a
-                }
-            }
-        }
-    }
 
-    fun refreshCorridorChevrons(map: AMap) {
-        corridorSegments.forEach { seg -> seg.chevrons.forEach { runCatching { it.remove() } } }
-        corridorSegments.clear()
-        if (activeCorridorSpecs.isEmpty()) return
-        val proj = runCatching { map.projection }.getOrNull() ?: return
-        for (spec in activeCorridorSpecs) {
-            val pa = runCatching { proj.toScreenLocation(spec.from) }.getOrNull() ?: continue
-            val pz = runCatching { proj.toScreenLocation(spec.to) }.getOrNull() ?: continue
-            val dx = (pz.x - pa.x).toFloat()
-            val dy = (pz.y - pa.y).toFloat()
-            val distPx = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
-            if (distPx < chevronEndMarginPx * 2f + 16f) continue
-            val usablePx = distPx - chevronEndMarginPx * 2f
-            val count = (usablePx / chevronGapPx).toInt().coerceIn(2, 8)
-            val angleDeg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
-            val desc = arrowMarkerIcon(spec.kind, arrowPx, angleDeg) ?: continue
-            val list = ArrayList<Marker>(count)
-            repeat(count) {
-                map.addMarker(
-                    MarkerOptions()
-                        .position(spec.from)
-                        .icon(desc)
-                        .anchor(0.5f, 0.5f)
-                        .setFlat(true)
-                        .zIndex(0.8f)
-                )?.let { m ->
-                    runCatching { m.isClickable = false }
-                    list.add(m)
-                }
-            }
-            corridorSegments.add(CorridorSegmentState(spec, list))
+    fun syncOverlayProjection(map: AMap) {
+        if (!trail.none() || hideRefs || activeTrackLatLngs.size < 2) {
+            if (overlayTrackPoints.isNotEmpty()) overlayTrackPoints = emptyList()
+            if (overlayExcludeRects.isNotEmpty()) overlayExcludeRects = emptyList()
+            return
         }
-        updateCorridorChevronFrame(map, chevronPhase[0])
+        val proj = runCatching { map.projection }.getOrNull() ?: return
+        val pts = projectLatLngTrack(activeTrackLatLngs, proj)
+        if (pts.size < 2) {
+            if (overlayTrackPoints.isNotEmpty()) overlayTrackPoints = emptyList()
+            return
+        }
+        overlayTrackPoints = pts
+        if (activeExcludeNodes.isEmpty()) {
+            if (overlayExcludeRects.isNotEmpty()) overlayExcludeRects = emptyList()
+        } else {
+            val rects = ArrayList<TrackExcludeRect>(activeExcludeNodes.size)
+            for (n in activeExcludeNodes) {
+                val p = runCatching { proj.toScreenLocation(n.pos) }.getOrNull() ?: continue
+                rects.add(
+                    TrackExcludeRect(
+                        centerX = p.x.toFloat(),
+                        centerY = p.y.toFloat() - n.offsetYPx,
+                        width = n.widthPx,
+                        height = n.heightPx,
+                        cornerRadius = n.cornerPx
+                    )
+                )
+            }
+            overlayExcludeRects = rects
+        }
     }
 
     // 在 composable 作用域里读出来，update 回调才会跟着重组触发
     val sat = satellite
     val isDarkMap = AppColor.colors.isDark
     val pickPoint = picked
-
-    // 沿有向连线持续流动的动态尖角动画：仅在走廊或停留簇连线（段数少）上运行；足迹采用静态箭头保持 60fps 流畅交互
-    LaunchedEffect(
-        settled,
-        hideRefs,
-        trail?.photos?.size,
-        evidence?.targetKey,
-        evidence?.corridor?.from,
-        evidence?.corridor?.to,
-        evidence?.corridor?.kind,
-        evidence?.refs?.size
-    ) {
-        val hasFlowAnimation = trail.none() && !hideRefs &&
-            (evidence?.corridor != null || (evidence?.refs?.size ?: 0) >= 2)
-        if (!settled || !hasFlowAnimation) return@LaunchedEffect
-        var lastNs = 0L
-        while (true) {
-            withFrameNanos { now ->
-                if (lastNs != 0L) {
-                    val dt = ((now - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    chevronPhase[0] = (chevronPhase[0] + dt * 0.65f) % 1f
-                }
-                lastNs = now
-                latestMap[0]?.let { m ->
-                    if (corridorSegments.isNotEmpty()) {
-                        updateCorridorChevronFrame(m, chevronPhase[0])
-                    }
-                }
-            }
-        }
-    }
 
     // 点地图或重置之后把针挪过去：只动 marker，不重画整张图，视野不会跳
     LaunchedEffect(picking?.current) {
@@ -534,8 +459,11 @@ fun MapStage(
         val g = Geo.wgs84ToGcj02(c)
         val llPos = LatLng(g.lat, g.lon)
         runCatching { m.position = llPos }
-        corridorTargetRef[0] = llPos
-        latestMap[0]?.let { updateCorridorChevronFrame(it, chevronPhase[0]) }
+        val pinIdx = activeExcludeNodes.indexOfFirst { it.isPin }
+        if (pinIdx >= 0) {
+            activeExcludeNodes[pinIdx] = activeExcludeNodes[pinIdx].copy(pos = llPos)
+        }
+        latestMap[0]?.let { syncOverlayProjection(it) }
     }
 
     // 缩略图：逐张核对时是「目标照片 + 它参考的每一张」；选点页/拍摄位置页是「这一张」。
@@ -846,10 +774,192 @@ fun MapStage(
                                 append(if (picking?.current == null) "none" else "has").append('|')
                                 append(if (hideRefs) "hide" else "show").append('|')
                                 append(thumbs.size).append('|')
-                                append(if (trail.none()) clusterCellMeters else 0.0).append('|')
                                 append(picked?.toString() ?: "-")
                                 // 图层就绪前后各画一遍：转场先铺基础图，停稳后再上线点
                                 append(if (overlayReady) "|R" else "|P")
+                            }
+                            fun llPt(p: GeoPoint): LatLng {
+                                val g = Geo.wgs84ToGcj02(p)
+                                return LatLng(g.lat, g.lon)
+                            }
+                            fun syncClusterMarkersInPlace() {
+                                photoClusterMarkers.forEach { m ->
+                                    runCatching { m.remove() }
+                                    markerKeys.remove(m)
+                                    markerInfos.remove(m)
+                                }
+                                photoClusterMarkers.clear()
+                                val pinOnlyNodes = activeExcludeNodes.filter { it.isPin }
+                                activeExcludeNodes.clear()
+                                activeExcludeNodes.addAll(pinOnlyNodes)
+
+                                when {
+                                    !trail.none() || !dots.isNullOrEmpty() -> Unit
+                                    picking != null || (evidence != null && !evidence.isEmpty) -> {
+                                        if (hideRefs) return
+                                        contextRefClusters.forEachIndexed { idx, cl ->
+                                            val pos = llPt(cl.wgs)
+                                            val first = cl.refs.first()
+                                            val iconPair = thumbs[first.key]?.let { src ->
+                                                photoMarkerIcon(
+                                                    src = src,
+                                                    sizePx = contextMarkerPx,
+                                                    ring = RING_CONTEXT,
+                                                    badge = cl.refs.size,
+                                                    timeText = first.timeText,
+                                                    isPrimary = false
+                                                )
+                                            }
+                                            val z = 1f + idx * 0.001f
+                                            val opts = MarkerOptions()
+                                                .position(pos)
+                                                .title(
+                                                    if (cl.refs.size > 1) "${cl.refs.size} 张外围参考"
+                                                    else "外围参考照片"
+                                                )
+                                                .snippet(first.snippet)
+                                                .zIndex(z)
+                                            if (iconPair != null) {
+                                                opts.icon(iconPair.descriptor).anchor(0.5f, iconPair.anchorY)
+                                            } else {
+                                                opts.anchor(0.5f, 0.5f).icon(
+                                                    BitmapDescriptorFactory.defaultMarker(
+                                                        BitmapDescriptorFactory.HUE_AZURE
+                                                    )
+                                                )
+                                            }
+                                            map.addMarker(opts)?.let { m ->
+                                                runCatching { m.isInfoWindowEnable = false }
+                                                photoClusterMarkers.add(m)
+                                                markerKeys[m] = first.key
+                                                markerInfos[m] = MarkerHitEntry(
+                                                    marker = m,
+                                                    key = first.key,
+                                                    position = pos,
+                                                    zIndex = z,
+                                                    order = markerOrderRef[0]++,
+                                                    widthPx = iconPair?.widthPx ?: contextMarkerPx.toFloat(),
+                                                    heightPx = iconPair?.heightPx ?: contextMarkerPx.toFloat(),
+                                                    anchorY = iconPair?.anchorY ?: 0.5f
+                                                )
+                                            }
+                                            activeExcludeNodes.add(
+                                                ExcludeNodeSpec(
+                                                    pos = pos,
+                                                    widthPx = contextMarkerPx.toFloat(),
+                                                    heightPx = contextMarkerPx.toFloat(),
+                                                    cornerPx = contextMarkerPx * 0.22f
+                                                )
+                                            )
+                                        }
+                                        refClusters.forEachIndexed { idx, cl ->
+                                            val pos = llPt(cl.wgs)
+                                            val first = cl.refs.first()
+                                            val iconPair = thumbs[first.key]?.let { src ->
+                                                photoMarkerIcon(
+                                                    src = src,
+                                                    sizePx = markerPx,
+                                                    ring = RING_CORE_REF,
+                                                    badge = cl.refs.size,
+                                                    timeText = first.timeText,
+                                                    isPrimary = true
+                                                )
+                                            }
+                                            val z = 2f + idx * 0.001f
+                                            val opts = MarkerOptions()
+                                                .position(pos)
+                                                .title(
+                                                    if (cl.refs.size > 1) "${cl.refs.size} 张参考照片"
+                                                    else "参考照片"
+                                                )
+                                                .snippet(first.snippet)
+                                                .zIndex(z)
+                                            if (iconPair != null) {
+                                                opts.icon(iconPair.descriptor).anchor(0.5f, iconPair.anchorY)
+                                            } else {
+                                                opts.anchor(0.5f, 0.5f).icon(
+                                                    BitmapDescriptorFactory.defaultMarker(
+                                                        BitmapDescriptorFactory.HUE_BLUE
+                                                    )
+                                                )
+                                            }
+                                            map.addMarker(opts)?.let { m ->
+                                                runCatching { m.isInfoWindowEnable = false }
+                                                photoClusterMarkers.add(m)
+                                                markerKeys[m] = first.key
+                                                markerInfos[m] = MarkerHitEntry(
+                                                    marker = m,
+                                                    key = first.key,
+                                                    position = pos,
+                                                    zIndex = z,
+                                                    order = markerOrderRef[0]++,
+                                                    widthPx = iconPair?.widthPx ?: markerPx.toFloat(),
+                                                    heightPx = iconPair?.heightPx ?: markerPx.toFloat(),
+                                                    anchorY = iconPair?.anchorY ?: 0.5f
+                                                )
+                                            }
+                                            activeExcludeNodes.add(
+                                                ExcludeNodeSpec(
+                                                    pos = pos,
+                                                    widthPx = markerPx.toFloat(),
+                                                    heightPx = markerPx.toFloat(),
+                                                    cornerPx = markerPx * 0.22f
+                                                )
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        if (showNearby && pin != null && pinNearbyClusters.isNotEmpty()) {
+                                            pinNearbyClusters.forEachIndexed { idx, cl ->
+                                                val pos = llPt(cl.wgs)
+                                                val first = cl.refs.first()
+                                                val iconPair = thumbs[first.key]?.let { src ->
+                                                    photoMarkerIcon(
+                                                        src = src,
+                                                        sizePx = contextMarkerPx,
+                                                        ring = RING_REF,
+                                                        badge = cl.refs.size,
+                                                        timeText = first.timeText,
+                                                        isPrimary = true
+                                                    )
+                                                }
+                                                val z = 1f + idx * 0.001f
+                                                val opts = MarkerOptions()
+                                                    .position(pos)
+                                                    .title(
+                                                        if (cl.refs.size > 1) "${cl.refs.size} 张邻近照片"
+                                                        else "邻近照片"
+                                                    )
+                                                    .snippet(first.snippet)
+                                                    .zIndex(z)
+                                                if (iconPair != null) {
+                                                    opts.icon(iconPair.descriptor).anchor(0.5f, iconPair.anchorY)
+                                                } else {
+                                                    opts.anchor(0.5f, 0.5f).icon(
+                                                        BitmapDescriptorFactory.defaultMarker(
+                                                            BitmapDescriptorFactory.HUE_AZURE
+                                                        )
+                                                    )
+                                                }
+                                                map.addMarker(opts)?.let { nm ->
+                                                    runCatching { nm.isInfoWindowEnable = false }
+                                                    photoClusterMarkers.add(nm)
+                                                    markerKeys[nm] = first.key
+                                                    markerInfos[nm] = MarkerHitEntry(
+                                                        marker = nm,
+                                                        key = first.key,
+                                                        position = pos,
+                                                        zIndex = z,
+                                                        order = markerOrderRef[0]++,
+                                                        widthPx = iconPair?.widthPx ?: contextMarkerPx.toFloat(),
+                                                        heightPx = iconPair?.heightPx ?: contextMarkerPx.toFloat(),
+                                                        anchorY = iconPair?.anchorY ?: 0.5f
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             if (drawnKey != print) {
                                 runCatching {
@@ -859,7 +969,7 @@ fun MapStage(
                                         MapCore.loadedOnce = true
                                         step(prefs, "loaded")
                                         prefs.edit().putBoolean(KEY_INFLIGHT, false).apply()
-                                        refreshCorridorChevrons(map)
+                                        syncOverlayProjection(map)
                                     }
                                     map.uiSettings.isZoomControlsEnabled = true
                                     map.uiSettings.isScaleControlsEnabled = true
@@ -873,9 +983,15 @@ fun MapStage(
                                         runCatching {
                                             val curCam = map.cameraPosition
                                             val memoCenter = MapCameraMemo.center!!
+                                            val movedMeters = if (curCam != null) {
+                                                Geo.distanceMeters(
+                                                    GeoPoint(curCam.target.latitude, curCam.target.longitude),
+                                                    GeoPoint(memoCenter.latitude, memoCenter.longitude)
+                                                )
+                                            } else Double.MAX_VALUE
                                             if (curCam == null ||
-                                                curCam.target != memoCenter ||
-                                                kotlin.math.abs(curCam.zoom - MapCameraMemo.zoom) > 0.01f
+                                                movedMeters > 1.0 ||
+                                                kotlin.math.abs(curCam.zoom - MapCameraMemo.zoom) > 0.05f
                                             ) {
                                                 map.moveCamera(
                                                     CameraUpdateFactory.newLatLngZoom(
@@ -925,19 +1041,13 @@ fun MapStage(
                                             }
                                         }
                                     }
-                                    // 每次停手记一份，供下次回来复原；缩放时同步调整线条粗细与停留点大小
+                                    // 每次停手记一份，供下次回来复原；拖拽/缩放过程实时投影屏幕坐标同步覆盖层，停手后按比例尺拆分重合缩略图
                                     map.setOnCameraChangeListener(
                                         object : AMap.OnCameraChangeListener {
                                             override fun onCameraChange(p: CameraPosition?) {
                                                 val z = p?.zoom ?: return
-                                                // 停留点数量适中时随手势实时刷新，超大相册则在停手后统一切换图标以免拖帧
                                                 syncTrailScaleForZoom(z, updateStopIcons = trailStopStates.size <= 60)
-                                                if (activeCorridorSpecs.isNotEmpty() &&
-                                                    (lastChevronZoom[0].isNaN() || kotlin.math.abs(z - lastChevronZoom[0]) >= 0.35f)
-                                                ) {
-                                                    lastChevronZoom[0] = z
-                                                    refreshCorridorChevrons(map)
-                                                }
+                                                syncOverlayProjection(map)
                                             }
 
                                             override fun onCameraChangeFinish(p: CameraPosition?) {
@@ -946,6 +1056,7 @@ fun MapStage(
                                                 MapCameraMemo.center = c.target
                                                 MapCameraMemo.zoom = c.zoom
                                                 syncTrailScaleForZoom(c.zoom, updateStopIcons = true)
+                                                syncOverlayProjection(map)
                                                 if (trail.none()) {
                                                     val nextCell = clusterCellMetersForScale(
                                                         runCatching { map.scalePerPixel }.getOrNull(),
@@ -955,10 +1066,6 @@ fun MapStage(
                                                         clusterCellMeters = nextCell
                                                     }
                                                 }
-                                                if (activeCorridorSpecs.isNotEmpty()) {
-                                                    lastChevronZoom[0] = c.zoom
-                                                    refreshCorridorChevrons(map)
-                                                }
                                             }
                                         }
                                     )
@@ -966,7 +1073,8 @@ fun MapStage(
                                     map.clear()
                                     markerKeys.clear()
                                     markerInfos.clear()
-                                    var markerOrder = 0
+                                    photoClusterMarkers.clear()
+                                    markerOrderRef[0] = 0
                                     fun resolveTopMarkerKey(clicked: Marker): String? {
                                         val proj = runCatching { map.projection }.getOrNull()
                                         val freshTap = lastMapTouch[0]?.takeIf {
@@ -1017,12 +1125,10 @@ fun MapStage(
                                             }
                                         }
                                     }
-                                    corridorSegments.clear()
-                                    activeCorridorSpecs.clear()
+                                    activeTrackLatLngs.clear()
+                                    activeExcludeNodes.clear()
                                     trailStopStates.clear()
                                     trailLineStates.clear()
-                                    corridorTargetRef[0] = null
-                                    lastChevronZoom[0] = Float.NaN
                                     inferCircle = null
                                     inferMarker = null
                                     // 上一页可能是核对页（marker 点击会打开照片，针还能拖），
@@ -1175,7 +1281,7 @@ fun MapStage(
                                                         key = first.key,
                                                         position = pos,
                                                         zIndex = z,
-                                                        order = markerOrder++,
+                                                        order = markerOrderRef[0]++,
                                                         widthPx = curPx.toFloat(),
                                                         heightPx = curPx.toFloat(),
                                                         anchorY = 0.5f
@@ -1410,8 +1516,11 @@ fun MapStage(
                                                             runCatching {
                                                                 inferCircle?.let { it.center = mp }
                                                             }
-                                                            corridorTargetRef[0] = mp
-                                                            refreshCorridorChevrons(map)
+                                                            val pinIdx = activeExcludeNodes.indexOfFirst { it.isPin }
+                                                            if (pinIdx >= 0) {
+                                                                activeExcludeNodes[pinIdx] = activeExcludeNodes[pinIdx].copy(pos = mp)
+                                                            }
+                                                            syncOverlayProjection(map)
                                                             // 地图上是 GCJ-02，写回 EXIF 要 WGS-84
                                                             dragCb.invoke(
                                                                 Geo.gcj02ToWgs84(
@@ -1438,167 +1547,37 @@ fun MapStage(
                                                 b.include(a)
                                                 b.include(z)
                                                 if (!hideRefs) {
-                                                    val baseRgb = when (c.kind) {
-                                                        GpsEvidence.CorridorKind.AUTO -> 0x16794B
-                                                        GpsEvidence.CorridorKind.LOW -> 0xB85D00
-                                                        GpsEvidence.CorridorKind.NONE -> 0x6B7280
+                                                    overlayTrackColor = when (c.kind) {
+                                                        GpsEvidence.CorridorKind.AUTO -> androidx.compose.ui.graphics.Color(0xFF00C46B)
+                                                        GpsEvidence.CorridorKind.LOW -> androidx.compose.ui.graphics.Color(0xFFE68A00)
+                                                        GpsEvidence.CorridorKind.NONE -> androidx.compose.ui.graphics.Color(0xFF7B8594)
                                                     }
-                                                    val startCol = (0x75 shl 24) or baseRgb
-                                                    val endCol = (0xEE shl 24) or baseRgb
-                                                    val opts = PolylineOptions()
-                                                        .add(a).add(z)
-                                                        .color((0xD8 shl 24) or baseRgb)
-                                                        .colorValues(listOf(startCol, endCol))
-                                                        .useGradient(true)
-                                                        .width(corridorSolidPx)
-                                                        .lineCapType(PolylineOptions.LineCapType.LineCapRound)
-                                                        .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
-                                                        .zIndex(0.4f)
-                                                    map.addPolyline(opts)
-                                                    activeCorridorSpecs.add(CorridorSpec(a, z, c.kind))
-                                                    corridorTargetRef[0] = drawAt?.let { ll(it) }
+                                                    activeTrackLatLngs.add(a)
+                                                    activeTrackLatLngs.add(z)
                                                 }
                                             } else if (ev.refs.size >= 2 && !hideRefs) {
-                                                // 停留簇共享等有多张核心参考图时，统一采用移动段插值同款绿色渐变 + 动态方向流动连线
+                                                // 停留簇共享有多张核心参考图时，采用极简扁平绿 + 脉冲光波 + 切线箭头连线
                                                 val ordered = ev.refs.sortedBy { it.epochSeconds ?: Long.MAX_VALUE }
-                                                val pts = ArrayList<LatLng>(ordered.size)
                                                 var lastWgs: GeoPoint? = null
                                                 ordered.forEach { ref ->
                                                     if (lastWgs == null || Geo.distanceMeters(lastWgs!!, ref.wgs) >= 1.0) {
-                                                        pts.add(ll(ref.wgs))
+                                                        activeTrackLatLngs.add(ll(ref.wgs))
                                                         lastWgs = ref.wgs
                                                     }
                                                 }
-                                                if (pts.size >= 2) {
-                                                    val grad = List(pts.size) { i ->
-                                                        val alpha = 0x75 + (0xEE - 0x75) * i / (pts.size - 1)
-                                                        (alpha shl 24) or 0x16794B
-                                                    }
-                                                    map.addPolyline(
-                                                        PolylineOptions()
-                                                            .addAll(pts)
-                                                            .color(0xD816794B.toInt())
-                                                            .colorValues(grad)
-                                                            .useGradient(true)
-                                                            .width(corridorSolidPx)
-                                                            .lineCapType(PolylineOptions.LineCapType.LineCapRound)
-                                                            .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
-                                                            .zIndex(0.4f)
-                                                    )
-                                                    for (i in 0 until pts.lastIndex) {
-                                                        activeCorridorSpecs.add(
-                                                            CorridorSpec(pts[i], pts[i + 1], GpsEvidence.CorridorKind.AUTO)
-                                                        )
-                                                    }
-                                                    corridorTargetRef[0] = drawAt?.let { ll(it) }
-                                                }
+                                                overlayTrackColor = androidx.compose.ui.graphics.Color(0xFF00C46B)
                                             }
-                                            // 外围参考图照常画在地图上，但不抢夺初始取景中心（视觉中心以核心参考图和目标点为主）
+                                            // 外围参考图与核心参考图照常纳入视野计算，标记本身交给 syncClusterMarkersInPlace 增量渲染
                                             val hasPrimaryFocus = ev.corridor != null || refClusters.isNotEmpty() || drawAt != null
                                             val focusAnchorWgs: GeoPoint? = drawAt ?: ev.refs.firstOrNull()?.wgs
-                                            contextRefClusters.forEachIndexed { idx, cl ->
+                                            contextRefClusters.forEach { cl ->
                                                 val pos = ll(cl.wgs)
                                                 val withinLocalView = focusAnchorWgs == null ||
                                                     Geo.distanceMeters(focusAnchorWgs, cl.wgs) <= 5_000.0
                                                 if (!hasPrimaryFocus && withinLocalView) b.include(pos)
-                                                if (hideRefs) return@forEachIndexed
-                                                val first = cl.refs.first()
-                                                val iconPair = thumbs[first.key]?.let { src ->
-                                                    photoMarkerIcon(
-                                                        src = src,
-                                                        sizePx = contextMarkerPx,
-                                                        ring = RING_CONTEXT,
-                                                        badge = cl.refs.size,
-                                                        timeText = first.timeText,
-                                                        isPrimary = false
-                                                    )
-                                                }
-                                                val z = 1f + idx * 0.001f
-                                                val opts = MarkerOptions()
-                                                    .position(pos)
-                                                    .title(
-                                                        if (cl.refs.size > 1) "${cl.refs.size} 张外围参考"
-                                                        else "外围参考照片"
-                                                    )
-                                                    .snippet(first.snippet)
-                                                    .zIndex(z)
-                                                if (iconPair != null) {
-                                                    opts.icon(iconPair.descriptor).anchor(0.5f, iconPair.anchorY)
-                                                } else {
-                                                    opts.anchor(0.5f, 0.5f).icon(
-                                                        BitmapDescriptorFactory.defaultMarker(
-                                                            BitmapDescriptorFactory.HUE_AZURE
-                                                        )
-                                                    )
-                                                }
-                                                val m = map.addMarker(opts)
-                                                if (m != null) {
-                                                    runCatching { m.isInfoWindowEnable = false }
-                                                    markerKeys[m] = first.key
-                                                    markerInfos[m] = MarkerHitEntry(
-                                                        marker = m,
-                                                        key = first.key,
-                                                        position = pos,
-                                                        zIndex = z,
-                                                        order = markerOrder++,
-                                                        widthPx = iconPair?.widthPx ?: contextMarkerPx.toFloat(),
-                                                        heightPx = iconPair?.heightPx ?: contextMarkerPx.toFloat(),
-                                                        anchorY = iconPair?.anchorY ?: 0.5f
-                                                    )
-                                                }
                                             }
-                                            // 参考点多的时候（同一个地点几十张）会互相盖住，
-                                            // 先按 ~30 米合并，一格只画一个针 + 张数角标 + 时刻标签
-                                            refClusters.forEachIndexed { idx, cl ->
-                                                val pos = ll(cl.wgs)
-                                                // 视野照算：藏起来只是为了看清落点，不是换一片地图
-                                                b.include(pos)
-                                                if (hideRefs) return@forEachIndexed
-                                                val first = cl.refs.first()
-                                                val iconPair = thumbs[first.key]?.let { src ->
-                                                    photoMarkerIcon(
-                                                        src = src,
-                                                        sizePx = markerPx,
-                                                        ring = RING_CORE_REF,
-                                                        badge = cl.refs.size,
-                                                        timeText = first.timeText,
-                                                        isPrimary = true
-                                                    )
-                                                }
-                                                val z = 2f + idx * 0.001f
-                                                val opts = MarkerOptions()
-                                                    .position(pos)
-                                                    .title(
-                                                        if (cl.refs.size > 1) "${cl.refs.size} 张参考照片"
-                                                        else "参考照片"
-                                                    )
-                                                    .snippet(first.snippet)
-                                                    .zIndex(z)
-                                                if (iconPair != null) {
-                                                    opts.icon(iconPair.descriptor).anchor(0.5f, iconPair.anchorY)
-                                                } else {
-                                                    opts.anchor(0.5f, 0.5f).icon(
-                                                        BitmapDescriptorFactory.defaultMarker(
-                                                            BitmapDescriptorFactory.HUE_BLUE
-                                                        )
-                                                    )
-                                                }
-                                                val m = map.addMarker(opts)
-                                                // 点开这一处 = 看其中的第一张；其余在角标里数着
-                                                if (m != null) {
-                                                    runCatching { m.isInfoWindowEnable = false }
-                                                    markerKeys[m] = first.key
-                                                    markerInfos[m] = MarkerHitEntry(
-                                                        marker = m,
-                                                        key = first.key,
-                                                        position = pos,
-                                                        zIndex = z,
-                                                        order = markerOrder++,
-                                                        widthPx = iconPair?.widthPx ?: markerPx.toFloat(),
-                                                        heightPx = iconPair?.heightPx ?: markerPx.toFloat(),
-                                                        anchorY = iconPair?.anchorY ?: 0.5f
-                                                    )
-                                                }
+                                            refClusters.forEach { cl ->
+                                                b.include(ll(cl.wgs))
                                             }
                                             // 选择位置模式下，用户点出来/拖出来的位置优先于自动推断值；
                                             // 没有参考照片但用户点了，也要能把针画出来
@@ -1627,6 +1606,16 @@ fun MapStage(
                                                     )
                                                 }
                                                 inferMarker = map.addMarker(mOpts)
+                                                activeExcludeNodes.add(
+                                                    ExcludeNodeSpec(
+                                                        pos = pos,
+                                                        widthPx = redPinWPx.toFloat(),
+                                                        heightPx = redPinWPx.toFloat(),
+                                                        cornerPx = redPinWPx * 0.5f,
+                                                        offsetYPx = redPinHPx * 0.54f,
+                                                        isPin = true
+                                                    )
+                                                )
                                                 // 手动定了位置之后，「算法误差」这个概念就不适用了
                                                 val acc = if (picking != null) null else inf?.accuracyMeters
                                                 if (acc != null && acc > 0.0) {
@@ -1642,10 +1631,14 @@ fun MapStage(
                                                     }.getOrNull()
                                                 }
                                             }
+                                            syncClusterMarkersInPlace()
                                             // 参考点常常挤在一小片（同一地点几十张），
                                             // 直接 fit 会被 SDK 顶到最大级别 —— 交给 fitOrZoom 判断
-                                            if (!restored) fitOrZoom(map, b, target)
-                                            refreshCorridorChevrons(map)
+                                            if (!restored && !pickCamReady[0]) {
+                                                pickCamReady[0] = true
+                                                fitOrZoom(map, b, target)
+                                            }
+                                            syncOverlayProjection(map)
                                         }
 
                                         else -> {
@@ -1697,58 +1690,15 @@ fun MapStage(
                                             val b = LatLngBounds.Builder()
                                             b.include(target)
                                             if (showNearby && pin != null && pinNearbyClusters.isNotEmpty()) {
-                                                pinNearbyClusters.forEachIndexed { idx, cl ->
+                                                pinNearbyClusters.forEach { cl ->
                                                     val gc = Geo.wgs84ToGcj02(cl.wgs)
                                                     val pos = LatLng(gc.lat, gc.lon)
                                                     if (Geo.distanceMeters(start, cl.wgs) <= 5_000.0) {
                                                         b.include(pos)
                                                     }
-                                                    val first = cl.refs.first()
-                                                    val iconPair = thumbs[first.key]?.let { src ->
-                                                        photoMarkerIcon(
-                                                            src = src,
-                                                            sizePx = contextMarkerPx,
-                                                            ring = RING_REF,
-                                                            badge = cl.refs.size,
-                                                            timeText = first.timeText,
-                                                            isPrimary = true
-                                                        )
-                                                    }
-                                                    val z = 1f + idx * 0.001f
-                                                    val opts = MarkerOptions()
-                                                        .position(pos)
-                                                        .title(
-                                                            if (cl.refs.size > 1) "${cl.refs.size} 张邻近照片"
-                                                            else "邻近照片"
-                                                        )
-                                                        .snippet(first.snippet)
-                                                        .zIndex(z)
-                                                    if (iconPair != null) {
-                                                        opts.icon(iconPair.descriptor).anchor(0.5f, iconPair.anchorY)
-                                                    } else {
-                                                        opts.anchor(0.5f, 0.5f).icon(
-                                                            BitmapDescriptorFactory.defaultMarker(
-                                                                BitmapDescriptorFactory.HUE_AZURE
-                                                            )
-                                                        )
-                                                    }
-                                                    val nm = map.addMarker(opts)
-                                                    if (nm != null) {
-                                                        runCatching { nm.isInfoWindowEnable = false }
-                                                        markerKeys[nm] = first.key
-                                                        markerInfos[nm] = MarkerHitEntry(
-                                                            marker = nm,
-                                                            key = first.key,
-                                                            position = pos,
-                                                            zIndex = z,
-                                                            order = markerOrder++,
-                                                            widthPx = iconPair?.widthPx ?: contextMarkerPx.toFloat(),
-                                                            heightPx = iconPair?.heightPx ?: contextMarkerPx.toFloat(),
-                                                            anchorY = iconPair?.anchorY ?: 0.5f
-                                                        )
-                                                    }
                                                 }
                                             }
+                                            syncClusterMarkersInPlace()
                                             val pinIcon = redPinIcon(redPinWPx, redPinHPx)
                                             val pinOpts = MarkerOptions()
                                                 .position(target)
@@ -1766,10 +1716,11 @@ fun MapStage(
                                             }
                                             val m = map.addMarker(pinOpts)
                                             if (pickingMode) markerObj = m
+                                            val rawNearbyCount = pin?.nearby?.size ?: 0
                                             val turnedOnNearby = showNearby && !pinPrevShowNearby[0]
-                                            val grewNearby = showNearby && pinNearbyClusters.size > pinPrevClusterCount[0]
+                                            val grewNearby = showNearby && rawNearbyCount > pinPrevRawCount[0]
                                             pinPrevShowNearby[0] = showNearby
-                                            pinPrevClusterCount[0] = if (showNearby) pinNearbyClusters.size else 0
+                                            pinPrevRawCount[0] = if (showNearby) rawNearbyCount else 0
                                             if (!restored && !pinCamReady[0]) {
                                                 pinCamReady[0] = true
                                                 if (showNearby && pinNearbyClusters.isNotEmpty()) {
@@ -1792,17 +1743,24 @@ fun MapStage(
                                                     fitOrZoom(map, b, target, animate = true)
                                                 }
                                             }
+                                            syncOverlayProjection(map)
                                         }
                                     }
                                 }.onFailure {
                                     Log.w(TAG, "map setup failed", it)
                                     failure = "地图加载失败，请稍后重试"
                                 }
+                                lastRenderedClusterCell[0] = clusterCellMeters
                                 drawnKey = print
                                 prepared = true
                                 // 首次创建与图层初始化均已安全返回：清掉创建期崩溃保护标记，
                                 // 避免离线或未等到 onMapLoaded 时退出被误判为上次闪退。
                                 prefs.edit().putBoolean(KEY_INFLIGHT, false).apply()
+                            } else if (trail.none() && dots.isNullOrEmpty() && lastRenderedClusterCell[0] != clusterCellMeters) {
+                                // 仅缩放引起合并网格细化/合并：就地增量更新缩略图标记，绝不清屏、绝不重置镜头
+                                lastRenderedClusterCell[0] = clusterCellMeters
+                                syncClusterMarkersInPlace()
+                                syncOverlayProjection(map)
                             }
                             map.mapType = when {
                                 sat -> AMap.MAP_TYPE_SATELLITE
@@ -1811,6 +1769,17 @@ fun MapStage(
                             }
                         }
                     )
+                    // ---- 极简扁平有向脉冲轨迹覆盖层（仅位置选点缩略图连线启用，不阻塞底层地图手势） ----
+                    if (overlayReady && overlayTrackPoints.size >= 2) {
+                        DirectedTrackOverlay(
+                            points = overlayTrackPoints,
+                            color = overlayTrackColor,
+                            strokeWidth = 10.5.dp,
+                            pulseDurationMillis = 2100,
+                            excludeRects = overlayExcludeRects,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                     // ---- 淡入遮罩 ----
                     // 盖一层极短的底色过渡罩，等首帧落地即快速淡掉。
                     if (covered) {
@@ -2504,7 +2473,6 @@ private fun openExternal(ctx: Context, pin: MapPin) {
 /** 核心与外围参考照片缩略图针均与底栏缩略图保持一致（48dp），以白边/浅灰边区分角色 */
 private const val MARKER_DP = 48
 private const val CONTEXT_MARKER_DP = 48
-private const val ARROW_DP = 14
 private const val RED_PIN_W_DP = 28
 private const val RED_PIN_H_DP = 38
 
@@ -2814,15 +2782,13 @@ private data class TrailLineState(
     val continuous: Boolean
 )
 
-private data class CorridorSpec(
-    val from: LatLng,
-    val to: LatLng,
-    val kind: GpsEvidence.CorridorKind
-)
-
-private data class CorridorSegmentState(
-    val spec: CorridorSpec,
-    val chevrons: MutableList<Marker>
+private data class ExcludeNodeSpec(
+    val pos: LatLng,
+    val widthPx: Float,
+    val heightPx: Float,
+    val cornerPx: Float,
+    val offsetYPx: Float = 0f,
+    val isPin: Boolean = false
 )
 
 private val redPinCache = HashMap<String, BitmapDescriptor?>()
@@ -2863,55 +2829,6 @@ private fun redPinIcon(wPx: Int, hPx: Int): BitmapDescriptor? =
             BitmapDescriptorFactory.fromBitmap(out)
         }.getOrNull()
     }
-
-/**
- * 嵌入连线内部的路线流向尖角 `>`：紧贴带状线内部渲染，随地图缩放动态分布间距。
- */
-private val chevronIconCache = HashMap<String, BitmapDescriptor?>()
-
-private fun arrowMarkerIcon(
-    kind: GpsEvidence.CorridorKind,
-    sizePx: Int,
-    angleDeg: Float
-): BitmapDescriptor? {
-    if (sizePx <= 0) return null
-    val qDeg = kotlin.math.round(angleDeg).toInt()
-    val cacheKey = "$kind|$sizePx|$qDeg"
-    if (chevronIconCache.size > 128) chevronIconCache.clear()
-    return chevronIconCache.getOrPut(cacheKey) {
-        runCatching {
-            val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-            val c = Canvas(out)
-            val cx = sizePx / 2f
-            val cy = sizePx / 2f
-            c.save()
-            c.rotate(qDeg.toFloat(), cx, cy)
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-            }
-            val chevron = Path().apply {
-                moveTo(sizePx * 0.36f, sizePx * 0.32f)
-                lineTo(sizePx * 0.68f, cy)
-                lineTo(sizePx * 0.36f, sizePx * 0.68f)
-            }
-            val haloColor = when (kind) {
-                GpsEvidence.CorridorKind.AUTO -> 0x6616794B
-                GpsEvidence.CorridorKind.LOW -> 0x66B85D00
-                GpsEvidence.CorridorKind.NONE -> 0x666B7280
-            }
-            p.strokeWidth = (sizePx * 0.24f).coerceAtLeast(3.2f)
-            p.color = haloColor
-            c.drawPath(chevron, p)
-            p.strokeWidth = (sizePx * 0.14f).coerceAtLeast(1.9f)
-            p.color = 0xFAFFFFFF.toInt()
-            c.drawPath(chevron, p)
-            c.restore()
-            BitmapDescriptorFactory.fromBitmap(out)
-        }.getOrNull()
-    }
-}
 
 /**
  * 把一张缩略图做成地图针：圆角方形 + 细描边 + 半透明「时:分」胶囊角标。

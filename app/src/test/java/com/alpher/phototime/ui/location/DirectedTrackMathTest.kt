@@ -48,4 +48,25 @@ class DirectedTrackMathTest {
         assertEquals(listOf(10f, 100f, 200.8f), outX)
         assertEquals(listOf(10f, 100f, 200.4f), outY)
     }
+
+    @Test
+    fun smoothTrailRunCurvesTwoAndMultiPointLegsThroughStops() {
+        val a = com.amap.api.maps.model.LatLng(31.2300, 121.4700)
+        val b = com.amap.api.maps.model.LatLng(31.2400, 121.4800)
+        val c = com.amap.api.maps.model.LatLng(31.2350, 121.4950)
+        val (twoPts, twoW) = smoothTrailRun(listOf(a, b), listOf(100.0), subdivisionsPerLeg = 10)
+        assertEquals(11, twoPts.size)
+        assertEquals(10, twoW.size)
+        assertEquals(100.0, twoW.sum(), 1e-6)
+        assertEquals(a, twoPts.first())
+        assertEquals(b, twoPts.last())
+
+        val (triPts, triW) = smoothTrailRun(listOf(a, b, c), listOf(60.0, 40.0), subdivisionsPerLeg = 8)
+        assertEquals(17, triPts.size)
+        assertEquals(16, triW.size)
+        assertEquals(100.0, triW.sum(), 1e-6)
+        assertEquals(a, triPts.first())
+        assertEquals(b, triPts[8])
+        assertEquals(c, triPts.last())
+    }
 }

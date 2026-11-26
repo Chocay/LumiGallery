@@ -115,4 +115,61 @@ class RefClusterTest {
         assertEquals(6.5f, trailSolidDpForZoom(14f), 1e-4f)
         assertEquals(6.5f, trailSolidDpForZoom(19f), 1e-4f)
     }
+
+    @Test
+    fun 放大过程缩略图簇单调拆分绝不先拆又合并() {
+        // 相距约 14 米、原本跨越任意网格线的两点，在整个缩尺序列下必须单调合并→拆分
+        val pA = ref("a", 31.230000, 121.470000)
+        val pB = ref("b", 31.230126, 121.470000)
+        val scales = listOf(120f / 144, 50f / 144, 24f / 144, 14f / 144, 8f / 144, 4f / 144)
+        var prevCount = 0
+        for (s in scales) {
+            val r = com.alpher.phototime.ui.location.clusterCellMetersForScale(s, 144)
+            val cnt = clusterRefs(listOf(pA, pB), cellMeters = r).size
+            assertTrue("缩放 $s (半径=$r) 下簇数量 $cnt 不得小于前一级 $prevCount", cnt >= prevCount)
+            prevCount = cnt
+        }
+        assertEquals(2, prevCount)
+    }
+
+    @Test
+    fun 仅缩略图本体可点击时间胶囊与底部锚点不命中() {
+        // 模拟 sizePx=100, pill+stem 额外高 50 => totalH=150, thumbHitAnchorY=1.5f
+        val box = com.alpher.phototime.ui.location.MarkerHitBox(
+            key = "k1",
+            screenX = 200f,
+            screenY = 300f,
+            zIndex = 2f,
+            order = 0,
+            widthPx = 100f,
+            heightPx = 100f,
+            anchorY = 1.5f
+        )
+        // 缩略图内部中心 y=200 (top=150..bottom=250) 应命中
+        assertEquals(
+            "k1",
+            com.alpher.phototime.ui.location.pickTopmostMarkerKey(listOf(box), 200f, 200f, allowSlop = false)
+        )
+        // 时间胶囊 y=268 与底部锚点 y=300 均不得命中
+        assertEquals(
+            null,
+            com.alpher.phototime.ui.location.pickTopmostMarkerKey(listOf(box), 200f, 268f, allowSlop = false)
+        )
+        assertEquals(
+            null,
+            com.alpher.phototime.ui.location.pickTopmostMarkerKey(listOf(box), 200f, 300f, allowSlop = false)
+        )
+    }
+
+    @Test
+    fun 选点线段与锚点尺寸随地图放大平稳微增() {
+        assertTrue(
+            com.alpher.phototime.ui.location.trackStrokeDpForZoom(18f) >
+                com.alpher.phototime.ui.location.trackStrokeDpForZoom(11f)
+        )
+        assertTrue(
+            com.alpher.phototime.ui.location.trackAnchorRadiusDpForZoom(18f) >
+                com.alpher.phototime.ui.location.trackAnchorRadiusDpForZoom(11f)
+        )
+    }
 }

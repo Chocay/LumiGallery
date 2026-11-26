@@ -197,6 +197,7 @@ import com.alpher.phototime.ui.location.PickState
 import com.alpher.phototime.ui.location.PreviewFilterState
 import com.alpher.phototime.ui.location.PreviewReturnAnchor
 import com.alpher.phototime.ui.location.PreviewSort
+import com.alpher.phototime.ui.location.PreviewStatusFilter
 import com.alpher.phototime.ui.nav.AppRoute
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
@@ -842,7 +843,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      *
      * 提到这里而不是留在预览页内部：点开一张照片再返回时，刚选好的筛选与排序保持原样。
      */
-    var previewFilters by remember { mutableStateOf(PreviewFilterState()) }
+    var previewFilters by remember { mutableStateOf(PreviewFilterState(status = PreviewStatusFilter.AUTO)) }
     var previewSort by remember { mutableStateOf(PreviewSort.TIME) }
     var previewSortDesc by remember { mutableStateOf(PreviewSort.TIME.descFirst) }
     var previewReturnAnchor by remember { mutableStateOf<PreviewReturnAnchor?>(null) }

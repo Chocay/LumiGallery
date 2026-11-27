@@ -143,14 +143,16 @@ class GpsSourceLabelTest {
     private fun displayLabelOf(raw: String?) = ShootingParams(gpsSource = raw).gpsDisplaySourceLabel
 
     @Test
-    fun 相机原生来源非空时原样展示() {
+    fun 相机原生来源非空时大写原样展示() {
         assertEquals("GPS", displayLabelOf("GPS"))
+        assertEquals("GPS", displayLabelOf("gps"))
         assertEquals("NETWORK", displayLabelOf("NETWORK"))
+        assertEquals("NETWORK", displayLabelOf("Network"))
         assertEquals("CELLID", displayLabelOf("CELLID"))
         assertEquals("GPS", displayLabelOf("ASCII\u0000\u0000\u0000GPS"))
         assertEquals("NETWORK", displayLabelOf("\u0000\u0000\u0000NETWORK"))
-        assertEquals("CellId", displayLabelOf("  CellId  "))
-        assertEquals("Fused", displayLabelOf("Fused"))
+        assertEquals("CELLID", displayLabelOf("  CellId  "))
+        assertEquals("FUSED", displayLabelOf("Fused"))
     }
 
     @Test

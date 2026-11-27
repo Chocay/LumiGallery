@@ -214,6 +214,10 @@ class PhotoStageGeometryTest {
 
     @Test
     fun flexible_location_columns_keep_coord_and_alt_complete_while_expanding_source() {
+        // 仅经纬度 + 海拔两列时严格均分左右宽度，与下方参数卡两列对齐
+        val twoCols = computeFlexibleColumnWidths(availWidth = 900, gap = 32, naturalWidths = intArrayOf(340, 90))
+        assertEquals(listOf(434, 434), twoCols.toList())
+
         // 空间充足时三列均分剩余宽度
         val wide = computeFlexibleColumnWidths(availWidth = 900, gap = 20, naturalWidths = intArrayOf(300, 100, 160))
         // usable = 900 - 40 = 860, extra = 300 -> 每列 +100

@@ -262,18 +262,18 @@ fun GpsSheet(
 
         // ---- 底部按钮 ----
         AppButton(
-            text = if (dotCount > 0) "落点分布（$dotCount 处）" else "没有可预览的落点",
-            onClick = onDots,
-            enabled = dotCount > 0 && !working,
-            style = AppButtonStyle.Secondary,
-            fillWidth = true
-        )
-
-        AppButton(
             text = if (totalMissing > 0) "位置修改（$totalMissing 张）" else "没有缺位置的照片",
             onClick = onPreview,
             enabled = totalMissing > 0 && !working,
             style = AppButtonStyle.Primary,
+            fillWidth = true
+        )
+
+        AppButton(
+            text = if (dotCount > 0) "落点分布（$dotCount 处）" else "没有可预览的落点",
+            onClick = onDots,
+            enabled = dotCount > 0 && !working,
+            style = AppButtonStyle.Secondary,
             fillWidth = true
         )
 

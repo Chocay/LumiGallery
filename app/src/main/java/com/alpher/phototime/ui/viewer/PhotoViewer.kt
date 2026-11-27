@@ -1704,44 +1704,62 @@ private fun LocationCard(
                 Spacer(Modifier.height(10.dp))
                 val sourceLabel = p.gpsDisplaySourceLabel
                 val altLabel = ParamsFormat.altitudeDisplay(p.altitude)?.takeIf { it != "—" } ?: "-"
-                val gapPx = with(LocalDensity.current) { (if (sourceLabel != null) 10.dp else 16.dp).roundToPx() }
-                Layout(
-                    modifier = Modifier.fillMaxWidth(),
-                    content = {
-                        GeoCell(label = "经纬度", value = coord!!, isCoord = true)
-                        GeoCell(label = "海拔", value = altLabel)
-                        if (sourceLabel != null) {
-                            GeoCell(label = "来源", value = sourceLabel)
-                        }
-                    }
-                ) { measurables, constraints ->
-                    // 通过 maxIntrinsicWidth 估算自然列宽，绝不提前 measure()，
-                    // 避免同一个 Measurable 被 measure 两次触发 IllegalStateException。
-                    val naturalWidths = IntArray(measurables.size) { i ->
-                        measurables[i].maxIntrinsicWidth(constraints.maxHeight)
-                    }
-                    val targetWidths = computeFlexibleColumnWidths(
-                        availWidth = constraints.maxWidth,
-                        gap = gapPx,
-                        naturalWidths = naturalWidths
-                    )
-                    val placeables = measurables.mapIndexed { i, m ->
-                        val w = targetWidths[i].coerceAtLeast(0)
-                        m.measure(
-                            Constraints(
-                                minWidth = w,
-                                maxWidth = w,
-                                minHeight = 0,
-                                maxHeight = constraints.maxHeight
-                            )
+                if (sourceLabel == null) {
+                    // 仅经纬度、海拔两列时严格 50/50 均分（16dp 间距），与下方拍摄参数两列对齐
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        GeoCell(
+                            label = "经纬度",
+                            value = coord!!,
+                            isCoord = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        GeoCell(
+                            label = "海拔",
+                            value = altLabel,
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                    val maxH = placeables.maxOfOrNull { it.height } ?: 0
-                    layout(constraints.maxWidth, maxH) {
-                        var x = 0
-                        placeables.forEach { pl ->
-                            pl.placeRelative(x, 0)
-                            x += pl.width + gapPx
+                } else {
+                    val gapPx = with(LocalDensity.current) { 10.dp.roundToPx() }
+                    Layout(
+                        modifier = Modifier.fillMaxWidth(),
+                        content = {
+                            GeoCell(label = "经纬度", value = coord!!, isCoord = true)
+                            GeoCell(label = "海拔", value = altLabel)
+                            GeoCell(label = "来源", value = sourceLabel)
+                        }
+                    ) { measurables, constraints ->
+                        // 通过 maxIntrinsicWidth 估算自然列宽，绝不提前 measure()，
+                        // 避免同一个 Measurable 被 measure 两次触发 IllegalStateException。
+                        val naturalWidths = IntArray(measurables.size) { i ->
+                            measurables[i].maxIntrinsicWidth(constraints.maxHeight)
+                        }
+                        val targetWidths = computeFlexibleColumnWidths(
+                            availWidth = constraints.maxWidth,
+                            gap = gapPx,
+                            naturalWidths = naturalWidths
+                        )
+                        val placeables = measurables.mapIndexed { i, m ->
+                            val w = targetWidths[i].coerceAtLeast(0)
+                            m.measure(
+                                Constraints(
+                                    minWidth = w,
+                                    maxWidth = w,
+                                    minHeight = 0,
+                                    maxHeight = constraints.maxHeight
+                                )
+                            )
+                        }
+                        val maxH = placeables.maxOfOrNull { it.height } ?: 0
+                        layout(constraints.maxWidth, maxH) {
+                            var x = 0
+                            placeables.forEach { pl ->
+                                pl.placeRelative(x, 0)
+                                x += pl.width + gapPx
+                            }
                         }
                     }
                 }
@@ -2170,8 +2188,9 @@ private fun GeoCell(
 }
 
 /**
- * 位置卡多列弹性宽度计算：
- * - 空间充足时按各列自然宽度「保底 + 均分余量」，保证排版均匀舒展；
+ * 位置卡多列宽度计算：
+ * - 仅 2 列（经纬度、海拔）时严格平分可用宽度，与下方两列拍摄参数对齐；
+ * - 3 列及以上空间充足时按各列自然宽度「保底 + 均分余量」；
  * - 3 列下「来源」过长超出总宽时，优先保证前两列（经纬度、海拔）完整显示，剩余宽度全部分配给来源。
  */
 internal fun computeFlexibleColumnWidths(
@@ -2182,6 +2201,11 @@ internal fun computeFlexibleColumnWidths(
     val n = naturalWidths.size
     if (n == 0) return IntArray(0)
     val usable = (availWidth - gap * (n - 1)).coerceAtLeast(0)
+    if (n <= 2) {
+        val each = usable / n
+        val rem = usable % n
+        return IntArray(n) { i -> each + if (i < rem) 1 else 0 }
+    }
     val totalNat = naturalWidths.sum()
     if (totalNat <= usable) {
         val extra = usable - totalNat

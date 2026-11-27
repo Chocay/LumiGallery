@@ -1008,7 +1008,7 @@ fun TimeEditorDialog(
             if (showShot) {
                 TimeEntryRow(
                     label = if (field == TimePart.BOTH) "拍摄时间" else null,
-                    value = if (shotModeDynamic) "使用各自的推算时间" else shotText,
+                    value = if (shotModeDynamic) "使用各自对应的推算时间" else shotText,
                     onValueChange = {
                         shotText = it
                         if (!isBatch && useGuess && it != guessFill) useGuess = false
@@ -1037,7 +1037,7 @@ fun TimeEditorDialog(
             if (showModify) {
                 TimeEntryRow(
                     label = if (field == TimePart.BOTH) "修改时间" else null,
-                    value = if (modifyModeDynamic) "跟随各自的拍摄时间" else modifyText,
+                    value = if (modifyModeDynamic) "跟随各自对应的拍摄时间" else modifyText,
                     onValueChange = {
                         modifyText = it
                         if (!isBatch && followShot && it != followFill) followShot = false
@@ -1071,7 +1071,7 @@ fun TimeEditorDialog(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "部分相册应用依据文件修改时间排序",
+                        "部分相册以修改时间作为时间线排序照片",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
                         color = colors.text3
@@ -1092,7 +1092,7 @@ fun TimeEditorDialog(
             if (!hasFormatError && isModifyEarlier) {
                 Spacer(Modifier.height(8.dp))
                 ValidationMsgRow(
-                    text = "修改时间早于拍摄时间（常见于复制或导入文件），确认无误可继续提交。",
+                    text = "修改时间早于拍摄时间，请检查后无误再提交。",
                     isSoftWarning = true
                 )
             }

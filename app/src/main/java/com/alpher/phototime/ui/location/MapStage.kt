@@ -1180,173 +1180,121 @@ fun MapStage(
                                 activeExcludeNodes.addAll(pinOnlyNodes)
 
                                 val desired = ArrayList<DesiredClusterMarker>()
+                                fun appendClusterMarkers(
+                                    clusters: List<RefCluster>,
+                                    sizePx: Int,
+                                    ring: Int,
+                                    isPrimary: Boolean,
+                                    anchorArgb: Int,
+                                    zBase: Float,
+                                    sigPrefix: String,
+                                    cardTag: String,
+                                    pluralLabel: String,
+                                    singularLabel: String,
+                                    isCoreRef: Boolean
+                                ) {
+                                    clusters.forEachIndexed { idx, cl ->
+                                        val pos = llPt(cl.wgs)
+                                        val first = cl.refs.first()
+                                        val thumbBmp = thumbs[first.key]
+                                        val cardKey = "${first.key}|${thumbBmp != null}|$sizePx|$ring|${cl.refs.size}|${first.timeText}|$cardTag"
+                                        val card = photoCardCache.getOrPut(cardKey) {
+                                            photoCardRenderBitmap(
+                                                src = thumbBmp,
+                                                sizePx = sizePx,
+                                                ring = ring,
+                                                badge = cl.refs.size,
+                                                timeText = first.timeText,
+                                                isPrimary = isPrimary,
+                                                anchorBelowCard = true
+                                            )
+                                        }
+                                        val z = zBase + idx * 0.001f
+                                        val hitIcon = transparentRectIcon(
+                                            kotlin.math.round(card.widthPx).toInt().coerceAtLeast(1),
+                                            kotlin.math.round(card.cardHeightPx).toInt().coerceAtLeast(1)
+                                        )
+                                        val opts = MarkerOptions()
+                                            .position(pos)
+                                            .title(
+                                                if (cl.refs.size > 1) "${cl.refs.size} 张$pluralLabel"
+                                                else singularLabel
+                                            )
+                                            .snippet(first.snippet)
+                                            .zIndex(z)
+                                        if (hitIcon != null) {
+                                            opts.icon(hitIcon).anchor(0.5f, 0.5f)
+                                        } else {
+                                            opts.alpha(0f).anchor(0.5f, 0.5f)
+                                        }
+                                        desired.add(
+                                            DesiredClusterMarker(
+                                                sig = "$sigPrefix|${first.key}|${cl.refs.size}|${thumbBmp != null}",
+                                                pos = pos,
+                                                firstKey = first.key,
+                                                memberKeys = cl.refs.mapTo(HashSet()) { it.key },
+                                                zIndex = z,
+                                                opts = opts,
+                                                hitWidthPx = card.widthPx,
+                                                hitHeightPx = card.cardHeightPx,
+                                                hitAnchorY = 0.5f,
+                                                card = card,
+                                                showAnchorDot = true,
+                                                anchorArgb = anchorArgb,
+                                                stemGapPx = card.stemGapPx,
+                                                isCoreRef = isCoreRef
+                                            )
+                                        )
+                                    }
+                                }
                                 when {
                                     !trail.none() || !dots.isNullOrEmpty() -> Unit
                                     picking?.isModify != true && (picking != null || (evidence != null && !evidence.isEmpty)) -> {
                                         if (!hideRefs) {
-                                            contextRefClusters.forEachIndexed { idx, cl ->
-                                                val pos = llPt(cl.wgs)
-                                                val first = cl.refs.first()
-                                                val thumbBmp = thumbs[first.key]
-                                                val cardKey = "${first.key}|${thumbBmp != null}|$contextMarkerPx|$RING_CONTEXT|${cl.refs.size}|${first.timeText}|ctx"
-                                                val card = photoCardCache.getOrPut(cardKey) {
-                                                    photoCardRenderBitmap(
-                                                        src = thumbBmp,
-                                                        sizePx = contextMarkerPx,
-                                                        ring = RING_CONTEXT,
-                                                        badge = cl.refs.size,
-                                                        timeText = first.timeText,
-                                                        isPrimary = false,
-                                                        anchorBelowCard = true
-                                                    )
-                                                }
-                                                val z = 1f + idx * 0.001f
-                                                val hitIcon = transparentRectIcon(
-                                                    kotlin.math.round(card.widthPx).toInt().coerceAtLeast(1),
-                                                    kotlin.math.round(card.cardHeightPx).toInt().coerceAtLeast(1)
-                                                )
-                                                val opts = MarkerOptions()
-                                                    .position(pos)
-                                                    .title(
-                                                        if (cl.refs.size > 1) "${cl.refs.size} 张外围参考"
-                                                        else "外围参考照片"
-                                                    )
-                                                    .snippet(first.snippet)
-                                                    .zIndex(z)
-                                                if (hitIcon != null) {
-                                                    opts.icon(hitIcon).anchor(0.5f, 0.5f)
-                                                } else {
-                                                    opts.alpha(0f).anchor(0.5f, 0.5f)
-                                                }
-                                                desired.add(
-                                                    DesiredClusterMarker(
-                                                        sig = "ctx|${first.key}|${cl.refs.size}|${thumbBmp != null}",
-                                                        pos = pos,
-                                                        firstKey = first.key,
-                                                        memberKeys = cl.refs.mapTo(HashSet()) { it.key },
-                                                        zIndex = z,
-                                                        opts = opts,
-                                                        hitWidthPx = card.widthPx,
-                                                        hitHeightPx = card.cardHeightPx,
-                                                        hitAnchorY = 0.5f,
-                                                        card = card,
-                                                        showAnchorDot = true,
-                                                        anchorArgb = 0xFF8C96A5.toInt(),
-                                                        stemGapPx = card.stemGapPx,
-                                                        isCoreRef = false
-                                                    )
-                                                )
-                                            }
-                                            refClusters.forEachIndexed { idx, cl ->
-                                                val pos = llPt(cl.wgs)
-                                                val first = cl.refs.first()
-                                                val thumbBmp = thumbs[first.key]
-                                                val cardKey = "${first.key}|${thumbBmp != null}|$markerPx|$RING_CORE_REF|${cl.refs.size}|${first.timeText}|ref"
-                                                val card = photoCardCache.getOrPut(cardKey) {
-                                                    photoCardRenderBitmap(
-                                                        src = thumbBmp,
-                                                        sizePx = markerPx,
-                                                        ring = RING_CORE_REF,
-                                                        badge = cl.refs.size,
-                                                        timeText = first.timeText,
-                                                        isPrimary = true,
-                                                        anchorBelowCard = true
-                                                    )
-                                                }
-                                                val z = 2f + idx * 0.001f
-                                                val hitIcon = transparentRectIcon(
-                                                    kotlin.math.round(card.widthPx).toInt().coerceAtLeast(1),
-                                                    kotlin.math.round(card.cardHeightPx).toInt().coerceAtLeast(1)
-                                                )
-                                                val opts = MarkerOptions()
-                                                    .position(pos)
-                                                    .title(
-                                                        if (cl.refs.size > 1) "${cl.refs.size} 张参考照片"
-                                                        else "参考照片"
-                                                    )
-                                                    .snippet(first.snippet)
-                                                    .zIndex(z)
-                                                if (hitIcon != null) {
-                                                    opts.icon(hitIcon).anchor(0.5f, 0.5f)
-                                                } else {
-                                                    opts.alpha(0f).anchor(0.5f, 0.5f)
-                                                }
-                                                desired.add(
-                                                    DesiredClusterMarker(
-                                                        sig = "ref|${first.key}|${cl.refs.size}|${thumbBmp != null}",
-                                                        pos = pos,
-                                                        firstKey = first.key,
-                                                        memberKeys = cl.refs.mapTo(HashSet()) { it.key },
-                                                        zIndex = z,
-                                                        opts = opts,
-                                                        hitWidthPx = card.widthPx,
-                                                        hitHeightPx = card.cardHeightPx,
-                                                        hitAnchorY = 0.5f,
-                                                        card = card,
-                                                        showAnchorDot = true,
-                                                        anchorArgb = overlayTrackColorArgb,
-                                                        stemGapPx = card.stemGapPx,
-                                                        isCoreRef = true
-                                                    )
-                                                )
-                                            }
+                                            appendClusterMarkers(
+                                                clusters = contextRefClusters,
+                                                sizePx = contextMarkerPx,
+                                                ring = RING_CONTEXT,
+                                                isPrimary = false,
+                                                anchorArgb = RING_CONTEXT_ANCHOR,
+                                                zBase = 1f,
+                                                sigPrefix = "ctx",
+                                                cardTag = "ctx",
+                                                pluralLabel = "外围参考",
+                                                singularLabel = "外围参考照片",
+                                                isCoreRef = false
+                                            )
+                                            appendClusterMarkers(
+                                                clusters = refClusters,
+                                                sizePx = markerPx,
+                                                ring = RING_CORE_REF,
+                                                isPrimary = true,
+                                                anchorArgb = overlayTrackColorArgb,
+                                                zBase = 2f,
+                                                sigPrefix = "ref",
+                                                cardTag = "ref",
+                                                pluralLabel = "参考照片",
+                                                singularLabel = "参考照片",
+                                                isCoreRef = true
+                                            )
                                         }
                                     }
                                     else -> {
                                         if (showNearby && (pin != null || picking?.isModify == true) && pinNearbyClusters.isNotEmpty()) {
-                                            pinNearbyClusters.forEachIndexed { idx, cl ->
-                                                val pos = llPt(cl.wgs)
-                                                val first = cl.refs.first()
-                                                val thumbBmp = thumbs[first.key]
-                                                val cardKey = "${first.key}|${thumbBmp != null}|$contextMarkerPx|$RING_REF|${cl.refs.size}|${first.timeText}|nb"
-                                                val card = photoCardCache.getOrPut(cardKey) {
-                                                    photoCardRenderBitmap(
-                                                        src = thumbBmp,
-                                                        sizePx = contextMarkerPx,
-                                                        ring = RING_REF,
-                                                        badge = cl.refs.size,
-                                                        timeText = first.timeText,
-                                                        isPrimary = true,
-                                                        anchorBelowCard = false
-                                                    )
-                                                }
-                                                val z = 1f + idx * 0.001f
-                                                val hitIcon = transparentRectIcon(
-                                                    kotlin.math.round(card.widthPx).toInt().coerceAtLeast(1),
-                                                    kotlin.math.round(card.cardHeightPx).toInt().coerceAtLeast(1)
-                                                )
-                                                val opts = MarkerOptions()
-                                                    .position(pos)
-                                                    .title(
-                                                        if (cl.refs.size > 1) "${cl.refs.size} 张邻近照片"
-                                                        else "邻近照片"
-                                                    )
-                                                    .snippet(first.snippet)
-                                                    .zIndex(z)
-                                                if (hitIcon != null) {
-                                                    opts.icon(hitIcon).anchor(0.5f, 0.5f)
-                                                } else {
-                                                    opts.alpha(0f).anchor(0.5f, 0.5f)
-                                                }
-                                                desired.add(
-                                                    DesiredClusterMarker(
-                                                        sig = "nb|${first.key}|${cl.refs.size}|${thumbBmp != null}",
-                                                        pos = pos,
-                                                        firstKey = first.key,
-                                                        memberKeys = cl.refs.mapTo(HashSet()) { it.key },
-                                                        zIndex = z,
-                                                        opts = opts,
-                                                        hitWidthPx = card.widthPx,
-                                                        hitHeightPx = card.cardHeightPx,
-                                                        hitAnchorY = 0.5f,
-                                                        card = card,
-                                                        showAnchorDot = true,
-                                                        anchorArgb = 0xFF2F6BFF.toInt(),
-                                                        stemGapPx = card.stemGapPx,
-                                                        isCoreRef = false
-                                                    )
-                                                )
-                                            }
+                                            // 「显示/隐藏周边」与「添加位置」的外围参考共用相同的浅灰双层描边、非主标胶囊与锚点配色
+                                            appendClusterMarkers(
+                                                clusters = pinNearbyClusters,
+                                                sizePx = contextMarkerPx,
+                                                ring = RING_CONTEXT,
+                                                isPrimary = false,
+                                                anchorArgb = RING_CONTEXT_ANCHOR,
+                                                zBase = 1f,
+                                                sigPrefix = "nb",
+                                                cardTag = "ctx",
+                                                pluralLabel = "邻近照片",
+                                                singularLabel = "邻近照片",
+                                                isCoreRef = false
+                                            )
                                         }
                                     }
                                 }
@@ -3625,10 +3573,10 @@ private const val MARKER_THUMB_PX = 192
 /** 足迹空判定：null 或者一张带坐标的照片都没有 */
 private fun TrailTrack.Track?.none(): Boolean = this == null || this.isEmpty
 
-/** 位置选点核心参考照片金黄色边框（与 UI 琥珀提示色系一致）、拍摄位置邻近照片纯白边框、外围参考照片浅灰边框 */
+/** 位置选点核心参考照片金黄色边框（与 UI 琥珀提示色系一致）；外围参考与「显示/隐藏周边」共用浅灰双层边框与浅灰蓝锚点 */
 private val RING_CORE_REF = 0xFFFBBF24.toInt()
-private val RING_REF = 0xFFFFFFFF.toInt()
 private val RING_CONTEXT = 0xFFBFC6D2.toInt()
+private val RING_CONTEXT_ANCHOR = 0xFF8C96A5.toInt()
 
 // ------------------------------------------------------------------ 地图足迹
 

@@ -81,11 +81,11 @@ data class ShootingParams(
     /**
      * 详情页位置卡片「来源」一格的实际展示文案：
      * - 本应用写入的 `INFERRED_*` / `MANUAL_*` 显示中文说明；
-     * - 相机原生的 `GPSProcessingMethod`（如 `GPS`、`NETWORK`、`CELLID` 等）只要剥离字符集前缀后非空就原样展示；
+     * - 相机原生的 `GPSProcessingMethod`（如 `GPS`、`NETWORK`、`CELLID` 等）只要剥离字符集前缀后非空就全部大写原样展示；
      * - 为空（null / 空白 / 仅控制字符）则返回 null（不渲染「来源」一格）。
      */
     val gpsDisplaySourceLabel: String?
-        get() = gpsSourceLabel ?: cleanProcessingMethod(gpsSource)
+        get() = gpsSourceLabel ?: markerOf(gpsSource)
 
     /**
      * 这个坐标是**推算出来的**吗（相对「手动选点」而言）。
@@ -151,7 +151,8 @@ data class ShootingParams(
             return cleaned.ifEmpty { null }
         }
 
-        fun markerOf(raw: String?): String? = cleanProcessingMethod(raw)?.uppercase()
+        fun markerOf(raw: String?): String? =
+            cleanProcessingMethod(raw)?.uppercase(java.util.Locale.ROOT)
     }
 
     /**

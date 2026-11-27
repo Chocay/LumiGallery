@@ -2687,7 +2687,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     /**
-     * 真正执行删除：**一律搬进自己的回收站**（`DCIM/.globalTrash`）。
+     * 真正执行删除：**一律搬进应用专属回收站**（`DCIM/.photoTimeTrash`）。
      *
      * 不走 `MediaStore.createTrashRequest`：那个在不同 ROM 上行为不一致，有的原地改名、
      * 有的不写 `IS_TRASHED`，结果就是「文件还在原相册、回收站里又看不到」。
@@ -4883,7 +4883,7 @@ private fun SettingsScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 AppButton(
-                    text = if (exportingSamples) "正在导出…" else "导出照片时间与位置",
+                    text = if (exportingSamples) "正在导出…" else "导出照片元数据",
                     onClick = onExportSamples,
                     enabled = hasAccess && !exportingSamples,
                     style = AppButtonStyle.Secondary,
@@ -5044,6 +5044,13 @@ private fun TrashScreen(
     val orderedKeys = remember(entries) { entries.map { keyOf(it) } }
     val entriesNow by rememberUpdatedState(entries)
 
+    LaunchedEffect(entries) {
+        val valid = entries.mapTo(HashSet()) { keyOf(it) }
+        val filtered = selected.filterTo(HashSet()) { it in valid }
+        if (filtered.size != selected.size) selected = filtered
+        if (entries.isEmpty()) multi = false
+    }
+
     LaunchedEffect(state, entries) {
         if (entriesNow.isEmpty()) return@LaunchedEffect
         snapshotFlow {
@@ -5068,8 +5075,46 @@ private fun TrashScreen(
 
     PanelScaffold(
         title = "回收站",
-        subtitle = if (loading || entries.isEmpty()) null else "${entries.size} 项",
-        onBack = onBack
+        subtitle = when {
+            loading || entries.isEmpty() -> null
+            multi -> "已选 ${selected.size} / ${entries.size} 项"
+            else -> "${entries.size} 项"
+        },
+        actions = {
+            if (!loading && entries.isNotEmpty()) {
+                if (multi) {
+                    val allSelected = selected.size == entries.size
+                    AppTopBarTextAction(
+                        text = if (allSelected) "全不选" else "全选",
+                        onClick = {
+                            selected = if (allSelected) emptySet() else orderedKeys.toSet()
+                        }
+                    )
+                    AppTopBarTextAction(
+                        text = "完成",
+                        onClick = {
+                            multi = false
+                            selected = emptySet()
+                        }
+                    )
+                } else {
+                    AppTopBarTextAction(
+                        text = "清空",
+                        enabled = !working,
+                        color = colors.danger,
+                        onClick = { if (!working) onEmpty() }
+                    )
+                }
+            }
+        },
+        onBack = {
+            if (multi) {
+                multi = false
+                selected = emptySet()
+            } else {
+                onBack()
+            }
+        }
     ) {
         when {
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -5090,40 +5135,6 @@ private fun TrashScreen(
             }
 
             else -> Column(Modifier.fillMaxSize()) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .background(colors.surfaceCard)
-                        .padding(horizontal = AppSize.cardPadH),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        if (multi) "已选 ${selected.size} 项" else "共 ${entries.size} 项",
-                        style = AppTnum.secondary,
-                        color = colors.text2,
-                        modifier = Modifier.weight(1f)
-                    )
-                    AppTextLink(
-                        text = if (multi) "完成" else "多选",
-                        onClick = {
-                            if (multi) {
-                                multi = false
-                                selected = emptySet()
-                            } else {
-                                multi = true
-                            }
-                        }
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    AppTextLink(
-                        text = "清空",
-                        color = if (working) colors.text4 else colors.danger,
-                        onClick = { if (!working) onEmpty() }
-                    )
-                }
-                AppDivider()
-
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
                     state = state,

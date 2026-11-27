@@ -18,7 +18,8 @@ import org.json.JSONObject
  * 按媒体库查回收站是空的。用户看到的就是「文件还在原相册、回收站里又没有」。
  *
  * 所以这里统一成一套固定行为：
- *  - 文件移到 `<内部存储>/DCIM/.globalTrash/`，文件名前加一个点（`IMG_1.jpg` → `.IMG_1.jpg`）；
+ *  - 文件移到 `<内部存储>/DCIM/.photoTimeTrash/`（应用专属回收站，不与系统/其他软件的 `.globalTrash` 混淆），
+ *    文件名前加一个点（`IMG_1.jpg` → `.IMG_1.jpg`）；
  *  - 原路径记在同目录的 `.index.json` 里 —— 只靠文件名恢复，回去只能扔在 DCIM 根上；
  *  - 恢复 = 挪回原路径 + 去掉点前缀；彻底删除 = 真删。
  *
@@ -29,8 +30,8 @@ object TrashBin {
 
     private const val TAG = "TrashBin"
 
-    /** 回收站目录名，在 `DCIM` 下 */
-    const val DIR_NAME = ".globalTrash"
+    /** 应用专属回收站目录名，在 `DCIM` 下（不与系统 `.globalTrash` 混用） */
+    const val DIR_NAME = ".photoTimeTrash"
 
     private const val INDEX_NAME = ".index.json"
 
@@ -52,7 +53,7 @@ object TrashBin {
 
     data class Result(val ok: Int, val failed: List<String>)
 
-    /** 回收站根目录：`<内部存储>/DCIM/.globalTrash` */
+    /** 回收站根目录：`<内部存储>/DCIM/.photoTimeTrash` */
     fun dir(): File =
         File(File(Environment.getExternalStorageDirectory(), "DCIM"), DIR_NAME)
 

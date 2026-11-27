@@ -145,7 +145,7 @@ fun GpsSheet(
                 .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
         ) {
             Text(
-                "推算参考范围",
+                "参考范围",
                 fontSize = AppText.Primary,
                 lineHeight = AppText.PrimaryLine,
                 fontWeight = FontWeight.Medium,

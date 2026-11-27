@@ -228,4 +228,32 @@ class ParamsFormatTest {
         assertEquals(1, groups.sumOf { g -> g.rows.count { it.first == "图像格式" } })
         assertEquals(1, groups.sumOf { g -> g.rows.count { it.first == "文件大小" } })
     }
+
+    @Test
+    fun timezone_row_shown_in_params_only_when_different_from_phone_timezone() {
+        val shanghai = java.time.ZoneId.of("Asia/Shanghai")
+        val now = java.time.Instant.parse("2026-11-27T12:00:00Z")
+
+        val tokyo = ShootingParams(make = "Sony", model = "A7M4", offsetOriginal = "+09:00")
+        assertEquals("UTC+09:00", tokyo.differingTimeZoneLabel(shanghai, now))
+        val tokyoParams = tokyo.groups(shanghai, now).first { it.title == ShootingParams.GROUP_PARAMS }.rows
+        assertEquals("UTC+09:00", tokyoParams.firstOrNull { it.first == "时区" }?.second)
+
+        val same = ShootingParams(make = "Sony", model = "A7M4", offsetOriginal = "+08:00")
+        assertNull(same.differingTimeZoneLabel(shanghai, now))
+        val sameParams = same.groups(shanghai, now).first { it.title == ShootingParams.GROUP_PARAMS }.rows
+        assertEquals(0, sameParams.count { it.first == "时区" })
+
+        val sameCompact = ShootingParams(make = "Sony", model = "A7M4", offsetOriginal = "+0800")
+        assertNull(sameCompact.differingTimeZoneLabel(shanghai, now))
+
+        val utc = ShootingParams(make = "Sony", model = "A7M4", offsetOriginal = "Z")
+        assertEquals("UTC+00:00", utc.differingTimeZoneLabel(shanghai, now))
+
+        val negative = ShootingParams(make = "Sony", model = "A7M4", offsetOriginal = "-05:00")
+        assertEquals("UTC-05:00", negative.differingTimeZoneLabel(shanghai, now))
+
+        val blank = ShootingParams(make = "Sony", model = "A7M4", offsetOriginal = "   :  ")
+        assertNull(blank.differingTimeZoneLabel(shanghai, now))
+    }
 }

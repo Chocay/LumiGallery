@@ -2,6 +2,11 @@ package com.alpher.phototime.model
 
 import com.alpher.phototime.file.formatDuration
 import com.alpher.phototime.location.GpsCluster
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.Locale
+import kotlin.math.abs
 
 /**
  * 一张照片的拍摄参数（EXIF 里除时间以外的部分）。
@@ -200,9 +205,43 @@ data class ShootingParams(
         }
 
     /**
+     * 照片的时区偏移与当前手机时区不同时，返回格式化后的时区串（如 `UTC+09:00`）；
+     * 无时区信息、无法解析、或与当前手机时区相同时返回 null。
+     */
+    fun differingTimeZoneLabel(
+        systemZone: ZoneId = ZoneId.systemDefault(),
+        referenceInstant: Instant = Instant.now()
+    ): String? {
+        val photoOffset = parseZoneOffset(offsetOriginal) ?: return null
+        val phoneOffset = systemZone.rules.getOffset(referenceInstant)
+        if (photoOffset.totalSeconds == phoneOffset.totalSeconds) return null
+        return formatUtcOffset(photoOffset)
+    }
+
+    private fun parseZoneOffset(raw: String?): ZoneOffset? {
+        val cleaned = raw?.trim()
+            ?.removePrefix("UTC")?.removePrefix("utc")
+            ?.removePrefix("GMT")?.removePrefix("gmt")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        return runCatching { ZoneOffset.of(cleaned) }.getOrNull()
+    }
+
+    private fun formatUtcOffset(offset: ZoneOffset): String {
+        val totalMinutes = offset.totalSeconds / 60
+        val sign = if (totalMinutes >= 0) "+" else "-"
+        val absMinutes = abs(totalMinutes)
+        return String.format(Locale.US, "UTC%s%02d:%02d", sign, absMinutes / 60, absMinutes % 60)
+    }
+
+    /**
      * 详情页用的分组列表。空值直接不出现，避免一屏「未知」。
      */
-    fun groups(): List<ParamGroup> {
+    fun groups(
+        systemZone: ZoneId = ZoneId.systemDefault(),
+        referenceInstant: Instant = Instant.now()
+    ): List<ParamGroup> {
         // 设备（镜头、软件）与曝光参数合并为一组「参数」：设备那一行写在最前面，
         // 不再单独占一组，少一屏标题、少一层滚动。
         val params = buildList {
@@ -219,6 +258,7 @@ data class ShootingParams(
             metering?.let { add("测光" to it) }
             whiteBalance?.let { add("白平衡" to it) }
             flash?.let { add("闪光灯" to it) }
+            differingTimeZoneLabel(systemZone, referenceInstant)?.let { add("时区" to it) }
         }
         // 格式和大小原本单独占一组「文件」，但那一组只有两行，还跟「图像信息」讲的是同一个东西，
         // 屏幕小的时候要多滚一屏。合并进「图像信息」，顺序按「这个文件是什么 → 画多大」来排。

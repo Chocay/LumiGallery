@@ -106,7 +106,9 @@ object ExifOps {
             orientation = intAttr(ExifInterface.TAG_ORIENTATION) ?: 0,
             colorSpace = ParamsFormat.colorSpace(intAttr(ExifInterface.TAG_COLOR_SPACE)),
             dateOriginal = attr(ExifInterface.TAG_DATETIME_ORIGINAL),
-            offsetOriginal = attr(ExifInterface.TAG_OFFSET_TIME_ORIGINAL),
+            offsetOriginal = attr(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
+                ?: attr(ExifInterface.TAG_OFFSET_TIME_DIGITIZED)
+                ?: attr(ExifInterface.TAG_OFFSET_TIME),
             lat = latLong?.takeIf { it.size >= 2 }?.get(0)?.toDouble(),
             lon = latLong?.takeIf { it.size >= 2 }?.get(1)?.toDouble(),
             altitude = ParamsFormat.altitude(

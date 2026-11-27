@@ -680,15 +680,6 @@ fun PhotoViewer(
                                     )
                                     AppDropdownDivider()
                                 }
-                                if (canComment) {
-                                    AppDropdownMenuItem(
-                                        text = "添加评论",
-                                        onClick = {
-                                            menuOpen = false
-                                            commentEditorOpen = true
-                                        }
-                                    )
-                                }
                                 AppDropdownMenuItem(
                                     text = "诊断信息",
                                     onClick = {

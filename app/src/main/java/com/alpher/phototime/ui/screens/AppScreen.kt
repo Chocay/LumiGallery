@@ -89,7 +89,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -215,6 +217,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -3682,6 +3686,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                     toggle(item.path, item.path !in selection)
                                                                 }
                                                                 gridActions.onEnterSelection = { item -> enterSelection(item) }
+                                                                gridActions.onBatchSelect = { next, enter ->
+                                                                    selection = next
+                                                                    if (enter && !selectionMode) selectionMode = true
+                                                                }
                                                                 gridActions.onColumns = { n -> columns = normalizeColumns(n) }
 
                                                                 PhotoGrid(
@@ -5033,6 +5041,30 @@ private fun TrashScreen(
 
     fun keyOf(e: TrashBin.Entry) = e.file.absolutePath
     val chosen = entries.filter { keyOf(it) in selected }
+    val orderedKeys = remember(entries) { entries.map { keyOf(it) } }
+    val entriesNow by rememberUpdatedState(entries)
+
+    LaunchedEffect(state, entries) {
+        if (entriesNow.isEmpty()) return@LaunchedEffect
+        snapshotFlow {
+            val info = state.layoutInfo
+            val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            first to last
+        }
+            .distinctUntilChanged()
+            .collectLatest { (first, last) ->
+                val list = entriesNow
+                if (list.isEmpty()) return@collectLatest
+                val from = (last + 1).coerceAtLeast(0)
+                val to = (last + 24).coerceAtMost(list.lastIndex)
+                val backFrom = (first - 8).coerceAtLeast(0)
+                val paths = ArrayList<String>(32)
+                for (i in from..to) paths.add(keyOf(list[i]))
+                for (i in backFrom until first) paths.add(keyOf(list[i]))
+                if (paths.isNotEmpty()) ImageLoader.prefetch(paths, ImageLoader.THUMB_PX)
+            }
+    }
 
     PanelScaffold(
         title = "回收站",
@@ -5093,12 +5125,23 @@ private fun TrashScreen(
                 AppDivider()
 
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
+                    columns = GridCells.Fixed(4),
                     state = state,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(AppSize.pageMargin),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .dragSelectGesture(
+                            state = state,
+                            orderedKeys = orderedKeys,
+                            selectedKeys = selected,
+                            selectionMode = multi,
+                            onSelectionChange = { next, enter ->
+                                selected = next
+                                if (enter && !multi) multi = true
+                            }
+                        ),
+                    contentPadding = PaddingValues(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
                     items(entries, key = { keyOf(it) }) { e ->
                         TrashTile(
@@ -5195,41 +5238,15 @@ private fun TrashTile(
     multi: Boolean,
     onClick: () -> Unit
 ) {
-    val colors = AppColor.colors
-    val bmp = rememberImage(e.file.absolutePath, ImageLoader.THUMB_PX)
-    Box(
-        Modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(AppRadius.icon))
-            .background(colors.surfaceCard)
-            .clickable(onClick = onClick)
-    ) {
-        if (bmp != null) {
-            Image(
-                bitmap = bmp,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-        if (e.isVideo) {
-            Text(
-                "▶",
-                fontSize = AppText.Primary,
-                color = Color.White,
-                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
-            )
-        }
-        if (selected) {
-            Box(Modifier.fillMaxSize().background(colors.primary.copy(alpha = 0.28f)))
-        }
-        if (multi) {
-            SelectionBadge(
-                selected = selected,
-                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-            )
-        }
-    }
+    MediaGridTile(
+        path = e.file.absolutePath,
+        contentDescription = e.name,
+        thumbPx = ImageLoader.THUMB_PX,
+        isVideo = e.isVideo,
+        selectionMode = multi,
+        selected = selected,
+        onClick = onClick
+    )
 }
 
 private val TRASH_TIME_FMT: java.time.format.DateTimeFormatter =

@@ -2,19 +2,16 @@ package com.alpher.phototime.ui.screens
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,21 +56,21 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,18 +79,18 @@ import com.alpher.phototime.file.formatDuration
 import com.alpher.phototime.media.ImageLoader
 import com.alpher.phototime.media.PhotoRotation
 import com.alpher.phototime.media.rememberImage
-import com.alpher.phototime.model.GroupMode
 import com.alpher.phototime.model.PhotoItem
-import com.alpher.phototime.model.groupModeOf
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppSize
 import com.alpher.phototime.ui.theme.AppText
 import com.alpher.phototime.ui.theme.AppTnum
-import kotlin.math.ln
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -145,6 +142,8 @@ class PhotoGridActions {
     var onOpen: (PhotoItem) -> Unit = {}
     var onToggle: (PhotoItem) -> Unit = {}
     var onEnterSelection: (PhotoItem) -> Unit = {}
+    /** 滑动多选 / 批量更新勾选路径；second 为 true 时同步进入多选模式 */
+    var onBatchSelect: ((Set<String>, Boolean) -> Unit)? = null
     /** 双指缩放换列数：传「该用多少列」；null = 不接这个手势 */
     var onColumns: ((Int) -> Unit)? = null
 }
@@ -175,80 +174,41 @@ fun PhotoGrid(
      */
     bottomInset: Dp = 0.dp
 ) {
-    // 手势回调/参数都会随重组换新实例，而 pointerInput 只注册一次 ——
-    // 这里用 rememberUpdatedState 接住，闭包里读到的才是最当前的值
+    val density = LocalDensity.current
     val columnsCb = rememberUpdatedState(actions.onColumns)
     val columnsNow = rememberUpdatedState(columns)
+    val selectedSetNow = rememberUpdatedState(selectedPaths.paths)
+    val batchSelectCb = rememberUpdatedState(actions.onBatchSelect)
 
-    // 手势期间的连续缩放。列数由「起始列数 + 累计倍数」换算，所以不需要中间基准。
+    // 手势期间的连续缩放（由 BridgeScale + rubber-band 保持跨档跟手）
     var pinchScale by remember { mutableFloatStateOf(1f) }
-    // 手势状态：当前列数、本档内的缩放、上一帧的累计倍数（用来取增量）
     var gestureCols by remember { mutableIntStateOf(0) }
     var gestureScale by remember { mutableFloatStateOf(1f) }
     var lastAcc by remember { mutableFloatStateOf(1f) }
-    /** 这一趟捏合是否已经换过档了（一次手势最多一档，抬手才清零） */
     var steppedThisGesture by remember { mutableStateOf(false) }
 
-    /**
-     * 捏合中点（0–1，屏幕坐标比例）。缩放就以它为原点 ——
-     * 两指中间的这张才是用户在看的那张，缩放开在左上角会像"整块在飘"。
-     */
+    // 捏合中点（0–1 屏幕坐标比例），缩放与底片对齐共同使用
     var focusX by remember { mutableFloatStateOf(0.5f) }
     var focusY by remember { mutableFloatStateOf(0.5f) }
 
-    /**
-     * 刚换过档的这段时间为 true（约 220ms）。
-     *
-     * 换列那一刻**不能**播位移动画：每张都要从旧列数的位置滑到新位置，
-     * 中途会出现"一行只填了 5 张、右边空一片"的残缺状态（用户截图里那个）。
-     * 现在改成整块淡入（见下面的 `fade`），布局直接到位，眼睛看到的是
-     * "原来的淡下去、新位置的淡出来"。
-     */
     var tierFading by remember { mutableStateOf(false) }
     val fade = remember { Animatable(1f) }
     var fadeReady by remember { mutableStateOf(false) }
 
-    /** 换档瞬间的"旧布局底片"（见 [FrozenSpec]），淡入完成后丢掉 */
+    // 换档前记录的锚点与底片参数，由 LaunchedEffect(columns) 在新网格滚动到位后再交叉淡入
+    var pendingAnchorPath by remember { mutableStateOf<String?>(null) }
+    var pendingAnchorPy by remember { mutableFloatStateOf(0f) }
+    var pendingSwitchScale by remember { mutableFloatStateOf(1f) }
+    var pendingSwitchFx by remember { mutableFloatStateOf(0.5f) }
+    var pendingSwitchFy by remember { mutableFloatStateOf(0.5f) }
     var frozen by remember { mutableStateOf<FrozenSpec?>(null) }
     var prevColumns by remember { mutableStateOf(columns) }
     var prevGroups by remember { mutableStateOf(groups) }
-
-    LaunchedEffect(columns) {
-        if (!fadeReady) {
-            fadeReady = true
-            return@LaunchedEffect
-        }
-        // 旧布局留在下面当底片（用**换档前**的列数、分组、滚动位置），
-        // 新布局在上面从透明淡到不透明 —— 这才是真正的两层交叉淡化，
-        // 而不是"旧的一下消失、新的淡进来"（后者开头那一帧有明显的位置跳）
-        frozen = FrozenSpec(
-            columns = prevColumns,
-            groups = prevGroups,
-            index = state.firstVisibleItemIndex,
-            offset = state.firstVisibleItemScrollOffset
-        )
-        tierFading = true
-        fade.snapTo(0f)
-        fade.animateTo(1f, tween(200, easing = LinearEasing))
-        tierFading = false
-        frozen = null
-    }
-    // 记下"这一次"的取值，供下一次换档当底片用。
-    // 放在另一个 effect 里：换列时上面那个要先读到旧值。
-    LaunchedEffect(columns, groups) {
-        prevColumns = columns
-        prevGroups = groups
-    }
     var gridWidth by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val cellGap = gapFor(columns)
-    val gapPx = with(LocalDensity.current) { cellGap.roundToPx() }
-    /**
-     * 当前列数下每个格子多少像素 → 该取哪一档缩略图。
-     *
-     * 4 列一格约 300px，16 列只有 70 多 px；按档位取图，16 列时单张内存小 6 倍，
-     * 同样容量的缓存能装下十几倍的张数 —— 快速往下滑才不会一路重新解码。
-     */
+    val gapPx = with(density) { cellGap.roundToPx() }
+    val headerPx = with(density) { HEADER_HEIGHT.toPx() }
     val thumbPx = remember(gridWidth, columns, gapPx) {
         val cell = if (gridWidth > 0)
             ((gridWidth - gapPx * (columns - 1)) / columns).coerceAtLeast(1)
@@ -256,70 +216,77 @@ fun PhotoGrid(
         ImageLoader.bucketFor(cell)
     }
 
-    // 分组标题常显：换档已经足够平滑，再淡出淡入反而像在闪
-    // 分组表头 → 该组第一张照片路径。合并分组时要用它把"旧标题"插回原位。
-    val headerMap = remember(groups) {
-        groups.items.filter { it.first.isNotEmpty() }
-            .associate { it.first to (it.second.firstOrNull()?.path ?: "") }
-    }
-    var prevHeaders by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    // 正在收起的旧标题：(分组键, 该组第一张照片路径)
-    var collapsingHeaders by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    val groupMode = groupModeOf(columns)
-    var lastMode by remember { mutableStateOf(groupMode) }
-
-    /**
-     * 分组粒度**刚变**的那一帧为 true。
-     *
-     * 只在这时候出现的标题才播"从 0 长出来"的动画；平时滚动中新进入视口的标题不播 ——
-     * 否则每滚一屏，表头都要"淡入"一次。
-     */
-    val modeWatch = remember { ModeWatch() }
-    modeWatch.observe(groupMode)
-
-    // 分组粒度变化（日→月、月→年）时，被合并掉的标题先慢慢收起，再真正消失。
-    LaunchedEffect(groupMode) {
-        val gone = prevHeaders.filterKeys { it !in headerMap }
-        if (groupMode != lastMode && gone.isNotEmpty()) {
-            collapsingHeaders = gone.toList()
-            delay(320)
-            collapsingHeaders = emptyList()
-        }
-        lastMode = groupMode
-        prevHeaders = headerMap
-    }
-    // 普通刷新（换相册、筛选）也要更新基准，否则下次合并会把陈年标题当"刚消失的"
-    LaunchedEffect(headerMap) { if (groupMode == lastMode) prevHeaders = headerMap }
-
-    val entries = remember(groups, collapsingHeaders) {
+    val entries = remember(groups) {
         buildList {
             groups.items.forEach { (key, list) ->
                 if (key.isNotEmpty()) add(GridEntry.Header(key, list.size))
-                list.forEach { p ->
-                    collapsingHeaders.forEach { (gk, anchorPath) ->
-                        if (anchorPath == p.path) add(GridEntry.Collapsing(gk))
-                    }
-                    add(GridEntry.Cell(p))
-                }
+                list.forEach { p -> add(GridEntry.Cell(p)) }
             }
         }
     }
-
-    /**
-     * 预取：跟着可见范围，把**前方一两屏**的缩略图先解出来。
-     *
-     * 只靠按需加载的话，格子进入组合才开始解码，一屏三十个格子就是三十次解码排队，
-     * 手指一快就永远慢一拍 —— 看到的就是"大量灰白占位、图慢慢冒出来"。
-     * 系统相册看起来像提前加载好的，一半是靠系统级缩略图、另一半就是靠这种预取。
-     *
-     * 细节：
-     *  - 用 `snapshotFlow` 只盯可见区间，`collectLatest` 让新的区间取消旧的预取，
-     *    所以手指掉头时不会继续按老方向白算；
-     *  - `entriesNow` 用 `rememberUpdatedState` 接住，避免把 1 万条的列表当 remember key
-     *    （那会每次重组做一次 O(n) 的结构比较）；
-     *  - 档位变了（换列数）也要重跑：同一张照片在新档位是另一条缓存。
-     */
+    val orderedKeys = remember(entries) {
+        entries.mapNotNull { (it as? GridEntry.Cell)?.item?.path }
+    }
     val entriesNow by rememberUpdatedState(entries)
+
+    LaunchedEffect(columns) {
+        if (!fadeReady) {
+            fadeReady = true
+            prevColumns = columns
+            prevGroups = groups
+            return@LaunchedEffect
+        }
+        val oldCols = prevColumns
+        val oldCell = cellWidthPx(oldCols, gridWidth, with(density) { gapFor(oldCols).roundToPx() })
+        val newCell = cellWidthPx(columns, gridWidth, gapPx)
+        val cellRatio = if (oldCell > 0f && newCell > 0f) newCell / oldCell else 1f
+        val switchScale = pendingSwitchScale
+        frozen = FrozenSpec(
+            columns = oldCols,
+            groups = prevGroups,
+            index = state.firstVisibleItemIndex,
+            offset = state.firstVisibleItemScrollOffset,
+            scale = switchScale,
+            cellRatio = cellRatio,
+            focusX = pendingSwitchFx,
+            focusY = pendingSwitchFy
+        )
+        tierFading = true
+        fade.snapTo(0f)
+        // 等新列数与新分组先完成一次组合/测量，再按 header+行高精确对齐锚点位置
+        withFrameNanos { }
+        val anchorPath = pendingAnchorPath
+        val anchorPy = pendingAnchorPy
+        pendingAnchorPath = null
+        val curEntries = entriesNow
+        if (anchorPath != null && newCell > 0f) {
+            val anchorIdx = curEntries.indexOfFirst { (it as? GridEntry.Cell)?.item?.path == anchorPath }
+            if (anchorIdx >= 0) {
+                val target = computeAnchorScrollTarget(
+                    isHeaderFlags = curEntries.map { it !is GridEntry.Cell },
+                    anchorIndex = anchorIdx,
+                    columns = columns,
+                    anchorCenterY = anchorPy,
+                    cellHeightPx = newCell,
+                    headerHeightPx = headerPx,
+                    gapPx = gapPx.toFloat()
+                )
+                state.scrollToItem(target.index, target.offsetPx)
+                val ahead = (target.index until (target.index + columns * 8).coerceAtMost(curEntries.size))
+                    .mapNotNull { (curEntries[it] as? GridEntry.Cell)?.item?.path }
+                if (ahead.isNotEmpty()) ImageLoader.prefetch(ahead, thumbPx)
+            }
+        }
+        withFrameNanos { }
+        fade.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+        tierFading = false
+        frozen = null
+        prevColumns = columns
+        prevGroups = groups
+    }
+    LaunchedEffect(groups) {
+        if (!tierFading) prevGroups = groups
+    }
     LaunchedEffect(state, thumbPx) {
         if (entriesNow.isEmpty()) return@LaunchedEffect
         snapshotFlow {
@@ -352,287 +319,251 @@ fun PhotoGrid(
     }
 
     /**
-     * 换一档，并把两指中点下面那张照片**留在中点附近**。
-     *
-     * 用户关心的是中点那张（他要放大看它、或缩小看它周围），换档后它跑到屏幕外
-     * 等于把注意点弄丢了。做法和 16 列点击退档一致：记下它的条目索引，
-     * 等新列数布好局再滚到"它落在中点高度"的位置。
-     * 这一刻整块正好在淡入，滚动是看不出来的。
+     * 换一档并锁定底片与两指中点锚点，待新网格排版定位后再淡入，彻底消除闪动与跳行。
      */
-    fun stepTo(target: Int, fx: Float, fy: Float) {
+    fun stepTo(target: Int, scaleAtSwitch: Float, fx: Float, fy: Float) {
         val info = state.layoutInfo
         val vw = info.viewportSize.width.toFloat()
         val vh = info.viewportSize.height.toFloat()
         val px = fx * vw
         val py = fy * vh
         val anchor = info.visibleItemsInfo.firstOrNull { i ->
-            px >= i.offset.x && px <= i.offset.x + i.size.width &&
+            i.key is String && px >= i.offset.x && px <= i.offset.x + i.size.width &&
+                py >= i.offset.y && py <= i.offset.y + i.size.height
+        } ?: info.visibleItemsInfo.firstOrNull { i ->
+            (i.key as? String)?.let { k -> orderedKeys.contains(k) } == true &&
                 py >= i.offset.y && py <= i.offset.y + i.size.height
         }
+        pendingAnchorPath = anchor?.key as? String
+        pendingAnchorPy = if (vh > 0f) py else 0f
+        pendingSwitchScale = scaleAtSwitch
+        pendingSwitchFx = fx
+        pendingSwitchFy = fy
         columnsCb.value?.invoke(target)
-        if (anchor == null || vh <= 0f) return
-        val newCell = cellWidthPx(target, gridWidth, gapPx)
-        if (newCell <= 0f) return
-        // 中点上方还有几行？换档后这几行要保留，中点那张才会还在中点
-        val rowsAbove = (py / newCell).toInt().coerceAtLeast(0)
-        val dest = (anchor.index - rowsAbove * target).coerceAtLeast(0)
-        scope.launch {
-            withFrameNanos { }
-            withFrameNanos { }
-            state.scrollToItem(dest)
-        }
     }
 
     Box(Modifier.fillMaxSize()) {
-        // 底片在下，新布局在上（新布局的 alpha 从 0 涨到 1，旧的就被盖住了）
+        // 底片在下（背景铺底防网格缝隙透色，并随新网格保持同比例/原点变换）
         frozen?.let { spec ->
             key(spec.columns, spec.groups) {
-                FrozenGrid(spec, gridWidth, gapPx, bottomInset)
+                FrozenGrid(
+                    spec = spec,
+                    gridWidth = gridWidth,
+                    gapPx = gapPx,
+                    bottomInset = bottomInset,
+                    liveScale = pinchScale * spec.cellRatio,
+                    liveFocusX = focusX,
+                    liveFocusY = focusY
+                )
             }
         }
 
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(columns),
-        state = state,
-        modifier = modifier
-            .fillMaxSize()
-            .onSizeChanged { gridWidth = it.width }
-            .graphicsLayer {
-                scaleX = pinchScale
-                scaleY = pinchScale
-                alpha = fade.value
-                // 以**两指中点**为原点：手指下面那张照片原地不动，周围的往里收/往外张 ——
-                // 这才是"我在放大/缩小这张"的直觉。以前钉在左上角，整块内容会往左上跑。
-                transformOrigin = TransformOrigin(focusX, focusY)
-            }
-            .then(
-                if (actions.onColumns == null) Modifier
-                else Modifier.pinchZoom(
-                    onZoom = { acc, fx, fy ->
-                        // 手势开始：记下当前列数与"本档内的缩放"
-                        if (gestureCols <= 0) {
-                            gestureCols = columnsNow.value
+        val bottomInsetPx = with(density) { bottomInset.toPx() }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            state = state,
+            modifier = modifier
+                .fillMaxSize()
+                .onSizeChanged { gridWidth = it.width }
+                .graphicsLayer {
+                    scaleX = pinchScale
+                    scaleY = pinchScale
+                    alpha = fade.value
+                    transformOrigin = TransformOrigin(focusX, focusY)
+                }
+                .then(
+                    if (actions.onColumns == null) Modifier
+                    else Modifier.pinchZoom(
+                        onZoom = { acc, fx, fy ->
+                            if (gestureCols <= 0) {
+                                gestureCols = columnsNow.value
+                                gestureScale = 1f
+                                lastAcc = 1f
+                                steppedThisGesture = false
+                            }
+                            if (focusX != fx) focusX = fx
+                            if (focusY != fy) focusY = fy
+                            val dz = if (lastAcc > 0f) acc / lastAcc else 1f
+                            lastAcc = acc
+
+                            val step = computePinchStep(
+                                currentCols = gestureCols,
+                                currentScale = gestureScale,
+                                dz = dz,
+                                steppedThisGesture = steppedThisGesture,
+                                gridWidth = gridWidth,
+                                gapPx = gapPx
+                            )
+                            if (step.switched) {
+                                val switchOldScale = (gestureScale * dz).coerceIn(0.35f, 3.0f)
+                                gestureCols = step.nextCols
+                                steppedThisGesture = true
+                                stepTo(step.nextCols, switchOldScale, fx, fy)
+                            }
+                            gestureScale = step.nextScale
+                            if (pinchScale != step.nextScale) pinchScale = step.nextScale
+                        },
+                        onEnd = { _ ->
+                            gestureCols = 0
                             gestureScale = 1f
                             lastAcc = 1f
                             steppedThisGesture = false
-                        }
-                        // 缩放原点跟着两指中点走（只写状态，读在图层块里，不会每帧重组）
-                        if (focusX != fx) focusX = fx
-                        if (focusY != fy) focusY = fy
-                        // 用增量而不是累计值：换档时会把基准重置，累计值就不再有意义
-                        val dz = if (lastAcc > 0f) acc / lastAcc else 1f
-                        lastAcc = acc
-                        // 只防住"手指抽风"级别的极端值，**不能**夹太窄：
-                        // 16 列→8 列需要放大到 2.0 倍（148/74）才够，夹在 1.6 就永远换不过去
-                        var gs = (gestureScale * dz).coerceIn(0.25f, 4f)
-
-                        // **一次手势只换一档**：换过之后这一趟剩下的距离只做视觉缩放。
-                        // 换档时机取"缩放后的视觉格子尺寸正好等于下一档的自然尺寸"：
-                        // 那一刻换列，画面尺寸完全不变、只有布局重排，看不出跳动。
-                        if (!steppedThisGesture) {
-                            val cur = gestureCols
-                            val denser = denserOf(cur)
-                            val sparser = sparserOf(cur)
-                            val curCell = cellWidthPx(cur, gridWidth, gapPx)
-                            if (curCell > 0f) {
-                                if (denser != cur &&
-                                    gs * curCell <= cellWidthPx(denser, gridWidth, gapPx)
-                                ) {
-                                    gestureCols = denser
-                                    gs = 1f
-                                    steppedThisGesture = true
-                                    stepTo(denser, fx, fy)
-                                } else if (sparser != cur &&
-                                    gs * curCell >= cellWidthPx(sparser, gridWidth, gapPx)
-                                ) {
-                                    gestureCols = sparser
-                                    gs = 1f
-                                    steppedThisGesture = true
-                                    stepTo(sparser, fx, fy)
-                                }
+                            scope.launch {
+                                Animatable(pinchScale).animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
+                                ) { pinchScale = value }
                             }
                         }
-
-                        // 换过档之后这一趟就**锁死尺寸**：图片停在目标档位的大小上不再变化，
-                        // 想继续缩放必须抬手、重新捏一次。这样"一次手势 = 一档"看得清楚。
-                        if (steppedThisGesture) gs = 1f
-
-                        // 到两头就钉死在自然尺寸：5 列不能再放大，16 列不能再缩小。
-                        // 值没变时**不写状态**，免得每帧都触发一次重组（手指在极限上抖动时尤其明显）
-                        val clamped = when {
-                            gestureCols <= MIN_COLUMNS -> gs.coerceAtMost(1f)
-                            gestureCols >= TINY_COLUMNS -> gs.coerceAtLeast(1f)
-                            else -> gs
-                        }
-                        gestureScale = clamped
-                        if (pinchScale != clamped) pinchScale = clamped
-                    },
-                onEnd = { _ ->
-                    // 列数在手势过程中已经换好了，抬手把残余缩放收回 1；
-                    // 同时清掉"这一趟换过档"的标记，下一次捏合才能再换一档
-                    gestureCols = 0
-                    gestureScale = 1f
-                    lastAcc = 1f
-                    steppedThisGesture = false
-                    scope.launch {
-                        Animatable(pinchScale).animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
-                        ) { pinchScale = value }
-                    }
-                }
-                )
-            ),
-        contentPadding = PaddingValues(bottom = 12.dp + bottomInset),
-        horizontalArrangement = Arrangement.spacedBy(cellGap),
-        verticalArrangement = Arrangement.spacedBy(cellGap)
-    ) {
-        // 内容统一成一张表：分组标题 / 正在收起的旧标题 / 照片。
-        // 「收起」的标题在分组合并时还要占位一小会儿，让它的高度慢慢变成 0，
-        // 而不是数据一变就整块消失。
-        items(
-            items = entries,
-            key = { it.key },
-            span = { e -> if (e is GridEntry.Cell) GridItemSpan(1) else GridItemSpan(maxLineSpan) },
-            contentType = { it.type }
-        ) { e ->
-            when (e) {
-                is GridEntry.Header -> GroupHeader(
-                    e.groupKey, e.count, pinchScale,
-                    animateEnter = modeWatch.justChanged,
-                    // 换列时表头跟着"挪位"，而不是瞬移；高度/透明度由标题自己播（见 GroupHeader）。
-                    // 换档那一下（tierFading）不做位移：整块在淡入，位移只会露出残缺行。
-                    if (tierFading) Modifier else Modifier.animateItem(
-                        fadeInSpec = null,
-                        fadeOutSpec = null,
-                        placementSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
                     )
                 )
-
-                is GridEntry.Collapsing -> CollapsingHeader(e.groupKey)
-
-                is GridEntry.Cell -> {
-                    // 只做位移过渡：fade 在 LazyGrid 回收/重排时会反复触发，
-                    // 16 列那种小格子里就是"疯狂闪"。16 列干脆不做动画 ——
-                    // 格子太小，位移动画既看不出来，还会让几百个 item 同时跑动画。
-                    val cellMod = if (columns >= TINY_COLUMNS || tierFading) Modifier
-                    else Modifier.animateItem(
-                        fadeInSpec = null,
-                        fadeOutSpec = null,
-                        placementSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
-                    )
-                    PhotoCell(
-                        item = e.item,
-                        thumbPx = thumbPx,
-                        modifier = cellMod,
+                .then(
+                    if (actions.onBatchSelect == null) Modifier
+                    else Modifier.dragSelectGesture(
+                        state = state,
+                        orderedKeys = orderedKeys,
+                        selectedKeys = selectedSetNow.value,
                         selectionMode = selectionMode,
-                        // 只有按日分组（5 列，格子够大）才显示角标与播放三角；
-                        // 8 列、16 列时格子小，标上去只会糊成一片
-                        showTags = columns < MAX_COLUMNS,
-                        selected = e.item.path in selectedPaths,
-                        // 16 列时**不进详情页**，而是退一档到 8 列：
-                        // 那个大小下点中的是哪张本来就说不准，而且一进详情页就要解 1600px 大图，
-                        // 手指还在连点时最容易卡。退一档之后再看清、再点，两下就到。
-                        onClick = {
-                            when {
-                                selectionMode -> actions.onToggle(e.item)
-                                columns >= TINY_COLUMNS -> {
-                                    // 退档时**以点中的这张为中心**重新铺满：
-                                    // 不然换列后它会跑到屏幕外，用户还得再找一遍。
-                                    // entries 的顺序和列数无关，所以这个索引换列后仍然有效。
-                                    val idx = state.layoutInfo.visibleItemsInfo
-                                        .firstOrNull { it.key == e.key }?.index ?: 0
-                                    val newCols = sparserOf(columns)
-                                    val vh = state.layoutInfo.viewportSize.height
-                                    val newCell = cellWidthPx(newCols, gridWidth, gapPx)
-                                    val rows = if (newCell > 0f) (vh / newCell).toInt() else 0
-                                    // 让点中的那行落在竖直中间：往上挪半屏的条目数
-                                    val offset = (rows / 2).coerceAtLeast(1) * newCols
-                                    actions.onColumns?.invoke(newCols)
-                                    scope.launch {
-                                        // 等新列数真正布好局再滚，否则会被 LazyGrid 按旧锚点拽回去
-                                        withFrameNanos { }
-                                        withFrameNanos { }
-                                        state.scrollToItem((idx - offset).coerceAtLeast(0))
-                                    }
-                                }
-                                else -> actions.onOpen(e.item)
-                            }
-                        },
-                        onLongClick = { if (selectionMode) actions.onToggle(e.item) else actions.onEnterSelection(e.item) },
-                        onToggle = { actions.onToggle(e.item) }
+                        edgeScrollBottomInsetPx = bottomInsetPx,
+                        onSelectionChange = { next, enter ->
+                            batchSelectCb.value?.invoke(next, enter)
+                        }
                     )
+                ),
+            contentPadding = PaddingValues(bottom = 12.dp + bottomInset),
+            horizontalArrangement = Arrangement.spacedBy(cellGap),
+            verticalArrangement = Arrangement.spacedBy(cellGap)
+        ) {
+            items(
+                items = entries,
+                key = { it.key },
+                span = { e -> if (e is GridEntry.Cell) GridItemSpan(1) else GridItemSpan(maxLineSpan) },
+                contentType = { it.type }
+            ) { e ->
+                when (e) {
+                    is GridEntry.Header -> GroupHeader(
+                        key = e.groupKey,
+                        count = e.count,
+                        scale = pinchScale,
+                        modifier = Modifier
+                    )
+
+                    is GridEntry.Cell -> {
+                        // 仅在 5/8 列且非换档交叉淡入期开启 item 位置变化动画，避免换列时残缺滑行
+                        val cellMod = if (columns >= TINY_COLUMNS || tierFading) Modifier
+                        else Modifier.animateItem(
+                            fadeInSpec = null,
+                            fadeOutSpec = null,
+                            placementSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                        )
+                        MediaGridTile(
+                            path = e.item.path,
+                            contentDescription = e.item.name,
+                            thumbPx = thumbPx,
+                            modifier = cellMod,
+                            isVideo = e.item.isVideo,
+                            durationMs = e.item.durationMs,
+                            isMotionPhoto = e.item.isMotionPhoto,
+                            hasGps = e.item.hasGps,
+                            showTags = columns < MAX_COLUMNS,
+                            selectionMode = selectionMode,
+                            selected = e.item.path in selectedPaths,
+                            onClick = {
+                                when {
+                                    selectionMode -> actions.onToggle(e.item)
+                                    columns >= TINY_COLUMNS -> {
+                                        val info = state.layoutInfo
+                                        val itemInfo = info.visibleItemsInfo.firstOrNull { it.key == e.key }
+                                        val py = if (itemInfo != null) {
+                                            itemInfo.offset.y + itemInfo.size.height * 0.5f
+                                        } else {
+                                            info.viewportSize.height * 0.5f
+                                        }
+                                        val fx = if (info.viewportSize.width > 0 && itemInfo != null) {
+                                            ((itemInfo.offset.x + itemInfo.size.width * 0.5f) / info.viewportSize.width).coerceIn(0f, 1f)
+                                        } else 0.5f
+                                        val fy = if (info.viewportSize.height > 0) {
+                                            (py / info.viewportSize.height).coerceIn(0f, 1f)
+                                        } else 0.5f
+                                        stepTo(sparserOf(columns), 1f, fx, fy)
+                                    }
+                                    else -> actions.onOpen(e.item)
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
-    }
     }
 }
 
 /**
  * 换档瞬间的「旧布局底片」。
  *
- * 规格书里是两套列表叠着做 progress 驱动的 cross-fade。这个 app 的档位是
- * **一次手势只走一档**的离散切换，所以不需要连续 progress —— 只需要：
- * 换档那一刻把旧列数、旧分组、旧滚动位置记下来画在下面，新布局在上面淡入。
- * 结果是一样的两层交叉淡化，但少一整层常驻的列表（也就少一倍的图片请求和内存）。
+ * 与上层新网格保持同一比例（[liveScale]）与缩放原点（[liveFocusX], [liveFocusY]），
+ * 确保即使手指还在持续捏合，底层旧图与上层新图也严格同速同步，绝不重影错位。
  */
 private class FrozenSpec(
     val columns: Int,
     val groups: PhotoGroups,
     val index: Int,
-    val offset: Int
+    val offset: Int,
+    val scale: Float,
+    val cellRatio: Float,
+    val focusX: Float,
+    val focusY: Float
 )
 
-/**
- * 旧布局的底片。
- *
- * 只画"看起来一样"的三样东西：分组标题、正方形缩略图、同样的间距。
- * 不接点击、不播动画、不预取、不做角标 —— 它只存在 200ms，
- * 而且一直被上层半透明盖着，多做任何事都是浪费。
- */
 @Composable
 private fun FrozenGrid(
     spec: FrozenSpec,
     gridWidth: Int,
     gapPx: Int,
-    bottomInset: Dp
+    bottomInset: Dp,
+    liveScale: Float,
+    liveFocusX: Float,
+    liveFocusY: Float
 ) {
     val cellPx = cellWidthPx(spec.columns, gridWidth, gapPx).toInt().coerceAtLeast(1)
     val thumbPx = ImageLoader.bucketFor(cellPx)
-    // 用自己的 state 停在"换档前那一刻"的滚动位置
     val st = remember(spec) { LazyGridState(spec.index, spec.offset) }
     val gap = gapFor(spec.columns)
+    val ctx = LocalContext.current
     LazyVerticalGrid(
         columns = GridCells.Fixed(spec.columns),
         state = st,
         userScrollEnabled = false,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .graphicsLayer {
+                scaleX = liveScale
+                scaleY = liveScale
+                transformOrigin = TransformOrigin(liveFocusX, liveFocusY)
+            },
         contentPadding = PaddingValues(bottom = 12.dp + bottomInset),
         horizontalArrangement = Arrangement.spacedBy(gap),
         verticalArrangement = Arrangement.spacedBy(gap)
     ) {
         spec.groups.items.forEach { (key, list) ->
             if (key.isNotEmpty()) {
-                item(key = "h:$key", contentType = "h") {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(HEADER_HEIGHT),
-                        contentAlignment = Alignment.BottomStart
-                    ) {
-                        Text(
-                            groupTitle(key),
-                            fontSize = AppText.Emphasis,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.padding(start = AppSize.pageMargin, bottom = 6.dp)
-                        )
-                    }
+                item(
+                    key = "h:$key",
+                    span = { GridItemSpan(maxLineSpan) },
+                    contentType = "h"
+                ) {
+                    GroupHeaderRow(
+                        title = groupTitle(key),
+                        count = list.size,
+                        scale = liveScale
+                    )
                 }
             }
             items(list, key = { "c:${it.path}" }, contentType = { "c" }) { p ->
                 val bmp = rememberImage(p.path, thumbPx)
+                val imgVer = ImageLoader.versionOf(p.path)
+                val rotation = remember(p.path, imgVer) { PhotoRotation.of(ctx, p.path) }
                 Box(
                     Modifier
                         .aspectRatio(1f)
@@ -643,7 +574,9 @@ private fun FrozenGrid(
                             bitmap = bmp,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { rotationZ = rotation.toFloat() }
                         )
                     }
                 }
@@ -736,15 +669,360 @@ private fun cellWidthPx(columns: Int, width: Int, gapPx: Int): Float {
     return (width - gapPx * (columns - 1)).toFloat() / columns
 }
 
+internal const val PINCH_DENSE_THRESHOLD = 0.78f
+internal const val PINCH_SPARSE_THRESHOLD = 1.28f
+
+internal data class PinchStepResult(
+    val nextCols: Int,
+    val nextScale: Float,
+    val switched: Boolean
+)
+
+/**
+ * 计算单帧双指缩放的列数切换与连续视觉缩放比例。
+ *
+ * - 一次手势最多只切换 1 档（由 [steppedThisGesture] 锁定）；
+ * - 切档瞬间按新旧格子边长比算出衔接缩放（bridgeScale），避免画面突然弹回 1.0 倍；
+ * - 切档后仍保留温和的橡皮筋跟手区间，直到抬手回弹。
+ */
+internal fun computePinchStep(
+    currentCols: Int,
+    currentScale: Float,
+    dz: Float,
+    steppedThisGesture: Boolean,
+    gridWidth: Int,
+    gapPx: Int
+): PinchStepResult {
+    val safeDz = if (dz.isFinite() && dz > 0f) dz else 1f
+    val gs = (currentScale * safeDz).coerceIn(0.35f, 3.0f)
+    val curCell = cellWidthPx(currentCols, gridWidth, gapPx)
+
+    if (!steppedThisGesture && currentCols > 0) {
+        val denser = denserOf(currentCols)
+        val sparser = sparserOf(currentCols)
+        if (denser != currentCols && gs <= PINCH_DENSE_THRESHOLD) {
+            val nextCell = cellWidthPx(denser, gridWidth, gapPx)
+            val bridge = if (curCell > 0f && nextCell > 0f) {
+                (gs * curCell / nextCell).coerceIn(0.6f, 1.65f)
+            } else 1f
+            return PinchStepResult(nextCols = denser, nextScale = bridge, switched = true)
+        }
+        if (sparser != currentCols && gs >= PINCH_SPARSE_THRESHOLD) {
+            val nextCell = cellWidthPx(sparser, gridWidth, gapPx)
+            val bridge = if (curCell > 0f && nextCell > 0f) {
+                (gs * curCell / nextCell).coerceIn(0.6f, 1.65f)
+            } else 1f
+            return PinchStepResult(nextCols = sparser, nextScale = bridge, switched = true)
+        }
+    }
+
+    val bounded = when {
+        steppedThisGesture -> gs.coerceIn(0.86f, 1.38f)
+        currentCols <= MIN_COLUMNS -> gs.coerceIn(0.68f, 1.08f)
+        currentCols >= TINY_COLUMNS -> gs.coerceIn(0.92f, 1.36f)
+        else -> gs.coerceIn(0.70f, 1.36f)
+    }
+    return PinchStepResult(nextCols = currentCols, nextScale = bounded, switched = false)
+}
+
+internal data class ScrollTarget(val index: Int, val offsetPx: Int)
+
+/**
+ * 计算换列后的精确滚动位置，使 [anchorIndex] 所在行尽量落在视口纵坐标 [anchorCenterY] 附近。
+ * 会真实计入上方每个分组表头行与媒体行高度，消除线形近似带来的跳行。
+ */
+internal fun computeAnchorScrollTarget(
+    isHeaderFlags: List<Boolean>,
+    anchorIndex: Int,
+    columns: Int,
+    anchorCenterY: Float,
+    cellHeightPx: Float,
+    headerHeightPx: Float,
+    gapPx: Float
+): ScrollTarget {
+    if (isHeaderFlags.isEmpty() || anchorIndex !in isHeaderFlags.indices || columns <= 0 || cellHeightPx <= 0f) {
+        return ScrollTarget(0, 0)
+    }
+    data class VisualRow(val startIdx: Int, val endIdx: Int, val heightPx: Float)
+    val rows = ArrayList<VisualRow>()
+    var i = 0
+    while (i < isHeaderFlags.size) {
+        if (isHeaderFlags[i]) {
+            rows.add(VisualRow(i, i, headerHeightPx + gapPx))
+            i++
+        } else {
+            val start = i
+            var count = 0
+            while (i < isHeaderFlags.size && !isHeaderFlags[i] && count < columns) {
+                i++
+                count++
+            }
+            rows.add(VisualRow(start, i - 1, cellHeightPx + gapPx))
+        }
+    }
+    val anchorRowIdx = rows.indexOfFirst { anchorIndex in it.startIdx..it.endIdx }.coerceAtLeast(0)
+    val targetAnchorTop = anchorCenterY - cellHeightPx * 0.5f
+    if (targetAnchorTop <= 0f) {
+        return ScrollTarget(rows[anchorRowIdx].startIdx, (-targetAnchorTop).roundToInt().coerceAtLeast(0))
+    }
+    var acc = 0f
+    for (r in anchorRowIdx - 1 downTo 0) {
+        val h = rows[r].heightPx
+        if (acc + h >= targetAnchorTop) {
+            val offset = (acc + h - targetAnchorTop).roundToInt().coerceAtLeast(0)
+            return ScrollTarget(rows[r].startIdx, offset)
+        }
+        acc += h
+    }
+    return ScrollTarget(0, 0)
+}
+
+/**
+ * 计算滑动多选的连续区间结果：保持起手快照 [baseSelection] 为基准，
+ * 仅对 `[min(anchorIndex, currentIndex)..max(anchorIndex, currentIndex)]` 应用 [selectTarget]。
+ * 来回回扫时，退出区间的格子会自动还原为起手前的勾选状态。
+ */
+internal fun computeDragSelectionRange(
+    orderedKeys: List<String>,
+    baseSelection: Set<String>,
+    anchorIndex: Int,
+    currentIndex: Int,
+    selectTarget: Boolean
+): Set<String> {
+    if (orderedKeys.isEmpty() || anchorIndex !in orderedKeys.indices || currentIndex !in orderedKeys.indices) {
+        return baseSelection
+    }
+    val lo = minOf(anchorIndex, currentIndex)
+    val hi = maxOf(anchorIndex, currentIndex)
+    val out = LinkedHashSet(baseSelection)
+    for (i in lo..hi) {
+        val k = orderedKeys[i]
+        if (selectTarget) out.add(k) else out.remove(k)
+    }
+    return out
+}
+
+private class DragAutoScrollState {
+    var active by mutableStateOf(false)
+    var pointerX by mutableFloatStateOf(0f)
+    var pointerY by mutableFloatStateOf(0f)
+    var anchorIdx by mutableIntStateOf(-1)
+    var lastIdx by mutableIntStateOf(-1)
+    var baseSelection: Set<String> = emptySet()
+    var selectTarget: Boolean = true
+}
+
+/**
+ * 网格滑动多选：
+ * - 普通模式下「长按不松并滑动」自动进入多选并连续圈选；
+ * - 多选模式下支持「长按后滑动」或「直接横向滑动」连续勾选/反选；
+ * - 接近顶部/底部边缘时自动平滑滚屏，出现第二指（双指缩放）立即让位。
+ */
+@Composable
+internal fun Modifier.dragSelectGesture(
+    state: LazyGridState,
+    orderedKeys: List<String>,
+    selectedKeys: Set<String>,
+    selectionMode: Boolean,
+    edgeScrollBottomInsetPx: Float = 0f,
+    onSelectionChange: (nextSelected: Set<String>, enterSelectionMode: Boolean) -> Unit
+): Modifier {
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val orderedKeysNow by rememberUpdatedState(orderedKeys)
+    val indexByKeyNow by rememberUpdatedState(
+        remember(orderedKeys) {
+            HashMap<String, Int>(orderedKeys.size).apply {
+                orderedKeys.forEachIndexed { idx, k -> put(k, idx) }
+            }
+        }
+    )
+    val selectedKeysNow by rememberUpdatedState(selectedKeys)
+    val selectionModeNow by rememberUpdatedState(selectionMode)
+    val onSelectionChangeNow by rememberUpdatedState(onSelectionChange)
+    val dragState = remember { DragAutoScrollState() }
+    val edgeZonePx = with(density) { 64.dp.toPx() }
+    val maxScrollPerFramePx = with(density) { 18.dp.toPx() }
+
+    fun findHitCellIndex(px: Float, py: Float): Int {
+        val info = state.layoutInfo
+        val idxMap = indexByKeyNow
+        if (info.visibleItemsInfo.isEmpty() || idxMap.isEmpty()) return -1
+        var bestIdx = -1
+        var bestDist = Float.MAX_VALUE
+        for (item in info.visibleItemsInfo) {
+            val k = item.key as? String ?: continue
+            val itemIdx = idxMap[k] ?: continue
+            val left = item.offset.x.toFloat()
+            val top = item.offset.y.toFloat()
+            val right = left + item.size.width
+            val bottom = top + item.size.height
+            val dx = when {
+                px < left -> left - px
+                px > right -> px - right
+                else -> 0f
+            }
+            val dy = when {
+                py < top -> top - py
+                py > bottom -> py - bottom
+                else -> 0f
+            }
+            if (dx == 0f && dy == 0f) return itemIdx
+            val dist = hypot(dx, dy)
+            if (dist < bestDist) {
+                bestDist = dist
+                bestIdx = itemIdx
+            }
+        }
+        return bestIdx
+    }
+
+    LaunchedEffect(dragState.active) {
+        if (!dragState.active) return@LaunchedEffect
+        while (isActive && dragState.active) {
+            withFrameNanos { }
+            val vh = (state.layoutInfo.viewportSize.height - edgeScrollBottomInsetPx).coerceAtLeast(1f)
+            val py = dragState.pointerY
+            val speed = when {
+                py < edgeZonePx -> -((edgeZonePx - py) / edgeZonePx).coerceIn(0f, 1f) * maxScrollPerFramePx
+                py > vh - edgeZonePx -> ((py - (vh - edgeZonePx)) / edgeZonePx).coerceIn(0f, 1f) * maxScrollPerFramePx
+                else -> 0f
+            }
+            if (speed != 0f) {
+                state.scrollBy(speed)
+                val hit = findHitCellIndex(dragState.pointerX, dragState.pointerY)
+                if (hit >= 0 && hit != dragState.lastIdx && dragState.anchorIdx >= 0) {
+                    dragState.lastIdx = hit
+                    val next = computeDragSelectionRange(
+                        orderedKeys = orderedKeysNow,
+                        baseSelection = dragState.baseSelection,
+                        anchorIndex = dragState.anchorIdx,
+                        currentIndex = hit,
+                        selectTarget = dragState.selectTarget
+                    )
+                    onSelectionChangeNow(next, true)
+                }
+            }
+        }
+    }
+
+    return pointerInput(state) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val downPos = down.position
+            val downId = down.id
+            val slop = viewConfiguration.touchSlop
+            val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+            var activated = false
+            var aborted = false
+
+            fun engageAt(pos: Offset) {
+                val hit = findHitCellIndex(pos.x, pos.y)
+                if (hit < 0 || hit !in orderedKeysNow.indices) {
+                    aborted = true
+                    return
+                }
+                val base = selectedKeysNow
+                val key = orderedKeysNow[hit]
+                val target = if (selectionModeNow) key !in base else true
+                dragState.anchorIdx = hit
+                dragState.lastIdx = hit
+                dragState.baseSelection = base
+                dragState.selectTarget = target
+                dragState.pointerX = pos.x
+                dragState.pointerY = pos.y
+                dragState.active = true
+                activated = true
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                val next = computeDragSelectionRange(orderedKeysNow, base, hit, hit, target)
+                onSelectionChangeNow(next, true)
+            }
+
+            // 等待触发：普通模式等待长按阈值，多选模式下直接横向滑动也可立即进入圈选
+            while (!activated && !aborted) {
+                val timedOut = withTimeoutOrNull(longPressTimeout) {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.count { it.pressed } >= 2) {
+                            aborted = true
+                            return@withTimeoutOrNull false
+                        }
+                        val change = event.changes.firstOrNull { it.id == downId }
+                        if (change == null || !change.pressed) {
+                            aborted = true
+                            return@withTimeoutOrNull false
+                        }
+                        val delta = change.position - downPos
+                        if (delta.getDistance() > slop) {
+                            if (selectionModeNow && abs(delta.x) > abs(delta.y) * 1.25f) {
+                                engageAt(downPos)
+                                if (activated) {
+                                    dragState.pointerX = change.position.x
+                                    dragState.pointerY = change.position.y
+                                    val hit = findHitCellIndex(change.position.x, change.position.y)
+                                    if (hit >= 0 && hit != dragState.lastIdx) {
+                                        dragState.lastIdx = hit
+                                        val next = computeDragSelectionRange(
+                                            orderedKeysNow,
+                                            dragState.baseSelection,
+                                            dragState.anchorIdx,
+                                            hit,
+                                            dragState.selectTarget
+                                        )
+                                        onSelectionChangeNow(next, true)
+                                    }
+                                    change.consume()
+                                }
+                                return@withTimeoutOrNull false
+                            } else {
+                                aborted = true
+                                return@withTimeoutOrNull false
+                            }
+                        }
+                    }
+                }
+                if (timedOut == null && !aborted && !activated) {
+                    engageAt(downPos)
+                }
+            }
+
+            if (activated) {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.count { it.pressed } >= 2) break
+                    val change = event.changes.firstOrNull { it.id == downId } ?: break
+                    change.consume()
+                    if (!change.pressed) break
+                    dragState.pointerX = change.position.x
+                    dragState.pointerY = change.position.y
+                    val hit = findHitCellIndex(change.position.x, change.position.y)
+                    if (hit >= 0 && hit != dragState.lastIdx) {
+                        dragState.lastIdx = hit
+                        val next = computeDragSelectionRange(
+                            orderedKeys = orderedKeysNow,
+                            baseSelection = dragState.baseSelection,
+                            anchorIndex = dragState.anchorIdx,
+                            currentIndex = hit,
+                            selectTarget = dragState.selectTarget
+                        )
+                        onSelectionChangeNow(next, true)
+                    }
+                }
+            }
+            dragState.active = false
+            dragState.anchorIdx = -1
+            dragState.lastIdx = -1
+            dragState.baseSelection = emptySet()
+        }
+    }
+}
+
 /** 把任意列数吸到最近的合法档位（对外部传进来的值兜底用） */
 internal fun normalizeColumns(n: Int): Int =
     COLUMN_LADDER.minByOrNull { kotlin.math.abs(it - n) } ?: MIN_COLUMNS
 
 /**
- * 网格里一行内容的三种可能。
- *
- * 之所以要合成一张表而不是「groups.forEach { 外加 items(list) }」：
- * 分组合并时需要在某张照片**前面**插一个正在收起的旧标题，混合迭代是唯一能表达这件事的方式。
+ * 网格里的两类条目：分组标题 / 媒体格子。
  */
 private sealed class GridEntry {
     abstract val key: String
@@ -755,162 +1033,63 @@ private sealed class GridEntry {
         override val type get() = "header"
     }
 
-    data class Collapsing(val groupKey: String) : GridEntry() {
-        override val key get() = "collapsing-$groupKey"
-        override val type get() = "collapsing"
-    }
-
     data class Cell(val item: PhotoItem) : GridEntry() {
         override val key get() = item.path
         override val type get() = "cell"
     }
 }
 
-/** 分组标题被合并掉时的高度 */
 private val HEADER_HEIGHT = 40.dp
 
-/** 旧标题收掉用多久（高度）；透明度稍快一点，先"看不见"再"没位置" */
-private const val COLLAPSE_MS = 240
-
-/** 新标题等多久才开始长出来（让上一步先做完） */
-private const val EXPAND_DELAY_MS = 150L
-
-/** 新标题长出来的时长 */
-private const val EXPAND_MS = 250
-
-/**
- * 盯住"分组粒度刚变"的那一帧。
- *
- * 用普通对象而不是 `mutableStateOf`：这个判断只在组合期读一次，
- * 不需要触发重组；写成状态反而会因为"读→写"来回抖动。
- */
-private class ModeWatch {
-    private var last: GroupMode? = null
-    var justChanged: Boolean = false
-        private set
-
-    fun observe(mode: GroupMode) {
-        justChanged = last != null && last != mode
-        last = mode
-    }
-}
-
-/**
- * 正在收起的旧标题：高度 40dp → 0、同时淡出。
- *
- * 缩小到一定程度（日→月）时，几个旧标题要合并成一个新标题。如果直接换数据，
- * 那几个标题会"啪"地消失、下面的照片瞬间跳上去；现在它们先慢慢收成 0 高度，
- * 照片再顺势补位。
- */
-@Composable
-private fun CollapsingHeader(groupKey: String) {
-    var collapsed by remember { mutableStateOf(false) }
-    LaunchedEffect(groupKey) { collapsed = true }
-    val height by animateDpAsState(
-        targetValue = if (collapsed) 0.dp else HEADER_HEIGHT,
-        animationSpec = tween(durationMillis = COLLAPSE_MS),
-        label = "collapsingHeaderHeight"
-    )
-    val alpha by animateFloatAsState(
-        targetValue = if (collapsed) 0f else 1f,
-        animationSpec = tween(durationMillis = COLLAPSE_MS * 3 / 4),
-        label = "collapsingHeaderAlpha"
-    )
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(height)
-            .clipToBounds(),
-        contentAlignment = Alignment.BottomStart
-    ) {
-        Text(
-            groupTitle(groupKey),
-            fontSize = AppText.Primary,
-            lineHeight = AppText.PrimaryLine,
-            fontWeight = FontWeight.Medium,
-            color = AppColor.colors.text1.copy(alpha = alpha),
-            modifier = Modifier.padding(start = AppSize.pageMargin, bottom = 6.dp)
-        )
-    }
-}
-
-/**
- * 分组的表头：年 / 月 / 日。
- *
- * 两件事很容易做错：
- *  - 捏合时整个网格是**整张画布缩放**的，表头会跟着变大变小。这里用 `1/scale` 反向抵消，
- *    让字号在捏合过程中保持固定。
- *  - 列数变化会让分组粒度变化（5 列上下是月/日，16 列是年）。旧表头在换档前先淡出、
- *    换档后淡入，避免硬闪。
- */
-/**
- * 分组标题。
- *
- * 合并 / 分裂时它是"接上去的那一半"：旧标题先收（[CollapsingHeader]），
- * 新标题隔一小会儿再从 0 高度 + 全透明长到自然高度 ——
- * 于是组间距是"先收窄、再撑开"，而不是一帧跳过去。
- *
- * [animateEnter] 只在分组粒度刚变的那一帧为 true，滚动中新出现的标题直接按到位显示，
- * 否则每滚一屏都要看一遍标题淡入。
- */
 @Composable
 private fun GroupHeader(
     key: String,
     count: Int,
     scale: Float,
-    animateEnter: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val safe = if (scale <= 0.01f) 1f else scale
-    var shown by remember { mutableStateOf(!animateEnter) }
-    LaunchedEffect(Unit) {
-        if (animateEnter) {
-            // 等旧标题收得差不多了再长出来，两个动作才分得开
-            delay(EXPAND_DELAY_MS)
-            shown = true
-        }
-    }
-    val enter by animateFloatAsState(
-        targetValue = if (shown) 1f else 0f,
-        animationSpec = tween(durationMillis = EXPAND_MS, easing = FastOutSlowInEasing),
-        label = "headerEnter"
-    )
     Box(
-        Modifier
+        modifier = modifier
             .fillMaxWidth()
-            // 高度从 0 长到自然高度：组间距就是这么"撑开"的
-            .height(HEADER_HEIGHT * enter)
-            .clipToBounds(),
+            .height(HEADER_HEIGHT),
         contentAlignment = Alignment.BottomStart
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer {
-                    scaleX = 1f / safe
-                    scaleY = 1f / safe
-                    alpha = enter
-                    // 锚在左侧居中：字变"大"时向右长，不会把左边距顶歪
-                    transformOrigin = TransformOrigin(0f, 0.5f)
-                }
-                // 网格左右已直接贴边铺满，此处直接用 pageMargin（16dp）与顶栏返回图标对齐
-                .padding(start = AppSize.pageMargin, end = AppSize.pageMargin, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                groupTitle(key),
-                fontSize = AppText.Primary,
-                lineHeight = AppText.PrimaryLine,
-                fontWeight = FontWeight.Medium,
-                color = AppColor.colors.text1
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                "$count 张",
-                style = AppTnum.secondary,
-                color = AppColor.colors.text3
-            )
-        }
+        GroupHeaderRow(title = groupTitle(key), count = count, scale = scale)
+    }
+}
+
+@Composable
+private fun GroupHeaderRow(
+    title: String,
+    count: Int,
+    scale: Float
+) {
+    val safe = if (scale <= 0.01f) 1f else scale
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(HEADER_HEIGHT)
+            .graphicsLayer {
+                scaleX = 1f / safe
+                scaleY = 1f / safe
+                transformOrigin = TransformOrigin(0f, 0.5f)
+            }
+            .padding(start = AppSize.pageMargin, end = AppSize.pageMargin, bottom = 6.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        Text(
+            title,
+            fontSize = AppText.Primary,
+            lineHeight = AppText.PrimaryLine,
+            fontWeight = FontWeight.Medium,
+            color = AppColor.colors.text1
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            "$count 张",
+            style = AppTnum.secondary,
+            color = AppColor.colors.text3
+        )
     }
 }
 
@@ -932,38 +1111,38 @@ private fun groupTitle(key: String): String {
     return "${y}年${m}月"
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PhotoCell(
-    item: PhotoItem,
-    /** 这一档的缩略图像素（由列数决定，见 [thumbPx]） */
+internal fun MediaGridTile(
+    path: String,
+    contentDescription: String?,
     thumbPx: Int,
     modifier: Modifier = Modifier,
-    selectionMode: Boolean,
-    /** 格子太小（16 列）时不画右上角标签 */
+    isVideo: Boolean = false,
+    durationMs: Long = 0L,
+    isMotionPhoto: Boolean = false,
+    hasGps: Boolean = false,
     showTags: Boolean = true,
-    selected: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onToggle: () -> Unit
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onClick: () -> Unit
 ) {
-    val bmp = rememberImage(item.path, thumbPx)
-    val imgVer = ImageLoader.versionOf(item.path)
+    val bmp = rememberImage(path, thumbPx)
+    val imgVer = ImageLoader.versionOf(path)
     // 详情页保存旋转后（EXIF 写入或本机兜底）依赖 imgVer 立即更新缩略图方向
     val ctx = LocalContext.current
-    val rotation = remember(item.path, imgVer) { PhotoRotation.of(ctx, item.path) }
+    val rotation = remember(path, imgVer) { PhotoRotation.of(ctx, path) }
 
     Box(
         modifier = modifier
             .aspectRatio(1f)
             // 缩略图不做圆角：照片本身就该是方的，圆角会在密排时切掉四个角
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .clickable(onClick = onClick)
     ) {
         if (bmp != null) {
             Image(
                 bitmap = bmp,
-                contentDescription = item.name,
+                contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
@@ -973,7 +1152,7 @@ private fun PhotoCell(
         }
 
         // 视频：左下角直接放矢量播放角标 + 时长（无背景色，带柔和阴影防白底看不清）
-        if (item.isVideo && showTags) {
+        if (isVideo && showTags) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -995,9 +1174,9 @@ private fun PhotoCell(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                if (item.durationMs > 0) {
+                if (durationMs > 0) {
                     Text(
-                        formatDuration(item.durationMs),
+                        formatDuration(durationMs),
                         fontSize = 11.sp,
                         lineHeight = 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -1016,7 +1195,7 @@ private fun PhotoCell(
         }
 
         // 动态照片：左下角直接放矢量动态角标（无背景色，带柔和阴影）
-        if (!item.isVideo && item.isMotionPhoto && showTags) {
+        if (!isVideo && isMotionPhoto && showTags) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -1039,7 +1218,7 @@ private fun PhotoCell(
         }
 
         // 右上角 GPS 矢量角标（弱化辅助标识：尺寸略小、透明度更柔和，不喧宾夺主）
-        if (item.hasGps && !selectionMode && showTags) {
+        if (hasGps && !selectionMode && showTags) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)

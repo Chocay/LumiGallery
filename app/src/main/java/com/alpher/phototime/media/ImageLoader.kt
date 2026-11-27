@@ -225,9 +225,21 @@ object ImageLoader {
         }
     }
 
-    /** 同步取内存里的那一张；没有就返回 null。给 UI 首帧用 */
-    fun peek(path: String, targetPx: Int): ImageBitmap? =
-        poolFor(targetPx).get(keyOf(path, targetPx))
+    /** 同步取内存里的那一张；同档未命中时按相邻缩略图档位兜底，避免换列瞬间闪灰块 */
+    fun peek(path: String, targetPx: Int): ImageBitmap? {
+        val pool = poolFor(targetPx)
+        pool.get(keyOf(path, targetPx))?.let { return it }
+        if (targetPx > THUMB_PX) return null
+        // 优先取更大的清晰档（>= targetPx 且最接近），没有再取小于 targetPx 的最大已缓存档
+        for (i in THUMB_BUCKETS.indices.reversed()) {
+            val b = THUMB_BUCKETS[i]
+            if (b >= targetPx) pool.get(keyOf(path, b))?.let { return it }
+        }
+        for (b in THUMB_BUCKETS) {
+            if (b < targetPx) pool.get(keyOf(path, b))?.let { return it }
+        }
+        return null
+    }
 
     suspend fun load(path: String, targetPx: Int): ImageBitmap? = withContext(Dispatchers.IO) {
         val key = keyOf(path, targetPx)

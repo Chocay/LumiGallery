@@ -2707,15 +2707,18 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     // ---------------------------------------------------------------- 选择 / 方案
 
-    fun setPlanFor(paths: Set<String>, plan: TimePlan) {
+    /** 将时间修改计划写入 [photos] 并立即把最新的 [PhotoItem] 列表交给 [runApply]（避免读取重组前的旧列表快照） */
+    fun applyTimePlan(paths: Set<String>, plan: TimePlan) {
+        val updated = ArrayList<PhotoItem>(paths.size)
         for (i in photos.indices) {
-            if (photos[i].path in paths) photos[i] = photos[i].copy(plan = plan)
+            val p = photos[i]
+            if (p.path in paths) {
+                val np = p.copy(plan = plan)
+                photos[i] = np
+                updated.add(np)
+            }
         }
-    }
-
-    fun patchPlan(path: String, plan: TimePlan) {
-        val idx = photos.indexOfFirst { it.path == path }
-        if (idx >= 0) photos[idx] = photos[idx].copy(plan = plan)
+        if (updated.isNotEmpty()) runApply(updated)
     }
 
     // 有权限后自动建一次索引，打开就能看到相册
@@ -3831,10 +3834,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 if (nShot == null && nModify == null && !nFollow && !nGuess) {
                     toast("时间为空，未做修改")
                 } else {
-                    patchPlan(item.path, TimeResolver.planOf(nShot, nModify, nFollow, nGuess))
-                    photos.firstOrNull { it.path == item.path }?.let { fresh ->
-                        runApply(listOf(fresh))
-                    }
+                    applyTimePlan(setOf(item.path), TimeResolver.planOf(nShot, nModify, nFollow, nGuess))
                 }
             }
         )
@@ -3868,9 +3868,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         toast("没有可应用的目标照片")
                     } else {
                         val paths = scopeNow.mapTo(HashSet()) { it.path }
-                        setPlanFor(paths, TimeResolver.planOf(shot, modify, followShot, useGuess))
-                        // 重新取一遍列表对象，否则 runApply 拿到的是改 plan 之前的快照
-                        runApply(scopeItems())
+                        applyTimePlan(paths, TimeResolver.planOf(shot, modify, followShot, useGuess))
                     }
                 }
             }

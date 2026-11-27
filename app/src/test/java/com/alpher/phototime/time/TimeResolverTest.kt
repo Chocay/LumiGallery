@@ -232,8 +232,65 @@ class TimeResolverTest {
     @Test
     fun guess_without_inference_writes_nothing_for_shot() {
         val plan = TimeResolver.planOf(null, null, shotFollowsGuess = true)
-        val r = TimeResolver.resolve(item(guess = null), 0, followShot = false)
+        val r = TimeResolver.resolve(item(guess = null, plan = plan), 0, followShot = false)
         assertNull(r.shot)
         assertFalse(r.hasWork)
+    }
+
+    @Test
+    fun batch_mixed_missing_and_unchanged_photos_never_block_other_photos() {
+        val tGuess = LocalDateTime.of(2026, 11, 27, 10, 0, 0)
+        val tOther = LocalDateTime.of(2026, 11, 27, 15, 30, 0)
+        val plan = TimeResolver.planOf(shot = null, modify = null, modifyFollowsShot = true, shotFollowsGuess = true)
+
+        val noGuessNoExif = item(guess = null, exif = null, plan = plan)
+        val alreadyAligned = item(guess = tGuess, exif = tGuess, plan = plan).copy(mediaModify = tGuess)
+        val needsWrite = item(guess = tOther, exif = null, plan = plan)
+
+        val batch = listOf(noGuessNoExif, alreadyAligned, needsWrite)
+        val actionable = batch.mapNotNull { p ->
+            val t = TimeResolver.resolve(p, 0L, followShot = false)
+            if (!t.hasWork) return@mapNotNull null
+            val step = WriteDecider.decide(p, t, gpsProvided = false)
+            if (step.skipEntirely) null else (p to t)
+        }
+        assertEquals(1, actionable.size)
+        assertEquals(tOther, actionable[0].second.shot)
+        assertEquals(tOther, actionable[0].second.modify)
+    }
+
+    @Test
+    fun batch_only_modify_only_shot_and_both_preserve_unrelated_fields() {
+        val fixedShot = LocalDateTime.of(2025, 1, 1, 9, 0, 0)
+        val fixedModify = LocalDateTime.of(2025, 1, 2, 18, 0, 0)
+        val origExif = LocalDateTime.of(2024, 6, 1, 12, 0, 0)
+        val origMod = LocalDateTime.of(2026, 11, 20, 21, 0, 0)
+
+        // 1) 仅批量设置拍摄时间：修改时间应保留原值（restoreMtime）
+        val onlyShotPlan = TimeResolver.planOf(shot = fixedShot, modify = null)
+        val p1 = item(exif = origExif, plan = onlyShotPlan).copy(mediaModify = origMod)
+        val t1 = TimeResolver.resolve(p1, 0L, followShot = false)
+        val d1 = WriteDecider.decide(p1, t1, gpsProvided = false)
+        assertTrue(d1.writeExif)
+        assertNull(d1.targetMtime)
+        assertTrue(d1.restoreMtime)
+
+        // 2) 仅批量设置修改时间：不触碰 EXIF
+        val onlyModPlan = TimeResolver.planOf(shot = null, modify = fixedModify)
+        val p2 = item(exif = origExif, plan = onlyModPlan).copy(mediaModify = origMod)
+        val t2 = TimeResolver.resolve(p2, 0L, followShot = false)
+        val d2 = WriteDecider.decide(p2, t2, gpsProvided = false)
+        assertFalse(d2.writeExif)
+        assertEquals(fixedModify, d2.targetMtime)
+        assertFalse(d2.skipEntirely)
+
+        // 3) 同时批量设置拍摄时间与修改时间
+        val bothPlan = TimeResolver.planOf(shot = fixedShot, modify = fixedModify)
+        val p3 = item(exif = origExif, plan = bothPlan).copy(mediaModify = origMod)
+        val t3 = TimeResolver.resolve(p3, 0L, followShot = false)
+        val d3 = WriteDecider.decide(p3, t3, gpsProvided = false)
+        assertTrue(d3.writeExif)
+        assertEquals(fixedModify, d3.targetMtime)
+        assertFalse(d3.restoreMtime)
     }
 }

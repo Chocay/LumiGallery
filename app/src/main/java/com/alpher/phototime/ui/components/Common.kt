@@ -960,12 +960,8 @@ fun TimeEditorDialog(
     val showShot = field != TimePart.MODIFY
     val showModify = field != TimePart.SHOT
 
-    var shotExpanded by remember(field, isBatch) {
-        mutableStateOf(!isBatch && field == TimePart.SHOT)
-    }
-    var modifyExpanded by remember(field, isBatch) {
-        mutableStateOf(!isBatch && field == TimePart.MODIFY)
-    }
+    var shotExpanded by remember(field, isBatch) { mutableStateOf(false) }
+    var modifyExpanded by remember(field, isBatch) { mutableStateOf(false) }
 
     val shotModeDynamic = isBatch && useGuess
     val modifyModeDynamic = isBatch && followShot
@@ -1067,7 +1063,7 @@ fun TimeEditorDialog(
                     isError = shotInvalid,
                     errorText = if (shotInvalid) "时间格式或日期无效，请输入 YYYY-MM-DD HH:MM:SS" else null,
                     softWarningText = if (!shotInvalid && !warning.isNullOrBlank()) warning else null,
-                    infoNoticeText = if (!useGuess && !guessNote.isNullOrBlank()) guessNote else null,
+                    infoNoticeText = if (!isBatch) "部分相册以拍摄时间作为照片排序的时间线" else null,
                     pickerExpanded = shotExpanded,
                     onToggleExpanded = {
                         val next = !shotExpanded
@@ -1114,7 +1110,7 @@ fun TimeEditorDialog(
                     softWarningText = if (!modifyInvalid && isModifyEarlier) {
                         "修改时间早于拍摄时间，请检查后无误再提交。"
                     } else null,
-                    infoNoticeText = "部分相册以修改时间作为照片排序的时间线",
+                    infoNoticeText = if (!isBatch) "部分相册以修改时间作为照片排序的时间线" else null,
                     pickerExpanded = modifyExpanded,
                     onToggleExpanded = {
                         val next = !modifyExpanded

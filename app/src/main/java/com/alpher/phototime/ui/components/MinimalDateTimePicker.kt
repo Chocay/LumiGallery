@@ -238,18 +238,12 @@ private enum class PickerTab { CALENDAR, TIME }
 
 private data class QuickTimePreset(val label: String, val hour: Int, val minute: Int, val second: Int)
 
-private val PRESETS_HMS = listOf(
-    QuickTimePreset("00:00:00", 0, 0, 0),
-    QuickTimePreset("09:00:00", 9, 0, 0),
-    QuickTimePreset("12:00:00", 12, 0, 0),
-    QuickTimePreset("23:59:59", 23, 59, 59)
-)
-
-private val PRESETS_HM = listOf(
+private val PRESETS_TIME = listOf(
     QuickTimePreset("00:00", 0, 0, 0),
-    QuickTimePreset("09:00", 9, 0, 0),
+    QuickTimePreset("08:00", 8, 0, 0),
     QuickTimePreset("12:00", 12, 0, 0),
-    QuickTimePreset("23:59", 23, 59, 0)
+    QuickTimePreset("16:00", 16, 0, 0),
+    QuickTimePreset("20:00", 20, 0, 0)
 )
 
 private val PICKER_PANEL_HEIGHT = 292.dp
@@ -263,7 +257,7 @@ private val WHEEL_STAGE_HEIGHT = 210.dp
 fun MinimalDateTimePicker(
     initialDateTime: LocalDateTime,
     modifier: Modifier = Modifier,
-    initialExpanded: Boolean = true,
+    initialExpanded: Boolean = false,
     enableSeconds: Boolean = true,
     enableSmartPaste: Boolean = true,
     quickAction: DateTimeQuickAction? = null,
@@ -370,7 +364,7 @@ fun MinimalDateTimePickerSheet(
     visible: Boolean,
     title: String = "设置修改时间",
     initialDateTime: LocalDateTime,
-    initialExpanded: Boolean = true,
+    initialExpanded: Boolean = false,
     enableSeconds: Boolean = true,
     enableSmartPaste: Boolean = true,
     quickAction: DateTimeQuickAction? = null,
@@ -486,7 +480,7 @@ internal fun DateTimePickerField(
                     enabled = enabled,
                     singleLine = true,
                     textStyle = AppTnum.primary.copy(
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.3).sp,
                         color = when {
                             enabled -> colors.text1
@@ -565,50 +559,24 @@ internal fun DateTimePickerField(
             }
         }
 
-        // ---- 2. 辅助按钮选中联动说明小字 ----
-        AnimatedVisibility(
-            visible = quickActionSelected && quickAction != null && quickAction.explanation.isNotBlank(),
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            if (quickAction != null) {
-                Row(
-                    verticalAlignment = Alignment.Top,
-                    modifier = Modifier.padding(top = 7.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Info,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .size(14.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = quickAction.explanation,
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
-                        color = colors.text3
-                    )
-                }
-            }
-        }
-
-        if (!infoNoticeText.isNullOrBlank()) {
+        // ---- 2. 输入框下方联动说明（选中辅助按钮后替换默认说明文案）----
+        val showQuickExplanation =
+            quickActionSelected && quickAction != null && quickAction.explanation.isNotBlank()
+        val belowNoticeText = if (showQuickExplanation) quickAction!!.explanation else infoNoticeText
+        if (!belowNoticeText.isNullOrBlank()) {
             Spacer(Modifier.height(7.dp))
             Row(verticalAlignment = Alignment.Top) {
                 Icon(
                     imageVector = Icons.Outlined.Info,
                     contentDescription = null,
-                    tint = colors.text3,
+                    tint = if (showQuickExplanation) colors.primary else colors.text3,
                     modifier = Modifier
                         .padding(top = 2.dp)
                         .size(14.dp)
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = infoNoticeText,
+                    text = belowNoticeText,
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
                     color = colors.text3
@@ -721,7 +689,8 @@ private fun QuickActionButton(
 
     val bg = when {
         !enabled -> colors.surfacePressed
-        selected -> colors.primarySoftBg
+        selected && pressed -> colors.primary.copy(alpha = 0.88f)
+        selected -> colors.primary
         pressed -> colors.surfacePressed
         else -> colors.surfaceCard
     }
@@ -732,6 +701,7 @@ private fun QuickActionButton(
     }
     val fg = when {
         !enabled -> colors.text4
+        selected -> Color.White
         else -> colors.primary
     }
 
@@ -754,7 +724,7 @@ private fun QuickActionButton(
             text = label,
             fontSize = AppText.Secondary,
             lineHeight = AppText.SecondaryLine,
-            fontWeight = FontWeight.Medium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = fg,
             maxLines = 1,
             softWrap = false
@@ -1055,7 +1025,7 @@ private fun TimeWheelView(
     val colors = AppColor.colors
     val latestDt by rememberUpdatedState(dateTime)
     val latestOnUpdate by rememberUpdatedState(onUpdateTime)
-    val presets = if (enableSeconds) PRESETS_HMS else PRESETS_HM
+    val presets = PRESETS_TIME
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -1068,10 +1038,10 @@ private fun TimeWheelView(
                 .height(20.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            WheelColumnHeader("时 (00–23)", Modifier.weight(1f))
-            WheelColumnHeader("分 (00–59)", Modifier.weight(1f))
+            WheelColumnHeader("时", Modifier.weight(1f))
+            WheelColumnHeader("分", Modifier.weight(1f))
             if (enableSeconds) {
-                WheelColumnHeader("秒 (00–59)", Modifier.weight(1f))
+                WheelColumnHeader("秒", Modifier.weight(1f))
             }
         }
 
@@ -1149,7 +1119,7 @@ private fun TimeWheelView(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(28.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             presets.forEach { preset ->
                 val isSelected = dateTime.hour == preset.hour &&

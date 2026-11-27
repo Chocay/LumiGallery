@@ -137,6 +137,15 @@ object Applier {
                     val r = FileTimeSetter.set(f, step.targetMtime.toEpochMillis())
                     if (!r.ok) warns.add("文件修改时间未能修改")
                 } else if (step.restoreMtime) {
+                    // Android 11+ ModernMediaScanner 若发现 mtime 与文件大小均未变会直接跳过 EXIF 重扫；
+                    // 因此必须在把 mtime 恢复成 originalMtime 之前，先趁 mtime 处于「刚写入」的不同秒数强制扫一遍，
+                    // 确保 MediaStore.DATE_TAKEN 更新为新拍摄时间，再还原文件 mtime。
+                    if (step.updateTaken) {
+                        if (f.lastModified() / 1000L == originalMtime / 1000L) {
+                            FileTimeSetter.set(f, originalMtime + 2_000L)
+                        }
+                        MediaRefresh.forceScan(appCtx, item.path)
+                    }
                     // 用户没要求改修改时间，但刚才写 EXIF 把它踩了，恢复原值
                     val r = FileTimeSetter.set(f, originalMtime)
                     if (!r.ok) warns.add("无法恢复原文件修改时间")

@@ -227,6 +227,9 @@ object MediaRefresh {
     private fun nearSeconds(got: Long?, want: Long): Boolean =
         got != null && kotlin.math.abs(got - want) <= 1L
 
+    /** 触发一次同步媒体库扫描（用于写盘后、恢复 mtime 前强制 MediaProvider 重读 EXIF 更新 DATE_TAKEN） */
+    fun forceScan(ctx: Context, path: String): Uri? = scanBlocking(ctx, path)
+
     /** 触发扫描并等待回调，拿到新插入记录的 uri；超时返回 null */
     private fun scanBlocking(ctx: Context, path: String): Uri? {
         // 回调在 binder 线程，用原子引用避免可见性问题

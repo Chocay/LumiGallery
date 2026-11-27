@@ -137,4 +137,30 @@ class GpsSourceLabelTest {
             assertEquals(false, manualOf(it))
         }
     }
+
+    // ------------------------------------------------ 详情页位置卡片「来源」展示
+
+    private fun displayLabelOf(raw: String?) = ShootingParams(gpsSource = raw).gpsDisplaySourceLabel
+
+    @Test
+    fun 相机原生来源非空时原样展示() {
+        assertEquals("GPS", displayLabelOf("GPS"))
+        assertEquals("NETWORK", displayLabelOf("NETWORK"))
+        assertEquals("CELLID", displayLabelOf("CELLID"))
+        assertEquals("GPS", displayLabelOf("ASCII\u0000\u0000\u0000GPS"))
+        assertEquals("NETWORK", displayLabelOf("\u0000\u0000\u0000NETWORK"))
+        assertEquals("CellId", displayLabelOf("  CellId  "))
+        assertEquals("Fused", displayLabelOf("Fused"))
+    }
+
+    @Test
+    fun 详情页来源为空时不显示且推算手动仍用中文() {
+        assertNull(displayLabelOf(null))
+        assertNull(displayLabelOf(""))
+        assertNull(displayLabelOf("   "))
+        assertNull(displayLabelOf("\u0000\u0000\u0000"))
+        assertNull(displayLabelOf("ASCII\u0000\u0000\u0000"))
+        assertEquals("停留簇共享", displayLabelOf("INFERRED_STAY"))
+        assertEquals("手动选点", displayLabelOf("MANUAL_PICK"))
+    }
 }

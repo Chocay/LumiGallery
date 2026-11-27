@@ -1702,7 +1702,7 @@ private fun LocationCard(
             }
             if (known) {
                 Spacer(Modifier.height(10.dp))
-                val sourceLabel = p.gpsSourceLabel
+                val sourceLabel = p.gpsDisplaySourceLabel
                 val altLabel = ParamsFormat.altitudeDisplay(p.altitude)?.takeIf { it != "—" } ?: "-"
                 val gapPx = with(LocalDensity.current) { (if (sourceLabel != null) 10.dp else 16.dp).roundToPx() }
                 Layout(

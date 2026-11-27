@@ -185,6 +185,10 @@ data class PickState(
     val current: GeoPoint?,
     val auto: GeoPoint?,
     val hint: GeoPoint? = null,
+    /** 修改位置模式：像「拍摄位置」一样支持「显示/隐藏周边」及前后邻近位置步进器 */
+    val isModify: Boolean = false,
+    /** 修改位置时拍摄时间前后邻近带坐标照片列表 */
+    val nearby: List<GpsEvidence.RefPoint> = emptyList(),
     val onPoint: (GeoPoint) -> Unit,
     val onReset: () -> Unit,
     val onConfirm: () -> Unit
@@ -377,12 +381,22 @@ fun MapStage(
     }
 
     var hideRefs by rememberSaveable { mutableStateOf(false) }
-    /** 「拍摄位置」模式是否叠加显示该照片前后邻近的照片，所有照片共享这一份状态 */
+    /** 「拍摄位置」与「修改位置」共用是否叠加显示前后邻近照片开关（通过 SharedPreferences 实时联动） */
     var showNearby by remember { mutableStateOf(prefs.getBoolean(KEY_SHOW_NEARBY, false)) }
-    val pinPrevShowNearby = remember(pin?.path) { BooleanArray(1) { showNearby } }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+            if (key == KEY_SHOW_NEARBY) {
+                val v = sp.getBoolean(KEY_SHOW_NEARBY, false)
+                if (showNearby != v) showNearby = v
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val pinPrevShowNearby = remember(pin?.path, picking?.photoPath) { BooleanArray(1) { showNearby } }
     val pinCamReady = remember(pin?.path) { BooleanArray(1) { false } }
     val pickCamReady = remember(evidence?.targetKey, picking?.name) { BooleanArray(1) { false } }
-    val pinPrevRawCount = remember(pin?.path) { IntArray(1) { 0 } }
+    val pinPrevRawCount = remember(pin?.path, picking?.photoPath) { IntArray(1) { 0 } }
     // marker → 照片路径。高德 Marker 没有可靠的扩展字段，用 identity map 记最稳：
     // 键是 addMarker 返回的那个对象本身，不依赖 equals 实现。
     val markerKeys = remember { IdentityHashMap<Marker, String>() }
@@ -452,8 +466,9 @@ fun MapStage(
     val contextRefClusters = remember(evidence, clusterCellMeters) {
         clusterRefs(evidence?.contextRefs ?: emptyList(), cellMeters = clusterCellMeters)
     }
-    val pinNearbyClusters = remember(pin?.nearby, clusterCellMeters) {
-        clusterRefs(pin?.nearby ?: emptyList(), cellMeters = clusterCellMeters)
+    val nearbyRefs = pin?.nearby ?: picking?.nearby ?: emptyList()
+    val pinNearbyClusters = remember(nearbyRefs, clusterCellMeters) {
+        clusterRefs(nearbyRefs, cellMeters = clusterCellMeters)
     }
     // 上一次画图时的「指纹」。缩略图到齐后增量更新卡片，切页或模式变化才完整重画。
     var drawnKey by remember { mutableStateOf<String?>(null) }
@@ -725,7 +740,7 @@ fun MapStage(
         overlayDrawTick++
     }
 
-    LaunchedEffect(overlayReady, hideRefs) {
+    LaunchedEffect(overlayReady, hideRefs, showNearby) {
         latestMap[0]?.let { syncOverlayProjection(it) }
     }
 
@@ -762,6 +777,9 @@ fun MapStage(
         if (inf != null && inf.wgs == c) {
             pinBubbleTitle = inf.title
             pinBubbleSnippet = inf.snippet
+        } else if (picking?.isModify == true && picking.auto == c) {
+            pinBubbleTitle = "当前位置"
+            pinBubbleSnippet = Geo.format(c)
         } else {
             pinBubbleTitle = "手动位置"
             pinBubbleSnippet = Geo.format(c)
@@ -781,7 +799,8 @@ fun MapStage(
         evidence?.contextRefs?.size,
         pin?.path,
         pin?.nearby?.size,
-        picking?.photoPath
+        picking?.photoPath,
+        picking?.nearby?.size
     ) {
         val ev = evidence
         val keys = buildList {
@@ -796,6 +815,7 @@ fun MapStage(
             }
             pin?.path?.let { add(it) }
             pin?.nearby?.forEach { add(it.key) }
+            picking?.nearby?.forEach { add(it.key) }
         }.distinct()
         if (keys.isEmpty()) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
@@ -904,7 +924,7 @@ fun MapStage(
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     val sub = when {
-                        picking != null || evidence != null || pickingMode -> "在地图中点击以选择地点"
+                        picking != null || evidence != null || pickingMode -> "在地图上选择照片的位置"
                         dots != null -> "点击地图标记可查看对应时段"
                         !trail.none() -> trail?.title?.takeIf { it.isNotBlank() } ?: "点击停留点可查看照片"
                         pin != null -> pinPlaceName
@@ -929,7 +949,7 @@ fun MapStage(
                         color = if (hideRefs) appColors.primary else appColors.text2,
                         onClick = { hideRefs = !hideRefs }
                     )
-                } else if (pin != null && (pin.nearby.isNotEmpty() || onNearbyMaxChange != null)) {
+                } else if ((pin != null || picking?.isModify == true) && (nearbyRefs.isNotEmpty() || onNearbyMaxChange != null)) {
                     AppTopBarTextAction(
                         text = if (showNearby) "隐藏周边" else "显示周边",
                         color = if (showNearby) appColors.primary else appColors.text2,
@@ -1090,7 +1110,7 @@ fun MapStage(
                             // 是为了缩略图异步回来后能重画一次，同时不打断用户的平移缩放。
                             val structureKey = buildString {
                                 append(pin?.label ?: "-").append('|')
-                                append(pin?.nearby?.size ?: 0).append('|')
+                                append(nearbyRefs.size).append('|')
                                 append(if (showNearby) "nb" else "solo").append('|')
                                 append(dots?.size ?: -1).append('|')
                                 append(trail?.photos?.size ?: -1).append('|')
@@ -1162,7 +1182,7 @@ fun MapStage(
                                 val desired = ArrayList<DesiredClusterMarker>()
                                 when {
                                     !trail.none() || !dots.isNullOrEmpty() -> Unit
-                                    picking != null || (evidence != null && !evidence.isEmpty) -> {
+                                    picking?.isModify != true && (picking != null || (evidence != null && !evidence.isEmpty)) -> {
                                         if (!hideRefs) {
                                             contextRefClusters.forEachIndexed { idx, cl ->
                                                 val pos = llPt(cl.wgs)
@@ -1273,7 +1293,7 @@ fun MapStage(
                                         }
                                     }
                                     else -> {
-                                        if (showNearby && pin != null && pinNearbyClusters.isNotEmpty()) {
+                                        if (showNearby && (pin != null || picking?.isModify == true) && pinNearbyClusters.isNotEmpty()) {
                                             pinNearbyClusters.forEachIndexed { idx, cl ->
                                                 val pos = llPt(cl.wgs)
                                                 val first = cl.refs.first()
@@ -2301,16 +2321,28 @@ fun MapStage(
                                                 overlayTrackColorArgb = tColor.toArgb()
                                             }
                                             // 外围参考图与核心参考图照常纳入视野计算，标记本身交给 syncClusterMarkersInPlace 增量渲染
-                                            val hasPrimaryFocus = ev.corridor != null || refClusters.isNotEmpty() || drawAt != null
+                                            val modifyMode = picking?.isModify == true
+                                            val hasPrimaryFocus = ev.corridor != null || (!modifyMode && refClusters.isNotEmpty()) || drawAt != null
                                             val focusAnchorWgs: GeoPoint? = drawAt ?: ev.refs.firstOrNull()?.wgs
-                                            contextRefClusters.forEach { cl ->
-                                                val pos = ll(cl.wgs)
-                                                val withinLocalView = focusAnchorWgs == null ||
-                                                    Geo.distanceMeters(focusAnchorWgs, cl.wgs) <= 5_000.0
-                                                if (!hasPrimaryFocus && withinLocalView) b.include(pos)
-                                            }
-                                            refClusters.forEach { cl ->
-                                                b.include(ll(cl.wgs))
+                                            if (modifyMode) {
+                                                if (showNearby && pinNearbyClusters.isNotEmpty()) {
+                                                    pinNearbyClusters.forEach { cl ->
+                                                        val pos = ll(cl.wgs)
+                                                        val withinLocalView = focusAnchorWgs == null ||
+                                                            Geo.distanceMeters(focusAnchorWgs, cl.wgs) <= 5_000.0
+                                                        if (withinLocalView) b.include(pos)
+                                                    }
+                                                }
+                                            } else {
+                                                contextRefClusters.forEach { cl ->
+                                                    val pos = ll(cl.wgs)
+                                                    val withinLocalView = focusAnchorWgs == null ||
+                                                        Geo.distanceMeters(focusAnchorWgs, cl.wgs) <= 5_000.0
+                                                    if (!hasPrimaryFocus && withinLocalView) b.include(pos)
+                                                }
+                                                refClusters.forEach { cl ->
+                                                    b.include(ll(cl.wgs))
+                                                }
                                             }
                                             // 选择位置模式下，用户点出来/拖出来的位置优先于自动推断值；
                                             // 没有参考照片但用户点了，也要能把针画出来
@@ -2323,7 +2355,11 @@ fun MapStage(
                                                 // 缩略图只留给参考照片 —— 它们才是判断依据。
                                                 // 目标定位针：视觉由 Compose MapTeardropPin 在 Layer 3 统一渲染，AMap 保留针尖底端 (0.5, 1.0) 对齐的透明拖拽与点击热区
                                                 val pinIcon = transparentRectIcon(redPinWPx, redPinHPx)
-                                                val bubbleTitle = if (inf != null && inf.wgs == drawAt) inf.title else "手动位置"
+                                                val bubbleTitle = when {
+                                                    inf != null && inf.wgs == drawAt -> inf.title
+                                                    modifyMode && picking?.auto == drawAt -> "当前位置"
+                                                    else -> "手动位置"
+                                                }
                                                 val bubbleSnippet = if (inf != null && inf.wgs == drawAt) inf.snippet else Geo.format(drawAt)
                                                 val mOpts = MarkerOptions()
                                                     .position(pos)
@@ -2369,9 +2405,23 @@ fun MapStage(
                                                 }
                                             }
                                             syncClusterMarkersInPlace(animateTransition = false)
-                                            // 参考点常常挤在一小片（同一地点几十张），
-                                            // 直接 fit 会被 SDK 顶到最大级别 —— 交给 fitOrZoom 判断
-                                            if (!restored && !pickCamReady[0]) {
+                                            if (modifyMode) {
+                                                syncNearbyCameraForMap(
+                                                    map = map,
+                                                    boundsBuilder = b,
+                                                    target = target,
+                                                    anchorWgs = focusAnchorWgs ?: start,
+                                                    showNearby = showNearby,
+                                                    rawNearbyCount = nearbyRefs.size,
+                                                    nearbyClusters = pinNearbyClusters,
+                                                    restored = restored,
+                                                    camReady = pickCamReady,
+                                                    prevShowNearby = pinPrevShowNearby,
+                                                    prevRawCount = pinPrevRawCount
+                                                )
+                                            } else if (!restored && !pickCamReady[0]) {
+                                                // 参考点常常挤在一小片（同一地点几十张），
+                                                // 直接 fit 会被 SDK 顶到最大级别 —— 交给 fitOrZoom 判断
                                                 pickCamReady[0] = true
                                                 fitOrZoom(map, b, target)
                                             }
@@ -2464,33 +2514,19 @@ fun MapStage(
                                             val m = map.addMarker(pinOpts)
                                             if (pickingMode) markerObj = m
                                             if (useComposePin) pinGeoRef[0] = target
-                                            val rawNearbyCount = pin?.nearby?.size ?: 0
-                                            val turnedOnNearby = showNearby && !pinPrevShowNearby[0]
-                                            val grewNearby = showNearby && rawNearbyCount > pinPrevRawCount[0]
-                                            pinPrevShowNearby[0] = showNearby
-                                            pinPrevRawCount[0] = if (showNearby) rawNearbyCount else 0
-                                            if (!restored && !pinCamReady[0]) {
-                                                pinCamReady[0] = true
-                                                if (showNearby && pinNearbyClusters.isNotEmpty()) {
-                                                    fitOrZoom(map, b, target)
-                                                } else {
-                                                    map.moveCamera(
-                                                        CameraUpdateFactory.newLatLngZoom(target, 16f)
-                                                    )
-                                                }
-                                            } else if ((turnedOnNearby || grewNearby) && pinNearbyClusters.isNotEmpty()) {
-                                                val visible = runCatching {
-                                                    map.projection?.visibleRegion?.latLngBounds
-                                                }.getOrNull()
-                                                val needsExpand = visible == null || pinNearbyClusters.any { cl ->
-                                                    if (Geo.distanceMeters(start, cl.wgs) > 5_000.0) return@any false
-                                                    val gc = Geo.wgs84ToGcj02(cl.wgs)
-                                                    !visible.contains(LatLng(gc.lat, gc.lon))
-                                                }
-                                                if (needsExpand) {
-                                                    fitOrZoom(map, b, target, animate = true)
-                                                }
-                                            }
+                                            syncNearbyCameraForMap(
+                                                map = map,
+                                                boundsBuilder = b,
+                                                target = target,
+                                                anchorWgs = start,
+                                                showNearby = showNearby,
+                                                rawNearbyCount = nearbyRefs.size,
+                                                nearbyClusters = pinNearbyClusters,
+                                                restored = restored,
+                                                camReady = pinCamReady,
+                                                prevShowNearby = pinPrevShowNearby,
+                                                prevRawCount = pinPrevRawCount
+                                            )
                                             syncClusterCellForMap()
                                             syncOverlayProjection(map)
                                         }
@@ -2868,6 +2904,7 @@ fun MapStage(
             }
         } else if (picking != null || (evidence != null && !evidence.isEmpty)) {
             val ev = evidence ?: emptyEvidence(picking?.name)
+            val modifyMode = picking?.isModify == true
             Surface(
                 color = appColors.surfaceChrome,
                 modifier = Modifier.fillMaxWidth()
@@ -2911,19 +2948,30 @@ fun MapStage(
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                                 Spacer(Modifier.height(2.dp))
-                                Text(
-                                    if (ev.contextRefs.isNotEmpty()) {
-                                        "核心参考 ${ev.refCount} 张 · 外围 ${contextRefClusters.size} 个位置"
-                                    } else {
-                                        "参考照片 ${ev.refCount} 张"
-                                    },
-                                    style = AppTnum.secondary,
-                                    color = appColors.text2,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                )
+                                if (modifyMode) {
+                                    val coord = picking?.current ?: picking?.auto
+                                    Text(
+                                        coord?.let { Geo.formatHemi(it) } ?: "点击地图或拖动定位针选点",
+                                        style = AppTnum.coord,
+                                        color = appColors.text2,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    Text(
+                                        if (ev.contextRefs.isNotEmpty()) {
+                                            "核心参考 ${ev.refCount} 张 · 外围 ${contextRefClusters.size} 个位置"
+                                        } else {
+                                            "参考照片 ${ev.refCount} 张"
+                                        },
+                                        style = AppTnum.secondary,
+                                        color = appColors.text2,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
+                                }
                             }
-                            if (nearbyMaxTotal != null && onNearbyMaxChange != null) {
+                            if (!modifyMode && nearbyMaxTotal != null && onNearbyMaxChange != null) {
                                 Spacer(Modifier.width(10.dp))
                                 NearbyLimitStepper(
                                     value = nearbyMaxTotal,
@@ -2932,20 +2980,50 @@ fun MapStage(
                             }
                         }
                         Spacer(Modifier.height(6.dp))
-                        Text(
-                            ev.reason,
-                            style = AppTnum.micro,
-                            fontSize = AppText.Micro,
-                            lineHeight = AppText.MicroLine,
-                            color = appColors.text3
-                        )
-                        if (ev.refTruncated) {
-                            Spacer(Modifier.height(2.dp))
+                        if (modifyMode) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    when {
+                                        !showNearby -> "点击显示周边可显示邻近位置照片"
+                                        pinNearbyClusters.isEmpty() -> "拍摄时间前后暂无邻近位置"
+                                        else -> "拍摄时间前后邻近 ${pinNearbyClusters.size} 个位置"
+                                    },
+                                    style = AppTnum.micro,
+                                    fontSize = AppText.Micro,
+                                    lineHeight = AppText.MicroLine,
+                                    color = appColors.text3,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (nearbyMaxTotal != null && onNearbyMaxChange != null) {
+                                    Spacer(Modifier.width(8.dp))
+                                    NearbyLimitStepper(
+                                        value = nearbyMaxTotal,
+                                        onChange = onNearbyMaxChange,
+                                        enabled = showNearby
+                                    )
+                                }
+                            }
+                        } else {
                             Text(
-                                "只显示前 ${ev.refs.size} 张",
+                                ev.reason,
                                 style = AppTnum.micro,
+                                fontSize = AppText.Micro,
+                                lineHeight = AppText.MicroLine,
                                 color = appColors.text3
                             )
+                            if (ev.refTruncated) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    "只显示前 ${ev.refs.size} 张",
+                                    style = AppTnum.micro,
+                                    color = appColors.text3
+                                )
+                            }
                         }
                         if (picking != null) {
                             Spacer(Modifier.height(10.dp))
@@ -3389,6 +3467,44 @@ private fun fitOrZoom(
     }
 }
 
+/** 「拍摄位置」与「修改位置」共用的邻近照片视野调度：首次打开 fit 周边或聚焦 16x，打开周边或步进加多时按需平滑扩帧 */
+private fun syncNearbyCameraForMap(
+    map: AMap,
+    boundsBuilder: LatLngBounds.Builder,
+    target: LatLng,
+    anchorWgs: GeoPoint,
+    showNearby: Boolean,
+    rawNearbyCount: Int,
+    nearbyClusters: List<RefCluster>,
+    restored: Boolean,
+    camReady: BooleanArray,
+    prevShowNearby: BooleanArray,
+    prevRawCount: IntArray
+) {
+    val turnedOnNearby = showNearby && !prevShowNearby[0]
+    val grewNearby = showNearby && rawNearbyCount > prevRawCount[0]
+    prevShowNearby[0] = showNearby
+    prevRawCount[0] = if (showNearby) rawNearbyCount else 0
+    if (!restored && !camReady[0]) {
+        camReady[0] = true
+        if (showNearby && nearbyClusters.isNotEmpty()) {
+            fitOrZoom(map, boundsBuilder, target)
+        } else {
+            map.moveCamera(CameraUpdateFactory.newLatLngZoom(target, 16f))
+        }
+    } else if ((turnedOnNearby || grewNearby) && nearbyClusters.isNotEmpty()) {
+        val visible = runCatching { map.projection?.visibleRegion?.latLngBounds }.getOrNull()
+        val needsExpand = visible == null || nearbyClusters.any { cl ->
+            if (Geo.distanceMeters(anchorWgs, cl.wgs) > 5_000.0) return@any false
+            val gc = Geo.wgs84ToGcj02(cl.wgs)
+            !visible.contains(LatLng(gc.lat, gc.lon))
+        }
+        if (needsExpand) {
+            fitOrZoom(map, boundsBuilder, target, animate = true)
+        }
+    }
+}
+
 /**
  * 上一次在这一页停手时的镜头。
  *
@@ -3653,7 +3769,7 @@ private fun emptyEvidence(name: String?): GpsEvidence.Evidence = GpsEvidence.Evi
     subtitle = "没有可参考的照片",
     sourceLabel = "手动",
     stateLabel = "手动选点",
-    reason = "在地图上点击，或拖动坐标针调整位置",
+    reason = "在地图上点击，或长按坐标针并拖动，以选择位置",
     refs = emptyList(),
     corridor = null,
     inferred = null,

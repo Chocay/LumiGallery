@@ -811,6 +811,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var positionTarget by remember { mutableStateOf<PhotoItem?>(null) }
     /** true = 从详情页长按位置卡片进入「修改位置」；false = 「添加位置」 */
     var positionModifying by remember { mutableStateOf(false) }
+    /** 「修改位置」模式下拍摄时间前后邻近带坐标照片（数量受 pinNearbyMaxTotal 控制） */
+    var positionNearby by remember { mutableStateOf<List<GpsEvidence.RefPoint>>(emptyList()) }
     /** 页面打开时的落点：用户改过的 override > 照片现有坐标 > 算法值 */
     var positionAuto by remember { mutableStateOf<GeoPoint?>(null) }
     /**
@@ -1769,12 +1771,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
         positionTarget = item
         positionModifying = modifyLocation
+        positionNearby = if (modifyLocation) buildPinNearby(item, pinNearbyMaxTotal) else emptyList()
         positionAuto = auto
         positionAlgo = algo
         positionDraft = auto
         // 什么都没有的时候，至少把视野落在这一趟旅行经过的地方
         positionHint = if (auto == null) samples.firstNotNullOfOrNull { it.geo } else null
-        gpsEvidence = if (fix != null && fix.source != GpsCluster.Source.ORIGINAL) {
+        gpsEvidence = if (!modifyLocation && fix != null && fix.source != GpsCluster.Source.ORIGINAL) {
             GpsEvidence.of(
                 targetKey = item.path,
                 name = item.name,
@@ -1782,13 +1785,30 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 plan = plan,
                 params = gpsParams,
                 writeLow = false,
-                override = if (modifyLocation) existing else gpsOverrides[item.path]
+                override = gpsOverrides[item.path]
             )
         } else {
             null
         }
         // 地图页自己会随导航进入；这里只把「要画什么」准备好
         go(AppRoute.PICK)
+    }
+
+    /** 同步更新「拍摄位置」与「修改位置」共用的前后邻近位置数量上限及当前已打开界面的邻近列表 */
+    fun updateSharedPinNearbyMax(nextX: Int) {
+        pinNearbyMaxTotal = nextX
+        mapPin?.let { curPin ->
+            val src = curPin.path?.let { pPath ->
+                photos.firstOrNull { it.path == pPath } ?: albumPhotos.firstOrNull { it.path == pPath }
+            }
+            if (src != null) {
+                mapPin = curPin.copy(nearby = buildPinNearby(src, nextX))
+            }
+        }
+        val posTarget = positionTarget
+        if (positionModifying && posTarget != null) {
+            positionNearby = buildPinNearby(posTarget, nextX)
+        }
     }
 
     /**
@@ -2826,17 +2846,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             onClose = { back() },
                             onOpenPhoto = { key -> openPhotoFromEvidence(key) },
                             nearbyMaxTotal = pinNearbyMaxTotal,
-                            onNearbyMaxChange = { nextX ->
-                                pinNearbyMaxTotal = nextX
-                                val pPath = curPin?.path
-                                val src = if (pPath != null) {
-                                    photos.firstOrNull { it.path == pPath }
-                                        ?: albumPhotos.firstOrNull { it.path == pPath }
-                                } else null
-                                if (curPin != null && src != null) {
-                                    mapPin = curPin.copy(nearby = buildPinNearby(src, nextX))
-                                }
-                            }
+                            onNearbyMaxChange = { nextX -> updateSharedPinNearbyMax(nextX) }
                         )
                     }
 
@@ -2890,6 +2900,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 if (AppRoute.PICK !in backStack) {
                                     positionTarget = null
                                     positionModifying = false
+                                    positionNearby = emptyList()
                                     positionBatch = null
                                     positionDraft = null
                                     gpsEvidence = null
@@ -2962,9 +2973,14 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             },
                             evidence = evidence,
                             onOpenPhoto = { key -> openPhotoFromEvidence(key) },
-                            nearbyMaxTotal = if (evidence != null) gpsParams.nearbyContextMaxTotal else null,
-                            onNearbyMaxChange = if (evidence != null) {
-                                { nextX ->
+                            nearbyMaxTotal = when {
+                                positionModifying -> pinNearbyMaxTotal
+                                evidence != null -> gpsParams.nearbyContextMaxTotal
+                                else -> null
+                            },
+                            onNearbyMaxChange = when {
+                                positionModifying -> { nextX -> updateSharedPinNearbyMax(nextX) }
+                                evidence != null -> { nextX ->
                                     val nextParams = gpsParams.copy(nearbyContextMaxTotal = nextX)
                                     gpsParams = nextParams
                                     val plan = gpsPlan ?: buildGpsPlan(nextParams)
@@ -2978,7 +2994,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         override = positionDraft
                                     )
                                 }
-                            } else null,
+                                else -> null
+                            },
                             picking = PickState(
                                 name = target.name,
                                 timeText = target.displayTime?.format(PICK_TIME_FMT) ?: "无时间",
@@ -2987,6 +3004,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 current = positionDraft,
                                 auto = positionAuto,
                                 hint = positionHint,
+                                isModify = positionModifying,
+                                nearby = if (positionModifying) positionNearby else emptyList(),
                                 onPoint = { geo ->
                                     // 仅更新本次选点页面内的临时草稿位置；
                                     // 必须等点击「确认」写入后才影响全局参考，未确认直接返回不污染其他照片。

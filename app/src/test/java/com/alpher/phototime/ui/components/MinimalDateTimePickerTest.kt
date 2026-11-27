@@ -1,0 +1,76 @@
+package com.alpher.phototime.ui.components
+
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.YearMonth
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class MinimalDateTimePickerTest {
+
+    @Test
+    fun parse_standard_formats_with_and_without_seconds() {
+        assertEquals(
+            LocalDateTime.of(2026, 11, 27, 13, 24, 5),
+            DateTimeSmartParser.parse("2026-11-27 13:24:05", enableSeconds = true, enableSmartPaste = false)
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 11, 27, 13, 24, 0),
+            DateTimeSmartParser.parse("2026-11-27 13:24", enableSeconds = false, enableSmartPaste = false)
+        )
+        // 禁用秒时，即便粘贴含秒格式也归一化到 00 秒
+        assertEquals(
+            LocalDateTime.of(2026, 11, 27, 13, 24, 0),
+            DateTimeSmartParser.parse("2026-11-27 13:24:59", enableSeconds = false, enableSmartPaste = true)
+        )
+    }
+
+    @Test
+    fun smart_paste_recognizes_all_requested_variants() {
+        assertEquals(
+            LocalDateTime.of(2026, 12, 8, 9, 5, 38),
+            DateTimeSmartParser.parse("2026/12/08 09:05:38")
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 12, 8, 9, 5, 38),
+            DateTimeSmartParser.parse("2026.12.08 09:05:38")
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 11, 27, 18, 45, 20),
+            DateTimeSmartParser.parse("20261127184520")
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 11, 25, 20, 15, 9),
+            DateTimeSmartParser.parse("2026年11月25日 20时15分09秒")
+        )
+        assertEquals(
+            LocalDateTime.of(2026, 2, 20, 22, 29, 18),
+            DateTimeSmartParser.parse("IMG_20260220_222918.jpg")
+        )
+    }
+
+    @Test
+    fun strict_calendar_rejects_impossible_dates_and_out_of_range_times() {
+        assertNull(DateTimeSmartParser.parse("2026-02-30 12:00:00"))
+        assertNull(DateTimeSmartParser.parse("2025-02-29 12:00:00"))
+        // 2024 闰年 2 月 29 日合法
+        assertEquals(
+            LocalDateTime.of(2024, 2, 29, 12, 0, 0),
+            DateTimeSmartParser.parse("2024-02-29 12:00:00")
+        )
+        assertNull(DateTimeSmartParser.parse("2026-11-27 25:00:00"))
+        assertNull(DateTimeSmartParser.parse("2026-11-27 12:60:00"))
+        assertNull(DateTimeSmartParser.parse("2026-11-27 12:00:60"))
+        assertNull(DateTimeSmartParser.parse("not a date"))
+    }
+
+    @Test
+    fun calendar_grid_has_42_sunday_first_days() {
+        val grid = calendarGridDays(YearMonth.of(2026, 11))
+        assertEquals(42, grid.size)
+        // 2026-11-01 本身是周日，首格就是 2026-11-01
+        assertEquals(LocalDate.of(2026, 11, 1), grid.first())
+        assertEquals(LocalDate.of(2026, 12, 12), grid.last())
+    }
+}

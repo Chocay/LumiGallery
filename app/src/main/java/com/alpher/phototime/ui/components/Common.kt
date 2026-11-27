@@ -100,7 +100,6 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.alpher.phototime.model.RenameTemplate
-import com.alpher.phototime.time.TimeInfer
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -932,9 +931,9 @@ enum class TimePart { BOTH, SHOT, MODIFY }
 
 /**
  * 时间编辑半屏面板（Bottom Sheet）：
- * - #F4F5F7 底色、顶部 16dp 圆角、36×4 把手、底部 navigationBarsPadding
- * - 46dp 高度纯白输入框（#2F6BFF 聚焦态，#C42B2B 非法校验边框）+ 右侧 46dp 快捷推断按钮
- * - 双态校验：格式非法 → 硬拦截（红框 + 红字提示 + 禁用确定）；修改时间早于拍摄时间 / 格式限制 → 软警示（红字提示但不阻断提交）
+ * - 复用 [DateTimePickerField] 提供手动输入、智能粘贴、内嵌日历图标展开/收起及 292.dp 严格等高日历/滚轮
+ * - 支持单张设置拍摄/修改时间，以及批量设置双栏时间（含「使用推算时间」「跟随拍摄时间」快捷按钮）
+ * - 双态校验：格式或日历日期非法 → 硬拦截（红框 + `#C42B2B` 提示 + 禁用确定）；修改时间早于拍摄时间 / 格式限制 → 软警示（`#B85D00` 提示但不阻断提交）
  */
 @Composable
 fun TimeEditorDialog(
@@ -961,32 +960,82 @@ fun TimeEditorDialog(
     val showShot = field != TimePart.MODIFY
     val showModify = field != TimePart.SHOT
 
+    var shotExpanded by remember(field, isBatch) {
+        mutableStateOf(!isBatch && field == TimePart.SHOT)
+    }
+    var modifyExpanded by remember(field, isBatch) {
+        mutableStateOf(!isBatch && field == TimePart.MODIFY)
+    }
+
     val shotModeDynamic = isBatch && useGuess
     val modifyModeDynamic = isBatch && followShot
     val shotActiveInput = showShot && !shotModeDynamic
     val modifyActiveInput = showModify && !modifyModeDynamic
 
     val parsedShot: LocalDateTime? = remember(shotText, shotActiveInput) {
-        if (!shotActiveInput || shotText.isBlank()) null else TimeInfer.parseFlexible(shotText)
+        if (!shotActiveInput || shotText.isBlank()) null else DateTimeSmartParser.parse(shotText)
     }
     val parsedModify: LocalDateTime? = remember(modifyText, modifyActiveInput) {
-        if (!modifyActiveInput || modifyText.isBlank()) null else TimeInfer.parseFlexible(modifyText)
+        if (!modifyActiveInput || modifyText.isBlank()) null else DateTimeSmartParser.parse(modifyText)
     }
 
     val shotInvalid = shotActiveInput && shotText.isNotBlank() && parsedShot == null
     val modifyInvalid = modifyActiveInput && modifyText.isNotBlank() && parsedModify == null
     val hasFormatError = shotInvalid || modifyInvalid
 
-    // 软警示：修改时间早于拍摄时间基准（不阻断提交）
+    val nowDt = remember { LocalDateTime.now().withNano(0) }
     val shotBaseline: LocalDateTime? = remember(parsedShot, followFill, initialShot) {
         parsedShot
-            ?: followFill?.let { TimeInfer.parseFlexible(it) }
-            ?: initialShot.takeIf { it.isNotBlank() }?.let { TimeInfer.parseFlexible(it) }
+            ?: followFill?.let { DateTimeSmartParser.parse(it) }
+            ?: initialShot.takeIf { it.isNotBlank() }?.let { DateTimeSmartParser.parse(it) }
     }
+    val shotFallback = remember(parsedShot, guessFill, nowDt) {
+        parsedShot ?: guessFill?.let { DateTimeSmartParser.parse(it) } ?: nowDt
+    }
+    val modifyFallback = remember(parsedModify, followFill, shotBaseline, nowDt) {
+        parsedModify ?: followFill?.let { DateTimeSmartParser.parse(it) } ?: shotBaseline ?: nowDt
+    }
+
+    // 软警示：修改时间早于拍摄时间基准（不阻断提交）
     val isModifyEarlier = showModify &&
         parsedModify != null &&
         shotBaseline != null &&
         parsedModify.isBefore(shotBaseline)
+
+    val shotQuickAction = remember(isBatch, guessFill, guessNote, shotFallback) {
+        if (isBatch) {
+            DateTimeQuickAction(
+                label = "使用推算时间",
+                targetDateTime = shotFallback,
+                explanation = "已启用：每张照片将使用各自对应的推算时间"
+            )
+        } else {
+            val dt = guessFill?.let { DateTimeSmartParser.parse(it) } ?: shotFallback
+            DateTimeQuickAction(
+                label = "使用推算时间",
+                targetDateTime = dt,
+                explanation = if (!guessNote.isNullOrBlank()) "已使用推算时间：$guessNote"
+                else "已使用推算时间：${DateTimeSmartParser.format(dt)}"
+            )
+        }
+    }
+
+    val modifyQuickAction = remember(isBatch, parsedShot, followFill, modifyFallback) {
+        if (isBatch) {
+            DateTimeQuickAction(
+                label = "跟随拍摄时间",
+                targetDateTime = modifyFallback,
+                explanation = "已启用：每张照片将跟随各自对应的拍摄时间"
+            )
+        } else {
+            val dt = parsedShot ?: followFill?.let { DateTimeSmartParser.parse(it) } ?: modifyFallback
+            DateTimeQuickAction(
+                label = "跟随拍摄时间",
+                targetDateTime = dt,
+                explanation = "已跟随拍摄时间：${DateTimeSmartParser.format(dt)}"
+            )
+        }
+    }
 
     AppBottomSheet(
         onDismissRequest = onDismiss,
@@ -1006,28 +1055,44 @@ fun TimeEditorDialog(
             }
 
             if (showShot) {
-                TimeEntryRow(
+                DateTimePickerField(
                     label = if (field == TimePart.BOTH) "拍摄时间" else null,
-                    value = if (shotModeDynamic) "使用各自对应的推算时间" else shotText,
-                    onValueChange = {
-                        shotText = it
-                        if (!isBatch && useGuess && it != guessFill) useGuess = false
+                    text = if (shotModeDynamic) "使用各自对应的推算时间" else shotText,
+                    onTextChange = { next ->
+                        shotText = next
+                        if (!isBatch && useGuess && next != guessFill) useGuess = false
+                    },
+                    parsedDateTime = parsedShot,
+                    fallbackDateTime = shotFallback,
+                    isError = shotInvalid,
+                    errorText = if (shotInvalid) "时间格式或日期无效，请输入 YYYY-MM-DD HH:MM:SS" else null,
+                    softWarningText = if (!shotInvalid && !warning.isNullOrBlank()) warning else null,
+                    infoNoticeText = if (!useGuess && !guessNote.isNullOrBlank()) guessNote else null,
+                    pickerExpanded = shotExpanded,
+                    onToggleExpanded = {
+                        val next = !shotExpanded
+                        shotExpanded = next
+                        if (next && showModify) modifyExpanded = false
                     },
                     enabled = !shotModeDynamic,
-                    isError = shotInvalid,
-                    placeholder = "YYYY-MM-DD HH:MM",
-                    actionLabel = "使用推算时间",
-                    actionEnabled = isBatch || guessFill != null,
-                    // 默认不点亮：仅用户显式点击启用后才高亮（哪怕当前时间恰好等于推算时间）
-                    actionActive = useGuess,
-                    onAction = {
+                    quickAction = shotQuickAction,
+                    quickActionEnabled = isBatch || guessFill != null,
+                    quickActionSelected = useGuess,
+                    onQuickActionClick = {
                         if (isBatch) {
                             useGuess = !useGuess
-                            if (useGuess) shotText = ""
+                            if (useGuess) {
+                                shotText = ""
+                                shotExpanded = false
+                            }
                         } else if (guessFill != null) {
                             useGuess = !useGuess
                             shotText = if (useGuess) guessFill else initialShot
                         }
+                    },
+                    onPickedDateTime = { dt ->
+                        shotText = DateTimeSmartParser.format(dt)
+                        if (!isBatch && useGuess) useGuess = false
                     }
                 )
             }
@@ -1035,91 +1100,51 @@ fun TimeEditorDialog(
             if (field == TimePart.BOTH) Spacer(Modifier.height(12.dp))
 
             if (showModify) {
-                TimeEntryRow(
+                DateTimePickerField(
                     label = if (field == TimePart.BOTH) "修改时间" else null,
-                    value = if (modifyModeDynamic) "跟随各自对应的拍摄时间" else modifyText,
-                    onValueChange = {
-                        modifyText = it
-                        if (!isBatch && followShot && it != followFill) followShot = false
+                    text = if (modifyModeDynamic) "跟随各自对应的拍摄时间" else modifyText,
+                    onTextChange = { next ->
+                        modifyText = next
+                        if (!isBatch && followShot && next != followFill) followShot = false
+                    },
+                    parsedDateTime = parsedModify,
+                    fallbackDateTime = modifyFallback,
+                    isError = modifyInvalid,
+                    errorText = if (modifyInvalid) "时间格式或日期无效，请输入 YYYY-MM-DD HH:MM:SS" else null,
+                    softWarningText = if (!modifyInvalid && isModifyEarlier) {
+                        "修改时间早于拍摄时间，请检查后无误再提交。"
+                    } else null,
+                    infoNoticeText = "部分相册以修改时间作为照片排序的时间线",
+                    pickerExpanded = modifyExpanded,
+                    onToggleExpanded = {
+                        val next = !modifyExpanded
+                        modifyExpanded = next
+                        if (next && showShot) shotExpanded = false
                     },
                     enabled = !modifyModeDynamic,
-                    isError = modifyInvalid,
-                    placeholder = "YYYY-MM-DD HH:MM",
-                    actionLabel = "跟随拍摄时间",
-                    actionEnabled = isBatch || followFill != null,
-                    // 默认不点亮：仅用户显式点击启用后才高亮（哪怕修改时间当前已与拍摄时间一致）
-                    actionActive = followShot,
-                    onAction = {
+                    quickAction = modifyQuickAction,
+                    quickActionEnabled = isBatch || followFill != null || parsedShot != null,
+                    quickActionSelected = followShot,
+                    onQuickActionClick = {
                         if (isBatch) {
                             followShot = !followShot
-                            if (followShot) modifyText = ""
-                        } else if (followFill != null) {
-                            followShot = !followShot
-                            modifyText = if (followShot) followFill else initialModify
+                            if (followShot) {
+                                modifyText = ""
+                                modifyExpanded = false
+                            }
+                        } else {
+                            val targetStr = parsedShot?.let { DateTimeSmartParser.format(it) } ?: followFill
+                            if (targetStr != null) {
+                                followShot = !followShot
+                                modifyText = if (followShot) targetStr else initialModify
+                            }
                         }
+                    },
+                    onPickedDateTime = { dt ->
+                        modifyText = DateTimeSmartParser.format(dt)
+                        if (!isBatch && followShot) followShot = false
                     }
                 )
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.Top) {
-                    Icon(
-                        Icons.Outlined.Info,
-                        contentDescription = null,
-                        tint = colors.text3,
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .size(14.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "部分相册以修改时间作为时间线排序照片",
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
-                        color = colors.text3
-                    )
-                }
-            }
-
-            // 硬拦截错误提示
-            if (hasFormatError) {
-                Spacer(Modifier.height(8.dp))
-                ValidationMsgRow(
-                    text = "时间格式无效，请输入 YYYY-MM-DD 或 YYYY-MM-DD HH:MM",
-                    isSoftWarning = false
-                )
-            }
-
-            // 软警示：修改时间早于拍摄时间（不阻断提交）
-            if (!hasFormatError && isModifyEarlier) {
-                Spacer(Modifier.height(8.dp))
-                ValidationMsgRow(
-                    text = "修改时间早于拍摄时间，请检查后无误再提交。",
-                    isSoftWarning = true
-                )
-            }
-
-            // 格式不可写提醒（软警示） / 推断来源
-            if (!warning.isNullOrBlank()) {
-                Spacer(Modifier.height(8.dp))
-                ValidationMsgRow(text = warning, isSoftWarning = true)
-            } else if (!guessNote.isNullOrBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.Top) {
-                    Icon(
-                        Icons.Outlined.Info,
-                        contentDescription = null,
-                        tint = colors.text3,
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .size(14.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        guessNote,
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
-                        color = colors.text3
-                    )
-                }
             }
 
             if (hint.isNotBlank()) {
@@ -1159,8 +1184,9 @@ fun TimeEditorDialog(
 }
 
 @Composable
-private fun ValidationMsgRow(text: String, isSoftWarning: Boolean) {
-    val danger = AppColor.colors.danger
+internal fun ValidationMsgRow(text: String, isSoftWarning: Boolean) {
+    val colors = AppColor.colors
+    val tint = if (isSoftWarning) colors.badgeWarnFg else colors.danger
     Row(
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1178,123 +1204,33 @@ private fun ValidationMsgRow(text: String, isSoftWarning: Boolean) {
                     lineTo(s * 0.10f, s * 0.86f)
                     close()
                 }
-                drawPath(path, danger, style = Stroke(width = s * 0.09f, join = StrokeJoin.Round))
+                drawPath(path, tint, style = Stroke(width = s * 0.09f, join = StrokeJoin.Round))
                 drawLine(
-                    danger,
+                    tint,
                     Offset(s * 0.5f, s * 0.37f),
                     Offset(s * 0.5f, s * 0.59f),
                     strokeWidth = s * 0.10f,
                     cap = StrokeCap.Round
                 )
-                drawCircle(danger, radius = s * 0.055f, center = Offset(s * 0.5f, s * 0.72f))
+                drawCircle(tint, radius = s * 0.055f, center = Offset(s * 0.5f, s * 0.72f))
             } else {
-                drawCircle(danger, radius = s * 0.43f, style = Stroke(width = s * 0.09f))
+                drawCircle(tint, radius = s * 0.43f, style = Stroke(width = s * 0.09f))
                 drawLine(
-                    danger,
+                    tint,
                     Offset(s * 0.5f, s * 0.28f),
                     Offset(s * 0.5f, s * 0.54f),
                     strokeWidth = s * 0.10f,
                     cap = StrokeCap.Round
                 )
-                drawCircle(danger, radius = s * 0.055f, center = Offset(s * 0.5f, s * 0.70f))
+                drawCircle(tint, radius = s * 0.055f, center = Offset(s * 0.5f, s * 0.70f))
             }
         }
         Text(
             text = text,
             fontSize = AppText.Secondary,
             lineHeight = AppText.SecondaryLine,
-            color = danger
+            color = tint
         )
-    }
-}
-
-/**
- * 一行输入：46dp 纯白框（12dp 圆角、15sp tnum）+ 右侧 46dp 快捷按钮。
- */
-@Composable
-private fun TimeEntryRow(
-    label: String?,
-    value: String,
-    onValueChange: (String) -> Unit,
-    enabled: Boolean,
-    isError: Boolean,
-    placeholder: String,
-    actionLabel: String,
-    actionEnabled: Boolean = true,
-    actionActive: Boolean,
-    onAction: () -> Unit
-) {
-    val colors = AppColor.colors
-    Column(Modifier.fillMaxWidth()) {
-        if (label != null) {
-            Text(
-                label,
-                fontSize = AppText.Micro,
-                lineHeight = AppText.MicroLine,
-                fontWeight = FontWeight.Medium,
-                color = colors.text3
-            )
-            Spacer(Modifier.height(6.dp))
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AppTextField(
-                value = value,
-                onValueChange = onValueChange,
-                enabled = enabled,
-                isError = isError,
-                placeholder = placeholder,
-                textStyle = AppTnum.primary.copy(fontWeight = FontWeight.Bold),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                modifier = Modifier.weight(1f)
-            )
-            val interaction = remember { MutableInteractionSource() }
-            val pressed by interaction.collectIsPressedAsState()
-            val buttonShape = RoundedCornerShape(AppRadius.ctrl)
-            val btnBg = when {
-                !actionEnabled -> colors.surfacePressed
-                actionActive && pressed -> lerp(colors.primary, Color.Black, 0.08f)
-                actionActive -> colors.primary
-                pressed -> colors.surfacePressed
-                else -> colors.surfaceCard
-            }
-            val btnBorder = when {
-                !actionEnabled -> colors.line
-                actionActive -> colors.primary
-                else -> colors.line
-            }
-            val btnFg = when {
-                !actionEnabled -> colors.text4
-                actionActive -> Color.White
-                else -> colors.text2
-            }
-            Box(
-                Modifier
-                    .height(AppSize.field)
-                    .clip(buttonShape)
-                    .background(btnBg)
-                    .border(1.dp, btnBorder, buttonShape)
-                    .clickable(
-                        enabled = actionEnabled,
-                        interactionSource = interaction,
-                        indication = null,
-                        onClick = onAction
-                    )
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    actionLabel,
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
-                    fontWeight = FontWeight.Medium,
-                    color = btnFg,
-                    maxLines = 1
-                )
-            }
-        }
     }
 }
 

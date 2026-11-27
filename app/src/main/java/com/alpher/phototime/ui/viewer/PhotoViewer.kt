@@ -228,6 +228,9 @@ fun PhotoViewer(
      * 用一个自增的号当重读的触发点，比拿 exifTime/坐标拼 key 稳。
      */
     backupEpoch: Int,
+    /** 详情页刷新触发计数（切回前台 / 重新打开时重读磁盘 EXIF，同步其他软件对时间或参数的修改） */
+    refreshEpoch: Int = 0,
+    onRefreshItem: (PhotoItem) -> Unit = {},
     onMessage: (String) -> Unit,
     applying: Boolean
 ) {
@@ -240,6 +243,10 @@ fun PhotoViewer(
     val current = items.getOrNull(pagerState.currentPage) ?: items[start]
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
+
+    LaunchedEffect(current.path, refreshEpoch) {
+        onRefreshItem(current)
+    }
 
     var motionRange by remember(current.path) { mutableStateOf<MotionPhoto.VideoRange?>(null) }
     var motionPlaying by remember(current.path) { mutableStateOf(false) }

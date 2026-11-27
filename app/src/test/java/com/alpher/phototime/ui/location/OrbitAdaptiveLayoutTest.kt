@@ -10,7 +10,7 @@ class OrbitAdaptiveLayoutTest {
 
     @Test
     fun unobstructedNodeStaysInPlaceWithoutAnchorOrStem() {
-        // 即使靠近视口顶边也不再避让屏幕边缘；无碰撞时原地直落且无需显示锚点与连线
+        // 即使靠近视口顶边也不再避让屏幕边缘；无碰撞时锚点落在时间胶囊正下方（offsetY = -halfH）且无需显示锚点与连线
         val res = solveOrbitPlacementsDp(
             nodes = listOf(OrbitNodeInput("a", 200f, 15f, 54f, 61f)),
             trackSamplesDp = emptyList(),
@@ -18,9 +18,9 @@ class OrbitAdaptiveLayoutTest {
         ).single()
         assertFalse(res.needsAvoidance)
         assertEquals(0f, res.offsetXDp, 1e-3f)
-        assertEquals(0f, res.offsetYDp, 1e-3f)
+        assertEquals(-30.5f, res.offsetYDp, 1e-3f)
         assertEquals(200f, res.cardCenterXDp, 1e-3f)
-        assertEquals(15f, res.cardCenterYDp, 1e-3f)
+        assertEquals(-15.5f, res.cardCenterYDp, 1e-3f)
     }
 
     @Test
@@ -35,18 +35,28 @@ class OrbitAdaptiveLayoutTest {
     }
 
     @Test
-    fun trackCurveTriggersOrbitAvoidance() {
+    fun isolatedNodeOnTrackStaysInPlaceWhileCollidingNodeAvoidsTrack() {
         val track = sampleSmoothTrackPointsDp(
             listOf(OrbitPointDp(100f, 200f), OrbitPointDp(200f, 160f), OrbitPointDp(320f, 200f))
         )
         assertTrue(track.size >= 20)
-        val res = solveOrbitPlacementsDp(
+        // 未碰到其他缩略图或定位针时：保持在锚点正上方，不显示锚点连线
+        val isolated = solveOrbitPlacementsDp(
             nodes = listOf(OrbitNodeInput("mid", 200f, 160f, 54f, 61f)),
             trackSamplesDp = track,
             pinCenterDp = null
         ).single()
-        assertTrue(res.needsAvoidance)
-        assertTrue("存在曲线经过时应偏移避让", kotlin.math.hypot(res.offsetXDp, res.offsetYDp) >= 40f)
+        assertFalse(isolated.needsAvoidance)
+        assertEquals(-30.5f, isolated.offsetYDp, 1e-3f)
+
+        // 当与定位针碰撞必须避让时，会优先选避开脉冲线段的环绕安全方位
+        val withPin = solveOrbitPlacementsDp(
+            nodes = listOf(OrbitNodeInput("mid", 200f, 160f, 54f, 61f)),
+            trackSamplesDp = track,
+            pinCenterDp = OrbitPointDp(200f, 145f)
+        ).single()
+        assertTrue(withPin.needsAvoidance)
+        assertTrue("触发避让后应偏移离开原位", kotlin.math.hypot(withPin.offsetXDp, withPin.offsetYDp + 30.5f) >= 20f)
     }
 
     @Test

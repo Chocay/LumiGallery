@@ -748,6 +748,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var gpsPlan by remember { mutableStateOf<GpsCluster.Plan?>(null) }
     /** 恢复原始数据后自增：详情页靠它重读「有没有备份」，把菜单项撤掉 */
     var backupEpoch by remember { mutableStateOf(0) }
+    /** 回到前台时自增：通知已打开的照片详情页重扫当前文件磁盘 EXIF/mtime */
+    var viewerRefreshEpoch by remember { mutableStateOf(0) }
+    val refreshingPhotoPaths = remember { HashSet<String>() }
 
     /**
      * 相册切换用的 key：`""` = 相册列表，其余 = `AlbumEntry.key`（"全部照片" 为 `"@all"`，单相册为目录路径）。
@@ -1929,25 +1932,76 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         newMtimes: Map<String, Long>,
         completed: Boolean
     ) {
-        val newPaths = newItems.mapTo(HashSet(newItems.size * 2)) { it.path }
+        val byNewPath = newItems.associateBy { it.path }
+        val seenPaths = HashSet<String>(newItems.size * 2)
         val it = photos.listIterator()
         while (it.hasNext()) {
             val p = it.next()
-            if (p.dirPath == dirPath && p.path !in newPaths) {
-                cacheMtime.remove(p.path)
-                it.remove()
+            if (p.dirPath == dirPath) {
+                val updated = byNewPath[p.path]
+                if (updated == null) {
+                    cacheMtime.remove(p.path)
+                    it.remove()
+                } else {
+                    seenPaths.add(p.path)
+                    if (updated != p) {
+                        it.set(updated)
+                    }
+                }
             }
         }
-        val haveInDir = HashSet<String>(newItems.size * 2)
-        for (p in photos) {
-            if (p.dirPath == dirPath) haveInDir.add(p.path)
-        }
-        val missing = newItems.filter { it.path !in haveInDir }
+        val missing = newItems.filter { it.path !in seenPaths }
         if (missing.isNotEmpty()) photos.addAll(missing)
         cacheMtime.putAll(newMtimes)
         if (completed) {
             completedAlbums.add(dirPath)
             pausedAlbumQueue.removeAll { a -> a.path == dirPath }
+        }
+    }
+
+    /**
+     * 打开或切回照片详情页时，直接重扫这一张照片的磁盘 EXIF 与修改时间。
+     *
+     * 即使外部软件原位改写了 EXIF 且保留文件 mtime，点开详情页或切回前台时也会刷新内存项。
+     */
+    fun refreshViewedPhoto(item: PhotoItem) {
+        if (!refreshingPhotoPaths.add(item.path)) return
+        scope.launch {
+            try {
+                val (exists, mtime, scanned) = withContext(Dispatchers.IO) {
+                    val f = File(item.path)
+                    if (!f.isFile) return@withContext Triple(false, 0L, null)
+                    val mt = runCatching { f.lastModified() }.getOrDefault(0L)
+                    val freshRaw = PhotoScanner.scanFiles(ctx, listOf(f to f.extension)).firstOrNull()
+                    Triple(true, mt, freshRaw)
+                }
+                val idx = photos.indexOfFirst { it.path == item.path }
+                if (idx < 0) return@launch
+                if (!exists) {
+                    photos.removeAt(idx)
+                    cacheMtime.remove(item.path)
+                    refreshGpsPlan()
+                    saveCache()
+                    return@launch
+                }
+                val cur = photos[idx]
+                val fresh = scanned?.let {
+                    if (cur.plan.manual) it.copy(plan = cur.plan) else it
+                } ?: return@launch
+                val mtimeChanged = mtime > 0L && cacheMtime[item.path] != mtime
+                if (fresh != cur || mtimeChanged) {
+                    if (fresh != cur) {
+                        photos[idx] = fresh
+                        refreshGpsPlan()
+                    }
+                    if (mtime > 0L) cacheMtime[item.path] = mtime
+                    ImageLoader.invalidate(item.path)
+                    backupEpoch++
+                    saveCache()
+                }
+            } finally {
+                refreshingPhotoPaths.remove(item.path)
+            }
         }
     }
 
@@ -2657,10 +2711,18 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             if (event != Lifecycle.Event.ON_RESUME || !hasAccess || indexing) return@LifecycleEventObserver
             // 初次授权返回时，由下面的 LaunchedEffect(hasAccess) 负责首次建索引，避免与 refreshAlbumIndex 抢占状态
             if (!indexed) return@LifecycleEventObserver
+            if (currentRoute == AppRoute.VIEWER) {
+                viewerRefreshEpoch++
+            }
             val a = currentAlbum
             when {
                 // 在首页：若后台有未完成的相册正在读，不重置、只在空闲时轻量核对封面摘要
                 a == null -> refreshAlbumIndex()
+                // 在「全部照片」里：对所有已加载过的真实目录增量对账（@all 本身不是物理目录）
+                a.isAll -> if (!loadingAlbum && activeAlbumPath == null) {
+                    val loaded = albums.filter { !it.isAll && it.path in completedAlbums }
+                    if (loaded.isNotEmpty()) syncAlbums(loaded, silent = true)
+                }
                 // 在相册里：对这一目录增量对账
                 !loadingAlbum && activeAlbumPath == null -> syncAlbums(listOf(a), silent = true)
             }
@@ -3094,6 +3156,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             onRestoreLocation = { item -> restoreLocPending = item },
                             onRestoreBackup = { item -> restoreBackup(item) },
                             backupEpoch = backupEpoch,
+                            refreshEpoch = viewerRefreshEpoch,
+                            onRefreshItem = { item -> refreshViewedPhoto(item) },
                             onMessage = { message = it },
                             applying = applying
                         )

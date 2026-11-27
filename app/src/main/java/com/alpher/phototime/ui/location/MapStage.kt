@@ -471,9 +471,7 @@ fun MapStage(
             val node = renderClusterNodes.firstOrNull { !it.fadingOut && it.sig == entry.sig } ?: continue
             if (!node.hasScreen) continue
             val thumbScrX = kotlin.math.round(node.screenX + node.curOffsetX).toInt()
-            val thumbScrY = kotlin.math.round(
-                node.screenY + node.curOffsetY + node.card.thumbCenterOffsetYFromCardCenterPx
-            ).toInt()
+            val thumbScrY = kotlin.math.round(node.screenY + node.curOffsetY).toInt()
             val ll = runCatching { proj.fromScreenLocation(Point(thumbScrX, thumbScrY)) }.getOrNull()
             if (ll != null) {
                 runCatching { entry.marker.position = ll }
@@ -491,17 +489,18 @@ fun MapStage(
         val d = density.density.coerceAtLeast(1f)
         val pPt = pinScreenPt
         val sig = buildString(activeNodes.size * 24 + 48) {
-            append(pPt?.let { "${(it.x / 6f).toInt()},${(it.y / 6f).toInt()}" } ?: "np").append('|')
+            append((overlayMapZoom * 10f).toInt()).append('|')
+            append(pPt?.let { "${(it.x / 3f).toInt()},${(it.y / 3f).toInt()}" } ?: "np").append('|')
             append(overlayTrackPoints.size).append('|')
             if (overlayTrackPoints.isNotEmpty()) {
                 val f = overlayTrackPoints.first()
                 val l = overlayTrackPoints.last()
-                append("${(f.x / 8f).toInt()},${(f.y / 8f).toInt()}-${(l.x / 8f).toInt()},${(l.y / 8f).toInt()}|")
+                append("${(f.x / 6f).toInt()},${(f.y / 6f).toInt()}-${(l.x / 6f).toInt()},${(l.y / 6f).toInt()}|")
             }
             for (n in activeNodes) {
                 append(n.sig).append('@')
-                    .append((n.screenX / 6f).toInt()).append(',')
-                    .append((n.screenY / 6f).toInt()).append(';')
+                    .append((n.screenX / 3f).toInt()).append(',')
+                    .append((n.screenY / 3f).toInt()).append(';')
             }
         }
         if (!forceImmediate && sig == lastOrbitSolveSig) return
@@ -557,7 +556,20 @@ fun MapStage(
                 n.targetOffsetX = nextOx
                 n.targetOffsetY = nextOy
                 n.animStartNs = 0L
+            }
+            if (!forceImmediate && kotlin.math.hypot(
+                    (n.curOffsetX - n.targetOffsetX).toDouble(),
+                    (n.curOffsetY - n.targetOffsetY).toDouble()
+                ) > 0.8
+            ) {
+                if (n.animStartNs == 0L) {
+                    n.startOffsetX = n.curOffsetX
+                    n.startOffsetY = n.curOffsetY
+                }
                 animatingNodes.add(n)
+            } else {
+                n.curOffsetX = n.targetOffsetX
+                n.curOffsetY = n.targetOffsetY
             }
         }
         syncClusterHitMarkersToOrbit(map)
@@ -1444,6 +1456,7 @@ fun MapStage(
                                                 )
                                             }
                                             val inheritedOrbit = parentNode != null && parentNode.orbitInitialized
+                                            val restOy = -spec.card.cardHeightPx * 0.5f
                                             val node = ClusterRenderNode(
                                                 sig = spec.sig,
                                                 key = spec.firstKey,
@@ -1464,11 +1477,11 @@ fun MapStage(
                                                 orbitInitialized = inheritedOrbit,
                                                 needsAvoidance = parentNode?.needsAvoidance ?: false,
                                                 startOffsetX = parentNode?.curOffsetX ?: 0f,
-                                                startOffsetY = parentNode?.curOffsetY ?: 0f,
+                                                startOffsetY = parentNode?.curOffsetY ?: restOy,
                                                 curOffsetX = parentNode?.curOffsetX ?: 0f,
-                                                curOffsetY = parentNode?.curOffsetY ?: 0f,
+                                                curOffsetY = parentNode?.curOffsetY ?: restOy,
                                                 targetOffsetX = parentNode?.curOffsetX ?: 0f,
-                                                targetOffsetY = parentNode?.curOffsetY ?: 0f
+                                                targetOffsetY = parentNode?.curOffsetY ?: restOy
                                             )
                                             renderClusterNodes.add(node)
                                             if (spec.isCoreRef) currentRefNodes.add(node)
@@ -2549,11 +2562,15 @@ fun MapStage(
                                     if (n.curScale != 1f) {
                                         native.scale(n.curScale, n.curScale, n.screenX, n.screenY)
                                     }
-                                    // 仅当需要避障（存在偏移或处于避障过渡过程）时才绘制连接短柄与底部锚点圆点；无遮挡直落时隐藏锚点与连线
-                                    val orbitDistPx = kotlin.math.hypot(n.curOffsetX.toDouble(), n.curOffsetY.toDouble()).toFloat()
-                                    val stemThresholdPx = 12f
-                                    if (n.showAnchorDot && (n.needsAvoidance || orbitDistPx > stemThresholdPx)) {
-                                        val stemAlphaFactor = (orbitDistPx / (stemWhiteWidthPx * 4f)).coerceIn(0f, 1f)
+                                    // 仅当需要避障（存在相对基准位偏移或处于避障/收回过渡过程）时才绘制连接短柄与底部锚点圆点；无碰撞直落时（锚点在时间胶囊正下方）隐藏锚点与连线
+                                    val restOy = -n.card.cardHeightPx * 0.5f
+                                    val distFromRestPx = kotlin.math.hypot(
+                                        n.curOffsetX.toDouble(),
+                                        (n.curOffsetY - restOy).toDouble()
+                                    ).toFloat()
+                                    val stemThresholdPx = 3f
+                                    if (n.showAnchorDot && (n.needsAvoidance || distFromRestPx > stemThresholdPx)) {
+                                        val stemAlphaFactor = (distFromRestPx / (stemWhiteWidthPx * 4f)).coerceIn(0f, 1f)
                                         if (stemAlphaFactor > 0.02f) {
                                             clusterPaintCache.stemWhitePaint.alpha = (235f * stemAlphaFactor).toInt().coerceIn(0, 235)
                                             native.drawLine(

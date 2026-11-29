@@ -28,6 +28,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -77,6 +80,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -84,6 +88,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -448,6 +453,9 @@ fun MapStage(
     var pinBubbleSnippet by remember { mutableStateOf("") }
     val latestMap = remember { arrayOfNulls<AMap>(1) }
     val latestMapView = remember { arrayOfNulls<TextureMapView>(1) }
+    val haptics = LocalHapticFeedback.current
+    val pinDragCbLatest by rememberUpdatedState(picking?.onPoint ?: onInferredMoved)
+    val pinScreenPtLatest by rememberUpdatedState(pinScreenPt)
     val nativePulseTrack = remember { NativePulseTrackController() }
     val trailStopStates = remember { ArrayList<TrailStopState>() }
     val trailLineStates = remember { ArrayList<TrailLineState>() }
@@ -1036,6 +1044,136 @@ fun MapStage(
                                         lastMapTouch[0] = PointF(ch.position.x, ch.position.y)
                                         lastMapTouchMs[0] = SystemClock.uptimeMillis()
                                     }
+                                }
+                            }
+                        }
+                        // 由 Compose 直接接管定位针长按弹起与拖动，避免 AMap 原生透明 Marker 长按极易失灵/被缩略图热区抢断的问题
+                        .pointerInput(Unit) {
+                            val pinHitHalfWPx = 28.dp.toPx()
+                            val pinHitAbovePx = 56.dp.toPx()
+                            val pinHitBelowPx = 14.dp.toPx()
+                            val grabSlop = viewConfiguration.touchSlop * 1.8f
+                            val longPressMs = 260L
+
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                val cb = pinDragCbLatest ?: return@awaitEachGesture
+                                val curPin = pinScreenPtLatest ?: return@awaitEachGesture
+                                val map = latestMap[0] ?: return@awaitEachGesture
+                                val downPos = down.position
+                                if (!isPointInPinHitBox(
+                                        downPos.x, downPos.y,
+                                        curPin.x, curPin.y,
+                                        pinHitHalfWPx, pinHitAbovePx, pinHitBelowPx
+                                    )
+                                ) {
+                                    return@awaitEachGesture
+                                }
+
+                                var lastPos = downPos
+                                var draggingPin = false
+                                var aborted = false
+                                val deadlineMs = SystemClock.uptimeMillis() + longPressMs
+
+                                while (!draggingPin && !aborted) {
+                                    val remaining = (deadlineMs - SystemClock.uptimeMillis()).coerceAtLeast(1L)
+                                    val timedOut = withTimeoutOrNull(remaining) {
+                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (ev.changes.count { it.pressed } >= 2) {
+                                            aborted = true
+                                            return@withTimeoutOrNull false
+                                        }
+                                        val ch = ev.changes.firstOrNull { it.id == down.id }
+                                        if (ch == null || !ch.pressed) {
+                                            aborted = true
+                                            return@withTimeoutOrNull false
+                                        }
+                                        lastPos = ch.position
+                                        if ((lastPos - downPos).getDistance() > grabSlop) {
+                                            aborted = true
+                                            return@withTimeoutOrNull false
+                                        }
+                                        false
+                                    }
+                                    if (timedOut == null && !aborted) {
+                                        draggingPin = true
+                                    }
+                                }
+
+                                if (!draggingPin) return@awaitEachGesture
+
+                                val proj = runCatching { map.projection }.getOrNull() ?: return@awaitEachGesture
+                                val startPinScr = pinScreenPtLatest ?: curPin
+                                val grabOffsetX = startPinScr.x - lastPos.x
+                                val grabOffsetY = startPinScr.y - lastPos.y
+                                var rawScrX = startPinScr.x
+                                var rawScrY = startPinScr.y
+
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                pinBubbleOpen = false
+                                isPinDragging = true
+                                runCatching { map.uiSettings.isScrollGesturesEnabled = false }
+                                try {
+                                    var currentRawMp = pinGeoRef[0]
+                                    while (true) {
+                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (ev.changes.count { it.pressed } >= 2) break
+                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        ev.changes.forEach { it.consume() }
+                                        if (!ch.pressed) break
+                                        rawScrX = ch.position.x + grabOffsetX
+                                        rawScrY = ch.position.y + grabOffsetY
+                                        val mp = runCatching {
+                                            proj.fromScreenLocation(
+                                                Point(
+                                                    kotlin.math.round(rawScrX).toInt(),
+                                                    kotlin.math.round(rawScrY).toInt()
+                                                )
+                                            )
+                                        }.getOrNull()
+                                        if (mp != null) {
+                                            currentRawMp = mp
+                                            runCatching { inferMarker?.position = mp }
+                                            pinGeoRef[0] = mp
+                                            syncOverlayProjection(map)
+                                        }
+                                    }
+
+                                    val liftAtRelease = if (isPinDragging) dragMapOffsetY.value else 0f
+                                    val shiftedY = shiftedDragScreenY(
+                                        rawY = rawScrY,
+                                        isDragging = true,
+                                        dragOffsetYPx = liftAtRelease
+                                    )
+                                    val finalMp = runCatching {
+                                        proj.fromScreenLocation(
+                                            Point(
+                                                kotlin.math.round(rawScrX).toInt(),
+                                                kotlin.math.round(shiftedY).toInt()
+                                            )
+                                        )
+                                    }.getOrNull() ?: currentRawMp
+                                    isPinDragging = false
+                                    if (finalMp != null) {
+                                        runCatching { inferMarker?.position = finalMp }
+                                        runCatching { inferCircle?.let { it.center = finalMp } }
+                                        pinGeoRef[0] = finalMp
+                                        val wgs = Geo.gcj02ToWgs84(
+                                            GeoPoint(finalMp.latitude, finalMp.longitude)
+                                        )
+                                        pinBubbleTitle = "手动位置"
+                                        pinBubbleSnippet = Geo.format(wgs)
+                                        val pinIdx = activeExcludeNodes.indexOfFirst { it.isPin }
+                                        if (pinIdx >= 0) {
+                                            activeExcludeNodes[pinIdx] =
+                                                activeExcludeNodes[pinIdx].copy(pos = finalMp)
+                                        }
+                                        syncOverlayProjection(map)
+                                        cb.invoke(wgs)
+                                    }
+                                } finally {
+                                    isPinDragging = false
+                                    runCatching { map.uiSettings.isScrollGesturesEnabled = true }
                                 }
                             }
                         }
@@ -2163,71 +2301,8 @@ fun MapStage(
                                                 }
                                             }
                                             val b = LatLngBounds.Builder()
-                                            // 推断针可拖：位置不对时用户自己挪，挪完的坐标优先写进文件。
-                                            // 「选择位置」模式下拖针和点地图是同一件事，共用一个回调。
-                                            val dragCb = picking?.onPoint ?: onInferredMoved
-                                            if (dragCb != null) {
-                                                map.setOnMarkerDragListener(
-                                                    object : AMap.OnMarkerDragListener {
-                                                        override fun onMarkerDragStart(marker: Marker?) {
-                                                            pinBubbleOpen = false
-                                                            isPinDragging = true
-                                                            val mp = marker?.position ?: return
-                                                            pinGeoRef[0] = mp
-                                                            syncOverlayProjection(map)
-                                                        }
-
-                                                        override fun onMarkerDrag(marker: Marker?) {
-                                                            val mp = marker?.position ?: return
-                                                            pinGeoRef[0] = mp
-                                                            syncOverlayProjection(map)
-                                                        }
-
-                                                        override fun onMarkerDragEnd(marker: Marker?) {
-                                                            val rawMp = marker?.position ?: pinGeoRef[0] ?: run {
-                                                                isPinDragging = false
-                                                                return
-                                                            }
-                                                            val proj = runCatching { map.projection }.getOrNull()
-                                                            val liftAtRelease = if (isPinDragging) dragMapOffsetY.value else 0f
-                                                            val mp = if (proj != null && liftAtRelease != 0f) {
-                                                                val scr = runCatching { proj.toScreenLocation(rawMp) }.getOrNull()
-                                                                if (scr != null) {
-                                                                    val shiftedY = shiftedDragScreenY(
-                                                                        rawY = scr.y.toFloat(),
-                                                                        isDragging = true,
-                                                                        dragOffsetYPx = liftAtRelease
-                                                                    )
-                                                                    runCatching {
-                                                                        proj.fromScreenLocation(
-                                                                            Point(scr.x, kotlin.math.round(shiftedY).toInt())
-                                                                        )
-                                                                    }.getOrNull() ?: rawMp
-                                                                } else rawMp
-                                                            } else rawMp
-                                                            isPinDragging = false
-                                                            runCatching { marker?.position = mp }
-                                                            // 圈跟着针走，否则「针在新位置、圈还在老位置」
-                                                            runCatching {
-                                                                inferCircle?.let { it.center = mp }
-                                                            }
-                                                            pinGeoRef[0] = mp
-                                                            val wgs = Geo.gcj02ToWgs84(
-                                                                GeoPoint(mp.latitude, mp.longitude)
-                                                            )
-                                                            pinBubbleTitle = "手动位置"
-                                                            pinBubbleSnippet = Geo.format(wgs)
-                                                            val pinIdx = activeExcludeNodes.indexOfFirst { it.isPin }
-                                                            if (pinIdx >= 0) {
-                                                                activeExcludeNodes[pinIdx] = activeExcludeNodes[pinIdx].copy(pos = mp)
-                                                            }
-                                                            syncOverlayProjection(map)
-                                                            // 地图上是 GCJ-02，写回 EXIF 要 WGS-84
-                                                            dragCb.invoke(wgs)
-                                                        }
-                                                    }
-                                                )
-                                            }
+                                            // 拖拽已由 Compose Initial 手势接管，禁用 AMap 原生 marker 拖拽以免抢占失败
+                                            map.setOnMarkerDragListener(null)
                                             fun ll(p: GeoPoint): LatLng {
                                                 val g = Geo.wgs84ToGcj02(p)
                                                 return LatLng(g.lat, g.lon)
@@ -2313,7 +2388,7 @@ fun MapStage(
                                                     .position(pos)
                                                     .title(bubbleTitle)
                                                     .snippet(bubbleSnippet)
-                                                    .draggable(picking != null || onInferredMoved != null)
+                                                    .draggable(false)
                                                     .zIndex(10f)
                                                 if (pinIcon != null) {
                                                     mOpts.icon(pinIcon).anchor(0.5f, 1.0f)
@@ -3566,6 +3641,18 @@ internal fun shiftedDragScreenY(
     isDragging: Boolean,
     dragOffsetYPx: Float
 ): Float = if (isDragging) rawY + dragOffsetYPx else rawY
+
+/** 判断触摸点是否命中定位针的交互热区（以针尖 [pinX],[pinY] 为基准） */
+internal fun isPointInPinHitBox(
+    tapX: Float,
+    tapY: Float,
+    pinX: Float,
+    pinY: Float,
+    halfWidthPx: Float,
+    heightAbovePx: Float,
+    belowSlopPx: Float
+): Boolean = tapX in (pinX - halfWidthPx)..(pinX + halfWidthPx) &&
+    tapY in (pinY - heightAbovePx)..(pinY + belowSlopPx)
 
 /** 缩略图解码目标长边（像素）。44dp 在 xxxhdpi 上约 176px，取 192 够用又不占内存 */
 private const val MARKER_THUMB_PX = 192

@@ -7,6 +7,7 @@ import android.media.MediaPlayer
 import android.os.ParcelFileDescriptor
 import android.view.Surface
 import android.view.TextureView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -14,6 +15,8 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -158,6 +161,7 @@ import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.MiddleTruncatedFilename
 import com.alpher.phototime.ui.components.SolidPlayIcon
+import com.alpher.phototime.ui.components.SolidStopIcon
 import com.alpher.phototime.ui.components.TOP_BAR_HEIGHT
 import com.alpher.phototime.ui.components.TimePart
 import com.alpher.phototime.ui.components.TinyTag
@@ -523,6 +527,8 @@ fun PhotoViewer(
         // 只有从中档往下拖到最低档（灯箱变高）才让照片跟着放大。
         val floorPx = (fullPx - topBarPx - defaultPx).toInt().coerceAtLeast(1)
         val atPeek = !draggingSheetViaScroll && sheetPx <= minPx + 2f
+        val showVideoControls = fullscreen || sheetPx <= minPx + 12f
+        val videoControlsBottomPad = navBottom * fsProgress
 
         Box(Modifier.fillMaxSize().background(stageBg)) {
             // ---- 图 / 视频（全屏时随 fsProgress 平滑铺满上下空间，抽屉向上超中档时不压缩画布避免缩放倍率剧变闪动）----
@@ -549,8 +555,14 @@ fun PhotoViewer(
                             path = pageItem.path,
                             initialDurationMs = pageItem.durationMs,
                             isCurrentPage = isCurrent,
+                            showControls = showVideoControls,
+                            bottomControlPadding = videoControlsBottomPad,
                             onScrubbingChanged = { s ->
                                 if (pagerState.currentPage == page) scrubbing = s
+                            },
+                            onToggleFullscreen = {
+                                fullscreen = !fullscreen
+                                menuOpen = false
                             }
                         )
                     } else {
@@ -2751,15 +2763,20 @@ private fun MotionClipLayer(
 }
 
 /**
- * 视频预览与播放：使用 `TextureView + MediaPlayer` 并在当前页进入时预加载，
- * 点播放零延迟起播，首帧未出时保持封面垫底绝不黑屏，暂停与待机统一展示居中实心播放图标。
+ * 视频预览与播放：使用 `TextureView + MediaPlayer` 并在当前页进入时预加载。
+ * - 单击画面与照片一致，切换背景变黑的全屏模式；
+ * - 仅在抽屉滑到底部或全屏时展示底部进度条，播放/停止按钮位于左下角进度条上方同一位置相互转换；
+ * - 仅点击播放/停止按钮才切换播放状态。
  */
 @Composable
 private fun VideoStage(
     path: String,
     initialDurationMs: Long,
     isCurrentPage: Boolean,
-    onScrubbingChanged: (Boolean) -> Unit
+    showControls: Boolean,
+    bottomControlPadding: androidx.compose.ui.unit.Dp,
+    onScrubbingChanged: (Boolean) -> Unit,
+    onToggleFullscreen: () -> Unit
 ) {
     val poster = rememberImage(path, ImageLoader.PREVIEW_PX)
     var prepared by remember(path) { mutableStateOf(false) }
@@ -2774,6 +2791,7 @@ private fun VideoStage(
     var dragFrac by remember(path) { mutableFloatStateOf(0f) }
     val currentIsCurrent by rememberUpdatedState(isCurrentPage)
     val onScrubLatest by rememberUpdatedState(onScrubbingChanged)
+    val onToggleFullscreenLatest by rememberUpdatedState(onToggleFullscreen)
 
     val holder = remember(path) {
         object {
@@ -2914,7 +2932,7 @@ private fun VideoStage(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { togglePlay() }
+                onClick = { onToggleFullscreenLatest() }
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -2966,127 +2984,143 @@ private fun VideoStage(
             )
         }
 
-        if (!playing) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.50f)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (wantPlay && !prepared) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(24.dp)
-                    )
-                } else {
-                    SolidPlayIcon(tint = Color.White, modifier = Modifier.size(24.dp))
-                }
-            }
-        }
-
-        if (durationMs > 0) {
-            val shownFrac = if (dragging) dragFrac else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+        AnimatedVisibility(
+            visible = showControls,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+        ) {
+            val shownFrac = if (dragging) dragFrac else if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             val shownPosMs = if (dragging) (dragFrac * durationMs).toInt() else positionMs
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+                horizontalAlignment = Alignment.Start,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 10.dp + bottomControlPadding)
             ) {
-                // 仅在拖动进度条时才在上方浮出当前时间 / 总时长的时间胶囊
-                if (dragging) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    // 播放 / 停止按钮固定在左下角进度条上方同一位置，点击才切换播放/停止
                     Box(
                         modifier = Modifier
-                            .padding(bottom = 8.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xEB14161A))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xA614161A))
+                            .border(0.5.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { togglePlay() }
+                            ),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "${formatDuration(shownPosMs.toLong())} / ${formatDuration(durationMs.toLong())}",
-                            style = AppTnum.micro,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White,
-                            maxLines = 1
-                        )
+                        when {
+                            wantPlay && !prepared -> CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            playing -> SolidStopIcon(tint = Color.White, modifier = Modifier.size(15.dp))
+                            else -> SolidPlayIcon(tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                    }
+
+                    if (dragging && durationMs > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xEB14161A))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "${formatDuration(shownPosMs.toLong())} / ${formatDuration(durationMs.toLong())}",
+                                style = AppTnum.micro,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(28.dp)
-                        .pointerInput(durationMs) {
-                            detectTapGestures { offset ->
-                                val w = size.width.toFloat().coerceAtLeast(1f)
-                                val frac = (offset.x / w).coerceIn(0f, 1f)
-                                seekToMs((frac * durationMs).toInt())
-                            }
-                        }
-                        .pointerInput(durationMs) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { offset ->
+
+                if (durationMs > 0) {
+                    Spacer(Modifier.height(6.dp))
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .pointerInput(durationMs) {
+                                detectTapGestures { offset ->
                                     val w = size.width.toFloat().coerceAtLeast(1f)
-                                    dragging = true
-                                    dragFrac = (offset.x / w).coerceIn(0f, 1f)
-                                    onScrubLatest(true)
-                                },
-                                onDragEnd = {
-                                    seekToMs((dragFrac * durationMs).toInt())
-                                    dragging = false
-                                    onScrubLatest(false)
-                                },
-                                onDragCancel = {
-                                    dragging = false
-                                    onScrubLatest(false)
-                                },
-                                onHorizontalDrag = { change, _ ->
-                                    change.consume()
-                                    val w = size.width.toFloat().coerceAtLeast(1f)
-                                    dragFrac = (change.position.x / w).coerceIn(0f, 1f)
+                                    val frac = (offset.x / w).coerceIn(0f, 1f)
+                                    seekToMs((frac * durationMs).toInt())
                                 }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    // 无底盒、无圆点，面性纯白填充条 + 柔和投影（白底背景下依然清晰可见）
-                    Canvas(Modifier.fillMaxWidth().height(18.dp)) {
-                        val cy = size.height / 2f
-                        val trackW = size.width.coerceAtLeast(1f)
-                        val trackH = if (dragging) 7.5.dp.toPx() else 6.dp.toPx()
-                        val topY = cy - trackH / 2f
-                        val r = CornerRadius(trackH / 2f)
+                            }
+                            .pointerInput(durationMs) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        val w = size.width.toFloat().coerceAtLeast(1f)
+                                        dragging = true
+                                        dragFrac = (offset.x / w).coerceIn(0f, 1f)
+                                        onScrubLatest(true)
+                                    },
+                                    onDragEnd = {
+                                        seekToMs((dragFrac * durationMs).toInt())
+                                        dragging = false
+                                        onScrubLatest(false)
+                                    },
+                                    onDragCancel = {
+                                        dragging = false
+                                        onScrubLatest(false)
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        change.consume()
+                                        val w = size.width.toFloat().coerceAtLeast(1f)
+                                        dragFrac = (change.position.x / w).coerceIn(0f, 1f)
+                                    }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        // 无底盒、无圆点，面性纯白填充条 + 柔和投影（白底背景下依然清晰可见）
+                        Canvas(Modifier.fillMaxWidth().height(18.dp)) {
+                            val cy = size.height / 2f
+                            val trackW = size.width.coerceAtLeast(1f)
+                            val trackH = if (dragging) 7.5.dp.toPx() else 6.dp.toPx()
+                            val topY = cy - trackH / 2f
+                            val r = CornerRadius(trackH / 2f)
 
-                        // 多层柔和投影轮廓
-                        for ((spreadDp, alpha) in listOf(3.5f to 0.08f, 2f to 0.14f, 0.8f to 0.22f)) {
-                            val sp = spreadDp.dp.toPx()
-                            drawRoundRect(
-                                color = Color.Black.copy(alpha = alpha),
-                                topLeft = Offset(-sp * 0.35f, topY - sp * 0.25f + 1.dp.toPx()),
-                                size = Size(trackW + sp * 0.7f, trackH + sp * 0.8f),
-                                cornerRadius = CornerRadius((trackH + sp) / 2f)
-                            )
-                        }
+                            for ((spreadDp, alpha) in listOf(3.5f to 0.08f, 2f to 0.14f, 0.8f to 0.22f)) {
+                                val sp = spreadDp.dp.toPx()
+                                drawRoundRect(
+                                    color = Color.Black.copy(alpha = alpha),
+                                    topLeft = Offset(-sp * 0.35f, topY - sp * 0.25f + 1.dp.toPx()),
+                                    size = Size(trackW + sp * 0.7f, trackH + sp * 0.8f),
+                                    cornerRadius = CornerRadius((trackH + sp) / 2f)
+                                )
+                            }
 
-                        // 灰底轨
-                        drawRoundRect(
-                            color = Color(0xB86E737B),
-                            topLeft = Offset(0f, topY),
-                            size = Size(trackW, trackH),
-                            cornerRadius = r
-                        )
-                        // 纯白面性进度条
-                        val activeW = (trackW * shownFrac).coerceIn(0f, trackW)
-                        if (activeW > 0f) {
-                            val drawW = if (activeW < trackH) trackH.coerceAtMost(trackW) else activeW
                             drawRoundRect(
-                                color = Color.White.copy(alpha = 0.96f),
+                                color = Color(0xB86E737B),
                                 topLeft = Offset(0f, topY),
-                                size = Size(drawW, trackH),
+                                size = Size(trackW, trackH),
                                 cornerRadius = r
                             )
+                            val activeW = (trackW * shownFrac).coerceIn(0f, trackW)
+                            if (activeW > 0f) {
+                                val drawW = if (activeW < trackH) trackH.coerceAtMost(trackW) else activeW
+                                drawRoundRect(
+                                    color = Color.White.copy(alpha = 0.96f),
+                                    topLeft = Offset(0f, topY),
+                                    size = Size(drawW, trackH),
+                                    cornerRadius = r
+                                )
+                            }
                         }
                     }
                 }

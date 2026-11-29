@@ -701,8 +701,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var trashWorking by remember { mutableStateOf(false) }
     /** 待确认「彻底删除」的那一批；非 null = 确认框开着 */
     var purgePending by remember { mutableStateOf<List<TrashBin.Entry>?>(null) }
-    /** 「写入位置」是改原图文件，落盘前必须问一次 */
+    /** 「导出照片元数据」进度提示标记；弹窗打开由 [exportFieldsDialogOpen] 控制 */
     var exportingSamples by remember { mutableStateOf(false) }
+    var exportFieldsDialogOpen by remember { mutableStateOf(false) }
+    var selectedExportFields by remember { mutableStateOf(LocationSampleExport.DEFAULT_FIELDS) }
     /** 位置样本导出完成后的弹窗数据（含 MediaStore Uri，支持直接系统分享） */
     var exportedSampleNotice by remember { mutableStateOf<Pair<LocationSampleExport.Result, TrailFile.Saved>?>(null) }
 
@@ -851,6 +853,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      * 预览页一离开组合，它自己的状态就没了。
      */
     var positionBatch by remember { mutableStateOf<List<PhotoItem>?>(null) }
+    /** 当选点页已打开且从其中的参考缩略图进详情再开选点页时，暂存下层选点会话以免串单 */
+    val pickSessionStack = remember { mutableStateListOf<PickSession>() }
     /**
      * 逐条预览当前的筛选条件与排序方式（空集合即全部显示）。
      *
@@ -1721,12 +1725,62 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      * 初始视野按「这一批第一张的推断落点 → 已有坐标 → 这一趟任意锚点」退让，
      * 所以多数情况打开就是在正确区域，点一下确认即可。
      */
+    fun pushCurrentPickIfNested() {
+        if (AppRoute.PICK in backStack && (positionTarget != null || positionBatch != null)) {
+            pickSessionStack.add(
+                PickSession(
+                    target = positionTarget,
+                    batch = positionBatch,
+                    modifying = positionModifying,
+                    nearby = positionNearby,
+                    auto = positionAuto,
+                    algo = positionAlgo,
+                    draft = positionDraft,
+                    hint = positionHint,
+                    evidence = gpsEvidence
+                )
+            )
+        }
+    }
+
+    fun syncPickSessionWithBackStack() {
+        val pickCount = backStack.count { it == AppRoute.PICK }
+        if (pickCount == 0) {
+            pickSessionStack.clear()
+            positionTarget = null
+            positionModifying = false
+            positionNearby = emptyList()
+            positionBatch = null
+            positionDraft = null
+            gpsEvidence = null
+            MapCameraMemo.clear()
+        } else if (pickSessionStack.size >= pickCount) {
+            var restored: PickSession? = null
+            while (pickSessionStack.size >= pickCount && pickSessionStack.isNotEmpty()) {
+                restored = pickSessionStack.removeAt(pickSessionStack.lastIndex)
+            }
+            restored?.let { prev ->
+                positionTarget = prev.target
+                positionBatch = prev.batch
+                positionModifying = prev.modifying
+                positionNearby = prev.nearby
+                positionAuto = prev.auto
+                positionAlgo = prev.algo
+                positionDraft = prev.draft
+                positionHint = prev.hint
+                gpsEvidence = prev.evidence
+                MapCameraMemo.clear()
+            }
+        }
+    }
+
     fun openBatchPick(items: List<PhotoItem>) {
         val list = items.filter { !it.isVideo }
         if (list.isEmpty()) {
             toast("视频不支持写 GPS 位置")
             return
         }
+        pushCurrentPickIfNested()
         val plan = gpsPlan ?: buildGpsPlan(gpsParams)
         val samples = gpsSamples()
         val start = list.firstNotNullOfOrNull { plan.byKey[it.path]?.geo?.takeIf { g -> g.isValid } }
@@ -1741,8 +1795,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             ?.let { "$it · 共 ${list.size} 张" }
             ?: "已选 ${list.size} 张 · 同一地点"
         positionTarget = null
+        positionModifying = false
+        positionNearby = emptyList()
         positionBatch = list
         positionAuto = start
+        positionAlgo = null
         positionDraft = start
         positionHint = start
         gpsEvidence = GpsEvidence.forBatch(
@@ -1761,6 +1818,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             toast("视频不参与位置推算")
             return
         }
+        pushCurrentPickIfNested()
         val plan = gpsPlan ?: buildGpsPlan(gpsParams)
         val fix = plan.byKey[item.path]
         // 已经有坐标的（原图 / 之前写过）也允许进来：手改往往比自动推断准
@@ -1773,6 +1831,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         val auto = if (modifyLocation) (existing ?: algo) else (gpsOverrides[item.path] ?: existing ?: algo)
         val samples = gpsSamples()
 
+        // 切入单张修改/选点时必须显式清空 positionBatch，避免沿用下层批量选点会话的列表
+        positionBatch = null
         positionTarget = item
         positionModifying = modifyLocation
         positionNearby = if (modifyLocation) buildPinNearby(item, pinNearbyMaxTotal) else emptyList()
@@ -2220,7 +2280,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      * 导出所有照片的拍摄时间与位置坐标 CSV，用于定位补全算法分析调优。
      * 若有相册尚未扫描过，先按目录增量补扫完毕再一次性导出。
      */
-    fun exportAllLocationSamples() {
+    fun exportAllLocationSamples(fields: Set<LocationSampleExport.ExportField> = selectedExportFields) {
         if (!hasAccess) {
             toast("请先授予文件访问权限")
             return
@@ -2283,10 +2343,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
                 val allPhotos = photos.toList()
                 val exportRes = withContext(Dispatchers.Default) {
-                    LocationSampleExport.csv(allPhotos)
+                    LocationSampleExport.exportCsv(allPhotos, fields)
                 }
                 if (exportRes.totalPhotos == 0) {
-                    message = "当前目录下没有带拍摄时间的照片"
+                    message = "当前目录下没有可导出的照片"
                     return@launch
                 }
                 val fileName = LocationSampleExport.fileName()
@@ -2903,17 +2963,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         // 改成这一页真正离开组合、且栈里已经没有 PICK 时再清
                         // （被地图里的详情页压住时不能清，否则回来会变成空壳自动弹出）。
                         DisposableEffect(Unit) {
-                            onDispose {
-                                if (AppRoute.PICK !in backStack) {
-                                    positionTarget = null
-                                    positionModifying = false
-                                    positionNearby = emptyList()
-                                    positionBatch = null
-                                    positionDraft = null
-                                    gpsEvidence = null
-                                    MapCameraMemo.clear()
-                                }
-                            }
+                            onDispose { syncPickSessionWithBackStack() }
+                        }
+                        if (backStack.count { it == AppRoute.PICK } <= pickSessionStack.size) {
+                            syncPickSessionWithBackStack()
                         }
                         val target = positionTarget
                         val batch = positionBatch
@@ -3285,7 +3338,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             hasAccess = hasAccess,
                             onRequestAccess = onRequestAccess,
                             exportingSamples = exportingSamples,
-                            onExportSamples = { exportAllLocationSamples() },
+                            onExportSamples = { exportFieldsDialogOpen = true },
                             onShowCrash = {
                                 // 设置页留着，诊断弹窗浮在上面 —— 关掉弹窗还在设置页
                                 diagText = CrashLog.read(ctx) ?: "暂无崩溃记录"
@@ -3755,14 +3808,112 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         ProgressDialog(progressTitle, progressDone, progressTotal)
     }
 
+    if (exportFieldsDialogOpen) {
+        val allFields = LocationSampleExport.ExportField.entries
+        val allChecked = selectedExportFields.size == allFields.size
+        AppAlertDialog(
+            onDismissRequest = { exportFieldsDialogOpen = false },
+            title = { Text("导出照片元数据") },
+            text = {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "选择需要导出的 CSV 字段",
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
+                            color = appColors.text2,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AppTextLink(
+                            text = if (allChecked) "恢复默认" else "全选",
+                            onClick = {
+                                selectedExportFields = if (allChecked) {
+                                    LocationSampleExport.DEFAULT_FIELDS
+                                } else {
+                                    allFields.toSet()
+                                }
+                            }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        allFields.forEach { field ->
+                            val checked = field in selectedExportFields
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(AppRadius.icon))
+                                    .clickable {
+                                        selectedExportFields = if (checked) {
+                                            selectedExportFields - field
+                                        } else {
+                                            selectedExportFields + field
+                                        }
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SelectionBadge(selected = checked)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        field.label,
+                                        fontSize = AppText.Primary,
+                                        lineHeight = AppText.PrimaryLine,
+                                        fontWeight = FontWeight.Medium,
+                                        color = appColors.text1
+                                    )
+                                    Text(
+                                        field.detail,
+                                        fontSize = AppText.Micro,
+                                        lineHeight = AppText.MicroLine,
+                                        color = appColors.text3
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                AppButton(
+                    text = "导出 (${selectedExportFields.size})",
+                    enabled = selectedExportFields.isNotEmpty() && !exportingSamples,
+                    onClick = {
+                        exportFieldsDialogOpen = false
+                        exportAllLocationSamples(selectedExportFields)
+                    },
+                    fillWidth = true
+                )
+            },
+            dismissButton = {
+                AppButton(
+                    text = "取消",
+                    onClick = { exportFieldsDialogOpen = false },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
+            }
+        )
+    }
+
     exportedSampleNotice?.let { (res, saved) ->
         AppAlertDialog(
             onDismissRequest = { exportedSampleNotice = null },
-            title = { Text("已导出时间与位置") },
+            title = { Text("已导出照片元数据") },
             text = {
                 Column {
                     Text(
-                        "共导出 ${res.totalPhotos} 张带拍摄时间的照片（其中带坐标 ${res.locatedCount} 张）。",
+                        "共导出 ${res.totalPhotos} 张照片（含拍摄时间 ${res.timedCount} 张，带坐标 ${res.locatedCount} 张）。",
                         style = AppTnum.secondary,
                         color = appColors.text2
                     )
@@ -5329,3 +5480,15 @@ private fun PermissionCard(onRequest: () -> Unit) {
 }
 
 // ------------------------------------------------------------------ 工具
+
+private data class PickSession(
+    val target: PhotoItem?,
+    val batch: List<PhotoItem>?,
+    val modifying: Boolean,
+    val nearby: List<GpsEvidence.RefPoint>,
+    val auto: GeoPoint?,
+    val algo: GeoPoint?,
+    val draft: GeoPoint?,
+    val hint: GeoPoint?,
+    val evidence: GpsEvidence.Evidence?
+)

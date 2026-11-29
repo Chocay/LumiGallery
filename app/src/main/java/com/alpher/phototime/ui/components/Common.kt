@@ -77,6 +77,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -1355,6 +1356,22 @@ fun SolidPlayIcon(tint: Color, modifier: Modifier = Modifier) {
             path,
             color = tint,
             style = Stroke(width = minOf(w, h) * 0.14f, join = StrokeJoin.Round, cap = StrokeCap.Round)
+        )
+    }
+}
+
+/** 实心圆角停止图标：与 [SolidPlayIcon] 成对，用于视频左下角停止播放控制。 */
+@Composable
+fun SolidStopIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val side = size.minDimension * 0.68f
+        val left = (size.width - side) / 2f
+        val top = (size.height - side) / 2f
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(left, top),
+            size = Size(side, side),
+            cornerRadius = CornerRadius(side * 0.2f)
         )
     }
 }

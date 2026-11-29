@@ -1,0 +1,605 @@
+package com.alpher.phototime.ui.components
+
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.alpher.phototime.location.GeoCoder
+import com.alpher.phototime.model.GeoPoint
+import com.alpher.phototime.model.PhotoItem
+import com.alpher.phototime.ui.theme.AppColor
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+
+data class FastScrollYearAnchor(
+    val year: Int,
+    val firstItemIndex: Int,
+    val ratio: Float // 0f..1f，按该年份首项在总列表中的位置计算
+)
+
+data class FastScrollBubbleInfo(
+    val dateText: String,        // 如 "2026年11月27日"
+    val locationText: String? = null // 如 "重庆市，两江新区"，为空时单行展示
+)
+
+val FAST_SCROLL_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年MM月dd日")
+
+private val YEAR_MONTH_CN_RE = Regex("^(\\d{4}年\\d{1,2}月)")
+private val YEAR_RE = Regex("^(\\d{4})")
+
+/**
+ * 依据列表项年份分布预计算快滑滚动条所需的年份锚点列表（纯函数，可直接用于单测）。
+ */
+fun <T> buildFastScrollYearAnchors(
+    items: List<T>,
+    yearOf: (T) -> Int?
+): List<FastScrollYearAnchor> {
+    if (items.isEmpty()) return emptyList()
+    val denom = (items.size - 1).coerceAtLeast(1).toFloat()
+    val seen = HashSet<Int>()
+    val out = ArrayList<FastScrollYearAnchor>()
+    items.forEachIndexed { idx, item ->
+        val y = yearOf(item) ?: return@forEachIndexed
+        if (seen.add(y)) {
+            val ratio = (idx.toFloat() / denom).coerceIn(0.02f, 0.98f)
+            out.add(FastScrollYearAnchor(year = y, firstItemIndex = idx, ratio = ratio))
+        }
+    }
+    return out
+}
+
+internal fun yearMonthKeyOf(dateText: String): String? =
+    YEAR_MONTH_CN_RE.find(dateText)?.groupValues?.getOrNull(1)
+
+internal fun yearOfDateText(dateText: String): Int? =
+    YEAR_RE.find(dateText)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+/**
+ * 复用级气泡信息提供器：优先同步读取 [GeoCoder.peek] 缓存，未命中时防抖异步解析并刷新气泡地点。
+ */
+@Composable
+fun rememberPhotoFastScrollBubbleProvider(
+    itemAt: (Int) -> PhotoItem?
+): (Int) -> FastScrollBubbleInfo {
+    val ctx = LocalContext.current
+    val latestItemAt by rememberUpdatedState(itemAt)
+    var geoEpoch by remember { mutableIntStateOf(0) }
+    val geoRequests = remember { Channel<GeoPoint>(Channel.CONFLATED) }
+
+    LaunchedEffect(Unit) {
+        geoRequests.receiveAsFlow().collectLatest { wgs ->
+            delay(50)
+            val name = GeoCoder.resolve(ctx, wgs)
+            if (!name.isNullOrBlank()) geoEpoch++
+        }
+    }
+
+    return remember(ctx, geoEpoch) {
+        { idx ->
+            val photo = latestItemAt(idx)
+            if (photo == null) {
+                FastScrollBubbleInfo(dateText = "无时间", locationText = null)
+            } else {
+                val dateText = photo.displayTime?.format(FAST_SCROLL_DATE_FMT) ?: "无时间"
+                val lat = photo.params.lat
+                val lon = photo.params.lon
+                val loc = if (lat != null && lon != null) {
+                    val wgs = GeoPoint(lat, lon)
+                    if (wgs.isValid) {
+                        GeoCoder.peek(ctx, wgs) ?: run {
+                            geoRequests.trySend(wgs)
+                            null
+                        }
+                    } else null
+                } else null
+                FastScrollBubbleInfo(dateText = dateText, locationText = loc)
+            }
+        }
+    }
+}
+
+/**
+ * 极简冷灰与纯白卡片体系 + 宽体磨砂滑槽质感的相册快滑滚动条（GalleryFastScroller）。
+ */
+@Composable
+fun GalleryFastScroller(
+    gridState: LazyGridState,
+    totalItemCount: Int,
+    yearAnchors: List<FastScrollYearAnchor>,
+    bubbleInfoProvider: (itemIndex: Int) -> FastScrollBubbleInfo,
+    modifier: Modifier = Modifier,
+    showYearTicks: Boolean = true,
+    autoHideDelayMs: Long = 1200L
+) {
+    val colors = AppColor.colors
+    val isDark = colors.isDark
+    val density = LocalDensity.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+
+    val latestTotal by rememberUpdatedState(totalItemCount)
+    val latestBubbleProvider by rememberUpdatedState(bubbleInfoProvider)
+
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var dragTargetIndex by remember { mutableIntStateOf(0) }
+    var railVisible by remember { mutableStateOf(false) }
+    var lastHapticMonth by remember { mutableStateOf<String?>(null) }
+
+    val canScroll by remember(gridState) {
+        derivedStateOf {
+            val info = gridState.layoutInfo
+            val count = info.totalItemsCount.takeIf { it > 0 } ?: latestTotal
+            count > 0 && (gridState.canScrollForward || gridState.canScrollBackward)
+        }
+    }
+
+    val scrollProgress by remember(gridState) {
+        derivedStateOf {
+            val info = gridState.layoutInfo
+            val total = info.totalItemsCount.takeIf { it > 0 } ?: latestTotal
+            val vis = info.visibleItemsInfo
+            if (total <= 1 || vis.isEmpty()) {
+                0f
+            } else if (!gridState.canScrollBackward) {
+                0f
+            } else if (!gridState.canScrollForward) {
+                1f
+            } else {
+                val first = vis.first()
+                val last = vis.last()
+                val topFrac = ((info.viewportStartOffset - first.offset.y).toFloat() /
+                    first.size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                val botRem = ((last.offset.y + last.size.height - info.viewportEndOffset).toFloat() /
+                    last.size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                val above = first.index.toFloat() + topFrac
+                val below = (total - 1 - last.index).toFloat() + botRem
+                val span = (above + below).coerceAtLeast(0.001f)
+                (above / span).coerceIn(0f, 1f)
+            }
+        }
+    }
+
+    val currentFocusIndex by remember(gridState) {
+        derivedStateOf {
+            if (isDragging) {
+                dragTargetIndex
+            } else {
+                val info = gridState.layoutInfo
+                val total = (info.totalItemsCount.takeIf { it > 0 } ?: latestTotal).coerceAtLeast(1)
+                val vis = info.visibleItemsInfo
+                if (vis.isEmpty()) 0
+                else if (!gridState.canScrollForward) total - 1
+                else vis.first().index.coerceIn(0, total - 1)
+            }
+        }
+    }
+
+    // 三态显隐控制：滚动 / 拖动时立即显示，静止后延迟 autoHideDelayMs 平滑淡出
+    LaunchedEffect(gridState.isScrollInProgress, isDragging, canScroll, autoHideDelayMs) {
+        if (!canScroll) {
+            railVisible = false
+            return@LaunchedEffect
+        }
+        if (gridState.isScrollInProgress || isDragging) {
+            railVisible = true
+        } else if (railVisible) {
+            delay(autoHideDelayMs)
+            railVisible = false
+        }
+    }
+
+    val chromeAlpha by animateFloatAsState(
+        targetValue = if (railVisible && canScroll) 1f else 0f,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "fastScrollAlpha"
+    )
+    val chromeShiftX by animateDpAsState(
+        targetValue = if (railVisible && canScroll) 0.dp else 6.dp,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "fastScrollShift"
+    )
+    val thumbScale by animateFloatAsState(
+        targetValue = if (isDragging) 1.06f else 1f,
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "thumbScale"
+    )
+
+    if (!canScroll && chromeAlpha <= 0.01f) return
+
+    // 色彩 Token（浅色默认 + 深色同步适配）
+    val railBg = if (isDark) Color(0xFF1A1D24).copy(alpha = 0.72f) else Color(0xFFFFFFFF).copy(alpha = 0.72f)
+    val railBorder = if (isDark) Color(0xFFFFFFFF).copy(alpha = 0.08f) else Color(0xFF14161A).copy(alpha = 0.06f)
+    val thumbBg = if (isDark) Color(0xFF2A2F3A) else Color(0xFFFFFFFF)
+    val accentBlue = if (isDark) Color(0xFF4D82FF) else Color(0xFF2F6BFF)
+    val thumbIconIdle = if (isDark) Color(0xFFF4F5F7) else Color(0xFF14161A)
+    val thumbIconColor = if (isDragging) accentBlue else thumbIconIdle
+    val thumbBorderColor = if (isDragging) accentBlue else railBorder
+
+    val bubbleBg = if (isDark) Color(0xFF1E222A).copy(alpha = 0.96f) else Color(0xFFFFFFFF).copy(alpha = 0.96f)
+    val bubbleDateColor = if (isDark) Color(0xFFF4F5F7) else Color(0xFF14161A)
+    val bubbleLocColor = if (isDark) Color(0xFF9CA3AF) else Color(0xFF6B7280)
+
+    val pillIdleBg = if (isDark) Color(0xFF1E222A).copy(alpha = 0.94f) else Color(0xFFFFFFFF).copy(alpha = 0.94f)
+    val pillIdleText = if (isDark) Color(0xFFF4F5F7) else Color(0xFF14161A)
+    val pillIdleBorder = railBorder
+    val pillActiveBg = if (isDark) Color(0xFF2F6BFF).copy(alpha = 0.22f) else Color(0xFFEDF3FF)
+    val pillActiveBorder = if (isDark) Color(0xFF4D82FF).copy(alpha = 0.45f) else Color(0xFFC5D8FF)
+    val dotIdleColor = if (isDark) Color(0xFF6B7280).copy(alpha = 0.55f) else Color(0xFF8A9099).copy(alpha = 0.55f)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(top = 12.dp, bottom = 24.dp)
+    ) {
+        val trackHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val thumbW = 22.dp
+        val thumbH = 46.dp
+        val thumbHPx = with(density) { thumbH.toPx() }
+        val thumbHalfPx = thumbHPx * 0.5f
+        val usableSpanPx = (trackHeightPx - thumbHPx).coerceAtLeast(1f)
+
+        val activeProgress = if (isDragging) dragFraction else scrollProgress
+        val thumbCenterY = (thumbHalfPx + activeProgress.coerceIn(0f, 1f) * usableSpanPx)
+            .coerceIn(thumbHalfPx, (trackHeightPx - thumbHalfPx).coerceAtLeast(thumbHalfPx))
+        val thumbTopPx = (thumbCenterY - thumbHalfPx).roundToInt()
+
+        val activeInfo by remember(currentFocusIndex) {
+            derivedStateOf { latestBubbleProvider(currentFocusIndex) }
+        }
+        val activeYear = remember(activeInfo.dateText, yearAnchors, currentFocusIndex) {
+            yearOfDateText(activeInfo.dateText) ?: yearAnchors
+                .lastOrNull { currentFocusIndex >= it.firstItemIndex }?.year
+        }
+
+        val nearFadePx = with(density) { 42.dp.toPx() }
+        val pillMinGapPx = with(density) { 28.dp.toPx() }
+        val dotFadePx = with(density) { 23.dp.toPx() }
+
+        // 1) 宽体磨砂胶囊滑槽（22dp 宽、距右 8dp，中轴位于距右 19dp）
+        Surface(
+            shape = CircleShape,
+            color = railBg,
+            shadowElevation = if (chromeAlpha > 0.05f) 3.dp else 0.dp,
+            tonalElevation = 0.dp,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 8.dp)
+                .width(thumbW)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    alpha = chromeAlpha
+                    translationX = with(density) { chromeShiftX.toPx() }
+                }
+                .border(0.5.dp, railBorder, CircleShape)
+        ) {}
+
+        // 2) 年份刻度：中轴 4dp 小圆点 + 左侧 24dp 高年份胶囊（临近滑块自动淡出）
+        if (showYearTicks && yearAnchors.isNotEmpty() && chromeAlpha > 0.01f) {
+            val renderedPills = remember(yearAnchors, trackHeightPx, thumbHPx) {
+                var lastY = Float.NEGATIVE_INFINITY
+                yearAnchors.map { anchor ->
+                    val r = anchor.ratio.coerceIn(0.02f, 0.98f)
+                    val cy = thumbHalfPx + r * usableSpanPx
+                    val showPill = (cy - lastY) >= pillMinGapPx
+                    if (showPill) lastY = cy
+                    Triple(anchor, cy, showPill)
+                }
+            }
+            renderedPills.forEach { (anchor, tickCenterY, allowPill) ->
+                val isCurrentYear = activeYear == anchor.year
+                val dist = abs(tickCenterY - thumbCenterY)
+
+                val dotScale by animateFloatAsState(
+                    targetValue = if (isCurrentYear) 1.35f else 1f,
+                    animationSpec = tween(durationMillis = 160),
+                    label = "dotScale_${anchor.year}"
+                )
+                val dotAlpha = if (dist < dotFadePx) 0f else chromeAlpha
+                val dotSize = 4.dp
+                val dotHalfPx = with(density) { (dotSize * 0.5f).toPx() }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(end = 17.dp) // 8dp + 11dp - 2dp = 17dp，严格居中于 22dp 滑槽中轴
+                        .offset { IntOffset(0, (tickCenterY - dotHalfPx).roundToInt()) }
+                        .size(dotSize)
+                        .graphicsLayer {
+                            alpha = dotAlpha
+                            scaleX = dotScale
+                            scaleY = dotScale
+                            translationX = with(density) { chromeShiftX.toPx() }
+                        }
+                        .clip(CircleShape)
+                        .background(if (isCurrentYear) accentBlue else dotIdleColor)
+                )
+
+                if (allowPill) {
+                    val pillNearAlpha by animateFloatAsState(
+                        targetValue = if (dist < nearFadePx) 0f else 1f,
+                        animationSpec = tween(durationMillis = 160),
+                        label = "pillNear_${anchor.year}"
+                    )
+                    val combinedAlpha = chromeAlpha * pillNearAlpha
+                    val pillH = 24.dp
+                    val pillHalfPx = with(density) { (pillH * 0.5f).toPx() }
+                    val pillBg = if (isCurrentYear) pillActiveBg else pillIdleBg
+                    val pillFg = if (isCurrentYear) accentBlue else pillIdleText
+                    val pillBorder = if (isCurrentYear) pillActiveBorder else pillIdleBorder
+                    val pillBorderWidth = if (isCurrentYear) 1.dp else 0.5.dp
+
+                    Surface(
+                        shape = CircleShape,
+                        color = pillBg,
+                        shadowElevation = if (combinedAlpha > 0.2f) 2.dp else 0.dp,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(end = 38.dp)
+                            .offset { IntOffset(0, (tickCenterY - pillHalfPx).roundToInt()) }
+                            .height(pillH)
+                            .graphicsLayer {
+                                alpha = combinedAlpha
+                                translationX = with(density) { chromeShiftX.toPx() }
+                            }
+                            .border(pillBorderWidth, pillBorder, CircleShape)
+                            .clip(CircleShape)
+                            .clickable(enabled = combinedAlpha > 0.25f) {
+                                railVisible = true
+                                scope.launch {
+                                    gridState.animateScrollToItem(anchor.firstItemIndex)
+                                }
+                            }
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = anchor.year.toString(),
+                                fontSize = 12.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                color = pillFg,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3) 纯白胶囊滑块（22dp × 46dp，严格与滑槽等宽居中 + 实心上下三角）
+        Surface(
+            shape = CircleShape,
+            color = thumbBg,
+            shadowElevation = if (chromeAlpha > 0.05f) 4.dp else 0.dp,
+            tonalElevation = 0.dp,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 8.dp)
+                .offset { IntOffset(0, thumbTopPx) }
+                .size(width = thumbW, height = thumbH)
+                .graphicsLayer {
+                    alpha = chromeAlpha
+                    scaleX = thumbScale
+                    scaleY = thumbScale
+                    translationX = with(density) { chromeShiftX.toPx() }
+                }
+                .border(if (isDragging) 1.dp else 0.5.dp, thumbBorderColor, CircleShape)
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(width = 8.dp, height = 16.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val cx = w * 0.5f
+                    val triH = h * 0.27f
+                    val halfW = w * 0.42f
+
+                    val upTop = h * 0.12f
+                    val upPath = Path().apply {
+                        moveTo(cx, upTop)
+                        lineTo(cx + halfW, upTop + triH)
+                        lineTo(cx - halfW, upTop + triH)
+                        close()
+                    }
+                    drawPath(upPath, color = thumbIconColor)
+
+                    val downBottom = h * 0.88f
+                    val downPath = Path().apply {
+                        moveTo(cx, downBottom)
+                        lineTo(cx + halfW, downBottom - triH)
+                        lineTo(cx - halfW, downBottom - triH)
+                        close()
+                    }
+                    drawPath(downPath, color = thumbIconColor)
+                }
+            }
+        }
+
+        // 4) 纯白双行时间地点浮卡（距右缘 40dp，随滑块 thumbCenterY 实时移动并做上下边界钳制）
+        var bubbleHeightPx by remember { mutableIntStateOf(0) }
+        val bubbleTopPx = (thumbCenterY - bubbleHeightPx * 0.5f)
+            .coerceIn(0f, (trackHeightPx - bubbleHeightPx).coerceAtLeast(0f))
+            .roundToInt()
+        AnimatedVisibility(
+            visible = isDragging && activeInfo.dateText.isNotBlank(),
+            enter = fadeIn(tween(120)) + scaleIn(
+                animationSpec = tween(140, easing = FastOutSlowInEasing),
+                initialScale = 0.92f,
+                transformOrigin = TransformOrigin(1f, 0.5f)
+            ),
+            exit = fadeOut(tween(150)) + scaleOut(
+                animationSpec = tween(150),
+                targetScale = 0.94f,
+                transformOrigin = TransformOrigin(1f, 0.5f)
+            ),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 40.dp)
+                .offset { IntOffset(0, bubbleTopPx) }
+        ) {
+            val loc = activeInfo.locationText?.takeIf { it.isNotBlank() }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = bubbleBg,
+                shadowElevation = 6.dp,
+                tonalElevation = 0.dp,
+                modifier = Modifier
+                    .onSizeChanged { bubbleHeightPx = it.height }
+                    .border(0.5.dp, railBorder, RoundedCornerShape(14.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = activeInfo.dateText,
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        color = bubbleDateColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (loc != null) {
+                        Text(
+                            text = loc,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            color = bubbleLocColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5) 放大触摸热区（44dp 宽、与 56dp 高滑块捕手一致覆盖滑槽全高）+ 防系统侧滑返回冲突
+        if (railVisible || isDragging) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .width(44.dp)
+                    .fillMaxHeight()
+                    .systemGestureExclusion()
+                    .pointerInput(trackHeightPx, thumbHPx) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val total = (gridState.layoutInfo.totalItemsCount
+                                .takeIf { it > 0 } ?: latestTotal).coerceAtLeast(1)
+
+                            fun applyPointerY(y: Float, triggerHaptic: Boolean) {
+                                val span = (trackHeightPx - thumbHPx).coerceAtLeast(1f)
+                                val frac = ((y - thumbHalfPx) / span).coerceIn(0f, 1f)
+                                val idx = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
+                                dragFraction = frac
+                                dragTargetIndex = idx
+                                scope.launch {
+                                    gridState.scrollToItem(idx)
+                                }
+                                val ym = yearMonthKeyOf(latestBubbleProvider(idx).dateText)
+                                if (triggerHaptic && ym != null && ym != lastHapticMonth) {
+                                    lastHapticMonth = ym
+                                    runCatching {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    }
+                                } else if (!triggerHaptic) {
+                                    lastHapticMonth = ym
+                                }
+                            }
+
+                            down.consume()
+                            isDragging = true
+                            railVisible = true
+                            applyPointerY(down.position.y, triggerHaptic = false)
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull()
+                                    ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                change.consume()
+                                applyPointerY(change.position.y, triggerHaptic = true)
+                            }
+                            isDragging = false
+                        }
+                    }
+            )
+        }
+    }
+}

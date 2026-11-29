@@ -80,6 +80,9 @@ import com.alpher.phototime.media.ImageLoader
 import com.alpher.phototime.media.PhotoRotation
 import com.alpher.phototime.media.rememberImage
 import com.alpher.phototime.model.PhotoItem
+import com.alpher.phototime.ui.components.GalleryFastScroller
+import com.alpher.phototime.ui.components.buildFastScrollYearAnchors
+import com.alpher.phototime.ui.components.rememberPhotoFastScrollBubbleProvider
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppSize
 import com.alpher.phototime.ui.theme.AppText
@@ -165,6 +168,8 @@ fun PhotoGrid(
     /** 回调集合：实例恒定，网格不会因为它被重组（以前内联 lambda 每次都换实例） */
     actions: PhotoGridActions,
     modifier: Modifier = Modifier,
+    /** 是否按时间顺序展示年份刻度（按名称/大小排序时关闭年份锚点） */
+    showYearTicks: Boolean = true,
     /**
      * 底部额外留白：手势条高度 + 浮在网格上的底栏高度。
      *
@@ -228,6 +233,19 @@ fun PhotoGrid(
         entries.mapNotNull { (it as? GridEntry.Cell)?.item?.path }
     }
     val entriesNow by rememberUpdatedState(entries)
+    val yearAnchors = remember(entries, showYearTicks) {
+        if (!showYearTicks) emptyList()
+        else buildFastScrollYearAnchors(entries) { entry ->
+            (entry as? GridEntry.Cell)?.item?.displayTime?.year
+        }
+    }
+    val bubbleProvider = rememberPhotoFastScrollBubbleProvider { idx ->
+        when (val e = entriesNow.getOrNull(idx)) {
+            is GridEntry.Cell -> e.item
+            is GridEntry.Header -> (entriesNow.getOrNull(idx + 1) as? GridEntry.Cell)?.item
+            null -> null
+        }
+    }
 
     LaunchedEffect(columns) {
         if (!fadeReady) {
@@ -494,6 +512,17 @@ fun PhotoGrid(
                     }
                 }
             }
+        }
+
+        if (!tierFading && entries.isNotEmpty()) {
+            GalleryFastScroller(
+                gridState = state,
+                totalItemCount = entries.size,
+                yearAnchors = yearAnchors,
+                bubbleInfoProvider = bubbleProvider,
+                showYearTicks = showYearTicks && yearAnchors.isNotEmpty(),
+                modifier = Modifier.padding(bottom = bottomInset)
+            )
         }
     }
 }

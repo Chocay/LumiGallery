@@ -2,7 +2,9 @@ package com.alpher.phototime.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -18,11 +20,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -33,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -57,18 +64,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +95,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -97,9 +106,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.alpher.phototime.model.RenameTemplate
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
@@ -107,7 +118,9 @@ import com.alpher.phototime.ui.theme.AppSize
 import com.alpher.phototime.ui.theme.AppText
 import com.alpher.phototime.ui.theme.AppTnum
 import java.time.LocalDateTime
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val EaseSpec = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
@@ -856,8 +869,9 @@ fun AppAlertDialog(
 /**
  * 半屏底部抽屉（Bottom Sheet）：#F4F5F7 背景，顶部 16dp 圆角，居中 36dp × 4dp 浅灰把手（#D8DCE2），
  * 18sp Medium 标题 + 关闭按钮，底部预留系统导航栏安全区（navigationBarsPadding）。
+ *
+ * 仅允许拖拽「顶部把手与标题栏」这一整块来下拉关闭抽屉，内容区（日历/时间滚轮/输入框）禁止拖拽关闭，防止误触。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppBottomSheet(
     onDismissRequest: () -> Unit,
@@ -865,70 +879,165 @@ fun AppBottomSheet(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = AppColor.colors
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = AppRadius.sheet, topEnd = AppRadius.sheet),
-        containerColor = colors.surfaceChrome,
-        contentColor = colors.text1,
-        scrimColor = colors.scrim,
-        tonalElevation = 0.dp,
-        dragHandle = {
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val slideFraction = remember { Animatable(1f) }
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    var closing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        slideFraction.animateTo(0f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
+    }
+
+    fun dismissWithAnim() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            slideFraction.animateTo(1f, tween(durationMillis = 170, easing = FastOutSlowInEasing))
+            onDismissRequest()
+        }
+    }
+
+    val dismissThresholdPx = with(density) { 96.dp.toPx() }
+    val headerDragState = rememberDraggableState { delta ->
+        if (!closing) {
+            dragOffsetPx = (dragOffsetPx + delta).coerceAtLeast(0f)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { dismissWithAnim() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val visibleFraction = (1f - slideFraction.value) *
+            (1f - (dragOffsetPx / sheetHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f))
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val maxSheetHeight = maxHeight * 0.90f
+            val scrimInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    Modifier
-                        .size(width = 36.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.grabber)
-                )
-            }
-        }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 14.dp, end = 14.dp, bottom = 20.dp)
-        ) {
-            Row(
+                    .fillMaxSize()
+                    .background(colors.scrim.copy(alpha = colors.scrim.alpha * visibleFraction))
+                    .clickable(
+                        interactionSource = scrimInteraction,
+                        indication = null,
+                        onClick = { dismissWithAnim() }
+                    )
+            )
+            val sheetInteraction = remember { MutableInteractionSource() }
+            Surface(
+                shape = RoundedCornerShape(topStart = AppRadius.sheet, topEnd = AppRadius.sheet),
+                color = colors.surfaceChrome,
+                contentColor = colors.text1,
+                tonalElevation = 0.dp,
+                shadowElevation = 10.dp,
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(42.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .heightIn(max = maxSheetHeight)
+                    .offset {
+                        val baseSlide = if (sheetHeightPx > 0f) sheetHeightPx * slideFraction.value
+                        else with(density) { 420.dp.toPx() } * slideFraction.value
+                        IntOffset(0, (dragOffsetPx + baseSlide).roundToInt())
+                    }
+                    .onSizeChanged { sheetHeightPx = it.height.toFloat() }
+                    .clickable(
+                        interactionSource = sheetInteraction,
+                        indication = null,
+                        onClick = {}
+                    )
             ) {
-                Text(
-                    text = title,
-                    fontSize = AppText.Title,
-                    lineHeight = AppText.TitleLine,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.text1,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Box(
+                Column(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(AppRadius.ctrl))
-                        .clickable(onClick = onDismissRequest),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .imePadding()
+                        .navigationBarsPadding()
                 ) {
-                    Icon(
-                        Icons.Filled.Close,
-                        contentDescription = "关闭",
-                        tint = colors.text2,
-                        modifier = Modifier.size(18.dp)
+                    // 仅此「顶部把手 + 标题」整块支持拖拽下拉关闭抽屉
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .draggable(
+                                orientation = Orientation.Vertical,
+                                state = headerDragState,
+                                onDragStopped = { velocity ->
+                                    if (closing) return@draggable
+                                    val limit = if (sheetHeightPx > 0f) minOf(sheetHeightPx * 0.28f, dismissThresholdPx)
+                                    else dismissThresholdPx
+                                    if (velocity > 750f || dragOffsetPx > limit) {
+                                        dismissWithAnim()
+                                    } else {
+                                        val start = dragOffsetPx
+                                        scope.launch {
+                                            val anim = Animatable(start)
+                                            anim.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing)) {
+                                                dragOffsetPx = value
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                            .padding(start = 14.dp, end = 14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp, bottom = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(width = 36.dp, height = 4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(colors.grabber)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = title,
+                                fontSize = AppText.Title,
+                                lineHeight = AppText.TitleLine,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.text1,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(AppRadius.ctrl))
+                                    .clickable(onClick = { dismissWithAnim() }),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "关闭",
+                                    tint = colors.text2,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 20.dp),
+                        content = content
                     )
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            content()
         }
     }
 }

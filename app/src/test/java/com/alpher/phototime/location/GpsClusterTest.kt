@@ -853,4 +853,28 @@ class GpsClusterTest {
         assertEquals("单侧外推", Source.EDGE_LOW.methodLabel)
         assertEquals("无法推算", Source.NONE.methodLabel)
     }
+
+    @Test
+    fun 日期时间精确到秒完全一致的两张照片_手动选点其中一张后另一张也能高置信自动推算() {
+        val picked = east(600.0)
+        // 即使另一侧 10 分钟前有个相距 5 公里的锚点（会触发 TOO_FAR 且 farGap < 30 分钟），
+        // 同秒（dt == 0）的另一张无坐标照片也必须直接沿用手动选点坐标，不能落入 NONE。
+        val p = GpsCluster.plan(
+            listOf(
+                Sample("prev", atSec(0), base),
+                Sample("a_noloc", atSec(600), null),
+                Sample("b_manual", atSec(600), picked, isManualAnchor = true),
+                Sample("c_noloc", atSec(600), null),
+                Sample("after", atSec(1_200), east(5_000.0))
+            )
+        )
+        val fixA = p.byKey.getValue("a_noloc")
+        val fixC = p.byKey.getValue("c_noloc")
+        assertTrue(fixA.willWrite())
+        assertTrue(fixC.willWrite())
+        assertEquals(0.0, Geo.distanceMeters(picked, fixA.geo!!), 1.0)
+        assertEquals(0.0, Geo.distanceMeters(picked, fixC.geo!!), 1.0)
+        assertEquals(0L, fixA.gapSeconds)
+        assertEquals(0L, fixC.gapSeconds)
+    }
 }

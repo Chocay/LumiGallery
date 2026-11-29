@@ -56,7 +56,8 @@ object GpsCluster {
         val geo: GeoPoint?,
         val offset: String? = null,
         val isAnchorCandidate: Boolean = geo?.isValid == true,
-        val accuracyMeters: Double = 0.0
+        val accuracyMeters: Double = 0.0,
+        val isManualAnchor: Boolean = false
     )
 
     enum class Source(val tag: String, val label: String) {
@@ -335,6 +336,32 @@ object GpsCluster {
             val l = prevAnchor[i]
             val r = nextAnchor[i]
 
+            // 同一秒（日期与时分秒完全一致）已有参考锚点时直接沿用该参考点：
+            // 避免因另一侧锚点超出插值范围或连拍组中点偏移，导致同秒拍摄的另一张照片无法推算。
+            val sameL = if (l >= 0 && epochSecs[l] == epochSecs[i] && sorted[l].geo != null) l else -1
+            val sameR = if (r >= 0 && epochSecs[r] == epochSecs[i] && sorted[r].geo != null) r else -1
+            val sameConflict = sameL >= 0 && sameR >= 0 &&
+                Geo.distanceMeters(sorted[sameL].geo!!, sorted[sameR].geo!!) > params.stayDiameter
+            val clSame = if (l >= 0 && r >= 0 && clusterOf[l] == clusterOf[r]) clusterOf[l] else -1
+            val sameStaySeg = if (clSame >= 0) segments.getOrNull(clSame)?.takeIf { it.isStay } else null
+            if (!sameConflict && (sameL >= 0 || sameR >= 0) && sameStaySeg == null) {
+                val match = if (sameL >= 0) sameL else sameR
+                val nearSample = sorted[match]
+                edge++
+                resultByIdx[i] = Fix(
+                    s.key,
+                    nearSample.geo,
+                    Source.EDGE,
+                    clusterOf[match],
+                    "与同时刻参考照片共用位置",
+                    accuracyMeters = max(30.0, nearSample.accuracyMeters + 30.0),
+                    refs = listOf(nearSample.key),
+                    gapSeconds = 0L
+                )
+                i++
+                continue
+            }
+
             when {
                 l >= 0 && r >= 0 -> {
                     val cl = clusterOf[l]
@@ -551,6 +578,11 @@ object GpsCluster {
         var lastValidPos = -1
         while (k < candIdx.size) {
             val cur = candIdx[k]
+            if (sorted[cur].isManualAnchor) {
+                lastValidPos = cur
+                k++
+                continue
+            }
             if (lastValidPos < 0) {
                 lastValidPos = cur
                 k++
@@ -565,12 +597,13 @@ object GpsCluster {
                 if (dtEnds > bounceMaxDt) break
                 val dEnds = Geo.distanceMeters(sorted[lastValidPos].geo!!, sorted[endIdx].geo!!)
                 if (dEnds <= returnDiam) {
-                    val farWideBounce = (k until j).all { m ->
+                    val hasManualInSpan = (k until j).any { m -> sorted[candIdx[m]].isManualAnchor }
+                    val farWideBounce = !hasManualInSpan && (k until j).all { m ->
                         val midGeo = sorted[candIdx[m]].geo!!
                         Geo.distanceMeters(sorted[lastValidPos].geo!!, midGeo) > 1_000.0 &&
                             Geo.distanceMeters(midGeo, sorted[endIdx].geo!!) > 1_000.0
                     }
-                    val coldStartQuickBounce = dtEnds <= 120L && (k until j).all { m ->
+                    val coldStartQuickBounce = !hasManualInSpan && dtEnds <= 120L && (k until j).all { m ->
                         val midIdx = candIdx[m]
                         val dtMid = abs(epochSecs[midIdx] - epochSecs[lastValidPos])
                         val midGeo = sorted[midIdx].geo!!

@@ -53,6 +53,14 @@ object GeoCoder {
         prefs ?: ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .also { prefs = it }
 
+    /** 仅同步查询内存与本地缓存中的地名（不发起网络请求），供快滑浮卡等同步场景使用 */
+    fun peek(ctx: Context, wgs: GeoPoint): String? {
+        if (!wgs.isValid) return null
+        val key = keyOf(wgs)
+        cache[key]?.let { return it }
+        return prefsOf(ctx).getString(key, null)?.also { cache[key] = it }
+    }
+
     suspend fun resolve(ctx: Context, wgs: GeoPoint): String? {
         if (!wgs.isValid) return null
         val key = keyOf(wgs)

@@ -30,6 +30,9 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -50,6 +53,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -87,6 +91,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -107,6 +112,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -183,14 +189,20 @@ import com.alpher.phototime.ui.components.AppToastHost
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.AppTopBarTextAction
+import com.alpher.phototime.ui.components.FAST_SCROLL_DATE_FMT
+import com.alpher.phototime.ui.components.FastScrollBubbleInfo
+import com.alpher.phototime.ui.components.GalleryFastScroller
 import com.alpher.phototime.ui.components.ProgressDialog
 import com.alpher.phototime.ui.components.RenameDialog
 import com.alpher.phototime.ui.components.RenameSample
 import com.alpher.phototime.ui.components.SectionCard
 import com.alpher.phototime.ui.components.SelectionBadge
 import com.alpher.phototime.ui.components.SortDirectionIcon
+import com.alpher.phototime.ui.components.TOP_BAR_HEIGHT
 import com.alpher.phototime.ui.components.TimeEditorDialog
 import com.alpher.phototime.ui.components.TimePart
+import com.alpher.phototime.ui.components.buildFastScrollYearAnchors
+import com.alpher.phototime.ui.components.rememberPhotoFastScrollBubbleProvider
 import com.alpher.phototime.ui.location.GpsConfigScreen
 import com.alpher.phototime.ui.location.GpsDots
 import com.alpher.phototime.ui.location.GpsPreviewScreen
@@ -1105,11 +1117,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 } else null
             // 仅原图 GPS 与手动选点参与传播参考；此前自动推算写入的坐标及截屏/社交目录不作参考锚点
             val albumName = item.file.parentFile?.name.orEmpty()
+            val manualAnchor = overrideGeo != null || item.params.gpsIsManual
             val isRealAnchor = geo?.isValid == true &&
-                (overrideGeo != null || (!item.params.gpsIsInferred && !GpsCluster.isNonAnchorAlbum(albumName)))
+                (manualAnchor || (!item.params.gpsIsInferred && !GpsCluster.isNonAnchorAlbum(albumName)))
             val anchorAcc = when {
                 !isRealAnchor -> 0.0
-                overrideGeo != null || item.params.gpsIsManual -> 15.0
+                manualAnchor -> 15.0
                 else -> 25.0
             }
             GpsCluster.Sample(
@@ -1119,7 +1132,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 geo = geo,
                 offset = item.params.offsetOriginal,
                 isAnchorCandidate = isRealAnchor,
-                accuracyMeters = anchorAcc
+                accuracyMeters = anchorAcc,
+                isManualAnchor = manualAnchor
             )
         }
     }
@@ -4653,6 +4667,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                     selectedPaths = selectedSet,
                                                                     state = gridState,
                                                                     actions = gridActions,
+                                                                    showYearTicks = sortKey.byMonth,
                                                                     // 非多选态不常驻底栏，仅在触发多选时为浮层底栏留出底部间距
                                                                     bottomInset = if (selectionMode) navBottom + BAR_SPACE else navBottom,
                                                                 )
@@ -4728,147 +4743,213 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
     AnimatedVisibility(
         visible = coverPickerAlbum != null,
-        enter = slideInVertically(tween(220, easing = FastOutSlowInEasing)) { -it } + fadeIn(tween(180)),
-        exit = slideOutVertically(tween(180)) { -it } + fadeOut(tween(140)),
-        modifier = Modifier.align(Alignment.TopCenter).zIndex(91f)
+        enter = slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(180)),
+        exit = slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(140)),
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .zIndex(91f)
     ) {
         lastCoverPickerAlbum?.let { targetAlbum ->
-            val albumChoices = photos.filter { it.dirPath == targetAlbum.path }
+            val density = LocalDensity.current
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val rawScreenCornerPx = remember(ctx) { screenCornerRadiusPx(ctx) }
+            val topCornerDp = with(density) { rawScreenCornerPx.toDp() }.let {
+                if (it > 0.dp) it else AppRadius.sheet
+            }
+            val sheetShape = RoundedCornerShape(topStart = topCornerDp, topEnd = topCornerDp)
+
+            val rawChoices = photos.filter { it.dirPath == targetAlbum.path }
+            val sortedChoices = remember(rawChoices, sortKey, newestFirst) {
+                rawChoices.sortedWith(sortKey.comparator(newestFirst))
+            }
             val albumBusy = targetAlbum.path !in completedAlbums &&
                 (activeAlbumPath == targetAlbum.path || loadingAlbum)
             val hasCustomCover = targetAlbum.path in customCovers
-            val sheetShape = RoundedCornerShape(bottomStart = AppRadius.sheet, bottomEnd = AppRadius.sheet)
+
+            val coverGridState = remember(targetAlbum.path) { LazyGridState() }
+            var dragOffsetPx by remember(targetAlbum.path) { mutableFloatStateOf(0f) }
+            var sheetHeightPx by remember(targetAlbum.path) { mutableFloatStateOf(0f) }
+            val dismissThresholdPx = with(density) { 110.dp.toPx() }
+            val headerDragState = rememberDraggableState { delta ->
+                dragOffsetPx = (dragOffsetPx + delta).coerceAtLeast(0f)
+            }
+
+            val coverYearAnchors = remember(sortedChoices, sortKey) {
+                if (!sortKey.byMonth) emptyList()
+                else buildFastScrollYearAnchors(sortedChoices) { it.displayTime?.year }
+            }
+            val coverBubbleProvider = rememberPhotoFastScrollBubbleProvider { idx ->
+                sortedChoices.getOrNull(idx)
+            }
+
             val blockInteraction = remember { MutableInteractionSource() }
-            Surface(
-                shape = sheetShape,
-                color = appColors.surfaceChrome,
-                contentColor = appColors.text1,
-                border = BorderStroke(0.5.dp, appColors.line),
-                tonalElevation = 0.dp,
-                shadowElevation = 10.dp,
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(
-                        interactionSource = blockInteraction,
-                        indication = null,
-                        onClick = {}
-                    )
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(top = TOP_BAR_HEIGHT)
             ) {
-                Column(
+                Surface(
+                    shape = sheetShape,
+                    color = appColors.surfaceChrome,
+                    contentColor = appColors.text1,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 10.dp,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
+                        .fillMaxSize()
+                        .offset { IntOffset(0, dragOffsetPx.roundToInt()) }
+                        .onSizeChanged { sheetHeightPx = it.height.toFloat() }
+                        .clickable(
+                            interactionSource = blockInteraction,
+                            indication = null,
+                            onClick = {}
+                        )
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AppTopBarIconButton(onClick = { coverPickerAlbum = null }) {
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription = "关闭",
-                                tint = appColors.text1
-                            )
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "设置相册封面",
-                            fontSize = AppText.Title,
-                            lineHeight = AppText.TitleLine,
-                            fontWeight = FontWeight.Medium,
-                            color = appColors.text1,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        AppTopBarTextAction(
-                            text = "恢复默认封面",
-                            color = if (hasCustomCover) appColors.primary else appColors.text3,
-                            onClick = {
-                                if (hasCustomCover) {
-                                    clearAlbumCover(targetAlbum.path)
-                                    coverPickerAlbum = null
-                                } else {
-                                    toast("当前已是默认封面")
-                                }
-                            }
-                        )
-                    }
-                    AppDivider()
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 12.dp)
-                    ) {
-                        when {
-                            albumBusy && albumChoices.isEmpty() -> Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(160.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    color = appColors.primary,
-                                    modifier = Modifier.size(24.dp)
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // 顶部把手与标题栏整块支持向下拖拽关闭
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .draggable(
+                                    orientation = Orientation.Vertical,
+                                    state = headerDragState,
+                                    onDragStopped = { vel ->
+                                        val limit = if (sheetHeightPx > 0f) minOf(sheetHeightPx * 0.25f, dismissThresholdPx)
+                                        else dismissThresholdPx
+                                        if (vel > 750f || dragOffsetPx > limit) {
+                                            coverPickerAlbum = null
+                                        } else {
+                                            val start = dragOffsetPx
+                                            scope.launch {
+                                                val anim = Animatable(start)
+                                                anim.animateTo(0f, tween(160, easing = FastOutSlowInEasing)) {
+                                                    dragOffsetPx = value
+                                                }
+                                            }
+                                        }
+                                    }
                                 )
-                            }
-                            albumChoices.isEmpty() -> Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 28.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    "该相册内暂无照片可设为封面",
-                                    fontSize = AppText.Secondary,
-                                    lineHeight = AppText.SecondaryLine,
-                                    color = appColors.text3
-                                )
-                            }
-                            else -> LazyVerticalGrid(
-                                columns = GridCells.Fixed(4),
+                        ) {
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 320.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    .padding(top = 8.dp, bottom = 2.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                items(albumChoices, key = { it.path }) { photo ->
-                                    val isCurCover = targetAlbum.coverPath == photo.path
-                                    MediaGridTile(
-                                        path = photo.path,
-                                        contentDescription = photo.name,
-                                        thumbPx = ImageLoader.THUMB_PX,
-                                        isVideo = photo.isVideo,
-                                        durationMs = photo.durationMs,
-                                        showTags = true,
-                                        selectionMode = isCurCover,
-                                        selected = isCurCover,
-                                        onClick = {
-                                            setAlbumCover(targetAlbum.path, photo.path)
+                                Box(
+                                    Modifier
+                                        .size(width = 36.dp, height = 4.dp)
+                                        .clip(CircleShape)
+                                        .background(appColors.grabber)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AppTopBarIconButton(onClick = { coverPickerAlbum = null }) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "关闭",
+                                        tint = appColors.text1
+                                    )
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "设置相册封面",
+                                    fontSize = AppText.Title,
+                                    lineHeight = AppText.TitleLine,
+                                    fontWeight = FontWeight.Medium,
+                                    color = appColors.text1,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AppTopBarTextAction(
+                                    text = "恢复默认封面",
+                                    color = if (hasCustomCover) appColors.primary else appColors.text3,
+                                    onClick = {
+                                        if (hasCustomCover) {
+                                            clearAlbumCover(targetAlbum.path)
                                             coverPickerAlbum = null
+                                        } else {
+                                            toast("当前已是默认封面")
                                         }
+                                    }
+                                )
+                            }
+                        }
+                        AppDivider()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        ) {
+                            when {
+                                albumBusy && sortedChoices.isEmpty() -> Box(
+                                    Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = appColors.primary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                                sortedChoices.isEmpty() -> Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "该相册内暂无照片可设为封面",
+                                        fontSize = AppText.Secondary,
+                                        lineHeight = AppText.SecondaryLine,
+                                        color = appColors.text3
+                                    )
+                                }
+                                else -> {
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Fixed(4),
+                                        state = coverGridState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(bottom = 12.dp + navBottom),
+                                        horizontalArrangement = Arrangement.spacedBy(1.dp),
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    ) {
+                                        items(sortedChoices, key = { it.path }) { photo ->
+                                            val isCurCover = targetAlbum.coverPath == photo.path
+                                            MediaGridTile(
+                                                path = photo.path,
+                                                contentDescription = photo.name,
+                                                thumbPx = ImageLoader.THUMB_PX,
+                                                isVideo = photo.isVideo,
+                                                durationMs = photo.durationMs,
+                                                showTags = true,
+                                                selectionMode = isCurCover,
+                                                selected = isCurCover,
+                                                onClick = {
+                                                    setAlbumCover(targetAlbum.path, photo.path)
+                                                    coverPickerAlbum = null
+                                                }
+                                            )
+                                        }
+                                    }
+                                    GalleryFastScroller(
+                                        gridState = coverGridState,
+                                        totalItemCount = sortedChoices.size,
+                                        yearAnchors = coverYearAnchors,
+                                        bubbleInfoProvider = coverBubbleProvider,
+                                        showYearTicks = sortKey.byMonth && coverYearAnchors.isNotEmpty(),
+                                        modifier = Modifier.padding(bottom = navBottom)
                                     )
                                 }
                             }
                         }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            Modifier
-                                .size(width = 36.dp, height = 4.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(appColors.grabber)
-                        )
                     }
                 }
             }
@@ -6566,42 +6647,77 @@ private fun TrashScreen(
                 )
             }
 
-            else -> Column(Modifier.fillMaxSize()) {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
-                    state = state,
-                    modifier = Modifier
-                        .weight(1f)
-                        .dragSelectGesture(
-                            state = state,
-                            orderedKeys = orderedKeys,
-                            selectedKeys = selected,
-                            selectionMode = multi,
-                            onSelectionChange = { next, enter ->
-                                selected = next
-                                if (enter && !multi) multi = true
-                            }
-                        ),
-                    contentPadding = PaddingValues(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(1.dp),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    items(entries, key = { keyOf(it) }) { e ->
-                        TrashTile(
-                            e = e,
-                            selected = keyOf(e) in selected,
-                            multi = multi,
-                            onClick = {
-                                if (multi) {
-                                    val k = keyOf(e)
-                                    selected = if (k in selected) selected - k else selected + k
-                                } else {
-                                    preview = e
-                                }
-                            }
-                        )
+            else -> {
+                val zone = remember { ZoneId.systemDefault() }
+                val trashYearAnchors = remember(entries) {
+                    buildFastScrollYearAnchors(entries) { entry ->
+                        Instant.ofEpochMilli(entry.trashedAt).atZone(zone).year
                     }
                 }
+                Column(Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(4),
+                            state = state,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .dragSelectGesture(
+                                    state = state,
+                                    orderedKeys = orderedKeys,
+                                    selectedKeys = selected,
+                                    selectionMode = multi,
+                                    onSelectionChange = { next, enter ->
+                                        selected = next
+                                        if (enter && !multi) multi = true
+                                    }
+                                ),
+                            contentPadding = PaddingValues(bottom = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(1.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            items(entries, key = { keyOf(it) }) { e ->
+                                TrashTile(
+                                    e = e,
+                                    selected = keyOf(e) in selected,
+                                    multi = multi,
+                                    onClick = {
+                                        if (multi) {
+                                            val k = keyOf(e)
+                                            selected = if (k in selected) selected - k else selected + k
+                                        } else {
+                                            preview = e
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                        GalleryFastScroller(
+                            gridState = state,
+                            totalItemCount = entries.size,
+                            yearAnchors = trashYearAnchors,
+                            bubbleInfoProvider = { idx ->
+                                val e = entriesNow.getOrNull(idx)
+                                if (e == null) {
+                                    FastScrollBubbleInfo(dateText = "无时间")
+                                } else {
+                                    val dateStr = Instant.ofEpochMilli(e.trashedAt)
+                                        .atZone(zone)
+                                        .toLocalDate()
+                                        .format(FAST_SCROLL_DATE_FMT)
+                                    val albumDir = e.originalPath?.let { File(it).parentFile?.name }
+                                    FastScrollBubbleInfo(
+                                        dateText = dateStr,
+                                        locationText = albumDir?.takeIf { it.isNotBlank() }?.let { "原相册：$it" }
+                                    )
+                                }
+                            },
+                            showYearTicks = trashYearAnchors.isNotEmpty()
+                        )
+                    }
 
                 if (multi) {
                     AppDivider()
@@ -6629,6 +6745,7 @@ private fun TrashScreen(
                         )
                     }
                 }
+            }
             }
         }
     }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -47,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -56,6 +58,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -181,23 +184,78 @@ internal fun computeDualLayerTransforms(
     val ratio = maxC / minC
     val invRatio = 1f / ratio
     return if (targetCols > curCols) {
-        // 捏合缩小变密（如 5→8、8→16）：底层=目标高密层（ratio→1.0f），顶层=当前稀疏层（1.0f→invRatio, alpha 加速清重影）
+        // 合并变密（如 5→8、8→16）：前段 [0..0.25] 先拉近子分组距再淡出，避免刚捏合就重影闪烁
         DualLayerTransform(
             bottomIsTarget = true,
             bottomScale = ratio + (1f - ratio) * p,
             bottomAlpha = 1f,
             topScale = 1f + (invRatio - 1f) * p,
-            topAlpha = (1f - p * 1.15f).coerceIn(0f, 1f)
+            topAlpha = ((0.85f - p) / 0.60f).coerceIn(0f, 1f)
         )
     } else {
-        // 张开放大变疏（如 8→5、16→8、16→5）：底层=当前高密层（1.0f→ratio），顶层=目标稀疏层（invRatio→1.0f）
+        // 拆分变疏（如 8→5、16→8、16→5）：底层高密层放大，稀疏层在 [0.08..0.62] 平滑淡入并逐步撑开分组头
         DualLayerTransform(
             bottomIsTarget = false,
             bottomScale = 1f + (ratio - 1f) * p,
             bottomAlpha = 1f,
             topScale = invRatio + (1f - invRatio) * p,
-            topAlpha = p
+            topAlpha = ((p - 0.08f) / 0.54f).coerceIn(0f, 1f)
         )
+    }
+}
+
+internal data class GroupHeaderTransition(
+    val heightFraction: Float,
+    val textAlpha: Float,
+)
+
+/**
+ * 渐进式分组头动画参数：
+ * - 合并（5→8 / 8→16）：先淡出旧标题并收缩分组间距（`heightFraction: 1f → 0f`）把相邻分组拉近，再淡入新密度网格；
+ * - 拆分（8→5 / 16→8 / 16→5）：先从紧凑高度逐步撑开留足标题空间（`heightFraction: 0.08f → 1f`），再渐显新分组标题。
+ */
+internal fun computeHeaderTransition(
+    layerCols: Int,
+    curCols: Int,
+    targetCols: Int,
+    progress: Float,
+): GroupHeaderTransition {
+    if (curCols == targetCols) return GroupHeaderTransition(1f, 1f)
+    val p = progress.coerceIn(0f, 1f)
+    val minC = minOf(curCols, targetCols)
+    val isMerging = targetCols > curCols
+    return if (isMerging) {
+        if (layerCols == minC) {
+            val txtAlpha = (1f - p / 0.28f).coerceIn(0f, 1f)
+            val hFrac = 1f - ((p - 0.04f) / 0.46f).coerceIn(0f, 1f)
+            GroupHeaderTransition(heightFraction = hFrac, textAlpha = txtAlpha)
+        } else {
+            val txtAlpha = ((p - 0.35f) / 0.50f).coerceIn(0f, 1f)
+            GroupHeaderTransition(heightFraction = 1f, textAlpha = txtAlpha)
+        }
+    } else {
+        if (layerCols == minC) {
+            val hFrac = 0.08f + 0.92f * ((p - 0.12f) / 0.78f).coerceIn(0f, 1f)
+            val txtAlpha = ((p - 0.45f) / 0.45f).coerceIn(0f, 1f)
+            GroupHeaderTransition(heightFraction = hFrac, textAlpha = txtAlpha)
+        } else {
+            val txtAlpha = (1f - p / 0.35f).coerceIn(0f, 1f)
+            GroupHeaderTransition(heightFraction = 1f, textAlpha = txtAlpha)
+        }
+    }
+}
+
+/**
+ * 在 Layout 阶段动态缩放分组头占位高度，驱动下方照片行随捏合进度平滑拉开/收拢且不触发重组。
+ */
+internal fun Modifier.progressiveHeaderMotion(
+    heightFractionProvider: () -> Float,
+): Modifier = clipToBounds().layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    val frac = heightFractionProvider().coerceIn(0f, 1f)
+    val layoutH = (placeable.height * frac).roundToInt().coerceAtLeast(0)
+    layout(placeable.width, layoutH) {
+        placeable.placeRelative(0, layoutH - placeable.height)
     }
 }
 
@@ -405,6 +463,12 @@ internal class DualLayerPinchController {
     var lastVelocityPerSec by mutableFloatStateOf(0f)
     var lastProgressTimeNs by mutableLongStateOf(0L)
     var animJob: Job? = null
+
+    fun headerTransitionFor(layerCols: Int): GroupHeaderTransition {
+        if (pendingCommit != null) return GroupHeaderTransition(1f, 1f)
+        val s = session ?: return GroupHeaderTransition(1f, 1f)
+        return computeHeaderTransition(layerCols, s.curCols, s.targetCols, progress)
+    }
 }
 
 @Composable
@@ -566,6 +630,12 @@ internal fun <Entry : Any> DualLayerPinchHost(
             return@LaunchedEffect
         }
         try {
+            val targetEntries = overlayEntriesForColsNow(targetCols)
+            val expectedAnchorY = overlayState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                val e = targetEntries.getOrNull(item.index) ?: return@firstOrNull false
+                entryKeyOf(e) == anchorKey
+            }?.let { it.offset.y + it.size.height * 0.5f } ?: anchorCenterY
+
             val entries = primaryEntriesNow
             val anchorIdx = entries.indexOfFirst { !isHeaderOf(it) && entryKeyOf(it) == anchorKey }
             if (anchorIdx >= 0 && viewportW > 0) {
@@ -576,13 +646,28 @@ internal fun <Entry : Any> DualLayerPinchHost(
                     isHeaderFlags = entries.map { isHeaderOf(it) },
                     anchorIndex = anchorIdx,
                     columns = targetCols,
-                    anchorCenterY = anchorCenterY,
+                    anchorCenterY = expectedAnchorY,
                     cellHeightPx = cellW,
                     headerHeightPx = headerPx,
                     gapPx = gapPx
                 )
                 primaryState.scrollToItem(target.index, target.offsetPx)
+                withFrameNanos { }
+                // 按实测屏幕纵坐标做亚像素残差校准，确保主层与覆盖层像素 100% 重合再撤掉覆盖层
+                val measuredPrimary = primaryState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                    val e = primaryEntriesNow.getOrNull(item.index) ?: return@firstOrNull false
+                    entryKeyOf(e) == anchorKey
+                }
+                if (measuredPrimary != null) {
+                    val realCy = measuredPrimary.offset.y + measuredPrimary.size.height * 0.5f
+                    val errY = realCy - expectedAnchorY
+                    if (abs(errY) > 0.5f) {
+                        primaryState.scrollBy(errY)
+                        withFrameNanos { }
+                    }
+                }
             }
+            // 多等一帧确保 primary 在 alpha=1f 下完成光栅化，再无感撤除覆盖层（零闪白）
             withFrameNanos { }
         } finally {
             if (controller.pendingCommit === pending) {
@@ -781,13 +866,26 @@ internal fun <Entry : Any> DualLayerPinchHost(
         } else TransformOrigin.Center
 
         val bottomIsTarget = s != null && s.targetCols > s.curCols
-        val primaryZ = if (s == null) 0f else if (bottomIsTarget) 1f else 0f
+        val isHandoff = controller.pendingCommit != null
+        val primaryZ = when {
+            s == null -> 0f
+            isHandoff -> 0f
+            bottomIsTarget -> 1f
+            else -> 0f
+        }
 
-        // 缩放与透明度仅在 graphicsLayer lambda 内读取 controller.progress，确保逐帧零重组
+        // 缩放与透明度仅在 graphicsLayer lambda 内读取 controller.progress，确保逐帧零重组；
+        // 提交接管期（pendingCommit != null）主层以 alpha=1f 置于底层光栅化，覆盖层在 z=2f 遮挡，实现零闪烁切换
         val primaryModifier = Modifier
             .fillMaxSize()
             .zIndex(primaryZ)
             .graphicsLayer {
+                if (controller.pendingCommit != null) {
+                    scaleX = 1f
+                    scaleY = 1f
+                    alpha = 1f
+                    return@graphicsLayer
+                }
                 val active = controller.session ?: return@graphicsLayer
                 val transform = computeDualLayerTransforms(
                     active.curCols,
@@ -805,7 +903,11 @@ internal fun <Entry : Any> DualLayerPinchHost(
         renderGrid(columns, primaryState, primaryEntries, primaryModifier, false)
 
         if (s != null) {
-            val overlayZ = if (bottomIsTarget) 0f else 1f
+            val overlayZ = when {
+                isHandoff -> 2f
+                bottomIsTarget -> 0f
+                else -> 1f
+            }
             val overlayEntries = remember(s.targetCols, primaryEntries) {
                 overlayEntriesForColsNow(s.targetCols)
             }
@@ -813,6 +915,12 @@ internal fun <Entry : Any> DualLayerPinchHost(
                 .fillMaxSize()
                 .zIndex(overlayZ)
                 .graphicsLayer {
+                    if (controller.pendingCommit != null) {
+                        scaleX = 1f
+                        scaleY = 1f
+                        alpha = 1f
+                        return@graphicsLayer
+                    }
                     val active = controller.session ?: return@graphicsLayer
                     val transform = computeDualLayerTransforms(
                         active.curCols,
@@ -1013,6 +1121,9 @@ fun PinchZoomPhotoGrid(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .progressiveHeaderMotion {
+                                        controller.headerTransitionFor(cols).heightFraction
+                                    }
                                     .height(entry.headerHeight)
                                     .padding(horizontal = AppSize.pageMargin, vertical = if (cols >= 16) 4.dp else 6.dp),
                                 contentAlignment = Alignment.BottomStart
@@ -1025,7 +1136,10 @@ fun PinchZoomPhotoGrid(
                                     style = AppTnum.style,
                                     color = AppColor.colors.text1,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.graphicsLayer {
+                                        alpha = controller.headerTransitionFor(cols).textAlpha
+                                    }
                                 )
                             }
                         }

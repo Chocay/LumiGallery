@@ -1,5 +1,6 @@
 package com.alpher.phototime.model
 
+import com.alpher.phototime.file.AlbumStore
 import com.alpher.phototime.media.PhotoScanner
 import java.io.File
 import java.time.LocalDateTime
@@ -168,5 +169,17 @@ class AlbumTest {
         // 根路径下的裸文件名（没有父目录）不该让派生崩掉
         val albums = AlbumEntry.fromCache(listOf("lonely.jpg" to 1L), root)
         assertEquals(0, albums.size)
+    }
+
+    @Test
+    fun filter_visible_home_albums_excludes_hidden_folders_and_keeps_all_entry() {
+        val cam = album("Camera", count = 10)
+        val scr = album("Screenshots", count = 5)
+        val all = AlbumEntry.all(root, 10)
+        val visible = AlbumStore.filterVisibleHomeAlbums(
+            albums = listOf(cam, scr, all),
+            hiddenPaths = setOf(scr.path)
+        )
+        assertEquals(listOf(cam, all), visible)
     }
 }

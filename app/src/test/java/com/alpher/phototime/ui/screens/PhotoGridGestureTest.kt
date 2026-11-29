@@ -3,6 +3,7 @@ package com.alpher.phototime.ui.screens
 import com.alpher.phototime.ui.components.COL_TIERS
 import com.alpher.phototime.ui.components.clampTierAccZoom
 import com.alpher.phototime.ui.components.computeDualLayerTransforms
+import com.alpher.phototime.ui.components.computeHeaderTransition
 import com.alpher.phototime.ui.components.computeZeroBorderPivot
 import com.alpher.phototime.ui.components.estimateCellCenterX
 import com.alpher.phototime.ui.components.formatTierGroupHeaderTitle
@@ -159,24 +160,44 @@ class PhotoGridGestureTest {
     }
 
     @Test
-    fun `dual layer transforms keep dense layer bottom at scale ge 1 and accelerate sparse fadeout`() {
-        // 5 -> 8 (zooming denser): bottom is 8 cols (1.6 -> 1.0), top is 5 cols (1.0 -> 0.625)
-        val tMidIn = computeDualLayerTransforms(curCols = 5, targetCols = 8, progress = 0.5f)
-        assertTrue(tMidIn.bottomIsTarget)
-        assertTrue(tMidIn.bottomScale >= 1f)
-        assertEquals(1.3f, tMidIn.bottomScale, 0.001f)
-        assertEquals(1f, tMidIn.bottomAlpha, 0.001f)
-        assertEquals(0.8125f, tMidIn.topScale, 0.001f)
-        assertEquals(0.425f, tMidIn.topAlpha, 0.001f)
+    fun `dual layer transforms keep dense layer bottom at scale ge 1 and use two-phase header merge split curves`() {
+        // 5 -> 8 (merging): early stage keeps sparse layer opaque while groups pull closer, then fades cleanly
+        val tEarlyIn = computeDualLayerTransforms(curCols = 5, targetCols = 8, progress = 0.20f)
+        assertTrue(tEarlyIn.bottomIsTarget)
+        assertTrue(tEarlyIn.bottomScale >= 1f)
+        assertEquals(1f, tEarlyIn.topAlpha, 0.001f)
 
-        // 16 -> 5 (tapping photo in 16 cols to zoom out): bottom is 16 cols (1.0 -> 3.2), top is 5 cols (0.3125 -> 1.0)
-        val tMidOut = computeDualLayerTransforms(curCols = 16, targetCols = 5, progress = 0.5f)
+        val tMidIn = computeDualLayerTransforms(curCols = 5, targetCols = 8, progress = 0.55f)
+        assertEquals(1.27f, tMidIn.bottomScale, 0.01f)
+        assertEquals(1f, tMidIn.bottomAlpha, 0.001f)
+        assertEquals(0.79375f, tMidIn.topScale, 0.001f)
+        assertEquals(0.5f, tMidIn.topAlpha, 0.001f)
+
+        // 16 -> 5 (splitting): bottom is 16 cols (1.0 -> 3.2), top is 5 cols (0.3125 -> 1.0)
+        val tMidOut = computeDualLayerTransforms(curCols = 16, targetCols = 5, progress = 0.35f)
         assertFalse(tMidOut.bottomIsTarget)
         assertTrue(tMidOut.bottomScale >= 1f)
-        assertEquals(2.1f, tMidOut.bottomScale, 0.001f)
+        assertEquals(1.77f, tMidOut.bottomScale, 0.01f)
         assertEquals(1f, tMidOut.bottomAlpha, 0.001f)
-        assertEquals(0.65625f, tMidOut.topScale, 0.01f)
         assertEquals(0.5f, tMidOut.topAlpha, 0.001f)
+    }
+
+    @Test
+    fun `header transition pulls merging groups closer first and opens space before fading split titles`() {
+        // Merging 5 -> 8: at p=0.25 old titles fade rapidly while header gap collapses toward 0
+        val mergeEarly = computeHeaderTransition(layerCols = 5, curCols = 5, targetCols = 8, progress = 0.25f)
+        assertTrue(mergeEarly.heightFraction < 0.6f)
+        assertTrue(mergeEarly.textAlpha < 0.15f)
+        val mergeEnd = computeHeaderTransition(layerCols = 5, curCols = 5, targetCols = 8, progress = 0.60f)
+        assertEquals(0f, mergeEnd.heightFraction, 0.001f)
+
+        // Splitting 8 -> 5: at p=0.40 space has opened significantly while title stays hidden until space is ready
+        val splitOpening = computeHeaderTransition(layerCols = 5, curCols = 8, targetCols = 5, progress = 0.40f)
+        assertTrue(splitOpening.heightFraction > 0.35f)
+        assertEquals(0f, splitOpening.textAlpha, 0.001f)
+        val splitReady = computeHeaderTransition(layerCols = 5, curCols = 8, targetCols = 5, progress = 0.90f)
+        assertEquals(1f, splitReady.heightFraction, 0.001f)
+        assertEquals(1f, splitReady.textAlpha, 0.001f)
     }
 
     @Test

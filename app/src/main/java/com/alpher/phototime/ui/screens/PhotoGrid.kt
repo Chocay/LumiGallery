@@ -83,6 +83,7 @@ import com.alpher.phototime.model.GeoPoint
 import com.alpher.phototime.model.PhotoItem
 import com.alpher.phototime.model.SortKey
 import com.alpher.phototime.model.groupModeOf
+import com.alpher.phototime.ui.components.DualLayerPinchController
 import com.alpher.phototime.ui.components.DualLayerPinchHost
 import com.alpher.phototime.ui.components.GalleryFastScroller
 import com.alpher.phototime.ui.components.GalleryThumbConfig
@@ -91,6 +92,7 @@ import com.alpher.phototime.ui.components.buildFastScrollYearAnchors
 import com.alpher.phototime.ui.components.computeTierAnchorScrollTarget
 import com.alpher.phototime.ui.components.estimateCellCenterX
 import com.alpher.phototime.ui.components.formatTierGroupHeaderTitle
+import com.alpher.phototime.ui.components.progressiveHeaderMotion
 import com.alpher.phototime.ui.components.rememberDualLayerPinchController
 import com.alpher.phototime.ui.components.rememberIsFastScrolling
 import com.alpher.phototime.ui.components.rememberPhotoFastScrollBubbleProvider
@@ -213,6 +215,12 @@ fun PhotoGrid(
     )
     val scope = rememberCoroutineScope()
     val controller = rememberDualLayerPinchController()
+    var suppressItemAnim by remember { mutableStateOf(false) }
+    LaunchedEffect(columns) {
+        suppressItemAnim = true
+        delay(200)
+        suppressItemAnim = false
+    }
     val hasHeaders = remember(groups) { groups.items.any { it.first.isNotEmpty() } }
     val allOrderedItems = remember(groups) { groups.items.flatMap { it.second } }
 
@@ -337,7 +345,8 @@ fun PhotoGrid(
                         is GridEntry.Header -> GroupHeader(
                             key = e.groupKey,
                             firstGeo = e.firstGeo,
-                            cols = cols
+                            cols = cols,
+                            controller = controller
                         )
 
                         is GridEntry.Cell -> {
@@ -424,7 +433,7 @@ fun PhotoGrid(
                                 }
                             } else {
                                 val cellMod = if (isCompactYearTier || isOverlay ||
-                                    controller.session != null || controller.pendingCommit != null
+                                    controller.session != null || controller.pendingCommit != null || suppressItemAnim
                                 ) {
                                     Modifier
                                 } else {
@@ -912,6 +921,7 @@ private fun GroupHeader(
     key: String,
     firstGeo: GeoPoint?,
     cols: Int,
+    controller: DualLayerPinchController,
     modifier: Modifier = Modifier
 ) {
     val ctx = LocalContext.current
@@ -933,6 +943,9 @@ private fun GroupHeader(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .progressiveHeaderMotion {
+                controller.headerTransitionFor(cols).heightFraction
+            }
             .height(headerHeight)
             .padding(
                 start = AppSize.pageMargin,
@@ -948,7 +961,10 @@ private fun GroupHeader(
             fontWeight = if (isYearHeader) FontWeight.SemiBold else FontWeight.Medium,
             color = AppColor.colors.text1,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.graphicsLayer {
+                alpha = controller.headerTransitionFor(cols).textAlpha
+            }
         )
     }
 }

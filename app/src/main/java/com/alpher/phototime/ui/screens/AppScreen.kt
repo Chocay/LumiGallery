@@ -609,6 +609,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     // ---- 相册索引（只 stat，不读 EXIF）----
     var albums by remember { mutableStateOf<List<AlbumEntry>>(emptyList()) }
+    var hiddenAlbums by remember { mutableStateOf(AlbumStore.loadHiddenAlbums(ctx)) }
     var indexing by remember { mutableStateOf(false) }
     var indexInfo by remember { mutableStateOf("") }
     var indexed by remember { mutableStateOf(false) }
@@ -1078,7 +1079,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      */
     val albumPhotos: List<PhotoItem> = when {
         album == null -> emptyList()
-        album.isAll -> photos
+        album.isAll -> if (hiddenAlbums.isEmpty()) photos else photos.filter { it.dirPath !in hiddenAlbums }
         else -> photos.filter { it.dirPath == album.path }
     }
 
@@ -4196,8 +4197,26 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 diagText = CrashLog.read(ctx) ?: "暂无崩溃记录"
                             },
                             onOpenTrash = { openTrash() },
+                            hiddenAlbumCount = hiddenAlbums.count { p -> albums.any { it.path == p } },
+                            onOpenHiddenAlbums = { go(AppRoute.HIDDEN_ALBUMS) },
                             onOpenAbout = { go(AppRoute.ABOUT) },
                             scroll = settingsScroll,
+                            onBack = { back() }
+                        )
+                    }
+
+                    AppRoute.HIDDEN_ALBUMS -> {
+                        HiddenAlbumsScreen(
+                            albums = albums,
+                            hiddenAlbums = hiddenAlbums,
+                            onToggleHidden = { albumPath, hide ->
+                                hiddenAlbums = AlbumStore.toggleHiddenAlbum(ctx, albumPath, hide)
+                            },
+                            onRestoreAll = {
+                                AlbumStore.setHiddenAlbums(ctx, emptySet())
+                                hiddenAlbums = emptySet()
+                                toast("已恢复全部相册显示")
+                            },
                             onBack = { back() }
                         )
                     }
@@ -4232,7 +4251,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             val albumPhotos = when {
                                 album == null -> emptyList()
                                 key == albumKey -> outerAlbumPhotos
-                                album.isAll -> photos
+                                album.isAll -> if (hiddenAlbums.isEmpty()) photos else photos.filter { it.dirPath !in hiddenAlbums }
                                 else -> photos.filter { it.dirPath == album.path }
                             }
                             val localKeys = remember(keyword) { Keyword.parse(keyword) }
@@ -4370,7 +4389,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                 if (inferred.isEmpty() && manual.isEmpty()) {
                                                                     toast("此相册没有可清除的位置")
                                                                 } else {
-                                                                    clearPickInferred = inferred.isNotEmpty()
+                                                                    clearPickInferred = false
                                                                     clearPickManual = false
                                                                     clearAllPending = inferred + manual
                                                                 }
@@ -4538,10 +4557,15 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                             !hasAccess -> PermissionCard(onRequestAccess)
 
                                             album == null -> {
-                                                val total = albums.sumOf { it.photoCount }
+                                                val visibleAlbums = remember(albums, hiddenAlbums) {
+                                                    AlbumStore.filterVisibleHomeAlbums(albums, hiddenAlbums)
+                                                }
+                                                val total = remember(visibleAlbums) {
+                                                    visibleAlbums.sumOf { it.photoCount }
+                                                }
                                                 when {
                                                     // 扫到相册就直接摆出来，边扫边补；不再用「正在建立索引」挡界面
-                                                    albums.isNotEmpty() -> AppPullToRefreshBox(
+                                                    visibleAlbums.isNotEmpty() -> AppPullToRefreshBox(
                                                         isRefreshing = indexing && pullIndex,
                                                         onRefresh = {
                                                             if (!indexing && !albumScanBusy) {
@@ -4552,13 +4576,20 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         modifier = Modifier.fillMaxSize()
                                                     ) {
                                                         AlbumList(
-                                                            albums = albums + AlbumEntry.all(File(rootPath.trim()), total),
+                                                            albums = visibleAlbums + AlbumEntry.all(File(rootPath.trim()), total),
                                                             state = albumListState,
                                                             onOpen = { openAlbum(it) },
                                                             // 列表一直画到手势条后面，只把最后一行让开那一条
                                                             bottomInset = navBottom
                                                         )
                                                     }
+
+                                                    albums.isNotEmpty() -> AlbumEmptyState(
+                                                        title = "首页相册已全部屏蔽",
+                                                        detail = "可在「设置 → 屏蔽相册」中恢复显示",
+                                                        action = "管理屏蔽相册",
+                                                        onAction = { go(AppRoute.HIDDEN_ALBUMS) }
+                                                    )
 
                                                     // 一张都还没扫到 / 还没开始扫：只转圈，不摆文案
                                                     indexing || !indexed -> LoadingPane()
@@ -6357,6 +6388,8 @@ private fun SettingsScreen(
     onExportSamples: () -> Unit,
     onShowCrash: () -> Unit,
     onOpenTrash: () -> Unit,
+    hiddenAlbumCount: Int,
+    onOpenHiddenAlbums: () -> Unit,
     onOpenAbout: () -> Unit,
     scroll: ScrollState,
     onBack: () -> Unit
@@ -6384,13 +6417,30 @@ private fun SettingsScreen(
                 }
             }
 
+            SectionCard(title = "相册显示") {
+                Text(
+                    if (hiddenAlbumCount > 0) "已屏蔽 $hiddenAlbumCount 个相册，首页与全部照片中不再展示。"
+                    else "可将不需要在首页展示的相册目录添加到屏蔽列表。",
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = colors.text3
+                )
+                Spacer(Modifier.height(10.dp))
+                AppButton(
+                    text = "屏蔽相册",
+                    onClick = onOpenHiddenAlbums,
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
+            }
+
             SectionCard(title = "回收站") {
                 AppButton("打开回收站", onClick = onOpenTrash, style = AppButtonStyle.Secondary, fillWidth = true)
             }
 
-            SectionCard(title = "位置数据导出") {
+            SectionCard(title = "数据导出") {
                 Text(
-                    "仅导出所有带拍摄时间照片的时间、时区与位置坐标（CSV），不含照片本体与设备信息，可用于分析优化位置推算算法。",
+                    "仅导出所有带拍摄时间照片的时间、时区与位置坐标，不含照片本体与设备信息，可用于分析优化位置推算算法。",
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
                     color = colors.text3
@@ -6405,7 +6455,7 @@ private fun SettingsScreen(
                 )
             }
 
-            SectionCard(title = "诊断日志") {
+            SectionCard(title = "崩溃日志") {
                 Text(
                     "崩溃日志仅保存在本地，可复制用于问题排查。",
                     fontSize = AppText.Secondary,
@@ -6430,7 +6480,7 @@ private fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "关于光影空白",
+                        "关于本应用",
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
                         color = colors.text1,
@@ -6448,6 +6498,133 @@ private fun SettingsScreen(
                         lineHeight = AppText.PrimaryLine,
                         color = colors.text3
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HiddenAlbumsScreen(
+    albums: List<AlbumEntry>,
+    hiddenAlbums: Set<String>,
+    onToggleHidden: (albumPath: String, hide: Boolean) -> Unit,
+    onRestoreAll: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val colors = AppColor.colors
+    val hiddenCount = remember(albums, hiddenAlbums) {
+        albums.count { it.path in hiddenAlbums }
+    }
+    PanelScaffold(
+        title = "屏蔽相册",
+        subtitle = if (hiddenCount > 0) "已屏蔽 $hiddenCount 个" else "开启后不在首页展示",
+        actions = {
+            if (hiddenCount > 0) {
+                AppTextLink(text = "全部恢复", onClick = onRestoreAll)
+            }
+        },
+        onBack = onBack
+    ) {
+        if (albums.isEmpty()) {
+            AlbumEmptyState(
+                title = "暂无已扫描的相册",
+                detail = "返回首页扫描完成后可在此管理屏蔽相册",
+                action = null,
+                onAction = {}
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = AppSize.pageMargin,
+                    end = AppSize.pageMargin,
+                    top = 12.dp,
+                    bottom = 24.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(albums, key = { it.path }) { album ->
+                    val blocked = album.path in hiddenAlbums
+                    Surface(
+                        shape = RoundedCornerShape(AppRadius.card),
+                        color = colors.surfaceCard,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(AppRadius.card))
+                            .clickable { onToggleHidden(album.path, !blocked) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(AppRadius.icon))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val cover = album.coverPath
+                                val bmp = if (cover != null) rememberImage(cover, ImageLoader.THUMB_PX) else null
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp,
+                                        contentDescription = album.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Text(
+                                        album.name.take(1),
+                                        fontSize = AppText.Primary,
+                                        color = colors.text3
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = album.name,
+                                    fontSize = AppText.Primary,
+                                    lineHeight = AppText.PrimaryLine,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (blocked) colors.text3 else colors.text1,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val meta = buildString {
+                                    append("${album.photoCount} 项")
+                                    if (album.subPath != album.name) {
+                                        append(" · ${album.subPath}")
+                                    }
+                                }
+                                Text(
+                                    text = meta,
+                                    style = AppTnum.secondary,
+                                    color = colors.text3,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(42.dp)
+                                    .height(24.dp)
+                                    .clip(CircleShape)
+                                    .background(if (blocked) colors.primary else colors.line)
+                                    .padding(3.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .align(if (blocked) Alignment.CenterEnd else Alignment.CenterStart)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

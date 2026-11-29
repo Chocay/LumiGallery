@@ -31,5 +31,6 @@ object AppRoute {
     const val GPS_CONFIG = "gps/config"
     const val TRASH = "trash"
     const val SETTINGS = "settings"
+    const val HIDDEN_ALBUMS = "settings/hidden_albums"
     const val ABOUT = "about"
 }

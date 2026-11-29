@@ -15,6 +15,7 @@ object AlbumStore {
     private const val KEY_COVERS = "custom_covers_json"
     private const val KEY_CREATED = "created_dirs"
     private const val KEY_SAVE_AS_ON_MODIFY = "save_as_on_modify"
+    private const val KEY_HIDDEN = "hidden_albums"
 
     private fun prefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -84,6 +85,29 @@ object AlbumStore {
         if (next.remove(dirPath)) {
             prefs(ctx).edit().putStringSet(KEY_CREATED, next).apply()
         }
+    }
+
+    fun loadHiddenAlbums(ctx: Context): Set<String> =
+        prefs(ctx).getStringSet(KEY_HIDDEN, emptySet())?.toHashSet() ?: emptySet()
+
+    fun setHiddenAlbums(ctx: Context, albumPaths: Set<String>) {
+        prefs(ctx).edit().putStringSet(KEY_HIDDEN, albumPaths.toHashSet()).apply()
+    }
+
+    fun toggleHiddenAlbum(ctx: Context, albumPath: String, hidden: Boolean): Set<String> {
+        val next = loadHiddenAlbums(ctx).toMutableSet()
+        if (hidden) next.add(albumPath) else next.remove(albumPath)
+        setHiddenAlbums(ctx, next)
+        return next
+    }
+
+    /** 过滤首页相册列表，隐藏用户在设置中屏蔽的相册目录 */
+    fun filterVisibleHomeAlbums(
+        albums: List<AlbumEntry>,
+        hiddenPaths: Set<String>,
+    ): List<AlbumEntry> {
+        if (hiddenPaths.isEmpty() || albums.isEmpty()) return albums
+        return albums.filter { it.isAll || it.path !in hiddenPaths }
     }
 
     /**

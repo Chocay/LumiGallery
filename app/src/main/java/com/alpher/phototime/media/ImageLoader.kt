@@ -14,10 +14,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.alpher.phototime.file.MediaExt
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
@@ -71,7 +73,7 @@ object ImageLoader {
      * 4 列（320 档，正方形 320×320 ≈ 400KB/张）能放 **210 张 ≈ 10 屏**；
      * 16 列（96 档）能放两千三百多张。
      */
-    private val thumbCacheKb: Int = poolKb(divisor = 6, minMb = 48, maxMb = 128)
+    private val thumbCacheKb: Int = poolKb(divisor = 6, minMb = 64, maxMb = 96)
 
     /**
      * **相册封面**的内存额度：堆的 1/20，16–32MB。
@@ -98,8 +100,13 @@ object ImageLoader {
 
     private fun newCache(kb: Int) = object : LruCache<String, ImageBitmap>(kb) {
         override fun sizeOf(key: String, value: ImageBitmap): Int =
-            (value.width.toLong() * value.height * 4 / 1024).toInt().coerceAtLeast(1)
+            runCatching { value.asAndroidBitmap().allocationByteCount / 1024 }
+                .getOrElse { (value.width.toLong() * value.height * 4 / 1024).toInt() }
+                .coerceAtLeast(1)
     }
+
+    /** 记录每张照片最近一次写入内存的缩略图档位，便于动态分辨率切换时 O(1) 兜底占位 */
+    private val latestThumbPxByPath = ConcurrentHashMap<String, Int>()
 
     /** 缩略图池（[THUMB_BUCKETS] 各档共用，LRU 互相挤） */
     private val cache = newCache(thumbCacheKb)
@@ -163,7 +170,7 @@ object ImageLoader {
      * `Dispatchers.IO` 默认 64 个线程，一次快速滑动能同时塞进去几十个解码任务，
      * 每个都在解原图 —— CPU 和内存带宽互相抢，反而更卡。
      */
-    private val decodeSlots = Semaphore(4)
+    private val decodeSlots = Semaphore(3)
 
     /** 预取的并发额度，和可见格子的解码分开，免得抢主屏的算力 */
     private val prefetchSlots = Semaphore(2)
@@ -225,11 +232,14 @@ object ImageLoader {
         }
     }
 
-    /** 同步取内存里的那一张；同档未命中时按相邻缩略图档位兜底，避免换列瞬间闪灰块 */
+    /** 同步取内存里的那一张；同档未命中时按最近缓存档位及相邻档位兜底，避免换列瞬间闪灰块 */
     fun peek(path: String, targetPx: Int): ImageBitmap? {
         val pool = poolFor(targetPx)
         pool.get(keyOf(path, targetPx))?.let { return it }
         if (targetPx > THUMB_PX) return null
+        latestThumbPxByPath[path]?.let { prevPx ->
+            if (prevPx != targetPx) pool.get(keyOf(path, prevPx))?.let { return it }
+        }
         // 优先取更大的清晰档（>= targetPx 且最接近），没有再取小于 targetPx 的最大已缓存档
         for (i in THUMB_BUCKETS.indices.reversed()) {
             val b = THUMB_BUCKETS[i]
@@ -252,14 +262,17 @@ object ImageLoader {
         // 缩略图和封面按短边对齐（格子是方的，短边才是清晰度的瓶颈）；详情页大图按长边
         val useDisk = targetPx <= COVER_PX && diskDir != null
         val byShort = useDisk
+        val isGridThumb = targetPx <= THUMB_PX
         if (useDisk) {
             // 1) 同档位
             val exact = diskFile(path, src, targetPx)
             if (exact != null && exact.exists()) {
-                val bmp = decodeFileBitmap(exact)
-                if (bmp != null) {
+                val raw = decodeFileBitmap(exact)
+                if (raw != null) {
+                    val bmp = if (isGridThumb) toRgb565IfOpaque(raw) else raw
                     val image = bmp.asImageBitmap()
                     pool.put(key, image)
+                    if (isGridThumb) latestThumbPxByPath[path] = targetPx
                     return@withContext image
                 }
                 runCatching { exact.delete() }      // 写坏的半截文件
@@ -269,15 +282,18 @@ object ImageLoader {
                 if (bigger <= targetPx) continue
                 val f = diskFile(path, src, bigger) ?: continue
                 if (!f.exists()) continue
-                val bmp = decodeFileBitmap(f) ?: continue
-                val image = scaleDown(bmp, targetPx, byShort = true).asImageBitmap()
+                val raw = decodeFileBitmap(f) ?: continue
+                val scaled = scaleDown(raw, targetPx, byShort = true)
+                val bmp = if (isGridThumb) toRgb565IfOpaque(scaled) else scaled
+                val image = bmp.asImageBitmap()
                 pool.put(key, image)
+                if (isGridThumb) latestThumbPxByPath[path] = targetPx
                 return@withContext image
             }
         }
 
         // 3) 从原图解（顺带写一份磁盘缓存）
-        val bmp = decodeSlots.withPermit {
+        val rawBmp = decodeSlots.withPermit {
             if (MediaExt.isVideo(src.extension.lowercase())) {
                 decodeVideo(src, targetPx, byShort)
             } else {
@@ -285,10 +301,19 @@ object ImageLoader {
             }
         } ?: return@withContext null
 
+        val bmp = if (isGridThumb) toRgb565IfOpaque(rawBmp) else rawBmp
         val image = bmp.asImageBitmap()
         pool.put(key, image)
+        if (isGridThumb) latestThumbPxByPath[path] = targetPx
         if (useDisk) diskFile(path, src, targetPx)?.let { writeDisk(it, bmp) }
         image
+    }
+
+    private fun toRgb565IfOpaque(src: Bitmap): Bitmap {
+        if (src.hasAlpha() || src.config == Bitmap.Config.RGB_565) return src
+        val converted = runCatching { src.copy(Bitmap.Config.RGB_565, false) }.getOrNull() ?: return src
+        if (converted !== src) src.recycle()
+        return converted
     }
 
     private fun keyOf(path: String, targetPx: Int) = "$path@$targetPx"
@@ -466,6 +491,7 @@ object ImageLoader {
         cache.evictAll()
         coverCache.evictAll()
         previewCache.evictAll()
+        latestThumbPxByPath.clear()
         runCatching { diskDir?.listFiles()?.forEach { it.delete() } }
     }
 
@@ -494,6 +520,7 @@ object ImageLoader {
     fun forget(paths: Collection<String>) {
         if (paths.isEmpty()) return
         val targets = paths.toHashSet()
+        for (p in targets) latestThumbPxByPath.remove(p)
         for (pool in arrayOf(cache, coverCache, previewCache)) {
             for (key in pool.snapshot().keys) {
                 if (key.substringBeforeLast('@') in targets) pool.remove(key)
@@ -528,12 +555,17 @@ object ImageLoader {
  *    否则换列的一瞬间整屏缩略图会全白一下。
  */
 @Composable
-fun rememberImage(path: String, targetPx: Int): ImageBitmap? {
+fun rememberImage(
+    path: String,
+    targetPx: Int,
+    allowLoad: Boolean = true,
+): ImageBitmap? {
     val ver = ImageLoader.versionOf(path)
     // 只按 path + ver，不按 targetPx：换档位时这份 state 要保住，旧图接着用；旋转落盘后 ver 递增即刻重读
     var shown by remember(path, ver) { mutableStateOf(ImageLoader.peek(path, targetPx)) }
-    LaunchedEffect(path, targetPx, ver) {
+    LaunchedEffect(path, targetPx, ver, allowLoad) {
         if (shown == null) shown = ImageLoader.peek(path, targetPx)
+        if (!allowLoad) return@LaunchedEffect
         val next = ImageLoader.load(path, targetPx)
         if (next != null) shown = next
     }

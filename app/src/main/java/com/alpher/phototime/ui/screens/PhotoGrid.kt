@@ -85,13 +85,14 @@ import com.alpher.phototime.model.SortKey
 import com.alpher.phototime.model.groupModeOf
 import com.alpher.phototime.ui.components.DualLayerPinchHost
 import com.alpher.phototime.ui.components.GalleryFastScroller
+import com.alpher.phototime.ui.components.GalleryThumbConfig
 import com.alpher.phototime.ui.components.animateZoomToTier
 import com.alpher.phototime.ui.components.buildFastScrollYearAnchors
 import com.alpher.phototime.ui.components.estimateCellCenterX
 import com.alpher.phototime.ui.components.formatTierGroupHeaderTitle
 import com.alpher.phototime.ui.components.rememberDualLayerPinchController
+import com.alpher.phototime.ui.components.rememberIsFastScrolling
 import com.alpher.phototime.ui.components.rememberPhotoFastScrollBubbleProvider
-import com.alpher.phototime.ui.components.tierDecodePxFor
 import com.alpher.phototime.ui.components.tierGapFor
 import com.alpher.phototime.ui.components.tierHeaderHeightFor
 import com.alpher.phototime.ui.theme.AppColor
@@ -199,6 +200,16 @@ fun PhotoGrid(
     val batchSelectCb = rememberUpdatedState(actions.onBatchSelect)
 
     var gridWidth by remember { mutableIntStateOf(0) }
+    val thumbConfig = remember(gridWidth, ctx) {
+        val w = if (gridWidth > 0) gridWidth else ctx.resources.displayMetrics.widthPixels
+        GalleryThumbConfig.forScreenWidth(w)
+    }
+    var isDraggingFastScroller by remember { mutableStateOf(false) }
+    val isFastScrolling = rememberIsFastScrolling(
+        gridState = state,
+        isDraggingFastScroller = isDraggingFastScroller,
+        columns = columns
+    )
     val scope = rememberCoroutineScope()
     val controller = rememberDualLayerPinchController()
     val hasHeaders = remember(groups) { groups.items.any { it.first.isNotEmpty() } }
@@ -239,10 +250,10 @@ fun PhotoGrid(
         }
     }
 
-    // 5/8 列共用 256×256 解码桶，16 列使用 96×96；切档时无新位图重载、零闪白
-    val thumbPx = tierDecodePxFor(columns)
-    LaunchedEffect(state, thumbPx, entries) {
-        if (entries.isEmpty()) return@LaunchedEffect
+    // 5/8 列共用 alignTo16(W/5) 清晰档，16 列使用 alignTo16(W/16) 微缩档；快滑期间暂停后台预取避免雪崩
+    val thumbPx = thumbConfig.decodePxFor(columns)
+    LaunchedEffect(state, thumbPx, entries, isFastScrolling) {
+        if (isFastScrolling || entries.isEmpty()) return@LaunchedEffect
         snapshotFlow {
             val info = state.layoutInfo
             val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
@@ -289,7 +300,7 @@ fun PhotoGrid(
         pinchEnabled = actions.onColumns != null,
         renderGrid = { cols, gridState, layerEntries, layerModifier, isOverlay ->
             val layerGap = tierGapFor(cols)
-            val layerThumbPx = tierDecodePxFor(cols)
+            val layerThumbPx = thumbConfig.decodePxFor(cols)
             val isCompactYearTier = cols >= TINY_COLUMNS
             val gridMod = if (isOverlay || actions.onBatchSelect == null) {
                 layerModifier
@@ -319,7 +330,7 @@ fun PhotoGrid(
                     items = layerEntries,
                     key = { it.key },
                     span = { e -> if (e is GridEntry.Cell) GridItemSpan(1) else GridItemSpan(maxLineSpan) },
-                    contentType = { it.type }
+                    contentType = { e -> if (e is GridEntry.Header) "header_$cols" else "photo_$cols" }
                 ) { e ->
                     when (e) {
                         is GridEntry.Header -> GroupHeader(
@@ -330,8 +341,8 @@ fun PhotoGrid(
 
                         is GridEntry.Cell -> {
                             if (isCompactYearTier && !selectionMode) {
-                                // 16 列年份色彩瀑布：极简叶子节点，点击任意色块平滑缩放回 5 列
-                                val bmp = rememberImage(e.item.path, layerThumbPx)
+                                // 16 列年份色彩瀑布：极简叶子节点（仅读内存缓存时顺滑跳过磁盘解码），点击平滑缩放回 5 列
+                                val bmp = rememberImage(e.item.path, layerThumbPx, allowLoad = !isFastScrolling)
                                 val imgVer = ImageLoader.versionOf(e.item.path)
                                 val rotation = remember(e.item.path, imgVer) { PhotoRotation.of(ctx, e.item.path) }
                                 Box(
@@ -406,6 +417,7 @@ fun PhotoGrid(
                                     contentDescription = e.item.name,
                                     thumbPx = layerThumbPx,
                                     modifier = cellMod,
+                                    allowLoad = !isFastScrolling,
                                     isVideo = e.item.isVideo,
                                     durationMs = e.item.durationMs,
                                     isMotionPhoto = e.item.isMotionPhoto,
@@ -438,6 +450,7 @@ fun PhotoGrid(
                     yearAnchors = yearAnchors,
                     bubbleInfoProvider = bubbleProvider,
                     showYearTicks = showYearTicks && yearAnchors.isNotEmpty(),
+                    onDraggingChanged = { isDraggingFastScroller = it },
                     modifier = Modifier.padding(bottom = bottomInset)
                 )
             }
@@ -924,6 +937,7 @@ internal fun MediaGridTile(
     contentDescription: String?,
     thumbPx: Int,
     modifier: Modifier = Modifier,
+    allowLoad: Boolean = true,
     isVideo: Boolean = false,
     durationMs: Long = 0L,
     isMotionPhoto: Boolean = false,
@@ -933,7 +947,7 @@ internal fun MediaGridTile(
     selected: Boolean = false,
     onClick: () -> Unit
 ) {
-    val bmp = rememberImage(path, thumbPx)
+    val bmp = rememberImage(path, thumbPx, allowLoad = allowLoad)
     val imgVer = ImageLoader.versionOf(path)
     // 详情页保存旋转后（EXIF 写入或本机兜底）依赖 imgVer 立即更新缩略图方向
     val ctx = LocalContext.current

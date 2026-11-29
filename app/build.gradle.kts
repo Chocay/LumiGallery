@@ -78,8 +78,8 @@ android {
         // 版本号从 1.2.0 起只走最后一位：**修 bug 和小功能都 PATCH +1**（1.2.0 → 1.2.1 → 1.2.2），
         // MINOR/MAJOR 只留给真正的大改版，避免版本号越涨越夸张。
         // versionCode 与名字解耦，单独严格单调 +1（安装升级只认它）。
-        versionCode = 10618
-        versionName = "1.2.215"
+        versionCode = 10619
+        versionName = "1.2.216"
 
         buildConfigField("String", "AMAP_KEY", "\"$amapKey\"")
         manifestPlaceholders["amapKey"] = amapKey
@@ -143,6 +143,10 @@ dependencies {
     implementation("androidx.compose.material3:material3")
 
     implementation("androidx.exifinterface:exifinterface:1.4.0")
+
+    // Coil：万级相册缩略图专用双档缓存（RGB_565 + 200MB 磁盘池 + MediaStore loadThumbnail）
+    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt:coil-video:2.7.0")
 
     // 高德 3D 地图：只为「内置地图」这一个页面。跳转外部 App 不需要它
     implementation("com.amap.api:3dmap:9.8.3")

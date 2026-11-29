@@ -4,7 +4,6 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,10 +55,10 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -72,8 +70,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.alpher.phototime.R
-import com.alpher.phototime.media.ImageLoader
-import com.alpher.phototime.media.rememberImage
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppSize
 import com.alpher.phototime.ui.theme.AppText
@@ -96,6 +92,7 @@ data class GalleryPhotoItem(
     val year: Int,
     val month: Int,
     val day: Int,
+    val dateModified: Long = 0L,
     val location: String? = null,
     val videoDurationText: String? = null
 )
@@ -874,6 +871,7 @@ fun PinchZoomPhotoGrid(
     columns: Int, // 仅限 5, 8, 16
     onColumnsChanged: (Int) -> Unit,
     gridState: LazyGridState = rememberLazyGridState(),
+    isDraggingFastScroller: Boolean = false,
     onZoomingChanged: (Boolean) -> Unit = {},
     onPhotoClick: (photo: GalleryPhotoItem) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -884,12 +882,23 @@ fun PinchZoomPhotoGrid(
     val controller = rememberDualLayerPinchController()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val context = LocalContext.current
+    val imageLoader = rememberGalleryImageLoader()
+    val isFastScrolling = rememberIsFastScrolling(
+        gridState = gridState,
+        isDraggingFastScroller = isDraggingFastScroller,
+        columns = activeCols
+    )
 
     val primaryEntries = remember(photos, activeCols, currentYear) {
         buildGalleryEntriesForTier(photos, activeCols, currentYear)
     }
 
     var hostWidth by remember { mutableIntStateOf(0) }
+    val thumbConfig = remember(hostWidth, context) {
+        val w = if (hostWidth > 0) hostWidth else context.resources.displayMetrics.widthPixels
+        GalleryThumbConfig.forScreenWidth(w)
+    }
 
     DualLayerPinchHost(
         controller = controller,
@@ -904,7 +913,6 @@ fun PinchZoomPhotoGrid(
         modifier = modifier.onSizeChanged { hostWidth = it.width },
         renderGrid = { cols, state, entries, layerMod, isOverlay ->
             val gap = tierGapFor(cols)
-            val decodePx = tierDecodePxFor(cols)
             LazyVerticalGrid(
                 columns = GridCells.Fixed(cols),
                 state = state,
@@ -918,7 +926,7 @@ fun PinchZoomPhotoGrid(
                     items = entries,
                     key = { it.key },
                     span = { e -> if (e is PinchGridEntry.Cell) GridItemSpan(1) else GridItemSpan(maxLineSpan) },
-                    contentType = { it.type }
+                    contentType = { e -> if (e is PinchGridEntry.Header) "header_$cols" else "photo_$cols" }
                 ) { entry ->
                     when (entry) {
                         is PinchGridEntry.Header -> {
@@ -931,7 +939,7 @@ fun PinchZoomPhotoGrid(
                             ) {
                                 Text(
                                     text = entry.title,
-                                    fontSize = if (cols >= 16) AppText.Primary else AppText.Primary,
+                                    fontSize = AppText.Primary,
                                     lineHeight = AppText.PrimaryLine,
                                     fontWeight = FontWeight.Medium,
                                     style = AppTnum.style,
@@ -976,63 +984,64 @@ fun PinchZoomPhotoGrid(
                                         )
                                     }
                                 } else Modifier
-                                PinchGridCellImage(
-                                    uri = photo.uri,
-                                    decodePx = decodePx,
-                                    modifier = Modifier
-                                        .aspectRatio(1f)
-                                        .then(clickHandler)
+                                GalleryThumbnailCell(
+                                    photo = photo,
+                                    columns = cols,
+                                    config = thumbConfig,
+                                    imageLoader = imageLoader,
+                                    isFastScrolling = isFastScrolling,
+                                    modifier = clickHandler
                                 )
                             } else {
                                 var bounds by remember { mutableStateOf(Rect.Zero) }
-                                Box(
+                                GalleryThumbnailCell(
+                                    photo = photo,
+                                    columns = cols,
+                                    config = thumbConfig,
+                                    imageLoader = imageLoader,
+                                    isFastScrolling = isFastScrolling,
                                     modifier = Modifier
-                                        .aspectRatio(1f)
                                         .onGloballyPositioned { coords -> bounds = coords.boundsInWindow() }
                                         .then(
                                             if (!isOverlay) Modifier.clickable {
                                                 onPhotoClickWithBounds?.invoke(photo, bounds)
                                                 onPhotoClick(photo)
                                             } else Modifier
-                                        )
-                                ) {
-                                    PinchGridCellImage(
-                                        uri = photo.uri,
-                                        decodePx = decodePx,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    if (cols < 8 && !photo.videoDurationText.isNullOrBlank()) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                            modifier = Modifier
-                                                .align(Alignment.BottomStart)
-                                                .padding(start = 4.dp, bottom = 4.dp)
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_badge_video),
-                                                contentDescription = null,
-                                                tint = Color.White.copy(alpha = 0.96f),
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = photo.videoDurationText,
-                                                fontSize = 11.sp,
-                                                lineHeight = 13.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                style = AppTnum.micro.copy(
-                                                    shadow = Shadow(
-                                                        color = Color.Black.copy(alpha = 0.55f),
-                                                        offset = Offset(0f, 1f),
-                                                        blurRadius = 3f
-                                                    )
-                                                ),
-                                                color = Color.White,
-                                                maxLines = 1
-                                            )
+                                        ),
+                                    overlayContent = if (cols < 8 && !photo.videoDurationText.isNullOrBlank()) {
+                                        {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(start = 4.dp, bottom = 4.dp)
+                                            ) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_badge_video),
+                                                    contentDescription = null,
+                                                    tint = Color.White.copy(alpha = 0.96f),
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = photo.videoDurationText,
+                                                    fontSize = 11.sp,
+                                                    lineHeight = 13.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    style = AppTnum.micro.copy(
+                                                        shadow = Shadow(
+                                                            color = Color.Black.copy(alpha = 0.55f),
+                                                            offset = Offset(0f, 1f),
+                                                            blurRadius = 3f
+                                                        )
+                                                    ),
+                                                    color = Color.White,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
-                                    }
-                                }
+                                    } else null
+                                )
                             }
                         }
                     }
@@ -1040,36 +1049,6 @@ fun PinchZoomPhotoGrid(
             }
         }
     )
-}
-
-@Composable
-private fun PinchGridCellImage(
-    uri: String,
-    decodePx: Int,
-    modifier: Modifier = Modifier
-) {
-    val swatchColor = remember(uri) { parseMockSwatchColor(uri) }
-    if (swatchColor != null) {
-        Box(modifier = modifier.background(swatchColor))
-    } else {
-        val bmp = rememberImage(uri, decodePx)
-        Box(modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-    }
-}
-
-private fun parseMockSwatchColor(uri: String): Color? {
-    if (!uri.startsWith("mock://")) return null
-    val hex = uri.removePrefix("mock://").substringBefore('/').toLongOrNull(16) ?: return Color(0xFF8AA4C8)
-    return Color(hex.toInt() or (0xFF shl 24))
 }
 
 @Preview(showBackground = true, widthDp = 390, heightDp = 844)

@@ -175,7 +175,8 @@ fun GalleryFastScroller(
     bubbleInfoProvider: (itemIndex: Int) -> FastScrollBubbleInfo,
     modifier: Modifier = Modifier,
     showYearTicks: Boolean = true,
-    autoHideDelayMs: Long = 1200L
+    autoHideDelayMs: Long = 1200L,
+    onDraggingChanged: (Boolean) -> Unit = {},
 ) {
     val colors = AppColor.colors
     val isDark = colors.isDark
@@ -185,8 +186,12 @@ fun GalleryFastScroller(
 
     val latestTotal by rememberUpdatedState(totalItemCount)
     val latestBubbleProvider by rememberUpdatedState(bubbleInfoProvider)
+    val latestOnDraggingChanged by rememberUpdatedState(onDraggingChanged)
 
     var isDragging by remember { mutableStateOf(false) }
+    LaunchedEffect(isDragging) {
+        latestOnDraggingChanged(isDragging)
+    }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var dragTargetIndex by remember { mutableIntStateOf(0) }
     var railVisible by remember { mutableStateOf(false) }
@@ -581,6 +586,7 @@ fun GalleryFastScroller(
                             dragStartHitTopPx = startTop
                             val total = (gridState.layoutInfo.totalItemsCount
                                 .takeIf { it > 0 } ?: latestTotal).coerceAtLeast(1)
+                            var lastTargetIndex = -1
 
                             fun applyPointerTrackY(trackY: Float, triggerHaptic: Boolean) {
                                 val span = (latestTrackHeightPx - thumbHPx).coerceAtLeast(1f)
@@ -588,8 +594,11 @@ fun GalleryFastScroller(
                                 val idx = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
                                 dragFraction = frac
                                 dragTargetIndex = idx
-                                scope.launch {
-                                    gridState.scrollToItem(idx)
+                                if (idx != lastTargetIndex) {
+                                    lastTargetIndex = idx
+                                    scope.launch {
+                                        gridState.scrollToItem(idx)
+                                    }
                                 }
                                 val ym = yearMonthKeyOf(latestBubbleProvider(idx).dateText)
                                 if (triggerHaptic && ym != null && ym != lastHapticMonth) {

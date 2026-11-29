@@ -255,10 +255,18 @@ fun GalleryFastScroller(
         }
     }
 
-    val chromeAlpha by animateFloatAsState(
+    // 三态显隐控制：
+    // - 普通滚动列表：仅浮现纯白胶囊滑块（简洁不遮挡，静止 autoHideDelayMs 后自动淡出）；
+    // - 按住/长按拖拽滑块：额外展开磨砂滑槽、年份刻度与双行年月日地点浮卡。
+    val thumbAlpha by animateFloatAsState(
         targetValue = if (railVisible && canScroll) 1f else 0f,
         animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-        label = "fastScrollAlpha"
+        label = "fastScrollThumbAlpha"
+    )
+    val railChromeAlpha by animateFloatAsState(
+        targetValue = if (isDragging && canScroll) 1f else 0f,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "fastScrollRailAlpha"
     )
     val chromeShiftX by animateDpAsState(
         targetValue = if (railVisible && canScroll) 0.dp else 6.dp,
@@ -271,7 +279,7 @@ fun GalleryFastScroller(
         label = "thumbScale"
     )
 
-    if (!canScroll && chromeAlpha <= 0.01f) return
+    if (!canScroll && thumbAlpha <= 0.01f) return
 
     // 色彩 Token（浅色默认 + 深色同步适配）
     val railBg = if (isDark) Color(0xFF1A1D24).copy(alpha = 0.72f) else Color(0xFFFFFFFF).copy(alpha = 0.72f)
@@ -322,26 +330,28 @@ fun GalleryFastScroller(
         val pillMinGapPx = with(density) { 28.dp.toPx() }
         val dotFadePx = with(density) { 23.dp.toPx() }
 
-        // 1) 宽体磨砂胶囊滑槽（22dp 宽、距右 8dp，中轴位于距右 19dp）
-        Surface(
-            shape = CircleShape,
-            color = railBg,
-            shadowElevation = if (chromeAlpha > 0.05f) 3.dp else 0.dp,
-            tonalElevation = 0.dp,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(end = 8.dp)
-                .width(thumbW)
-                .fillMaxHeight()
-                .graphicsLayer {
-                    alpha = chromeAlpha
-                    translationX = with(density) { chromeShiftX.toPx() }
-                }
-                .border(0.5.dp, railBorder, CircleShape)
-        ) {}
+        // 1) 宽体磨砂胶囊滑槽（仅按住/长按拖拽滑块时显现）
+        if (railChromeAlpha > 0.01f) {
+            Surface(
+                shape = CircleShape,
+                color = railBg,
+                shadowElevation = if (railChromeAlpha > 0.05f) 3.dp else 0.dp,
+                tonalElevation = 0.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 8.dp)
+                    .width(thumbW)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        alpha = railChromeAlpha
+                        translationX = with(density) { chromeShiftX.toPx() }
+                    }
+                    .border(0.5.dp, railBorder, CircleShape)
+            ) {}
+        }
 
-        // 2) 年份刻度：中轴 4dp 小圆点 + 左侧 24dp 高年份胶囊（临近滑块自动淡出）
-        if (showYearTicks && yearAnchors.isNotEmpty() && chromeAlpha > 0.01f) {
+        // 2) 年份刻度：中轴 4dp 小圆点 + 左侧 24dp 高年份胶囊（仅按住/长按拖拽时显现，临近滑块自动淡出）
+        if (showYearTicks && yearAnchors.isNotEmpty() && railChromeAlpha > 0.01f) {
             val renderedPills = remember(yearAnchors, trackHeightPx, thumbHPx) {
                 var lastY = Float.NEGATIVE_INFINITY
                 yearAnchors.map { anchor ->
@@ -361,7 +371,7 @@ fun GalleryFastScroller(
                     animationSpec = tween(durationMillis = 160),
                     label = "dotScale_${anchor.year}"
                 )
-                val dotAlpha = if (dist < dotFadePx) 0f else chromeAlpha
+                val dotAlpha = if (dist < dotFadePx) 0f else railChromeAlpha
                 val dotSize = 4.dp
                 val dotHalfPx = with(density) { (dotSize * 0.5f).toPx() }
                 Box(
@@ -386,7 +396,7 @@ fun GalleryFastScroller(
                         animationSpec = tween(durationMillis = 160),
                         label = "pillNear_${anchor.year}"
                     )
-                    val combinedAlpha = chromeAlpha * pillNearAlpha
+                    val combinedAlpha = railChromeAlpha * pillNearAlpha
                     val pillH = 24.dp
                     val pillHalfPx = with(density) { (pillH * 0.5f).toPx() }
                     val pillBg = if (isCurrentYear) pillActiveBg else pillIdleBg
@@ -436,11 +446,11 @@ fun GalleryFastScroller(
             }
         }
 
-        // 3) 纯白胶囊滑块（22dp × 46dp，严格与滑槽等宽居中 + 实心上下三角）
+        // 3) 纯白胶囊滑块（22dp × 46dp，普通滚动与拖拽时均显现；带实心上下三角）
         Surface(
             shape = CircleShape,
             color = thumbBg,
-            shadowElevation = if (chromeAlpha > 0.05f) 4.dp else 0.dp,
+            shadowElevation = if (thumbAlpha > 0.05f) 4.dp else 0.dp,
             tonalElevation = 0.dp,
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -448,7 +458,7 @@ fun GalleryFastScroller(
                 .offset { IntOffset(0, thumbTopPx) }
                 .size(width = thumbW, height = thumbH)
                 .graphicsLayer {
-                    alpha = chromeAlpha
+                    alpha = thumbAlpha
                     scaleX = thumbScale
                     scaleY = thumbScale
                     translationX = with(density) { chromeShiftX.toPx() }
@@ -545,23 +555,36 @@ fun GalleryFastScroller(
             }
         }
 
-        // 5) 放大触摸热区（44dp 宽、与 56dp 高滑块捕手一致覆盖滑槽全高）+ 防系统侧滑返回冲突
+        // 5) 滑块热区（44dp × 64dp，不遮挡上下照片；拖拽开始后冻结坐标原点以精准覆盖整条轨道）+ 防系统侧滑返回冲突
+        val hitHeight = 64.dp
+        val hitHalfPx = with(density) { (hitHeight * 0.5f).toPx() }
+        val liveHitTopPx = (thumbCenterY - hitHalfPx)
+            .coerceIn(0f, (trackHeightPx - hitHalfPx * 2f).coerceAtLeast(0f))
+        val latestLiveHitTopPx by rememberUpdatedState(liveHitTopPx)
+        val latestTrackHeightPx by rememberUpdatedState(trackHeightPx)
+        var dragStartHitTopPx by remember { mutableFloatStateOf(0f) }
+
         if (railVisible || isDragging) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .width(44.dp)
-                    .fillMaxHeight()
+                    .height(hitHeight)
+                    .offset {
+                        IntOffset(0, (if (isDragging) dragStartHitTopPx else liveHitTopPx).roundToInt())
+                    }
                     .systemGestureExclusion()
-                    .pointerInput(trackHeightPx, thumbHPx) {
+                    .pointerInput(thumbHPx) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            val startTop = latestLiveHitTopPx
+                            dragStartHitTopPx = startTop
                             val total = (gridState.layoutInfo.totalItemsCount
                                 .takeIf { it > 0 } ?: latestTotal).coerceAtLeast(1)
 
-                            fun applyPointerY(y: Float, triggerHaptic: Boolean) {
-                                val span = (trackHeightPx - thumbHPx).coerceAtLeast(1f)
-                                val frac = ((y - thumbHalfPx) / span).coerceIn(0f, 1f)
+                            fun applyPointerTrackY(trackY: Float, triggerHaptic: Boolean) {
+                                val span = (latestTrackHeightPx - thumbHPx).coerceAtLeast(1f)
+                                val frac = ((trackY - thumbHalfPx) / span).coerceIn(0f, 1f)
                                 val idx = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
                                 dragFraction = frac
                                 dragTargetIndex = idx
@@ -582,7 +605,7 @@ fun GalleryFastScroller(
                             down.consume()
                             isDragging = true
                             railVisible = true
-                            applyPointerY(down.position.y, triggerHaptic = false)
+                            applyPointerTrackY(startTop + down.position.y, triggerHaptic = false)
 
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -594,7 +617,7 @@ fun GalleryFastScroller(
                                     break
                                 }
                                 change.consume()
-                                applyPointerY(change.position.y, triggerHaptic = true)
+                                applyPointerTrackY(startTop + change.position.y, triggerHaptic = true)
                             }
                             isDragging = false
                         }

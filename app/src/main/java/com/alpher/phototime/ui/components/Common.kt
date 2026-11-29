@@ -64,10 +64,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -95,6 +97,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -108,6 +113,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -866,12 +872,24 @@ fun AppAlertDialog(
     }
 }
 
+private val BlockParentVerticalDrag = object : NestedScrollConnection {
+    override fun onPostScroll(
+        consumed: Offset,
+        available: Offset,
+        source: NestedScrollSource
+    ): Offset = Offset(0f, available.y)
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+        Velocity(0f, available.y)
+}
+
 /**
  * 半屏底部抽屉（Bottom Sheet）：#F4F5F7 背景，顶部 16dp 圆角，居中 36dp × 4dp 浅灰把手（#D8DCE2），
  * 18sp Medium 标题 + 关闭按钮，底部预留系统导航栏安全区（navigationBarsPadding）。
  *
- * 仅允许拖拽「顶部把手与标题栏」这一整块来下拉关闭抽屉，内容区（日历/时间滚轮/输入框）禁止拖拽关闭，防止误触。
+ * 仅允许拖拽「顶部把手与标题栏」区域来关闭抽屉：抽屉内容区拦截未消费垂直滚动与拖拽，避免选日期/时间时误触关闭。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppBottomSheet(
     onDismissRequest: () -> Unit,
@@ -879,165 +897,82 @@ fun AppBottomSheet(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = AppColor.colors
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val slideFraction = remember { Animatable(1f) }
-    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
-    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
-    var closing by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        slideFraction.animateTo(0f, tween(durationMillis = 220, easing = FastOutSlowInEasing))
-    }
-
-    fun dismissWithAnim() {
-        if (closing) return
-        closing = true
-        scope.launch {
-            slideFraction.animateTo(1f, tween(durationMillis = 170, easing = FastOutSlowInEasing))
-            onDismissRequest()
-        }
-    }
-
-    val dismissThresholdPx = with(density) { 96.dp.toPx() }
-    val headerDragState = rememberDraggableState { delta ->
-        if (!closing) {
-            dragOffsetPx = (dragOffsetPx + delta).coerceAtLeast(0f)
-        }
-    }
-
-    Dialog(
-        onDismissRequest = { dismissWithAnim() },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        val visibleFraction = (1f - slideFraction.value) *
-            (1f - (dragOffsetPx / sheetHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f))
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val maxSheetHeight = maxHeight * 0.90f
-            val scrimInteraction = remember { MutableInteractionSource() }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = AppRadius.sheet, topEnd = AppRadius.sheet),
+        containerColor = colors.surfaceChrome,
+        contentColor = colors.text1,
+        scrimColor = colors.scrim,
+        tonalElevation = 0.dp,
+        dragHandle = {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.scrim.copy(alpha = colors.scrim.alpha * visibleFraction))
-                    .clickable(
-                        interactionSource = scrimInteraction,
-                        indication = null,
-                        onClick = { dismissWithAnim() }
-                    )
-            )
-            val sheetInteraction = remember { MutableInteractionSource() }
-            Surface(
-                shape = RoundedCornerShape(topStart = AppRadius.sheet, topEnd = AppRadius.sheet),
-                color = colors.surfaceChrome,
-                contentColor = colors.text1,
-                tonalElevation = 0.dp,
-                shadowElevation = 10.dp,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .heightIn(max = maxSheetHeight)
-                    .offset {
-                        val baseSlide = if (sheetHeightPx > 0f) sheetHeightPx * slideFraction.value
-                        else with(density) { 420.dp.toPx() } * slideFraction.value
-                        IntOffset(0, (dragOffsetPx + baseSlide).roundToInt())
-                    }
-                    .onSizeChanged { sheetHeightPx = it.height.toFloat() }
-                    .clickable(
-                        interactionSource = sheetInteraction,
-                        indication = null,
-                        onClick = {}
-                    )
+                    .padding(top = 8.dp, bottom = 6.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Column(
+                Box(
+                    Modifier
+                        .size(width = 36.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(colors.grabber)
+                )
+            }
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+        ) {
+            // 仅此「标题栏」与顶部 dragHandle 一并允许拖拽关闭抽屉
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    fontSize = AppText.Title,
+                    lineHeight = AppText.TitleLine,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.text1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .imePadding()
-                        .navigationBarsPadding()
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(AppRadius.ctrl))
+                        .clickable(onClick = onDismissRequest),
+                    contentAlignment = Alignment.Center
                 ) {
-                    // 仅此「顶部把手 + 标题」整块支持拖拽下拉关闭抽屉
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .draggable(
-                                orientation = Orientation.Vertical,
-                                state = headerDragState,
-                                onDragStopped = { velocity ->
-                                    if (closing) return@draggable
-                                    val limit = if (sheetHeightPx > 0f) minOf(sheetHeightPx * 0.28f, dismissThresholdPx)
-                                    else dismissThresholdPx
-                                    if (velocity > 750f || dragOffsetPx > limit) {
-                                        dismissWithAnim()
-                                    } else {
-                                        val start = dragOffsetPx
-                                        scope.launch {
-                                            val anim = Animatable(start)
-                                            anim.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing)) {
-                                                dragOffsetPx = value
-                                            }
-                                        }
-                                    }
-                                }
-                            )
-                            .padding(start = 14.dp, end = 14.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp, bottom = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(width = 36.dp, height = 4.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(colors.grabber)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(42.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = title,
-                                fontSize = AppText.Title,
-                                lineHeight = AppText.TitleLine,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.text1,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(AppRadius.ctrl))
-                                    .clickable(onClick = { dismissWithAnim() }),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Filled.Close,
-                                    contentDescription = "关闭",
-                                    tint = colors.text2,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 14.dp, bottom = 20.dp),
-                        content = content
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "关闭",
+                        tint = colors.text2,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
+            Spacer(Modifier.height(6.dp))
+            // 内容区吸收所有余量垂直滚动与未消费垂直拖拽，彻底屏蔽内容区误触下拉关闭
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .nestedScroll(BlockParentVerticalDrag)
+                    .draggable(
+                        orientation = Orientation.Vertical,
+                        state = rememberDraggableState { }
+                    )
+                    .padding(start = 14.dp, end = 14.dp, bottom = 20.dp),
+                content = content
+            )
         }
     }
 }
@@ -1153,120 +1088,127 @@ fun TimeEditorDialog(
         onDismissRequest = onDismiss,
         title = title
     ) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            if (subject.isNotBlank()) {
-                Text(
-                    subject,
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
-                    color = colors.text3,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(10.dp))
-            }
+        Column(Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                if (subject.isNotBlank()) {
+                    Text(
+                        subject,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = colors.text3,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
 
-            if (showShot) {
-                DateTimePickerField(
-                    label = if (field == TimePart.BOTH) "拍摄时间" else null,
-                    text = if (shotModeDynamic) "使用各自对应的推算时间" else shotText,
-                    onTextChange = { next ->
-                        shotText = next
-                        if (!isBatch && useGuess && next != guessFill) useGuess = false
-                    },
-                    parsedDateTime = parsedShot,
-                    fallbackDateTime = shotFallback,
-                    isError = shotInvalid,
-                    errorText = if (shotInvalid) "时间格式或日期无效，请输入 YYYY-MM-DD HH:MM:SS" else null,
-                    softWarningText = if (!shotInvalid && !warning.isNullOrBlank()) warning else null,
-                    infoNoticeText = if (!isBatch) "部分相册以拍摄时间作为照片排序的时间线" else null,
-                    pickerExpanded = shotExpanded,
-                    onToggleExpanded = {
-                        val next = !shotExpanded
-                        shotExpanded = next
-                        if (next && showModify) modifyExpanded = false
-                    },
-                    enabled = !shotModeDynamic,
-                    quickAction = shotQuickAction,
-                    quickActionEnabled = isBatch || guessFill != null,
-                    quickActionSelected = useGuess,
-                    onQuickActionClick = {
-                        if (isBatch) {
-                            useGuess = !useGuess
-                            if (useGuess) {
-                                shotText = ""
-                                shotExpanded = false
+                if (showShot) {
+                    DateTimePickerField(
+                        label = if (field == TimePart.BOTH) "拍摄时间" else null,
+                        text = if (shotModeDynamic) "使用各自对应的推算时间" else shotText,
+                        onTextChange = { next ->
+                            shotText = next
+                            if (!isBatch && useGuess && next != guessFill) useGuess = false
+                        },
+                        parsedDateTime = parsedShot,
+                        fallbackDateTime = shotFallback,
+                        isError = shotInvalid,
+                        errorText = if (shotInvalid) "时间格式或日期无效，请输入 YYYY-MM-DD HH:MM:SS" else null,
+                        softWarningText = if (!shotInvalid && !warning.isNullOrBlank()) warning else null,
+                        infoNoticeText = if (!isBatch) "部分相册以拍摄时间作为照片排序的时间线" else null,
+                        pickerExpanded = shotExpanded,
+                        onToggleExpanded = {
+                            val next = !shotExpanded
+                            shotExpanded = next
+                            if (next && showModify) modifyExpanded = false
+                        },
+                        enabled = !shotModeDynamic,
+                        quickAction = shotQuickAction,
+                        quickActionEnabled = isBatch || guessFill != null,
+                        quickActionSelected = useGuess,
+                        onQuickActionClick = {
+                            if (isBatch) {
+                                useGuess = !useGuess
+                                if (useGuess) {
+                                    shotText = ""
+                                    shotExpanded = false
+                                }
+                            } else if (guessFill != null) {
+                                useGuess = !useGuess
+                                shotText = if (useGuess) guessFill else initialShot
                             }
-                        } else if (guessFill != null) {
-                            useGuess = !useGuess
-                            shotText = if (useGuess) guessFill else initialShot
+                        },
+                        onPickedDateTime = { dt ->
+                            shotText = DateTimeSmartParser.format(dt)
+                            if (!isBatch && useGuess) useGuess = false
                         }
-                    },
-                    onPickedDateTime = { dt ->
-                        shotText = DateTimeSmartParser.format(dt)
-                        if (!isBatch && useGuess) useGuess = false
-                    }
-                )
-            }
+                    )
+                }
 
-            if (field == TimePart.BOTH) Spacer(Modifier.height(12.dp))
+                if (field == TimePart.BOTH) Spacer(Modifier.height(12.dp))
 
-            if (showModify) {
-                DateTimePickerField(
-                    label = if (field == TimePart.BOTH) "修改时间" else null,
-                    text = if (modifyModeDynamic) "跟随各自对应的拍摄时间" else modifyText,
-                    onTextChange = { next ->
-                        modifyText = next
-                        if (!isBatch && followShot && next != followFill) followShot = false
-                    },
-                    parsedDateTime = parsedModify,
-                    fallbackDateTime = modifyFallback,
-                    isError = modifyInvalid,
-                    errorText = if (modifyInvalid) "时间格式或日期无效，请输入 YYYY-MM-DD HH:MM:SS" else null,
-                    softWarningText = if (!modifyInvalid && isModifyEarlier) {
-                        "修改时间早于拍摄时间，请检查后无误再提交。"
-                    } else null,
-                    infoNoticeText = if (!isBatch) "部分相册以修改时间作为照片排序的时间线" else null,
-                    pickerExpanded = modifyExpanded,
-                    onToggleExpanded = {
-                        val next = !modifyExpanded
-                        modifyExpanded = next
-                        if (next && showShot) shotExpanded = false
-                    },
-                    enabled = !modifyModeDynamic,
-                    quickAction = modifyQuickAction,
-                    quickActionEnabled = isBatch || followFill != null || parsedShot != null,
-                    quickActionSelected = followShot,
-                    onQuickActionClick = {
-                        if (isBatch) {
-                            followShot = !followShot
-                            if (followShot) {
-                                modifyText = ""
-                                modifyExpanded = false
-                            }
-                        } else {
-                            val targetStr = parsedShot?.let { DateTimeSmartParser.format(it) } ?: followFill
-                            if (targetStr != null) {
+                if (showModify) {
+                    DateTimePickerField(
+                        label = if (field == TimePart.BOTH) "修改时间" else null,
+                        text = if (modifyModeDynamic) "跟随各自对应的拍摄时间" else modifyText,
+                        onTextChange = { next ->
+                            modifyText = next
+                            if (!isBatch && followShot && next != followFill) followShot = false
+                        },
+                        parsedDateTime = parsedModify,
+                        fallbackDateTime = modifyFallback,
+                        isError = modifyInvalid,
+                        errorText = if (modifyInvalid) "时间格式或日期无效，请输入 YYYY-MM-DD HH:MM:SS" else null,
+                        softWarningText = if (!modifyInvalid && isModifyEarlier) {
+                            "修改时间早于拍摄时间，请检查后无误再提交。"
+                        } else null,
+                        infoNoticeText = if (!isBatch) "部分相册以修改时间作为照片排序的时间线" else null,
+                        pickerExpanded = modifyExpanded,
+                        onToggleExpanded = {
+                            val next = !modifyExpanded
+                            modifyExpanded = next
+                            if (next && showShot) shotExpanded = false
+                        },
+                        enabled = !modifyModeDynamic,
+                        quickAction = modifyQuickAction,
+                        quickActionEnabled = isBatch || followFill != null || parsedShot != null,
+                        quickActionSelected = followShot,
+                        onQuickActionClick = {
+                            if (isBatch) {
                                 followShot = !followShot
-                                modifyText = if (followShot) targetStr else initialModify
+                                if (followShot) {
+                                    modifyText = ""
+                                    modifyExpanded = false
+                                }
+                            } else {
+                                val targetStr = parsedShot?.let { DateTimeSmartParser.format(it) } ?: followFill
+                                if (targetStr != null) {
+                                    followShot = !followShot
+                                    modifyText = if (followShot) targetStr else initialModify
+                                }
                             }
+                        },
+                        onPickedDateTime = { dt ->
+                            modifyText = DateTimeSmartParser.format(dt)
+                            if (!isBatch && followShot) followShot = false
                         }
-                    },
-                    onPickedDateTime = { dt ->
-                        modifyText = DateTimeSmartParser.format(dt)
-                        if (!isBatch && followShot) followShot = false
-                    }
-                )
-            }
+                    )
+                }
 
-            if (hint.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    hint,
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
-                    color = colors.text3
-                )
+                if (hint.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        hint,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = colors.text3
+                    )
+                }
             }
 
             Spacer(Modifier.height(18.dp))

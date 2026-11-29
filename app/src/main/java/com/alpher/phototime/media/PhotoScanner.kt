@@ -68,6 +68,7 @@ object PhotoScanner {
      */
     fun scanAlbums(
         root: File,
+        extraEmptyDirs: Set<String> = emptySet(),
         onProgress: (dirs: Int, files: Int) -> Unit = { _, _ -> }
     ): List<AlbumEntry> {
         if (!root.exists() || !root.isDirectory) return emptyList()
@@ -108,14 +109,14 @@ object PhotoScanner {
             }
             files += count
 
-            if (count > 0 && cover != null) {
+            if ((count > 0 && cover != null) || dir.absolutePath in extraEmptyDirs) {
                 out.add(
                     AlbumEntry(
                         folder = dir,
                         root = root,
                         photoCount = count,
-                        coverPath = cover.absolutePath,
-                        newestMtime = newest.coerceAtLeast(0L)
+                        coverPath = cover?.absolutePath,
+                        newestMtime = if (count > 0) newest.coerceAtLeast(0L) else dir.lastModified().coerceAtLeast(0L)
                     )
                 )
             }

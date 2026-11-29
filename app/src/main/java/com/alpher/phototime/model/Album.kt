@@ -69,7 +69,8 @@ data class AlbumEntry(
          */
         fun fromCache(
             entries: Collection<Pair<String, Long>>,
-            root: File
+            root: File,
+            extraEmptyDirs: Set<String> = emptySet()
         ): List<AlbumEntry> {
             val byDir = LinkedHashMap<String, MutableList<Pair<String, Long>>>()
             entries.forEach { (path, mtime) ->
@@ -77,7 +78,7 @@ data class AlbumEntry(
                 val dir = File(path).parent ?: return@forEach
                 byDir.getOrPut(dir) { ArrayList() }.add(path to mtime)
             }
-            return byDir.map { (dir, items) ->
+            val populated = byDir.map { (dir, items) ->
                 val cover = items.maxByOrNull { it.second }!!
                 AlbumEntry(
                     folder = File(dir),
@@ -86,7 +87,20 @@ data class AlbumEntry(
                     coverPath = cover.first,
                     newestMtime = cover.second.coerceAtLeast(0L)
                 )
-            }.sortedByDescending { it.newestMtime }
+            }
+            val extras = extraEmptyDirs.asSequence()
+                .filter { it !in byDir && File(it).isDirectory }
+                .map { dir ->
+                    val f = File(dir)
+                    AlbumEntry(
+                        folder = f,
+                        root = root,
+                        photoCount = 0,
+                        coverPath = null,
+                        newestMtime = f.lastModified().coerceAtLeast(0L)
+                    )
+                }
+            return (populated + extras).sortedByDescending { it.newestMtime }
         }
     }
 }

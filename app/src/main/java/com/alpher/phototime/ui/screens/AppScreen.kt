@@ -70,6 +70,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -126,7 +127,9 @@ import com.alpher.phototime.R
 import com.alpher.phototime.backup.BackupRestore
 import com.alpher.phototime.diag.CrashLog
 import com.alpher.phototime.diag.Diagnose
+import com.alpher.phototime.file.AlbumStore
 import com.alpher.phototime.file.MediaRenamer
+import com.alpher.phototime.file.MediaTransfer
 import com.alpher.phototime.file.TrashBin
 import com.alpher.phototime.location.GpsCluster
 import com.alpher.phototime.location.GpsEvidence
@@ -734,6 +737,15 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     var deletePending by remember { mutableStateOf<List<PhotoItem>?>(null) }
 
+    // ---- 相册封面 / 创建相册 / 移动与复制 ----
+    var customCovers by remember { mutableStateOf(AlbumStore.loadCovers(ctx)) }
+    var createdAlbumDirs by remember { mutableStateOf(AlbumStore.loadCreatedAlbums(ctx)) }
+    var coverPickerAlbum by remember { mutableStateOf<AlbumEntry?>(null) }
+    var createAlbumOpen by remember { mutableStateOf(false) }
+    var createAlbumName by remember { mutableStateOf("") }
+    var transferPending by remember { mutableStateOf<Pair<List<PhotoItem>, MediaTransfer.Mode>?>(null) }
+    var transferring by remember { mutableStateOf(false) }
+
     // ---- 批量重命名 ----
     var renameOpen by remember { mutableStateOf(false) }
     // 模板放在这里而不是对话框里：关掉再打开还是上次那个写法
@@ -1106,6 +1118,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     var gpsPlanJob by remember { mutableStateOf<Job?>(null) }
+    var refreshOverlayHook: ((GpsCluster.Plan?) -> Unit)? = null
 
     fun buildGpsPlan(p: GpsCluster.Params): GpsCluster.Plan =
         GpsCluster.plan(gpsSamples(), p)
@@ -1119,6 +1132,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 GpsCluster.plan(snapshot, p)
             }
             gpsPlan = computed
+            refreshOverlayHook?.invoke(computed)
         }
     }
 
@@ -1149,7 +1163,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      */
     fun refreshGpsPlan() {
         gpsPlanJob?.cancel()
-        if (gpsPlan != null) gpsPlan = buildGpsPlan(gpsParams)
+        if (gpsPlan != null) {
+            val nextPlan = buildGpsPlan(gpsParams)
+            gpsPlan = nextPlan
+            refreshOverlayHook?.invoke(nextPlan)
+        } else {
+            refreshOverlayHook?.invoke(null)
+        }
     }
 
     // ---------------------------------------------------------------- 回收站
@@ -1302,16 +1322,36 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         gpsWorking = true
         // 单张不显示进度框（progressTotal = 0 是它的开关）
         progressTotal = 0
+        val idxSnapshot = photos.indexOfFirst { it.path == item.path }
+        val prevItem = if (idxSnapshot >= 0) photos[idxSnapshot] else null
+        // 乐观刷新内存项与补全/地图状态，使返回「位置修改」或上层地图时条目与缩略图零延迟同步
+        if (!item.isVideo && prevItem != null) {
+            photos[idxSnapshot] = prevItem.copy(
+                hasGps = true,
+                params = prevItem.params.copy(
+                    lat = geo.lat,
+                    lon = geo.lon,
+                    altitude = null,
+                    gpsSource = marker
+                )
+            )
+            gpsOverrides.remove(item.path)
+            refreshGpsPlan()
+        }
         scope.launch {
             val r = withContext(Dispatchers.IO) {
                 GpsFixer.writeOne(ctx, item.path, item.isVideo, geo, marker)
             }
-            if (r.ok) {
-                val idx = photos.indexOfFirst { it.path == item.path }
-                if (idx >= 0) {
-                    photos[idx] = photos[idx].copy(
+            if (!r.ok && prevItem != null) {
+                val curIdx = photos.indexOfFirst { it.path == item.path }
+                if (curIdx >= 0) photos[curIdx] = prevItem
+                refreshGpsPlan()
+            } else if (r.ok && prevItem == null) {
+                val curIdx = photos.indexOfFirst { it.path == item.path }
+                if (curIdx >= 0) {
+                    photos[curIdx] = photos[curIdx].copy(
                         hasGps = true,
-                        params = photos[idx].params.copy(
+                        params = photos[curIdx].params.copy(
                             lat = geo.lat,
                             lon = geo.lon,
                             altitude = null,
@@ -1319,14 +1359,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         )
                     )
                 }
-            }
-            gpsWorking = false
-            if (r.ok) {
-                // 这张刚有了坐标：预览里它不该再显示「会写入」，面板上的张数也要跟着变
                 gpsOverrides.remove(item.path)
                 refreshGpsPlan()
-                backupEpoch++
             }
+            gpsWorking = false
+            if (r.ok) backupEpoch++
             saveCache()
             if (r.ok && r.warning == null) {
                 toast("已写入位置")
@@ -1770,6 +1807,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 positionHint = prev.hint
                 gpsEvidence = prev.evidence
                 MapCameraMemo.clear()
+                refreshOverlayHook?.invoke(gpsPlan)
             }
         }
     }
@@ -1875,6 +1913,106 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         }
     }
 
+    refreshOverlayHook = { currentPlan ->
+        mapPin?.let { curPin ->
+            val src = curPin.path?.let { pPath ->
+                photos.firstOrNull { it.path == pPath } ?: albumPhotos.firstOrNull { it.path == pPath }
+            }
+            if (src != null) {
+                val lat = src.params.lat
+                val lon = src.params.lon
+                val updatedGeo = if (lat != null && lon != null) GeoPoint(lat, lon).takeIf { it.isValid } else null
+                mapPin = curPin.copy(
+                    wgs = updatedGeo ?: curPin.wgs,
+                    nearby = buildPinNearby(src, pinNearbyMaxTotal)
+                )
+            }
+        }
+        val activePlan = currentPlan ?: gpsPlan
+        val curBatch = positionBatch
+        if (curBatch != null && activePlan != null) {
+            val batchTimeText = curBatch.firstNotNullOfOrNull { it.displayTime }
+                ?.format(PICK_TIME_FMT)
+                ?.let { "$it · 共 ${curBatch.size} 张" }
+                ?: "已选 ${curBatch.size} 张 · 同一地点"
+            gpsEvidence = GpsEvidence.forBatch(
+                targetKeys = curBatch.map { it.path },
+                name = "已选 ${curBatch.size} 张",
+                samples = gpsSamples(),
+                plan = activePlan,
+                params = gpsParams,
+                timeText = batchTimeText
+            )
+        }
+        val curTarget = positionTarget
+        if (curTarget != null) {
+            val freshTarget = photos.firstOrNull { it.path == curTarget.path } ?: curTarget
+            positionTarget = freshTarget
+            if (positionModifying) {
+                positionNearby = buildPinNearby(freshTarget, pinNearbyMaxTotal)
+            } else if (activePlan != null) {
+                val fix = activePlan.byKey[freshTarget.path]
+                gpsEvidence = if (fix != null && fix.source != GpsCluster.Source.ORIGINAL) {
+                    GpsEvidence.of(
+                        targetKey = freshTarget.path,
+                        name = freshTarget.name,
+                        samples = gpsSamples(),
+                        plan = activePlan,
+                        params = gpsParams,
+                        writeLow = false,
+                        override = positionDraft
+                    )
+                } else null
+            }
+        }
+        if (pickSessionStack.isNotEmpty() && activePlan != null) {
+            val samples = gpsSamples()
+            for (i in pickSessionStack.indices) {
+                val s = pickSessionStack[i]
+                val nextTarget = s.target?.let { t -> photos.firstOrNull { it.path == t.path } ?: t }
+                val nextNearby = if (s.modifying && nextTarget != null) {
+                    buildPinNearby(nextTarget, pinNearbyMaxTotal)
+                } else s.nearby
+                val nextEvidence = when {
+                    s.batch != null -> {
+                        val bt = s.batch.firstNotNullOfOrNull { it.displayTime }
+                            ?.format(PICK_TIME_FMT)
+                            ?.let { "$it · 共 ${s.batch.size} 张" }
+                            ?: "已选 ${s.batch.size} 张 · 同一地点"
+                        GpsEvidence.forBatch(
+                            targetKeys = s.batch.map { it.path },
+                            name = "已选 ${s.batch.size} 张",
+                            samples = samples,
+                            plan = activePlan,
+                            params = gpsParams,
+                            timeText = bt
+                        )
+                    }
+                    !s.modifying && nextTarget != null -> {
+                        val fix = activePlan.byKey[nextTarget.path]
+                        if (fix != null && fix.source != GpsCluster.Source.ORIGINAL) {
+                            GpsEvidence.of(
+                                targetKey = nextTarget.path,
+                                name = nextTarget.name,
+                                samples = samples,
+                                plan = activePlan,
+                                params = gpsParams,
+                                writeLow = false,
+                                override = s.draft
+                            )
+                        } else null
+                    }
+                    else -> s.evidence
+                }
+                pickSessionStack[i] = s.copy(
+                    target = nextTarget,
+                    nearby = nextNearby,
+                    evidence = nextEvidence
+                )
+            }
+        }
+    }
+
     /**
      * 点核对地图或足迹上的缩略图 → 打开那张照片的详情。
      *
@@ -1976,6 +2114,63 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      *
      * 封面沿用扫描器的规则：目录里 mtime 最新的那一项。
      */
+    fun withCustomCovers(list: List<AlbumEntry>, covers: Map<String, String> = customCovers): List<AlbumEntry> {
+        val (updated, stale) = AlbumStore.applyCoverOverrides(list, covers)
+        if (stale.isNotEmpty()) {
+            AlbumStore.clearCovers(ctx, stale)
+            customCovers = AlbumStore.loadCovers(ctx)
+        }
+        return updated
+    }
+
+    fun setAlbumCover(albumPath: String, coverPath: String) {
+        AlbumStore.setCover(ctx, albumPath, coverPath)
+        val nextCovers = AlbumStore.loadCovers(ctx)
+        customCovers = nextCovers
+        albums = withCustomCovers(albums, nextCovers)
+        currentAlbum = currentAlbum?.let { cur ->
+            if (!cur.isAll && cur.path == albumPath) cur.copy(coverPath = coverPath) else cur
+        }
+        toast("已设为相册封面")
+    }
+
+    fun clearAlbumCover(albumPath: String) {
+        AlbumStore.clearCover(ctx, albumPath)
+        val nextCovers = AlbumStore.loadCovers(ctx)
+        customCovers = nextCovers
+        val dirItems = photos.filter { it.dirPath == albumPath }
+        val fallbackCover = dirItems.maxByOrNull { cacheMtime[it.path] ?: 0L }?.path
+        albums = albums.map { a ->
+            if (!a.isAll && a.path == albumPath) a.copy(coverPath = fallbackCover) else a
+        }
+        toast("已恢复默认封面")
+    }
+
+    fun createUserAlbum(rawName: String): AlbumEntry? {
+        val root = File(rootPath.trim())
+        val r = MediaTransfer.createAlbum(root, rawName)
+        val dir = r.dir
+        if (!r.ok || dir == null) {
+            toast(r.error ?: "创建相册失败")
+            return null
+        }
+        AlbumStore.addCreatedAlbum(ctx, dir.absolutePath)
+        createdAlbumDirs = AlbumStore.loadCreatedAlbums(ctx)
+        completedAlbums.add(dir.absolutePath)
+        val existing = albums.firstOrNull { it.path == dir.absolutePath }
+        if (existing != null) return existing
+        val created = AlbumEntry(
+            folder = dir,
+            root = root,
+            photoCount = 0,
+            coverPath = null,
+            newestMtime = dir.lastModified().coerceAtLeast(System.currentTimeMillis())
+        )
+        albums = listOf(created) + albums
+        toast(if (r.alreadyExists) "相册已存在" else "已创建相册「${created.name}」")
+        return created
+    }
+
     fun patchAlbumMeta(targets: List<AlbumEntry>, items: List<PhotoItem>, mtimes: Map<String, Long>) {
         if (albums.isEmpty()) return
         val mixed = targets.filterNot { it.isAll }
@@ -2000,10 +2195,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             )
         }
         // 只换这几个字段，别整体替换：整表换会重新排序，首页卡片会在用户眼皮底下跳位置
-        albums = albums.map { a ->
-            val p = patch[a.path] ?: return@map a
-            a.copy(photoCount = p.photoCount, coverPath = p.coverPath, newestMtime = p.newestMtime)
-        }
+        albums = withCustomCovers(
+            albums.map { a ->
+                val p = patch[a.path] ?: return@map a
+                a.copy(photoCount = p.photoCount, coverPath = p.coverPath, newestMtime = p.newestMtime)
+            }
+        )
     }
 
     /**
@@ -2259,6 +2456,14 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         }
     }
 
+    fun openCoverPicker(album: AlbumEntry) {
+        if (album.isAll) return
+        coverPickerAlbum = album
+        if (album.path !in completedAlbums) {
+            syncAlbums(listOf(album), silent = false)
+        }
+    }
+
     /**
      * 只重扫「目录 / 张数 / 封面」，不动已加载的照片、也不动当前相册。
      */
@@ -2268,7 +2473,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         scope.launch {
             try {
                 val root = File(rootPath.trim())
-                val res = withContext(Dispatchers.IO) { PhotoScanner.scanAlbums(root) }
+                val res = withCustomCovers(
+                    withContext(Dispatchers.IO) { PhotoScanner.scanAlbums(root, createdAlbumDirs) }
+                )
                 if (!indexing && (albums.isEmpty() || res != albums)) albums = res
             } finally {
                 albumScanBusy = false
@@ -2412,17 +2619,18 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         scope.launch {
             try {
                 val root = File(rootPath.trim())
-                val res = withContext(Dispatchers.IO) {
-                    PhotoScanner.scanAlbums(
-                        root,
-                        onProgress = { dirs, files ->
-                            // 静默重建不刷顶部文案，免得用户看到后台动作在跳数字
-                            if (!silent) mainHandler.post { indexInfo = "已遍历 $dirs 个文件夹 / $files 个媒体…" }
-                        }
-                        // 不再边扫边报：分批推上去会让列表每来一批就重排一次，
-                        // 打开 app 时相册列表一直在跳。缓存里已有摘要，扫完一次性替换更稳。
-                    )
-                }
+                val res = withCustomCovers(
+                    withContext(Dispatchers.IO) {
+                        PhotoScanner.scanAlbums(
+                            root,
+                            extraEmptyDirs = createdAlbumDirs,
+                            onProgress = { dirs, files ->
+                                // 静默重建不刷顶部文案，免得用户看到后台动作在跳数字
+                                if (!silent) mainHandler.post { indexInfo = "已遍历 $dirs 个文件夹 / $files 个媒体…" }
+                            }
+                        )
+                    }
+                )
                 albums = res
                 indexed = true
                 indexInfo = when {
@@ -2685,11 +2893,22 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             if (oldToNew.isNotEmpty()) {
                 // 缩略图缓存按路径存的，旧键不清会一直占着；新路径没缓存，会自己重新解码
                 ImageLoader.forget(oldToNew.keys)
-                albums = albums.map { a ->
-                    val c = a.coverPath
-                    val nc = if (c != null) oldToNew[c] ?: c else null
-                    if (nc == c) a else a.copy(coverPath = nc)
+                var coversChanged = false
+                customCovers.forEach { (albumPath, coverPath) ->
+                    val newCover = oldToNew[coverPath]
+                    if (newCover != null && newCover != coverPath) {
+                        AlbumStore.setCover(ctx, albumPath, newCover)
+                        coversChanged = true
+                    }
                 }
+                if (coversChanged) customCovers = AlbumStore.loadCovers(ctx)
+                albums = withCustomCovers(
+                    albums.map { a ->
+                        val c = a.coverPath
+                        val nc = if (c != null) oldToNew[c] ?: c else null
+                        if (nc == c) a else a.copy(coverPath = nc)
+                    }
+                )
             }
 
             renaming = false
@@ -2715,20 +2934,22 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         if (paths.isEmpty()) return
         photos.removeAll { it.path in paths }
         val byDir = paths.groupBy { File(it).parent.orEmpty() }
-        albums = albums.map { a ->
-            val gone = byDir[a.path]?.size ?: 0
-            if (gone == 0) a else {
-                val remain = photos.filter { it.dirPath == a.path }
-                a.copy(
-                    photoCount = (a.photoCount - gone).coerceAtLeast(remain.size),
-                    coverPath = if (a.coverPath != null && a.coverPath in paths) {
-                        remain.firstOrNull()?.path
-                    } else {
-                        a.coverPath
-                    }
-                )
+        albums = withCustomCovers(
+            albums.map { a ->
+                val gone = byDir[a.path]?.size ?: 0
+                if (gone == 0) a else {
+                    val remain = photos.filter { it.dirPath == a.path }
+                    a.copy(
+                        photoCount = (a.photoCount - gone).coerceAtLeast(remain.size),
+                        coverPath = if (a.coverPath != null && a.coverPath in paths) {
+                            remain.firstOrNull()?.path
+                        } else {
+                            a.coverPath
+                        }
+                    )
+                }
             }
-        }
+        )
         ImageLoader.forget(paths)
         paths.forEach { gpsOverrides.remove(it) }
         paths.forEach { cacheMtime.remove(it) }
@@ -2770,6 +2991,101 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     // ---------------------------------------------------------------- 选择 / 方案
+
+    fun runTransfer(items: List<PhotoItem>, targetAlbum: AlbumEntry, mode: MediaTransfer.Mode) {
+        if (transferring || applying || gpsWorking || items.isEmpty()) return
+        transferPending = null
+        val targetDir = targetAlbum.folder
+        transferring = true
+        progressTitle = if (mode == MediaTransfer.Mode.MOVE) "正在移动到「${targetAlbum.name}」" else "正在复制到「${targetAlbum.name}」"
+        progressDone = 0
+        progressTotal = if (items.size > 1) items.size else 0
+
+        scope.launch {
+            val batch = withContext(Dispatchers.IO) {
+                MediaTransfer.transfer(ctx, items, targetDir, mode) { done, total ->
+                    if (total > 1) {
+                        mainHandler.post { progressDone = done; progressTotal = total }
+                    }
+                }
+            }
+            val succeeded = batch.entries.filter { it.ok }
+            if (succeeded.isNotEmpty()) {
+                val okByOld = succeeded.associateBy { it.oldPath }
+                val targetLoaded = targetAlbum.path in completedAlbums || photos.any { it.dirPath == targetAlbum.path }
+                if (mode == MediaTransfer.Mode.MOVE) {
+                    val movedOldPaths = okByOld.keys
+                    for (i in photos.indices.reversed()) {
+                        val p = photos[i]
+                        val hit = okByOld[p.path] ?: continue
+                        val np = hit.newPath ?: continue
+                        val movedItem = p.copy(file = File(np))
+                        if (targetLoaded) {
+                            photos[i] = movedItem
+                        } else {
+                            photos.removeAt(i)
+                        }
+                        val mt = hit.mtimeMs ?: cacheMtime[p.path]
+                        cacheMtime.remove(p.path)
+                        if (mt != null && targetLoaded) cacheMtime[np] = mt
+                        gpsOverrides.remove(p.path)
+                    }
+                    ImageLoader.forget(movedOldPaths)
+                    if (currentRoute == AppRoute.VIEWER) {
+                        viewerPaths = viewerPaths?.map { p -> okByOld[p]?.newPath ?: p }
+                    }
+                    if (selectionMode) {
+                        selectionMode = false
+                        selection = emptySet()
+                    }
+                } else {
+                    if (targetLoaded) {
+                        val srcByPath = items.associateBy { it.path }
+                        succeeded.forEach { entry ->
+                            val srcItem = srcByPath[entry.oldPath] ?: return@forEach
+                            val np = entry.newPath ?: return@forEach
+                            photos.add(srcItem.copy(file = File(np), plan = TimePlan.AUTO))
+                            val mt = entry.mtimeMs ?: cacheMtime[entry.oldPath]
+                            if (mt != null) cacheMtime[np] = mt
+                        }
+                    }
+                    if (selectionMode) {
+                        selectionMode = false
+                        selection = emptySet()
+                    }
+                }
+
+                // 同步受影响相册的张数与封面（若移动走原封面则会回退为目录最新图）
+                val affectedDirs = (items.map { it.dirPath } + targetAlbum.path).toSet()
+                val rescanAffected = withContext(Dispatchers.IO) {
+                    val root = File(rootPath.trim())
+                    PhotoScanner.scanAlbums(root, extraEmptyDirs = createdAlbumDirs)
+                }
+                albums = withCustomCovers(
+                    rescanAffected.map { refreshed ->
+                        if (refreshed.path in affectedDirs) refreshed else refreshed
+                    }
+                )
+                refreshGpsPlan()
+                saveCache()
+            }
+
+            transferring = false
+            progressTotal = 0
+
+            val verb = if (mode == MediaTransfer.Mode.MOVE) "移动" else "复制"
+            when {
+                batch.okCount == 0 && batch.skippedSameDir > 0 && batch.failCount == 0 ->
+                    toast("所选照片已在「${targetAlbum.name}」中")
+                batch.failCount == 0 && batch.skippedSameDir > 0 ->
+                    toast("已${verb} ${batch.okCount} 项（略过已在目标相册的 ${batch.skippedSameDir} 项）")
+                batch.failCount == 0 ->
+                    toast("已${verb} ${batch.okCount} 项")
+                else ->
+                    message = "${verb}完成 ${batch.okCount} 项，失败 ${batch.failCount} 项"
+            }
+        }
+    }
 
     /** 将时间修改计划写入 [photos] 并立即把最新的 [PhotoItem] 列表交给 [runApply]（避免读取重组前的旧列表快照） */
     fun applyTimePlan(paths: Set<String>, plan: TimePlan) {
@@ -2829,9 +3145,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             }
             photos.addAll(cached.map { it.item })
             // 关键：从缓存派生相册摘要立刻铺首页，不再等全量 scanAlbums
-            albums = AlbumEntry.fromCache(
-                cached.map { it.item.path to it.mtimeMs },
-                File(rootPath.trim())
+            albums = withCustomCovers(
+                AlbumEntry.fromCache(
+                    cached.map { it.item.path to it.mtimeMs },
+                    File(rootPath.trim()),
+                    extraEmptyDirs = createdAlbumDirs
+                )
             )
             indexed = true
             indexInfo = "缓存 ${photos.size} 项 · 正在后台核对"
@@ -3237,6 +3556,15 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             backupEpoch = backupEpoch,
                             refreshEpoch = viewerRefreshEpoch,
                             onRefreshItem = { item -> refreshViewedPhoto(item) },
+                            onMoveToAlbum = { item ->
+                                transferPending = listOf(item) to MediaTransfer.Mode.MOVE
+                            },
+                            onCopyToAlbum = { item ->
+                                transferPending = listOf(item) to MediaTransfer.Mode.COPY
+                            },
+                            onSetAsAlbumCover = { item ->
+                                setAlbumCover(item.dirPath, item.path)
+                            },
                             onMessage = { message = it },
                             applying = applying
                         )
@@ -3565,6 +3893,18 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                     }
                                                 }
                                             } else {
+                                                if (hasAccess) {
+                                                    AppTopBarIconButton(onClick = {
+                                                        createAlbumName = ""
+                                                        createAlbumOpen = true
+                                                    }) {
+                                                        Icon(
+                                                            Icons.Filled.Add,
+                                                            contentDescription = "新建相册",
+                                                            tint = appColors.text1
+                                                        )
+                                                    }
+                                                }
                                                 AppTopBarIconButton(onClick = { go(AppRoute.SETTINGS) }) {
                                                     SettingsOutlineIcon(tint = appColors.text1)
                                                 }
@@ -3640,6 +3980,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                             albums = albums + AlbumEntry.all(File(rootPath.trim()), total),
                                                             state = albumListState,
                                                             onOpen = { openAlbum(it) },
+                                                            onLongPress = { openCoverPicker(it) },
                                                             // 列表一直画到手势条后面，只把最后一行让开那一条
                                                             bottomInset = navBottom
                                                         )
@@ -3777,9 +4118,19 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         selected = pageSelectedCount,
                                         total = ordered.size,
                                         willApply = pageScopeCount,
-                                        applying = applying,
+                                        applying = applying || transferring,
                                         renaming = renaming,
                                         onRename = { renameOpen = true },
+                                        onMove = {
+                                            val picked = ordered.filter { it.path in selection }
+                                            if (picked.isEmpty()) toast("还没勾选项目")
+                                            else transferPending = picked to MediaTransfer.Mode.MOVE
+                                        },
+                                        onCopy = {
+                                            val picked = ordered.filter { it.path in selection }
+                                            if (picked.isEmpty()) toast("还没勾选项目")
+                                            else transferPending = picked to MediaTransfer.Mode.COPY
+                                        },
                                         onSetTime = {
                                             if (scopeItems().isEmpty()) toast("还没勾选项目") else batchEditing = true
                                         },
@@ -3804,8 +4155,294 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     // 进度对话框只服务批量操作；单张（progressTotal 被清零）不弹
-    if ((gpsWorking || exportingSamples) && progressTotal > 0) {
+    if ((gpsWorking || exportingSamples || transferring) && progressTotal > 0) {
         ProgressDialog(progressTitle, progressDone, progressTotal)
+    }
+
+    if (createAlbumOpen) {
+        val validName = MediaTransfer.validateAlbumName(createAlbumName)
+        AppAlertDialog(
+            onDismissRequest = { createAlbumOpen = false },
+            title = { Text("新建相册") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "将在 ${MediaTransfer.defaultAlbumParent(File(rootPath.trim())).name} 下创建相册文件夹：",
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = appColors.text2
+                    )
+                    AppTextField(
+                        value = createAlbumName,
+                        onValueChange = { createAlbumName = it },
+                        placeholder = "输入相册名称"
+                    )
+                }
+            },
+            confirmButton = {
+                AppButton(
+                    text = "创建",
+                    enabled = validName != null,
+                    onClick = {
+                        val created = createUserAlbum(createAlbumName)
+                        if (created != null) {
+                            createAlbumOpen = false
+                            createAlbumName = ""
+                        }
+                    },
+                    fillWidth = true
+                )
+            },
+            dismissButton = {
+                AppButton(
+                    text = "取消",
+                    onClick = { createAlbumOpen = false },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
+            }
+        )
+    }
+
+    coverPickerAlbum?.let { targetAlbum ->
+        val albumChoices = photos.filter { it.dirPath == targetAlbum.path }
+        val albumBusy = targetAlbum.path !in completedAlbums &&
+            (activeAlbumPath == targetAlbum.path || loadingAlbum)
+        val hasCustomCover = targetAlbum.path in customCovers
+        AppAlertDialog(
+            onDismissRequest = { coverPickerAlbum = null },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "修改封面 · ${targetAlbum.name}",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (hasCustomCover) {
+                        Spacer(Modifier.width(8.dp))
+                        AppTextLink(
+                            text = "恢复默认",
+                            onClick = {
+                                clearAlbumCover(targetAlbum.path)
+                                coverPickerAlbum = null
+                            }
+                        )
+                    }
+                }
+            },
+            text = {
+                when {
+                    albumBusy && albumChoices.isEmpty() -> Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(160.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = appColors.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    albumChoices.isEmpty() -> Text(
+                        "该相册内暂无照片可设为封面",
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = appColors.text3
+                    )
+                    else -> LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(albumChoices, key = { it.path }) { photo ->
+                            val isCurCover = targetAlbum.coverPath == photo.path
+                            MediaGridTile(
+                                path = photo.path,
+                                contentDescription = photo.name,
+                                thumbPx = ImageLoader.THUMB_PX,
+                                isVideo = photo.isVideo,
+                                durationMs = photo.durationMs,
+                                showTags = true,
+                                selectionMode = isCurCover,
+                                selected = isCurCover,
+                                onClick = {
+                                    setAlbumCover(targetAlbum.path, photo.path)
+                                    coverPickerAlbum = null
+                                }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                AppButton(
+                    text = "关闭",
+                    onClick = { coverPickerAlbum = null },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
+            }
+        )
+    }
+
+    transferPending?.let { (itemsToTransfer, initialMode) ->
+        var activeMode by remember(transferPending) { mutableStateOf(initialMode) }
+        val realAlbums = albums.filterNot { it.isAll }
+        val sourceDirs = remember(itemsToTransfer) { itemsToTransfer.mapTo(HashSet()) { it.dirPath } }
+        AppAlertDialog(
+            onDismissRequest = { transferPending = null },
+            title = {
+                Text("${activeMode.label}（${itemsToTransfer.size} 项）")
+            },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(AppRadius.ctrl))
+                            .background(appColors.surfaceChrome)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        MediaTransfer.Mode.entries.forEach { m ->
+                            val active = m == activeMode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(AppRadius.icon))
+                                    .background(if (active) appColors.surfaceCard else Color.Transparent)
+                                    .clickable { activeMode = m },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (m == MediaTransfer.Mode.MOVE) "移动" else "复制",
+                                    fontSize = AppText.Secondary,
+                                    lineHeight = AppText.SecondaryLine,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) appColors.primary else appColors.text2
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "保留原照片修改时间",
+                            fontSize = AppText.Micro,
+                            lineHeight = AppText.MicroLine,
+                            color = appColors.text3,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AppTextLink(
+                            text = "+ 新建相册",
+                            onClick = {
+                                createAlbumName = ""
+                                createAlbumOpen = true
+                            }
+                        )
+                    }
+
+                    if (realAlbums.isEmpty()) {
+                        Text(
+                            "暂无可选相册，请先新建相册",
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
+                            color = appColors.text3,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 300.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            realAlbums.forEach { target ->
+                                val allInTarget = sourceDirs.size == 1 && target.path in sourceDirs
+                                val disabled = activeMode == MediaTransfer.Mode.MOVE && allInTarget
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(AppRadius.icon))
+                                        .background(appColors.surfaceChrome.copy(alpha = if (disabled) 0.45f else 0.75f))
+                                        .clickable(enabled = !disabled) {
+                                            runTransfer(itemsToTransfer, target, activeMode)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(appColors.surfacePressed),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        val cover = target.coverPath
+                                        if (cover != null) {
+                                            val bmp = rememberImage(cover, ImageLoader.THUMB_PX)
+                                            if (bmp != null) {
+                                                Image(
+                                                    bitmap = bmp,
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            target.name,
+                                            fontSize = AppText.Primary,
+                                            lineHeight = AppText.PrimaryLine,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (disabled) appColors.text4 else appColors.text1,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            if (disabled) "当前所在相册" else "${target.photoCount} 项 · ${target.subPath}",
+                                            style = AppTnum.micro,
+                                            color = appColors.text3,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                AppButton(
+                    text = "取消",
+                    onClick = { transferPending = null },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
+            }
+        )
     }
 
     if (exportFieldsDialogOpen) {
@@ -4799,6 +5436,8 @@ private fun GalleryBottomBar(
     applying: Boolean,
     renaming: Boolean,
     onRename: () -> Unit,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
     onSetTime: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -4818,36 +5457,39 @@ private fun GalleryBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(BAR_HEIGHT)
-                .padding(horizontal = AppSize.cardPadH),
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                "已选 $selected / $total",
-                style = AppTnum.primary,
-                fontWeight = FontWeight.Medium,
-                color = colors.text1,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            val canAct = selectionMode && willApply > 0 && !applying
             BottomBarAction(
                 text = "删除",
                 color = colors.danger,
-                enabled = selectionMode && willApply > 0 && !applying,
+                enabled = canAct,
                 onClick = onDelete
             )
-            Spacer(Modifier.width(4.dp))
+            BottomBarAction(
+                text = "移动",
+                color = colors.text1,
+                enabled = canAct,
+                onClick = onMove
+            )
+            BottomBarAction(
+                text = "复制",
+                color = colors.text1,
+                enabled = canAct,
+                onClick = onCopy
+            )
             BottomBarAction(
                 text = "重命名",
                 color = colors.text1,
-                enabled = selectionMode && willApply > 0 && !applying && !renaming,
+                enabled = canAct && !renaming,
                 onClick = onRename
             )
-            Spacer(Modifier.width(4.dp))
             BottomBarAction(
                 text = if (applying) "处理中" else "设置时间",
                 color = colors.primary,
-                enabled = selectionMode && willApply > 0 && !applying,
+                enabled = canAct,
                 onClick = onSetTime
             )
         }

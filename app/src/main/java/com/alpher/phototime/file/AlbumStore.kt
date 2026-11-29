@@ -1,0 +1,105 @@
+package com.alpher.phototime.file
+
+import android.content.Context
+import com.alpher.phototime.model.AlbumEntry
+import java.io.File
+
+/**
+ * 相册个性化元数据存储：
+ *  - 自定义相册封面（`albumPath -> coverPhotoPath`）；
+ *  - 用户手动创建但暂未放入照片的空相册目录集合（避免刷新索引后空相册凭空消失）。
+ */
+object AlbumStore {
+
+    private const val PREF_NAME = "album_store_prefs"
+    private const val KEY_COVERS = "custom_covers_json"
+    private const val KEY_CREATED = "created_dirs"
+
+    private fun prefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+
+    fun loadCovers(ctx: Context): Map<String, String> {
+        val raw = prefs(ctx).getString(KEY_COVERS, null).orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val obj = org.json.JSONObject(raw)
+            val map = LinkedHashMap<String, String>(obj.length())
+            val it = obj.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                val v = obj.optString(k)
+                if (k.isNotBlank() && v.isNotBlank()) map[k] = v
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    fun setCover(ctx: Context, albumPath: String, coverPath: String) {
+        val next = HashMap(loadCovers(ctx))
+        next[albumPath] = coverPath
+        saveCovers(ctx, next)
+    }
+
+    fun clearCover(ctx: Context, albumPath: String) {
+        val next = HashMap(loadCovers(ctx))
+        if (next.remove(albumPath) != null) saveCovers(ctx, next)
+    }
+
+    fun clearCovers(ctx: Context, albumPaths: Collection<String>) {
+        if (albumPaths.isEmpty()) return
+        val next = HashMap(loadCovers(ctx))
+        var changed = false
+        for (p in albumPaths) {
+            if (next.remove(p) != null) changed = true
+        }
+        if (changed) saveCovers(ctx, next)
+    }
+
+    private fun saveCovers(ctx: Context, map: Map<String, String>) {
+        val obj = org.json.JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        prefs(ctx).edit().putString(KEY_COVERS, obj.toString()).apply()
+    }
+
+    fun loadCreatedAlbums(ctx: Context): Set<String> =
+        prefs(ctx).getStringSet(KEY_CREATED, emptySet())?.toHashSet() ?: emptySet()
+
+    fun addCreatedAlbum(ctx: Context, dirPath: String) {
+        val next = HashSet(loadCreatedAlbums(ctx))
+        if (next.add(dirPath)) {
+            prefs(ctx).edit().putStringSet(KEY_CREATED, next).apply()
+        }
+    }
+
+    fun removeCreatedAlbum(ctx: Context, dirPath: String) {
+        val next = HashSet(loadCreatedAlbums(ctx))
+        if (next.remove(dirPath)) {
+            prefs(ctx).edit().putStringSet(KEY_CREATED, next).apply()
+        }
+    }
+
+    /**
+     * 将自定义封面覆盖到相册列表中；仅当自定义封面文件仍存在且确实属于该相册目录时才生效，
+     * 失效项会一并返回给调用方清理。
+     */
+    fun applyCoverOverrides(
+        albums: List<AlbumEntry>,
+        overrides: Map<String, String>,
+        fileExists: (String) -> Boolean = { File(it).isFile }
+    ): Pair<List<AlbumEntry>, Set<String>> {
+        if (overrides.isEmpty() || albums.isEmpty()) return albums to emptySet()
+        val stale = HashSet<String>()
+        val updated = albums.map { a ->
+            if (a.isAll) return@map a
+            val custom = overrides[a.path] ?: return@map a
+            val belongs = File(custom).parent == a.path
+            if (belongs && fileExists(custom)) {
+                if (a.coverPath == custom) a else a.copy(coverPath = custom)
+            } else {
+                stale.add(a.path)
+                a
+            }
+        }
+        return updated to stale
+    }
+}

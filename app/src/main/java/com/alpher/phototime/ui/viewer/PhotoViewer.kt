@@ -235,6 +235,9 @@ fun PhotoViewer(
     /** 详情页刷新触发计数（切回前台 / 重新打开时重读磁盘 EXIF，同步其他软件对时间或参数的修改） */
     refreshEpoch: Int = 0,
     onRefreshItem: (PhotoItem) -> Unit = {},
+    onMoveToAlbum: ((PhotoItem) -> Unit)? = null,
+    onCopyToAlbum: ((PhotoItem) -> Unit)? = null,
+    onSetAsAlbumCover: ((PhotoItem) -> Unit)? = null,
     onMessage: (String) -> Unit,
     applying: Boolean
 ) {
@@ -707,6 +710,36 @@ fun PhotoViewer(
                                         if (!r.ok) onMessage(r.message ?: "无法打开此文件")
                                     }
                                 )
+                                if (onMoveToAlbum != null || onCopyToAlbum != null || onSetAsAlbumCover != null) {
+                                    AppDropdownDivider()
+                                    if (onMoveToAlbum != null) {
+                                        AppDropdownMenuItem(
+                                            text = "移动到相册",
+                                            onClick = {
+                                                menuOpen = false
+                                                onMoveToAlbum(current)
+                                            }
+                                        )
+                                    }
+                                    if (onCopyToAlbum != null) {
+                                        AppDropdownMenuItem(
+                                            text = "复制到相册",
+                                            onClick = {
+                                                menuOpen = false
+                                                onCopyToAlbum(current)
+                                            }
+                                        )
+                                    }
+                                    if (onSetAsAlbumCover != null) {
+                                        AppDropdownMenuItem(
+                                            text = "设为相册封面",
+                                            onClick = {
+                                                menuOpen = false
+                                                onSetAsAlbumCover(current)
+                                            }
+                                        )
+                                    }
+                                }
                                 if (canRestoreLoc) {
                                     AppDropdownMenuItem(
                                         text = "还原位置",

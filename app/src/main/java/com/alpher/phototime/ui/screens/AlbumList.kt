@@ -1,8 +1,10 @@
 package com.alpher.phototime.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +59,7 @@ fun AlbumList(
     albums: List<AlbumEntry>,
     state: LazyGridState,
     onOpen: (AlbumEntry) -> Unit,
+    onLongPress: ((AlbumEntry) -> Unit)? = null,
     modifier: Modifier = Modifier,
     /** 手势条高度：列表要画到屏幕最底下，只靠内容留白躲开那条小白条 */
     bottomInset: Dp = 0.dp
@@ -75,18 +78,32 @@ fun AlbumList(
         verticalArrangement = Arrangement.spacedBy(AppSize.cardGap)
     ) {
         items(albums, key = { it.key }) { album ->
-            AlbumCard(album, onClick = { onOpen(album) })
+            AlbumCard(
+                album = album,
+                onClick = { onOpen(album) },
+                onLongClick = if (!album.isAll && onLongPress != null) {
+                    { onLongPress(album) }
+                } else null
+            )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AlbumCard(album: AlbumEntry, onClick: () -> Unit) {
+private fun AlbumCard(
+    album: AlbumEntry,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
+) {
     val colors = AppColor.colors
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(AppRadius.card))
-            .clickable(onClick = onClick)
+            .then(
+                if (onLongClick != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                else Modifier.clickable(onClick = onClick)
+            )
     ) {
         Box(
             modifier = Modifier
@@ -117,9 +134,9 @@ private fun AlbumCard(album: AlbumEntry, onClick: () -> Unit) {
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        "全部",
-                        fontSize = AppText.Title,
-                        lineHeight = AppText.TitleLine,
+                        if (album.isAll) "全部" else "空相册",
+                        fontSize = if (album.isAll) AppText.Title else AppText.Primary,
+                        lineHeight = if (album.isAll) AppText.TitleLine else AppText.PrimaryLine,
                         fontWeight = FontWeight.Medium,
                         color = colors.text3
                     )

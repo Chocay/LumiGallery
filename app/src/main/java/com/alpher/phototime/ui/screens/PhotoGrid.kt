@@ -88,6 +88,7 @@ import com.alpher.phototime.ui.components.GalleryFastScroller
 import com.alpher.phototime.ui.components.GalleryThumbConfig
 import com.alpher.phototime.ui.components.animateZoomToTier
 import com.alpher.phototime.ui.components.buildFastScrollYearAnchors
+import com.alpher.phototime.ui.components.computeTierAnchorScrollTarget
 import com.alpher.phototime.ui.components.estimateCellCenterX
 import com.alpher.phototime.ui.components.formatTierGroupHeaderTitle
 import com.alpher.phototime.ui.components.rememberDualLayerPinchController
@@ -366,13 +367,32 @@ fun PhotoGrid(
                                                 val targetIdx = targetEntries.indexOfFirst {
                                                     it is GridEntry.Cell && it.key == e.key
                                                 }
+                                                val gap5Px = with(density) { tierGapFor(MIN_COLUMNS).toPx() }
+                                                val header5Px = with(density) { tierHeaderHeightFor(MIN_COLUMNS).toPx() }
+                                                val targetFlags = if (targetIdx >= 0 && gridWidth > 0) {
+                                                    targetEntries.map { it is GridEntry.Header }
+                                                } else emptyList()
+                                                val cell5W = if (gridWidth > 0) {
+                                                    (gridWidth - gap5Px * (MIN_COLUMNS - 1)).coerceAtLeast(1f) / MIN_COLUMNS.toFloat()
+                                                } else 0f
+                                                val targetScroll = if (targetIdx >= 0 && cell5W > 0f) {
+                                                    computeTierAnchorScrollTarget(
+                                                        isHeaderFlags = targetFlags,
+                                                        anchorIndex = targetIdx,
+                                                        columns = MIN_COLUMNS,
+                                                        anchorCenterY = cy,
+                                                        cellHeightPx = cell5W,
+                                                        headerHeightPx = header5Px,
+                                                        gapPx = gap5Px
+                                                    )
+                                                } else null
                                                 val targetCx = if (targetIdx >= 0 && gridWidth > 0) {
                                                     estimateCellCenterX(
-                                                        isHeaderFlags = targetEntries.map { it is GridEntry.Header },
+                                                        isHeaderFlags = targetFlags,
                                                         entryIndex = targetIdx,
                                                         columns = MIN_COLUMNS,
                                                         viewportWidth = gridWidth.toFloat(),
-                                                        gapPx = with(density) { tierGapFor(MIN_COLUMNS).toPx() }
+                                                        gapPx = gap5Px
                                                     )
                                                 } else vw * 0.5f
                                                 controller.animateZoomToTier(
@@ -384,7 +404,9 @@ fun PhotoGrid(
                                                     targetCenterX = targetCx,
                                                     scope = scope,
                                                     onColumnsChanged = { nextCols -> columnsCb.value?.invoke(nextCols) },
-                                                    onZoomingChanged = {}
+                                                    onZoomingChanged = {},
+                                                    initialScrollIndex = targetScroll?.index ?: 0,
+                                                    initialScrollOffset = targetScroll?.offsetPx ?: 0
                                                 )
                                             }
                                         )

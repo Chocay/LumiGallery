@@ -2,8 +2,8 @@ package com.alpher.phototime.ui.components
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -79,7 +79,9 @@ import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** 固定三档列数：5（日常）/ 8（紧凑）/ 16（年份色彩瀑布） */
@@ -309,41 +311,74 @@ internal fun estimateCellCenterX(
     return col * (cellW + gapPx) + cellW * 0.5f
 }
 
+/**
+ * 边界方向约束：
+ * - 已是 5 列（最疏）：禁止继续放大（`zoomFactor > 1f`），只允许向 8 列缩小；
+ * - 已是 16 列（最密）：禁止继续缩小（`zoomFactor < 1f`），只允许向 8 列放大；
+ * - 且不允许超出边界产生任何阻尼拉伸回弹。
+ */
+internal fun isTierZoomDirectionAllowed(curCols: Int, zoomFactor: Float): Boolean = when {
+    zoomFactor > 1f -> sparserTierOf(curCols) != curCols
+    zoomFactor < 1f -> denserTierOf(curCols) != curCols
+    else -> false
+}
+
+internal fun clampTierAccZoom(curCols: Int, candidateZoom: Float): Float {
+    val bounded = candidateZoom.coerceIn(0.35f, 2.8f)
+    return when {
+        curCols <= COL_TIERS.first() -> bounded.coerceAtMost(1f)
+        curCols >= COL_TIERS.last() -> bounded.coerceAtLeast(1f)
+        else -> bounded
+    }
+}
+
+/**
+ * 永远绑定在 `pointerInput(Unit)` 上，避免 `enabled` / `animJob` 状态切换销毁重建协程导致手势卡死。
+ */
 internal fun Modifier.dualLayerPinchDetector(
-    enabled: Boolean,
+    enabledProvider: () -> Boolean,
     onPinchStart: (centroid: Offset) -> Unit,
     onPinchDelta: (zoomFactor: Float, centroid: Offset) -> Unit,
     onPinchEnd: () -> Unit
-): Modifier = pointerInput(enabled) {
-    if (!enabled) return@pointerInput
+): Modifier = pointerInput(Unit) {
     awaitEachGesture {
         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         var pinching = false
         var ended = false
-        do {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            val pressedCount = event.changes.count { it.pressed }
-            if (!ended && pressedCount >= 2) {
-                val zoom = event.calculateZoom()
-                val centroid = event.calculateCentroid(useCurrent = true)
-                if (!pinching) {
-                    pinching = true
-                    onPinchStart(centroid)
+        try {
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val pressedCount = event.changes.count { it.pressed }
+                if (!ended && pressedCount >= 2) {
+                    if (!pinching) {
+                        if (!enabledProvider()) {
+                            event.changes.forEach { it.consume() }
+                            continue
+                        }
+                        pinching = true
+                        val centroid = event.calculateCentroid(useCurrent = true)
+                        onPinchStart(centroid)
+                    } else {
+                        val zoom = event.calculateZoom()
+                        val centroid = event.calculateCentroid(useCurrent = true)
+                        if (zoom.isFinite() && zoom > 0f) {
+                            onPinchDelta(zoom, centroid)
+                        }
+                    }
+                    event.changes.forEach { it.consume() }
+                } else if (pinching) {
+                    if (!ended) {
+                        ended = true
+                        onPinchEnd()
+                    }
+                    event.changes.forEach { it.consume() }
                 }
-                if (zoom.isFinite() && zoom > 0f) {
-                    onPinchDelta(zoom, centroid)
-                }
-                event.changes.forEach { it.consume() }
-            } else if (pinching) {
-                if (!ended) {
-                    ended = true
-                    onPinchEnd()
-                }
-                event.changes.forEach { it.consume() }
+            } while (event.changes.any { it.pressed })
+        } finally {
+            if (pinching && !ended) {
+                ended = true
+                onPinchEnd()
             }
-        } while (event.changes.any { it.pressed })
-        if (pinching && !ended) {
-            onPinchEnd()
         }
     }
 }
@@ -357,14 +392,14 @@ internal class DualLayerPinchSession(
     val anchorKey: String,
     val anchorCenterX: Float,
     val anchorCenterY: Float,
-    val targetCenterX: Float
+    val targetCenterX: Float,
+    val initialScrollIndex: Int = 0,
+    val initialScrollOffset: Int = 0
 )
 
 internal class DualLayerPinchController {
     var session by mutableStateOf<DualLayerPinchSession?>(null)
     var progress by mutableFloatStateOf(0f)
-    var boundaryScale by mutableFloatStateOf(1f)
-    var boundaryPivot by mutableStateOf(TransformOrigin.Center)
     var pendingCommit by mutableStateOf<Triple<Int, String, Float>?>(null)
     var accZoom by mutableFloatStateOf(1f)
     var lastVelocityPerSec by mutableFloatStateOf(0f)
@@ -407,14 +442,19 @@ internal fun <Entry : Any> DualLayerPinchHost(
 
     var viewportW by remember { mutableIntStateOf(0) }
     var viewportH by remember { mutableIntStateOf(0) }
+    val overlaySession = controller.session
     val overlayState = remember(
-        controller.session?.targetCols,
-        controller.session?.anchorKey
+        overlaySession?.targetCols,
+        overlaySession?.anchorKey
     ) {
-        LazyGridState()
+        LazyGridState(
+            firstVisibleItemIndex = overlaySession?.initialScrollIndex ?: 0,
+            firstVisibleItemScrollOffset = overlaySession?.initialScrollOffset ?: 0
+        )
     }
 
     val columnsNow by rememberUpdatedState(columns)
+    val pinchEnabledNow by rememberUpdatedState(pinchEnabled)
     val primaryEntriesNow by rememberUpdatedState(primaryEntries)
     val overlayEntriesForColsNow by rememberUpdatedState(overlayEntriesForCols)
     val onColumnsChangedNow by rememberUpdatedState(onColumnsChanged)
@@ -482,15 +522,16 @@ internal fun <Entry : Any> DualLayerPinchHost(
         return target to centerX
     }
 
-    // 同步 overlay 滚动到与主层完全一致的垂直坐标，再按实测水平坐标微调
+    // 首帧之后按实测可见项水平坐标微调（只读一次 cache 后比较）
     val activeSession = controller.session
     LaunchedEffect(activeSession?.targetCols, activeSession?.anchorKey) {
         val s = activeSession ?: return@LaunchedEffect
-        val (scrollTarget, _) = computeTargetLayoutParams(s.targetCols, s.anchorKey, s.anchorCenterY)
-        overlayState.scrollToItem(scrollTarget.index, scrollTarget.offsetPx)
+        val targetEntries = overlayEntriesForColsNow(s.targetCols)
         withFrameNanos { }
-        val measured = overlayState.layoutInfo.visibleItemsInfo
-            .firstOrNull { entryKeyOf(overlayEntriesForColsNow(s.targetCols).getOrNull(it.index) ?: return@firstOrNull false) == s.anchorKey }
+        val measured = overlayState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+            val e = targetEntries.getOrNull(item.index) ?: return@firstOrNull false
+            entryKeyOf(e) == s.anchorKey
+        }
         if (measured != null && controller.session === s) {
             val realX = measured.offset.x + measured.size.width * 0.5f
             if (abs(realX - s.targetCenterX) > 1f) {
@@ -500,72 +541,83 @@ internal fun <Entry : Any> DualLayerPinchHost(
                     anchorKey = s.anchorKey,
                     anchorCenterX = s.anchorCenterX,
                     anchorCenterY = s.anchorCenterY,
-                    targetCenterX = realX
+                    targetCenterX = realX,
+                    initialScrollIndex = s.initialScrollIndex,
+                    initialScrollOffset = s.initialScrollOffset
                 )
             }
         }
     }
 
-    // 提交列数切档后：先在底层对齐目标列滚动偏移并等一帧上屏，再撤掉覆盖层，彻底杜绝闪白/跳行
+    // 提交列数切档后：底层对齐目标列滚动偏移并等一帧上屏再撤覆盖层；带兜底重置确保永不死锁
     LaunchedEffect(columns, controller.pendingCommit) {
         val pending = controller.pendingCommit ?: return@LaunchedEffect
         val (targetCols, anchorKey, anchorCenterY) = pending
-        if (columns != targetCols) return@LaunchedEffect
-        val entries = primaryEntriesNow
-        val anchorIdx = entries.indexOfFirst { !isHeaderOf(it) && entryKeyOf(it) == anchorKey }
-        if (anchorIdx >= 0 && viewportW > 0) {
-            val gapPx = with(density) { tierGapFor(targetCols).toPx() }
-            val headerPx = with(density) { tierHeaderHeightFor(targetCols).toPx() }
-            val cellW = (viewportW - gapPx * (targetCols - 1)).coerceAtLeast(1f) / targetCols.toFloat()
-            val target = computeTierAnchorScrollTarget(
-                isHeaderFlags = entries.map { isHeaderOf(it) },
-                anchorIndex = anchorIdx,
-                columns = targetCols,
-                anchorCenterY = anchorCenterY,
-                cellHeightPx = cellW,
-                headerHeightPx = headerPx,
-                gapPx = gapPx
-            )
-            primaryState.scrollToItem(target.index, target.offsetPx)
+        if (columns != targetCols) {
+            // 若外部未即时变更 columns，最多等待 160ms 后强制解锁，彻底杜绝卡死
+            delay(160)
+            if (controller.pendingCommit === pending) {
+                controller.session = null
+                controller.progress = 0f
+                controller.pendingCommit = null
+                controller.animJob = null
+                onZoomingChangedNow(false)
+            }
+            return@LaunchedEffect
         }
-        withFrameNanos { }
-        controller.session = null
-        controller.progress = 0f
-        controller.boundaryScale = 1f
-        controller.pendingCommit = null
-        onZoomingChangedNow(false)
+        try {
+            val entries = primaryEntriesNow
+            val anchorIdx = entries.indexOfFirst { !isHeaderOf(it) && entryKeyOf(it) == anchorKey }
+            if (anchorIdx >= 0 && viewportW > 0) {
+                val gapPx = with(density) { tierGapFor(targetCols).toPx() }
+                val headerPx = with(density) { tierHeaderHeightFor(targetCols).toPx() }
+                val cellW = (viewportW - gapPx * (targetCols - 1)).coerceAtLeast(1f) / targetCols.toFloat()
+                val target = computeTierAnchorScrollTarget(
+                    isHeaderFlags = entries.map { isHeaderOf(it) },
+                    anchorIndex = anchorIdx,
+                    columns = targetCols,
+                    anchorCenterY = anchorCenterY,
+                    cellHeightPx = cellW,
+                    headerHeightPx = headerPx,
+                    gapPx = gapPx
+                )
+                primaryState.scrollToItem(target.index, target.offsetPx)
+            }
+            withFrameNanos { }
+        } finally {
+            if (controller.pendingCommit === pending) {
+                controller.session = null
+                controller.progress = 0f
+                controller.pendingCommit = null
+                controller.animJob = null
+                onZoomingChangedNow(false)
+            }
+        }
     }
 
     fun finishTransition(snapToTarget: Boolean) {
         val curSess = controller.session
         if (curSess == null) {
-            // 仅边界弹性回弹
-            val startScale = controller.boundaryScale
-            controller.animJob?.cancel()
-            controller.animJob = scope.launch {
-                try {
-                    Animatable(startScale).animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(180, easing = FastOutSlowInEasing)
-                    ) { controller.boundaryScale = value }
-                } finally {
-                    controller.boundaryScale = 1f
-                    onZoomingChangedNow(false)
-                    controller.animJob = null
-                }
-            }
+            controller.progress = 0f
+            onZoomingChangedNow(false)
             return
         }
 
         val startP = controller.progress
         val goalP = if (snapToTarget) 1f else 0f
+        val startVel = controller.lastVelocityPerSec.coerceIn(-4f, 4f)
         controller.animJob?.cancel()
-        controller.animJob = scope.launch {
+        val job = scope.launch {
             try {
                 Animatable(startP).animateTo(
                     targetValue = goalP,
-                    animationSpec = tween(240, easing = FastOutSlowInEasing)
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    initialVelocity = startVel
                 ) { controller.progress = value }
+
                 if (snapToTarget) {
                     runCatching {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -587,22 +639,27 @@ internal fun <Entry : Any> DualLayerPinchHost(
                     controller.progress = 0f
                     onZoomingChangedNow(false)
                 }
+            } catch (e: CancellationException) {
+                // 被下一轮双指手势打断时保持干净重置（除非正在提交切档）
+                if (controller.pendingCommit == null) {
+                    controller.session = null
+                    controller.progress = 0f
+                    onZoomingChangedNow(false)
+                }
+                throw e
             } catch (_: Throwable) {
                 controller.session = null
                 controller.progress = 0f
-                controller.boundaryScale = 1f
                 controller.pendingCommit = null
                 onZoomingChangedNow(false)
             } finally {
                 controller.animJob = null
             }
         }
+        controller.animJob = job
     }
 
-    val isZoomingNow = controller.session != null ||
-        controller.pendingCommit != null ||
-        abs(controller.boundaryScale - 1f) > 0.002f
-
+    val isZoomingNow = controller.session != null || controller.pendingCommit != null
     var lockedAnchor by remember { mutableStateOf<Triple<String, Float, Float>?>(null) }
 
     Box(
@@ -613,90 +670,94 @@ internal fun <Entry : Any> DualLayerPinchHost(
                 viewportH = it.height
             }
             .dualLayerPinchDetector(
-                enabled = pinchEnabled && controller.pendingCommit == null && controller.animJob == null,
+                enabledProvider = { pinchEnabledNow && controller.pendingCommit == null },
                 onPinchStart = { centroid ->
+                    // 允许打断尚未提交的回弹动画，立刻响应下一轮缩放，消除连续捏合卡死
                     controller.animJob?.cancel()
                     controller.animJob = null
+                    controller.session = null
                     controller.accZoom = 1f
                     controller.progress = 0f
-                    controller.boundaryScale = 1f
                     controller.lastVelocityPerSec = 0f
                     controller.lastProgressTimeNs = System.nanoTime()
                     lockedAnchor = findNearestCellAnchor(centroid)
-                    val a = lockedAnchor
-                    if (a != null && viewportW > 0 && viewportH > 0) {
-                        val ox = a.second.coerceIn(0f, viewportW.toFloat())
-                        val oy = a.third.coerceIn(minEdgePx(), (viewportH - minEdgePx()).coerceAtLeast(minEdgePx()))
-                        controller.boundaryPivot = TransformOrigin(ox / viewportW, oy / viewportH)
-                    } else {
-                        controller.boundaryPivot = TransformOrigin.Center
-                    }
-                    onZoomingChangedNow(true)
                 },
                 onPinchDelta = { dz, _ ->
-                    val nextZoom = (controller.accZoom * dz).coerceIn(0.35f, 2.8f)
-                    controller.accZoom = nextZoom
                     val curCols = columnsNow
+                    val nextZoom = clampTierAccZoom(curCols, controller.accZoom * dz)
+                    controller.accZoom = nextZoom
+
+                    val curSess = controller.session
+                    if (curSess == null && !isTierZoomDirectionAllowed(curCols, nextZoom)) {
+                        // 边界方向已禁止（5 列禁止放大，16 列禁止缩小）：零位移、零回弹
+                        return@dualLayerPinchDetector
+                    }
+
                     val desiredTarget = when {
-                        nextZoom < 0.985f -> denserTierOf(curCols)
-                        nextZoom > 1.015f -> sparserTierOf(curCols)
+                        nextZoom < 0.992f -> denserTierOf(curCols)
+                        nextZoom > 1.008f -> sparserTierOf(curCols)
                         else -> curCols
                     }
-                    val curSess = controller.session
+
                     if (curSess == null && desiredTarget != curCols) {
                         val anchor = lockedAnchor
                         if (anchor != null) {
-                            val (_, targetCx) = computeTargetLayoutParams(desiredTarget, anchor.first, anchor.third)
+                            val (scrollTarget, targetCx) = computeTargetLayoutParams(
+                                desiredTarget,
+                                anchor.first,
+                                anchor.third
+                            )
                             controller.session = DualLayerPinchSession(
                                 curCols = curCols,
                                 targetCols = desiredTarget,
                                 anchorKey = anchor.first,
                                 anchorCenterX = anchor.second,
                                 anchorCenterY = anchor.third,
-                                targetCenterX = targetCx
+                                targetCenterX = targetCx,
+                                initialScrollIndex = scrollTarget.index,
+                                initialScrollOffset = scrollTarget.offsetPx
                             )
-                            controller.boundaryScale = 1f
+                            onZoomingChangedNow(true)
                         }
-                    } else if (curSess != null && desiredTarget != curCols && desiredTarget != curSess.targetCols && controller.progress <= 0.06f) {
+                    } else if (curSess != null && desiredTarget != curCols &&
+                        desiredTarget != curSess.targetCols && controller.progress <= 0.06f
+                    ) {
                         val anchor = lockedAnchor
                         if (anchor != null) {
-                            val (_, targetCx) = computeTargetLayoutParams(desiredTarget, anchor.first, anchor.third)
+                            val (scrollTarget, targetCx) = computeTargetLayoutParams(
+                                desiredTarget,
+                                anchor.first,
+                                anchor.third
+                            )
                             controller.session = DualLayerPinchSession(
                                 curCols = curCols,
                                 targetCols = desiredTarget,
                                 anchorKey = anchor.first,
                                 anchorCenterX = anchor.second,
                                 anchorCenterY = anchor.third,
-                                targetCenterX = targetCx
+                                targetCenterX = targetCx,
+                                initialScrollIndex = scrollTarget.index,
+                                initialScrollOffset = scrollTarget.offsetPx
                             )
                         }
                     }
 
-                    val s = controller.session
-                    if (s == null) {
-                        // 边界阻力微动（5 列继续放大 或 16 列继续捏小）
-                        val rawOffset = (nextZoom - 1f) * 0.14f
-                        controller.boundaryScale = when {
-                            curCols <= COL_TIERS.first() -> (1f + rawOffset).coerceIn(0.96f, 1.06f)
-                            curCols >= COL_TIERS.last() -> (1f + rawOffset).coerceIn(0.94f, 1.04f)
-                            else -> 1f
-                        }
+                    val s = controller.session ?: return@dualLayerPinchDetector
+                    val ratio = maxOf(s.curCols, s.targetCols).toFloat() / minOf(s.curCols, s.targetCols).toFloat()
+                    val invRatio = 1f / ratio
+                    val newProgress = if (s.targetCols > s.curCols) {
+                        ((1f - nextZoom) / (1f - invRatio).coerceAtLeast(0.05f)).coerceIn(0f, 1f)
                     } else {
-                        val ratio = maxOf(s.curCols, s.targetCols).toFloat() / minOf(s.curCols, s.targetCols).toFloat()
-                        val invRatio = 1f / ratio
-                        val newProgress = if (s.targetCols > s.curCols) {
-                            ((1f - nextZoom) / (1f - invRatio).coerceAtLeast(0.05f)).coerceIn(0f, 1f)
-                        } else {
-                            ((nextZoom - 1f) / (ratio - 1f).coerceAtLeast(0.05f)).coerceIn(0f, 1f)
-                        }
-                        val now = System.nanoTime()
-                        val dtSec = ((now - controller.lastProgressTimeNs) / 1_000_000_000f)
-                        if (dtSec > 0.002f) {
-                            controller.lastVelocityPerSec = (newProgress - controller.progress) / dtSec
-                            controller.lastProgressTimeNs = now
-                        }
-                        controller.progress = newProgress
+                        ((nextZoom - 1f) / (ratio - 1f).coerceAtLeast(0.05f)).coerceIn(0f, 1f)
                     }
+                    val now = System.nanoTime()
+                    val dtSec = (now - controller.lastProgressTimeNs) / 1_000_000_000f
+                    if (dtSec > 0.002f) {
+                        val instVel = (newProgress - controller.progress) / dtSec
+                        controller.lastVelocityPerSec = controller.lastVelocityPerSec * 0.45f + instVel * 0.55f
+                        controller.lastProgressTimeNs = now
+                    }
+                    controller.progress = newProgress
                 },
                 onPinchEnd = {
                     val snap = controller.session != null &&
@@ -706,9 +767,6 @@ internal fun <Entry : Any> DualLayerPinchHost(
             )
     ) {
         val s = controller.session
-        val transform = if (s != null) {
-            computeDualLayerTransforms(s.curCols, s.targetCols, controller.progress)
-        } else null
         val pivot = if (s != null) {
             computeZeroBorderPivot(
                 anchorCenterX = s.anchorCenterX,
@@ -720,35 +778,34 @@ internal fun <Entry : Any> DualLayerPinchHost(
                 viewportHeight = viewportH.toFloat(),
                 minEdgePx = minEdgePx()
             )
-        } else controller.boundaryPivot
+        } else TransformOrigin.Center
 
-        val primaryZ = when {
-            transform == null -> 0f
-            transform.bottomIsTarget -> 1f
-            else -> 0f
-        }
+        val bottomIsTarget = s != null && s.targetCols > s.curCols
+        val primaryZ = if (s == null) 0f else if (bottomIsTarget) 1f else 0f
+
+        // 缩放与透明度仅在 graphicsLayer lambda 内读取 controller.progress，确保逐帧零重组
         val primaryModifier = Modifier
             .fillMaxSize()
             .zIndex(primaryZ)
             .graphicsLayer {
-                if (transform != null) {
-                    transformOrigin = pivot
-                    val sc = if (transform.bottomIsTarget) transform.topScale else transform.bottomScale
-                    val al = if (transform.bottomIsTarget) transform.topAlpha else transform.bottomAlpha
-                    scaleX = sc
-                    scaleY = sc
-                    alpha = al
-                } else if (abs(controller.boundaryScale - 1f) > 0.001f) {
-                    transformOrigin = pivot
-                    scaleX = controller.boundaryScale
-                    scaleY = controller.boundaryScale
-                }
+                val active = controller.session ?: return@graphicsLayer
+                val transform = computeDualLayerTransforms(
+                    active.curCols,
+                    active.targetCols,
+                    controller.progress
+                )
+                transformOrigin = pivot
+                val sc = if (transform.bottomIsTarget) transform.topScale else transform.bottomScale
+                val al = if (transform.bottomIsTarget) transform.topAlpha else transform.bottomAlpha
+                scaleX = sc
+                scaleY = sc
+                alpha = al
             }
 
         renderGrid(columns, primaryState, primaryEntries, primaryModifier, false)
 
-        if (s != null && transform != null) {
-            val overlayZ = if (transform.bottomIsTarget) 0f else 1f
+        if (s != null) {
+            val overlayZ = if (bottomIsTarget) 0f else 1f
             val overlayEntries = remember(s.targetCols, primaryEntries) {
                 overlayEntriesForColsNow(s.targetCols)
             }
@@ -756,6 +813,12 @@ internal fun <Entry : Any> DualLayerPinchHost(
                 .fillMaxSize()
                 .zIndex(overlayZ)
                 .graphicsLayer {
+                    val active = controller.session ?: return@graphicsLayer
+                    val transform = computeDualLayerTransforms(
+                        active.curCols,
+                        active.targetCols,
+                        controller.progress
+                    )
                     transformOrigin = pivot
                     val sc = if (transform.bottomIsTarget) transform.bottomScale else transform.topScale
                     val al = if (transform.bottomIsTarget) transform.bottomAlpha else transform.topAlpha
@@ -782,28 +845,43 @@ internal fun DualLayerPinchController.animateZoomToTier(
     targetCenterX: Float,
     scope: kotlinx.coroutines.CoroutineScope,
     onColumnsChanged: (Int) -> Unit,
-    onZoomingChanged: (Boolean) -> Unit
+    onZoomingChanged: (Boolean) -> Unit,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
 ) {
-    if (curCols == targetCols || animJob != null || pendingCommit != null) return
+    if (curCols == targetCols || pendingCommit != null) return
+    animJob?.cancel()
+    animJob = null
     session = DualLayerPinchSession(
         curCols = curCols,
         targetCols = targetCols,
         anchorKey = anchorKey,
         anchorCenterX = anchorCenterX,
         anchorCenterY = anchorCenterY,
-        targetCenterX = targetCenterX
+        targetCenterX = targetCenterX,
+        initialScrollIndex = initialScrollIndex,
+        initialScrollOffset = initialScrollOffset
     )
     progress = 0f
-    boundaryScale = 1f
     onZoomingChanged(true)
     animJob = scope.launch {
         try {
             Animatable(0f).animateTo(
                 targetValue = 1f,
-                animationSpec = tween(260, easing = FastOutSlowInEasing)
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
             ) { progress = value }
             pendingCommit = Triple(targetCols, anchorKey, anchorCenterY)
             onColumnsChanged(targetCols)
+        } catch (e: CancellationException) {
+            if (pendingCommit == null) {
+                session = null
+                progress = 0f
+                onZoomingChanged(false)
+            }
+            throw e
         } finally {
             animJob = null
         }
@@ -890,9 +968,11 @@ fun PinchZoomPhotoGrid(
         columns = activeCols
     )
 
-    val primaryEntries = remember(photos, activeCols, currentYear) {
-        buildGalleryEntriesForTier(photos, activeCols, currentYear)
-    }
+    val entriesCache = remember(photos, currentYear) { HashMap<Int, List<PinchGridEntry>>(4) }
+    fun entriesForCols(cols: Int): List<PinchGridEntry> =
+        entriesCache.getOrPut(cols) { buildGalleryEntriesForTier(photos, cols, currentYear) }
+
+    val primaryEntries = entriesForCols(activeCols)
 
     var hostWidth by remember { mutableIntStateOf(0) }
     val thumbConfig = remember(hostWidth, context) {
@@ -907,7 +987,7 @@ fun PinchZoomPhotoGrid(
         primaryEntries = primaryEntries,
         entryKeyOf = { it.key },
         isHeaderOf = { it is PinchGridEntry.Header },
-        overlayEntriesForCols = { target -> buildGalleryEntriesForTier(photos, target, currentYear) },
+        overlayEntriesForCols = ::entriesForCols,
         onColumnsChanged = onColumnsChanged,
         onZoomingChanged = onZoomingChanged,
         modifier = modifier.onSizeChanged { hostWidth = it.width },

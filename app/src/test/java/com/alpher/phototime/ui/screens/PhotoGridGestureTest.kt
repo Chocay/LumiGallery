@@ -1,10 +1,12 @@
 package com.alpher.phototime.ui.screens
 
 import com.alpher.phototime.ui.components.COL_TIERS
+import com.alpher.phototime.ui.components.clampTierAccZoom
 import com.alpher.phototime.ui.components.computeDualLayerTransforms
 import com.alpher.phototime.ui.components.computeZeroBorderPivot
 import com.alpher.phototime.ui.components.estimateCellCenterX
 import com.alpher.phototime.ui.components.formatTierGroupHeaderTitle
+import com.alpher.phototime.ui.components.isTierZoomDirectionAllowed
 import com.alpher.phototime.ui.components.shouldSnapTierSwitch
 import com.alpher.phototime.ui.components.tierDecodePxFor
 import com.alpher.phototime.ui.components.tierGapFor
@@ -221,5 +223,24 @@ class PhotoGridGestureTest {
         // Row layout: [Header, C0, C1, C2, C3, C4] under 5 cols with width 1000, gap 0 -> C2 center = 500
         val flags = listOf(true, false, false, false, false, false)
         assertEquals(500f, estimateCellCenterX(flags, entryIndex = 3, columns = 5, viewportWidth = 1000f, gapPx = 0f), 0.1f)
+    }
+
+    @Test
+    fun `boundary tiers strictly forbid zooming larger at 5 cols and smaller at 16 cols with no rubber band buildup`() {
+        // 5 cols: zooming out (larger, zoom > 1) is strictly forbidden; zooming in (smaller, zoom < 1) allowed
+        assertFalse(isTierZoomDirectionAllowed(curCols = 5, zoomFactor = 1.25f))
+        assertTrue(isTierZoomDirectionAllowed(curCols = 5, zoomFactor = 0.85f))
+        assertEquals(1f, clampTierAccZoom(curCols = 5, candidateZoom = 1.40f), 0.0001f)
+        assertEquals(0.80f, clampTierAccZoom(curCols = 5, candidateZoom = 0.80f), 0.0001f)
+
+        // 16 cols: pinching in (smaller, zoom < 1) is strictly forbidden; zooming out (larger, zoom > 1) allowed
+        assertFalse(isTierZoomDirectionAllowed(curCols = 16, zoomFactor = 0.75f))
+        assertTrue(isTierZoomDirectionAllowed(curCols = 16, zoomFactor = 1.18f))
+        assertEquals(1f, clampTierAccZoom(curCols = 16, candidateZoom = 0.65f), 0.0001f)
+        assertEquals(1.30f, clampTierAccZoom(curCols = 16, candidateZoom = 1.30f), 0.0001f)
+
+        // 8 cols: both directions allowed
+        assertTrue(isTierZoomDirectionAllowed(curCols = 8, zoomFactor = 0.80f))
+        assertTrue(isTierZoomDirectionAllowed(curCols = 8, zoomFactor = 1.20f))
     }
 }

@@ -17,6 +17,49 @@ import java.io.File
 object MediaTransfer {
 
     private const val TAG = "MediaTransfer"
+    private val PTF_SUFFIX_RE = Regex("^(.*)_PTF([0-9]+)$")
+
+    /**
+     * 计算「修改即另保存」的目标文件名：
+     * - 原文件名无 `_PTF<N>` 后缀时生成 `<name>_PTF1.<ext>`；
+     * - 已有 `_PTF<N>` 后缀时在序号基础上加 1（`_PTF1` → `_PTF2`），避免文件名无限拉长；
+     * - 若目标目录中对应序号已存在，则继续顺延递增直至不重名。
+     */
+    fun nextSaveAsName(fileName: String, exists: (String) -> Boolean): String {
+        val dot = fileName.lastIndexOf('.')
+        val base = if (dot > 0) fileName.substring(0, dot) else fileName
+        val ext = if (dot > 0) fileName.substring(dot) else ""
+        val match = PTF_SUFFIX_RE.matchEntire(base)
+        val stem: String
+        var num: Int
+        if (match != null) {
+            stem = match.groupValues[1]
+            num = (match.groupValues[2].toIntOrNull() ?: 0) + 1
+        } else {
+            stem = base
+            num = 1
+        }
+        while (true) {
+            val candidate = "${stem}_PTF${num}${ext}"
+            if (!exists(candidate)) return candidate
+            num++
+        }
+    }
+
+    /**
+     * 在同目录下为 [src] 生成一份保留原文件修改时间的 `_PTF<N>` 副本，供后续写入修改内容。
+     */
+    fun cloneForSaveAs(src: File): File? {
+        if (!src.isFile) return null
+        val dir = src.parentFile ?: return null
+        val origMtime = src.lastModified().takeIf { it > 0L }
+        val nextName = nextSaveAsName(src.name) { candidate ->
+            File(dir, candidate).exists()
+        }
+        val dst = File(dir, nextName)
+        val err = copyWithMtime(src, dst, origMtime)
+        return if (err == null && dst.isFile) dst else null
+    }
 
     enum class Mode(val label: String) {
         MOVE("移动到相册"),

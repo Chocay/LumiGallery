@@ -13,6 +13,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
@@ -72,6 +73,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -142,6 +144,7 @@ import com.alpher.phototime.location.TrailExport
 import com.alpher.phototime.location.TrailFile
 import com.alpher.phototime.location.TrailTrack
 import com.alpher.phototime.media.ImageLoader
+import com.alpher.phototime.media.MediaRefresh
 import com.alpher.phototime.media.PhotoCache
 import com.alpher.phototime.media.PhotoScanner
 import com.alpher.phototime.media.rememberImage
@@ -737,10 +740,14 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     var deletePending by remember { mutableStateOf<List<PhotoItem>?>(null) }
 
-    // ---- 相册封面 / 创建相册 / 移动与复制 ----
+    // ---- 相册封面 / 创建相册 / 移动与复制 / 修改即另保存 ----
     var customCovers by remember { mutableStateOf(AlbumStore.loadCovers(ctx)) }
     var createdAlbumDirs by remember { mutableStateOf(AlbumStore.loadCreatedAlbums(ctx)) }
+    var saveAsOnModify by remember { mutableStateOf(AlbumStore.isSaveAsOnModify(ctx)) }
     var coverPickerAlbum by remember { mutableStateOf<AlbumEntry?>(null) }
+    var lastCoverPickerAlbum by remember { mutableStateOf<AlbumEntry?>(null) }
+    coverPickerAlbum?.let { lastCoverPickerAlbum = it }
+    var albumMoreMenuOpen by remember { mutableStateOf(false) }
     var createAlbumOpen by remember { mutableStateOf(false) }
     var createAlbumName by remember { mutableStateOf("") }
     var transferPending by remember { mutableStateOf<Pair<List<PhotoItem>, MediaTransfer.Mode>?>(null) }
@@ -1159,14 +1166,19 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     /**
-     * 坐标变了（写入 / 清除）之后重算计划。
+     * 坐标/时间/样本变了（写入 / 清除 / 还原）之后重算计划与覆盖层。
+     * 即使是从详情页直接进地图选点（`gpsPlan` 尚为 null），只要存在选点/批选/嵌套会话，
+     * 也要现算一份计划传给 `refreshOverlayHook`，否则返回上层选点地图时自动推算针不会更新。
      */
     fun refreshGpsPlan() {
         gpsPlanJob?.cancel()
+        val hasPickContext = positionTarget != null || positionBatch != null || pickSessionStack.isNotEmpty()
         if (gpsPlan != null) {
             val nextPlan = buildGpsPlan(gpsParams)
             gpsPlan = nextPlan
             refreshOverlayHook?.invoke(nextPlan)
+        } else if (hasPickContext) {
+            refreshOverlayHook?.invoke(buildGpsPlan(gpsParams))
         } else {
             refreshOverlayHook?.invoke(null)
         }
@@ -1312,6 +1324,42 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     /**
+     * 将「修改即另保存」产生的新文件（`<name>_PTF<N>.<ext>`）登记到内存模型、缓存与相册计数中。
+     * 原文件保持原样保留；若当前正在详情页看 [sourcePath]，切换详情页指针到新图以便即时反馈。
+     */
+    fun registerSavedAsItem(sourcePath: String, newItem: PhotoItem, switchViewer: Boolean = true) {
+        val existingIdx = photos.indexOfFirst { it.path == newItem.path }
+        if (existingIdx >= 0) {
+            photos[existingIdx] = newItem
+        } else {
+            photos.add(newItem)
+        }
+        val mt = runCatching { newItem.file.lastModified() }.getOrDefault(0L)
+        if (mt > 0L) cacheMtime[newItem.path] = mt
+        val (updatedAlbums, staleCovers) = AlbumStore.applyCoverOverrides(
+            albums.map { a ->
+                if (!a.isAll && a.path == newItem.dirPath) {
+                    val count = photos.count { it.dirPath == a.path }
+                    a.copy(
+                        photoCount = count.coerceAtLeast(a.photoCount + if (existingIdx >= 0) 0 else 1),
+                        newestMtime = maxOf(a.newestMtime, mt)
+                    )
+                } else a
+            },
+            customCovers
+        )
+        if (staleCovers.isNotEmpty()) {
+            AlbumStore.clearCovers(ctx, staleCovers)
+            customCovers = AlbumStore.loadCovers(ctx)
+        }
+        albums = updatedAlbums
+        if (switchViewer) {
+            viewerPaths = viewerPaths?.map { if (it == sourcePath) newItem.path else it }
+        }
+        gpsOverrides.remove(sourcePath)
+    }
+
+    /**
      * 给单张照片写坐标。
      *
      * @param marker 写进 `GPSProcessingMethod` 的来源标记。手动设的用 `MANUAL_*`，
@@ -1322,10 +1370,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         gpsWorking = true
         // 单张不显示进度框（progressTotal = 0 是它的开关）
         progressTotal = 0
+        val saveAs = saveAsOnModify
         val idxSnapshot = photos.indexOfFirst { it.path == item.path }
         val prevItem = if (idxSnapshot >= 0) photos[idxSnapshot] else null
-        // 乐观刷新内存项与补全/地图状态，使返回「位置修改」或上层地图时条目与缩略图零延迟同步
-        if (!item.isVideo && prevItem != null) {
+        // 非「另保存」模式下乐观刷新内存项与地图状态，使返回「位置修改」或上层地图时零延迟同步
+        if (!saveAs && !item.isVideo && prevItem != null) {
             photos[idxSnapshot] = prevItem.copy(
                 hasGps = true,
                 params = prevItem.params.copy(
@@ -1339,6 +1388,57 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             refreshGpsPlan()
         }
         scope.launch {
+            if (saveAs) {
+                if (item.isVideo) {
+                    gpsWorking = false
+                    message = "视频不支持写 GPS 位置"
+                    return@launch
+                }
+                val ioRes = withContext(Dispatchers.IO) {
+                    val clone = MediaTransfer.cloneForSaveAs(item.file)
+                        ?: return@withContext null
+                    val r = GpsFixer.writeOne(ctx, clone.absolutePath, false, geo, marker)
+                    if (!r.ok) {
+                        runCatching { clone.delete() }
+                        Triple(r, null as PhotoItem?, clone)
+                    } else {
+                        MediaRefresh.forceScan(ctx.applicationContext, clone.absolutePath)
+                        val scanned = PhotoScanner.scanFiles(
+                            ctx,
+                            listOf(clone to clone.extension.lowercase())
+                        ).firstOrNull()
+                        val createdItem = (scanned ?: item.copy(file = clone)).copy(
+                            hasGps = true,
+                            params = (scanned?.params ?: item.params).copy(
+                                lat = geo.lat,
+                                lon = geo.lon,
+                                altitude = null,
+                                gpsSource = marker
+                            ),
+                            plan = TimePlan.AUTO
+                        )
+                        Triple(r, createdItem, clone)
+                    }
+                }
+                gpsWorking = false
+                if (ioRes == null) {
+                    message = "另存新文件失败"
+                    return@launch
+                }
+                val (r, createdItem, cloneFile) = ioRes
+                if (r.ok && createdItem != null) {
+                    registerSavedAsItem(item.path, createdItem, switchViewer = (currentRoute == AppRoute.VIEWER))
+                    backupEpoch++
+                    refreshGpsPlan()
+                    saveCache()
+                    if (r.warning == null) toast("已另存为 ${cloneFile.name}")
+                    else message = r.warning
+                } else {
+                    message = r.error ?: "写入失败"
+                }
+                return@launch
+            }
+
             val r = withContext(Dispatchers.IO) {
                 GpsFixer.writeOne(ctx, item.path, item.isVideo, geo, marker)
             }
@@ -1388,6 +1488,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             message = "视频不支持写 GPS 位置"
             return
         }
+        val saveAs = saveAsOnModify
         gpsWorking = true
         progressTitle = "正在设置同一位置"
         progressDone = 0
@@ -1396,27 +1497,63 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             var ok = 0
             var firstError: String? = null
             for ((i, item) in list.withIndex()) {
-                val r = withContext(Dispatchers.IO) {
-                    GpsFixer.writeOne(ctx, item.path, item.isVideo, geo, "MANUAL_PICK")
-                }
-                if (r.ok) {
-                    ok++
-                    val idx = photos.indexOfFirst { it.path == item.path }
-                    if (idx >= 0) {
-                        photos[idx] = photos[idx].copy(
-                            hasGps = true,
-                            params = photos[idx].params.copy(
-                                lat = geo.lat,
-                                lon = geo.lon,
-                                altitude = null,
-                                gpsSource = "MANUAL_PICK"
+                if (saveAs) {
+                    val created = withContext(Dispatchers.IO) {
+                        val clone = MediaTransfer.cloneForSaveAs(item.file)
+                            ?: return@withContext (GpsFixer.SingleResult(false, "另存新文件失败", null) to null)
+                        val r = GpsFixer.writeOne(ctx, clone.absolutePath, false, geo, "MANUAL_PICK")
+                        if (!r.ok) {
+                            runCatching { clone.delete() }
+                            r to null
+                        } else {
+                            MediaRefresh.forceScan(ctx.applicationContext, clone.absolutePath)
+                            val scanned = PhotoScanner.scanFiles(
+                                ctx,
+                                listOf(clone to clone.extension.lowercase())
+                            ).firstOrNull()
+                            val newItem = (scanned ?: item.copy(file = clone)).copy(
+                                hasGps = true,
+                                params = (scanned?.params ?: item.params).copy(
+                                    lat = geo.lat,
+                                    lon = geo.lon,
+                                    altitude = null,
+                                    gpsSource = "MANUAL_PICK"
+                                ),
+                                plan = TimePlan.AUTO
                             )
-                        )
+                            r to newItem
+                        }
                     }
-                    // 手动值已经落盘，地图上那份临时调整作废，免得覆盖回旧点
-                    gpsOverrides.remove(item.path)
-                } else if (firstError == null) {
-                    firstError = r.error
+                    val (r, newItem) = created
+                    if (r.ok && newItem != null) {
+                        ok++
+                        registerSavedAsItem(item.path, newItem, switchViewer = false)
+                    } else if (firstError == null) {
+                        firstError = r.error
+                    }
+                } else {
+                    val r = withContext(Dispatchers.IO) {
+                        GpsFixer.writeOne(ctx, item.path, item.isVideo, geo, "MANUAL_PICK")
+                    }
+                    if (r.ok) {
+                        ok++
+                        val idx = photos.indexOfFirst { it.path == item.path }
+                        if (idx >= 0) {
+                            photos[idx] = photos[idx].copy(
+                                hasGps = true,
+                                params = photos[idx].params.copy(
+                                    lat = geo.lat,
+                                    lon = geo.lon,
+                                    altitude = null,
+                                    gpsSource = "MANUAL_PICK"
+                                )
+                            )
+                        }
+                        // 手动值已经落盘，地图上那份临时调整作废，免得覆盖回旧点
+                        gpsOverrides.remove(item.path)
+                    } else if (firstError == null) {
+                        firstError = r.error
+                    }
                 }
                 progressDone = i + 1
             }
@@ -1426,6 +1563,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             refreshGpsPlan()
             saveCache()
             message = when {
+                ok == list.size && saveAs -> "已为 $ok 张另存并设置相同位置"
                 ok == list.size -> "已为 $ok 张设置相同位置"
                 ok == 0 -> "写入失败：${firstError ?: "未知原因"}"
                 else -> "已设置 $ok / ${list.size} 张，其余失败"
@@ -1456,6 +1594,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             toast("所选项暂无可用的各自对应位置")
             return
         }
+        val saveAs = saveAsOnModify
         val skipped = candidates.size - targets.size
         gpsWorking = true
         progressTitle = "正在设置各自对应位置"
@@ -1466,26 +1605,62 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             var firstError: String? = null
             for ((i, entry) in targets.withIndex()) {
                 val (item, geo, marker) = entry
-                val r = withContext(Dispatchers.IO) {
-                    GpsFixer.writeOne(ctx, item.path, item.isVideo, geo, marker)
-                }
-                if (r.ok) {
-                    ok++
-                    val idx = photos.indexOfFirst { it.path == item.path }
-                    if (idx >= 0) {
-                        photos[idx] = photos[idx].copy(
-                            hasGps = true,
-                            params = photos[idx].params.copy(
-                                lat = geo.lat,
-                                lon = geo.lon,
-                                altitude = null,
-                                gpsSource = marker
+                if (saveAs) {
+                    val created = withContext(Dispatchers.IO) {
+                        val clone = MediaTransfer.cloneForSaveAs(item.file)
+                            ?: return@withContext (GpsFixer.SingleResult(false, "另存新文件失败", null) to null)
+                        val r = GpsFixer.writeOne(ctx, clone.absolutePath, false, geo, marker)
+                        if (!r.ok) {
+                            runCatching { clone.delete() }
+                            r to null
+                        } else {
+                            MediaRefresh.forceScan(ctx.applicationContext, clone.absolutePath)
+                            val scanned = PhotoScanner.scanFiles(
+                                ctx,
+                                listOf(clone to clone.extension.lowercase())
+                            ).firstOrNull()
+                            val newItem = (scanned ?: item.copy(file = clone)).copy(
+                                hasGps = true,
+                                params = (scanned?.params ?: item.params).copy(
+                                    lat = geo.lat,
+                                    lon = geo.lon,
+                                    altitude = null,
+                                    gpsSource = marker
+                                ),
+                                plan = TimePlan.AUTO
                             )
-                        )
+                            r to newItem
+                        }
                     }
-                    gpsOverrides.remove(item.path)
-                } else if (firstError == null) {
-                    firstError = r.error
+                    val (r, newItem) = created
+                    if (r.ok && newItem != null) {
+                        ok++
+                        registerSavedAsItem(item.path, newItem, switchViewer = false)
+                    } else if (firstError == null) {
+                        firstError = r.error
+                    }
+                } else {
+                    val r = withContext(Dispatchers.IO) {
+                        GpsFixer.writeOne(ctx, item.path, item.isVideo, geo, marker)
+                    }
+                    if (r.ok) {
+                        ok++
+                        val idx = photos.indexOfFirst { it.path == item.path }
+                        if (idx >= 0) {
+                            photos[idx] = photos[idx].copy(
+                                hasGps = true,
+                                params = photos[idx].params.copy(
+                                    lat = geo.lat,
+                                    lon = geo.lon,
+                                    altitude = null,
+                                    gpsSource = marker
+                                )
+                            )
+                        }
+                        gpsOverrides.remove(item.path)
+                    } else if (firstError == null) {
+                        firstError = r.error
+                    }
                 }
                 progressDone = i + 1
             }
@@ -1494,7 +1669,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             refreshGpsPlan()
             saveCache()
             message = when {
-                ok == targets.size && skipped == 0 -> "已为 $ok 张设置各自对应位置"
+                ok == targets.size && skipped == 0 ->
+                    if (saveAs) "已为 $ok 张另存并设置各自对应位置" else "已为 $ok 张设置各自对应位置"
                 ok == targets.size -> "已为 $ok 张设置各自对应位置（$skipped 张无对应位置已跳过）"
                 ok == 0 -> "写入失败：${firstError ?: "未知原因"}"
                 else -> "已设置 $ok / ${targets.size} 张，其余失败"
@@ -1519,8 +1695,56 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             return
         }
         if (gpsWorking) return
+        val saveAs = saveAsOnModify
         gpsWorking = true
         scope.launch {
+            if (saveAs) {
+                val ioRes = withContext(Dispatchers.IO) {
+                    val clone = MediaTransfer.cloneForSaveAs(item.file)
+                        ?: return@withContext null
+                    val r = GpsFixer.clearOne(ctx, clone.absolutePath, item.isVideo)
+                    if (!r.ok) {
+                        runCatching { clone.delete() }
+                        Triple(r, null as PhotoItem?, clone)
+                    } else {
+                        MediaRefresh.forceScan(ctx.applicationContext, clone.absolutePath)
+                        val scanned = PhotoScanner.scanFiles(
+                            ctx,
+                            listOf(clone to clone.extension.lowercase())
+                        ).firstOrNull()
+                        val newItem = (scanned ?: item.copy(file = clone)).copy(
+                            hasGps = false,
+                            params = (scanned?.params ?: item.params).copy(
+                                lat = null,
+                                lon = null,
+                                altitude = null,
+                                gpsSource = null
+                            ),
+                            plan = TimePlan.AUTO
+                        )
+                        Triple(r, newItem, clone)
+                    }
+                }
+                gpsWorking = false
+                clearLocPending = null
+                if (ioRes == null) {
+                    message = "另存新文件失败"
+                    return@launch
+                }
+                val (r, newItem, cloneFile) = ioRes
+                if (r.ok && newItem != null) {
+                    registerSavedAsItem(item.path, newItem, switchViewer = (currentRoute == AppRoute.VIEWER))
+                    refreshGpsPlan()
+                    backupEpoch++
+                    saveCache()
+                    if (r.warning == null) toast("已另存为 ${cloneFile.name}")
+                    else message = r.warning
+                } else {
+                    message = r.error ?: "位置清除失败"
+                }
+                return@launch
+            }
+
             val r = withContext(Dispatchers.IO) {
                 GpsFixer.clearOne(ctx, item.path, item.isVideo)
             }
@@ -1563,8 +1787,56 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             return
         }
         if (gpsWorking || applying) return
+        val saveAs = saveAsOnModify
         gpsWorking = true
         scope.launch {
+            if (saveAs) {
+                val ioRes = withContext(Dispatchers.IO) {
+                    val clone = MediaTransfer.cloneForSaveAs(item.file)
+                        ?: return@withContext null
+                    val r = GpsFixer.restoreLocation(ctx, clone.absolutePath, item.isVideo)
+                    if (!r.ok || r.geo == null) {
+                        runCatching { clone.delete() }
+                        Triple(r, null as PhotoItem?, clone)
+                    } else {
+                        MediaRefresh.forceScan(ctx.applicationContext, clone.absolutePath)
+                        val scanned = PhotoScanner.scanFiles(
+                            ctx,
+                            listOf(clone to clone.extension.lowercase())
+                        ).firstOrNull()
+                        val newItem = (scanned ?: item.copy(file = clone)).copy(
+                            hasGps = true,
+                            params = (scanned?.params ?: item.params).copy(
+                                lat = r.geo.lat,
+                                lon = r.geo.lon,
+                                altitude = r.altitudeText,
+                                gpsSource = r.marker
+                            ),
+                            plan = TimePlan.AUTO
+                        )
+                        Triple(r, newItem, clone)
+                    }
+                }
+                gpsWorking = false
+                restoreLocPending = null
+                if (ioRes == null) {
+                    message = "另存新文件失败"
+                    return@launch
+                }
+                val (r, newItem, cloneFile) = ioRes
+                if (r.ok && newItem != null) {
+                    registerSavedAsItem(item.path, newItem, switchViewer = (currentRoute == AppRoute.VIEWER))
+                    refreshGpsPlan()
+                    backupEpoch++
+                    saveCache()
+                    if (r.warning == null) toast("已另存为 ${cloneFile.name}")
+                    else message = r.warning
+                } else {
+                    message = r.error ?: "位置还原失败"
+                }
+                return@launch
+            }
+
             val r = withContext(Dispatchers.IO) {
                 GpsFixer.restoreLocation(ctx, item.path, item.isVideo)
             }
@@ -1597,15 +1869,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     /**
-     * 一次清掉一批「本 app 写进去的」位置（推断 / 手动都算，由调用方决定清哪一类）。
-     *
-     * 为什么需要它：补位置是「整批」操作，撤回时一张张点详情页显然不现实。
-     * 范围严格限定在 `gpsSourceLabel != null` —— 原图坐标不在此列
-     * （那是相机记录的事实，删了找不回来）。
+     * 一次处理本相册内本应用写入的位置（推算 / 手动）：
+     * - 原图无原生位置 → 清空写入的位置信息；
+     * - 备份中存有原生位置 → 读取备份并还原为原生位置（覆盖手动/推算位置）。
      */
     fun runClearPositions(items: List<PhotoItem>) {
         if (gpsWorking || items.isEmpty()) return
-        val paths = items.mapTo(HashSet(items.size * 2)) { it.path }
+        val saveAs = saveAsOnModify
         // 先关确认框：否则它和进度框会叠在一起
         clearAllPending = null
         gpsWorking = true
@@ -1613,30 +1883,104 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         progressDone = 0
         progressTotal = items.size
         scope.launch {
-            var ok = 0
+            var clearedCount = 0
+            var restoredCount = 0
             var fail = 0
+            val inPlaceUpdates = ArrayList<Pair<PhotoItem, GpsFixer.ClearOrRestoreResult>>()
+            val saveAsCreations = ArrayList<Pair<PhotoItem, PhotoItem>>()
             withContext(Dispatchers.IO) {
                 items.forEachIndexed { i, item ->
-                    val r = GpsFixer.clearOne(ctx, item.path, item.isVideo)
-                    if (r.ok) ok++ else fail++
+                    if (saveAs) {
+                        val clone = MediaTransfer.cloneForSaveAs(item.file)
+                        if (clone == null) {
+                            fail++
+                        } else {
+                            val r = GpsFixer.clearOrRestoreOne(ctx, clone.absolutePath, item.isVideo)
+                            if (r.ok) {
+                                if (r.restored) restoredCount++ else clearedCount++
+                                MediaRefresh.forceScan(ctx.applicationContext, clone.absolutePath)
+                                val scanned = PhotoScanner.scanFiles(
+                                    ctx,
+                                    listOf(clone to clone.extension.lowercase())
+                                ).firstOrNull()
+                                val newItem = (scanned ?: item.copy(file = clone)).let { base ->
+                                    if (r.restored && r.geo != null) {
+                                        base.copy(
+                                            hasGps = true,
+                                            params = base.params.copy(
+                                                lat = r.geo.lat,
+                                                lon = r.geo.lon,
+                                                altitude = r.altitudeText,
+                                                gpsSource = r.marker
+                                            ),
+                                            plan = TimePlan.AUTO
+                                        )
+                                    } else {
+                                        base.copy(
+                                            hasGps = false,
+                                            params = base.params.copy(
+                                                lat = null,
+                                                lon = null,
+                                                altitude = null,
+                                                gpsSource = null
+                                            ),
+                                            plan = TimePlan.AUTO
+                                        )
+                                    }
+                                }
+                                saveAsCreations.add(item to newItem)
+                            } else {
+                                runCatching { clone.delete() }
+                                fail++
+                            }
+                        }
+                    } else {
+                        val r = GpsFixer.clearOrRestoreOne(ctx, item.path, item.isVideo)
+                        if (r.ok) {
+                            if (r.restored) restoredCount++ else clearedCount++
+                            inPlaceUpdates.add(item to r)
+                        } else {
+                            fail++
+                        }
+                    }
                     mainHandler.post { progressDone = i + 1 }
                 }
             }
-            if (ok > 0) {
-                for (i in photos.indices) {
-                    val p = photos[i]
-                    if (p.path !in paths) continue
-                    photos[i] = p.copy(
-                        hasGps = false,
-                        params = p.params.copy(
-                            lat = null,
-                            lon = null,
-                            altitude = null,
-                            gpsSource = null
-                        )
-                    )
+            if (clearedCount + restoredCount > 0) {
+                if (saveAs) {
+                    saveAsCreations.forEach { (origItem, newItem) ->
+                        registerSavedAsItem(origItem.path, newItem, switchViewer = false)
+                    }
+                } else {
+                    val byPath = inPlaceUpdates.associate { it.first.path to it.second }
+                    for (i in photos.indices) {
+                        val p = photos[i]
+                        val res = byPath[p.path] ?: continue
+                        photos[i] = if (res.restored && res.geo != null) {
+                            p.copy(
+                                hasGps = true,
+                                params = p.params.copy(
+                                    lat = res.geo.lat,
+                                    lon = res.geo.lon,
+                                    altitude = res.altitudeText,
+                                    gpsSource = res.marker
+                                )
+                            )
+                        } else {
+                            p.copy(
+                                hasGps = false,
+                                params = p.params.copy(
+                                    lat = null,
+                                    lon = null,
+                                    altitude = null,
+                                    gpsSource = null
+                                )
+                            )
+                        }
+                        gpsOverrides.remove(p.path)
+                    }
                 }
-                // 补全面板/落点预览都是按「谁有坐标」算的，刚清完旧结果全部作废后重算
+                // 补全面板/落点预览都是按「谁有坐标」算的，刚更新完旧结果全部作废后重算
                 refreshGpsPlan()
                 gpsDots = null
                 backupEpoch++
@@ -1645,9 +1989,18 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             saveCache()
             progressTotal = 0
             clearAllPending = null
-            // 有一条没成功就说明需要看原因，这种情况留给弹窗；全成功只 toast
-            if (fail == 0) toast("已清除 $ok 张的位置")
-            else message = "清除 $ok 张，失败 $fail 张"
+            if (fail == 0) {
+                toast(
+                    when {
+                        clearedCount > 0 && restoredCount > 0 ->
+                            "已清除 $clearedCount 张、还原 $restoredCount 张原生位置"
+                        restoredCount > 0 -> "已还原 $restoredCount 张的原生位置"
+                        else -> "已清除 $clearedCount 张的位置"
+                    }
+                )
+            } else {
+                message = "已处理 ${clearedCount + restoredCount} 张，失败 $fail 张"
+            }
         }
     }
 
@@ -1691,8 +2044,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         gridState.scrollToItem(0)
     }
 
-    // 回到首页就把排序菜单收掉：它挂在相册顶栏上，相册都没了还展开着很怪
-    LaunchedEffect(album?.path) { if (album == null) sortMenuOpen = false }
+    // 回到首页就把排序/更多菜单收掉：它们挂在相册顶栏上，相册都没了还展开着很怪
+    LaunchedEffect(album?.path) {
+        if (album == null) {
+            sortMenuOpen = false
+            albumMoreMenuOpen = false
+        }
+    }
 
     /**
      * 「已选」只数**当前筛选与关键词下看得见的**那些。
@@ -1807,7 +2165,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 positionHint = prev.hint
                 gpsEvidence = prev.evidence
                 MapCameraMemo.clear()
-                refreshOverlayHook?.invoke(gpsPlan)
+                refreshOverlayHook?.invoke(gpsPlan ?: buildGpsPlan(gpsParams))
             }
         }
     }
@@ -1929,16 +2287,30 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             }
         }
         val activePlan = currentPlan ?: gpsPlan
+        val samples = gpsSamples()
         val curBatch = positionBatch
         if (curBatch != null && activePlan != null) {
-            val batchTimeText = curBatch.firstNotNullOfOrNull { it.displayTime }
+            val freshBatch = curBatch.map { b -> photos.firstOrNull { it.path == b.path } ?: b }
+            positionBatch = freshBatch
+            val batchTimeText = freshBatch.firstNotNullOfOrNull { it.displayTime }
                 ?.format(PICK_TIME_FMT)
-                ?.let { "$it · 共 ${curBatch.size} 张" }
-                ?: "已选 ${curBatch.size} 张 · 同一地点"
+                ?.let { "$it · 共 ${freshBatch.size} 张" }
+                ?: "已选 ${freshBatch.size} 张 · 同一地点"
+            val nextBatchAuto = freshBatch.firstNotNullOfOrNull {
+                activePlan.byKey[it.path]?.geo?.takeIf { g -> g.isValid }
+            } ?: freshBatch.firstNotNullOfOrNull { item ->
+                item.params.lat?.let { la ->
+                    item.params.lon?.let { lo -> GeoPoint(la, lo) }
+                }?.takeIf { g -> g.isValid }
+            } ?: samples.firstNotNullOfOrNull { it.geo }
+            if (positionDraft == null || positionDraft == positionAuto) {
+                positionDraft = nextBatchAuto
+            }
+            positionAuto = nextBatchAuto
             gpsEvidence = GpsEvidence.forBatch(
-                targetKeys = curBatch.map { it.path },
-                name = "已选 ${curBatch.size} 张",
-                samples = gpsSamples(),
+                targetKeys = freshBatch.map { it.path },
+                name = "已选 ${freshBatch.size} 张",
+                samples = samples,
                 plan = activePlan,
                 params = gpsParams,
                 timeText = batchTimeText
@@ -1950,47 +2322,85 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             positionTarget = freshTarget
             if (positionModifying) {
                 positionNearby = buildPinNearby(freshTarget, pinNearbyMaxTotal)
-            } else if (activePlan != null) {
+            }
+            if (activePlan != null) {
                 val fix = activePlan.byKey[freshTarget.path]
-                gpsEvidence = if (fix != null && fix.source != GpsCluster.Source.ORIGINAL) {
+                val existing = freshTarget.params.lat?.let { la ->
+                    freshTarget.params.lon?.let { lo -> GeoPoint(la, lo) }
+                }?.takeIf { it.isValid }
+                val nextAlgo = fix?.geo?.takeIf { it.isValid && fix.source.isInferred }
+                val nextAuto = if (positionModifying) {
+                    existing ?: nextAlgo
+                } else {
+                    gpsOverrides[freshTarget.path] ?: existing ?: nextAlgo
+                }
+                val wasAtAuto = positionDraft == null || positionDraft == positionAuto
+                if (wasAtAuto) positionDraft = nextAuto
+                positionAlgo = nextAlgo
+                positionAuto = nextAuto
+                gpsEvidence = if (!positionModifying && fix != null && fix.source != GpsCluster.Source.ORIGINAL) {
+                    val manualDraft = if (positionDraft != nextAuto) positionDraft else gpsOverrides[freshTarget.path]
                     GpsEvidence.of(
                         targetKey = freshTarget.path,
                         name = freshTarget.name,
-                        samples = gpsSamples(),
+                        samples = samples,
                         plan = activePlan,
                         params = gpsParams,
                         writeLow = false,
-                        override = positionDraft
+                        override = manualDraft
                     )
                 } else null
             }
         }
         if (pickSessionStack.isNotEmpty() && activePlan != null) {
-            val samples = gpsSamples()
             for (i in pickSessionStack.indices) {
                 val s = pickSessionStack[i]
+                val nextBatch = s.batch?.map { b -> photos.firstOrNull { it.path == b.path } ?: b }
                 val nextTarget = s.target?.let { t -> photos.firstOrNull { it.path == t.path } ?: t }
                 val nextNearby = if (s.modifying && nextTarget != null) {
                     buildPinNearby(nextTarget, pinNearbyMaxTotal)
                 } else s.nearby
+                var nextAuto = s.auto
+                var nextAlgo = s.algo
+                var nextDraft = s.draft
                 val nextEvidence = when {
-                    s.batch != null -> {
-                        val bt = s.batch.firstNotNullOfOrNull { it.displayTime }
+                    nextBatch != null -> {
+                        val bt = nextBatch.firstNotNullOfOrNull { it.displayTime }
                             ?.format(PICK_TIME_FMT)
-                            ?.let { "$it · 共 ${s.batch.size} 张" }
-                            ?: "已选 ${s.batch.size} 张 · 同一地点"
+                            ?.let { "$it · 共 ${nextBatch.size} 张" }
+                            ?: "已选 ${nextBatch.size} 张 · 同一地点"
+                        val ba = nextBatch.firstNotNullOfOrNull {
+                            activePlan.byKey[it.path]?.geo?.takeIf { g -> g.isValid }
+                        } ?: nextBatch.firstNotNullOfOrNull { item ->
+                            item.params.lat?.let { la ->
+                                item.params.lon?.let { lo -> GeoPoint(la, lo) }
+                            }?.takeIf { g -> g.isValid }
+                        } ?: samples.firstNotNullOfOrNull { it.geo }
+                        if (s.draft == null || s.draft == s.auto) nextDraft = ba
+                        nextAuto = ba
                         GpsEvidence.forBatch(
-                            targetKeys = s.batch.map { it.path },
-                            name = "已选 ${s.batch.size} 张",
+                            targetKeys = nextBatch.map { it.path },
+                            name = "已选 ${nextBatch.size} 张",
                             samples = samples,
                             plan = activePlan,
                             params = gpsParams,
                             timeText = bt
                         )
                     }
-                    !s.modifying && nextTarget != null -> {
+                    nextTarget != null -> {
                         val fix = activePlan.byKey[nextTarget.path]
-                        if (fix != null && fix.source != GpsCluster.Source.ORIGINAL) {
+                        val existing = nextTarget.params.lat?.let { la ->
+                            nextTarget.params.lon?.let { lo -> GeoPoint(la, lo) }
+                        }?.takeIf { it.isValid }
+                        nextAlgo = fix?.geo?.takeIf { it.isValid && fix.source.isInferred }
+                        nextAuto = if (s.modifying) {
+                            existing ?: nextAlgo
+                        } else {
+                            gpsOverrides[nextTarget.path] ?: existing ?: nextAlgo
+                        }
+                        if (s.draft == null || s.draft == s.auto) nextDraft = nextAuto
+                        if (!s.modifying && fix != null && fix.source != GpsCluster.Source.ORIGINAL) {
+                            val manualDraft = if (nextDraft != nextAuto) nextDraft else gpsOverrides[nextTarget.path]
                             GpsEvidence.of(
                                 targetKey = nextTarget.path,
                                 name = nextTarget.name,
@@ -1998,7 +2408,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 plan = activePlan,
                                 params = gpsParams,
                                 writeLow = false,
-                                override = s.draft
+                                override = manualDraft
                             )
                         } else null
                     }
@@ -2006,7 +2416,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 }
                 pickSessionStack[i] = s.copy(
                     target = nextTarget,
+                    batch = nextBatch,
                     nearby = nextNearby,
+                    auto = nextAuto,
+                    algo = nextAlgo,
+                    draft = nextDraft,
                     evidence = nextEvidence
                 )
             }
@@ -2142,6 +2556,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         val fallbackCover = dirItems.maxByOrNull { cacheMtime[it.path] ?: 0L }?.path
         albums = albums.map { a ->
             if (!a.isAll && a.path == albumPath) a.copy(coverPath = fallbackCover) else a
+        }
+        currentAlbum = currentAlbum?.let { cur ->
+            if (!cur.isAll && cur.path == albumPath) cur.copy(coverPath = fallbackCover) else cur
         }
         toast("已恢复默认封面")
     }
@@ -2781,11 +3198,95 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             toast(if (pairs.isEmpty()) "时间没有变化" else "已经是目标值，无需写入")
             return
         }
+        val saveAs = saveAsOnModify
         applying = true
         progressDone = 0
         // 单张照片写得极快，不弹进度框避免一闪而过
         progressTotal = if (actionable.size > 1) actionable.size else 0
         scope.launch {
+            if (saveAs) {
+                val clonePairs = ArrayList<Pair<PhotoItem, TargetTimes>>(actionable.size)
+                val cloneOriginals = HashMap<String, PhotoItem>(actionable.size)
+                val failedClones = ArrayList<Applier.ItemResult>()
+                withContext(Dispatchers.IO) {
+                    actionable.forEach { (origItem, targetTimes) ->
+                        val cloneFile = MediaTransfer.cloneForSaveAs(origItem.file)
+                        if (cloneFile == null) {
+                            failedClones.add(
+                                Applier.ItemResult(origItem.path, origItem.name, false, "另存新文件失败", null, targetTimes)
+                            )
+                        } else {
+                            cloneOriginals[cloneFile.absolutePath] = origItem
+                            clonePairs.add(origItem.copy(file = cloneFile) to targetTimes)
+                        }
+                    }
+                }
+                val r = if (clonePairs.isNotEmpty()) {
+                    Applier.apply(ctx, clonePairs, false, null) { done, total ->
+                        if (total > 1) {
+                            mainHandler.post { progressDone = done; progressTotal = total }
+                        }
+                    }
+                } else {
+                    Applier.Outcome(0, failedClones.size, failedClones)
+                }
+
+                val createdItems = ArrayList<Pair<PhotoItem, PhotoItem>>(r.results.size)
+                withContext(Dispatchers.IO) {
+                    r.results.forEach { res ->
+                        val origItem = cloneOriginals[res.path] ?: return@forEach
+                        val f = File(res.path)
+                        if (!res.ok || res.unchanged) {
+                            runCatching { f.delete() }
+                        } else {
+                            MediaRefresh.forceScan(ctx.applicationContext, res.path)
+                            val scanned = PhotoScanner.scanFiles(
+                                ctx,
+                                listOf(f to f.extension.lowercase())
+                            ).firstOrNull()
+                            val finalItem = (scanned ?: origItem.copy(file = f)).copy(
+                                exifTime = res.shotRead ?: res.times.shot ?: scanned?.exifTime ?: origItem.exifTime,
+                                mediaModify = res.modifyRead ?: res.times.modify ?: scanned?.mediaModify ?: origItem.mediaModify,
+                                plan = TimePlan.AUTO
+                            )
+                            createdItems.add(origItem to finalItem)
+                        }
+                    }
+                }
+                for (i in photos.indices) {
+                    if (photos[i].path in submittedPaths && !photos[i].plan.isEmpty) {
+                        photos[i] = photos[i].copy(plan = TimePlan.AUTO)
+                    }
+                }
+                createdItems.forEach { (origItem, newItem) ->
+                    registerSavedAsItem(origItem.path, newItem, switchViewer = (currentRoute == AppRoute.VIEWER))
+                }
+                applying = false
+                val mergedResults = failedClones + r.results
+                val mergedOutcome = Applier.Outcome(
+                    ok = mergedResults.count { it.ok },
+                    fail = mergedResults.count { !it.ok },
+                    results = mergedResults
+                )
+                if (createdItems.isNotEmpty()) {
+                    refreshGpsPlan()
+                    backupEpoch++
+                }
+                saveCache()
+                if (mergedOutcome.fail == 0 && mergedOutcome.warnCount == 0) {
+                    toast(
+                        when {
+                            createdItems.isEmpty() -> "已经是目标值，无需写入"
+                            createdItems.size == 1 -> "已另存为 ${createdItems.first().second.name}"
+                            else -> "已另存并写入 ${createdItems.size} 项"
+                        }
+                    )
+                } else {
+                    outcome = mergedOutcome
+                }
+                return@launch
+            }
+
             val r = Applier.apply(ctx, actionable, false, null) { done, total ->
                 if (total > 1) {
                     mainHandler.post { progressDone = done; progressTotal = total }
@@ -2809,7 +3310,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             }
             applying = false
             saveCache()
-            if (r.results.any { it.ok && !it.unchanged }) backupEpoch++
+            if (r.results.any { it.ok && !it.unchanged }) {
+                backupEpoch++
+                refreshGpsPlan()
+            }
             // 全成功只 toast：让用户为了「知道了」再点一下，纯粹是打断。
             // 有失败或警告才弹窗 —— 那类信息 toast 显示不下，也不能一闪而过。
             if (r.fail == 0 && r.warnCount == 0) {
@@ -2953,6 +3457,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         ImageLoader.forget(paths)
         paths.forEach { gpsOverrides.remove(it) }
         paths.forEach { cacheMtime.remove(it) }
+        refreshGpsPlan()
         saveCache()
         // 删掉的正好是详情页里看的那张：把详情页弹掉，别留一个空壳页
         if (currentRoute == AppRoute.VIEWER) {
@@ -3562,8 +4067,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             onCopyToAlbum = { item ->
                                 transferPending = listOf(item) to MediaTransfer.Mode.COPY
                             },
-                            onSetAsAlbumCover = { item ->
-                                setAlbumCover(item.dirPath, item.path)
+                            saveAsOnModify = saveAsOnModify,
+                            onSavedAsCreated = { sourcePath, newItem, notice ->
+                                registerSavedAsItem(sourcePath, newItem, switchViewer = true)
+                                backupEpoch++
+                                refreshGpsPlan()
+                                saveCache()
+                                toast(notice)
                             },
                             onMessage = { message = it },
                             applying = applying
@@ -3892,6 +4402,57 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         }
                                                     }
                                                 }
+                                                Box {
+                                                    AppTopBarIconButton(onClick = { albumMoreMenuOpen = true }) {
+                                                        Icon(
+                                                            Icons.Filled.MoreVert,
+                                                            contentDescription = "更多选项",
+                                                            tint = appColors.text1
+                                                        )
+                                                    }
+                                                    AppDropdownMenu(
+                                                        expanded = albumMoreMenuOpen,
+                                                        onDismissRequest = { albumMoreMenuOpen = false }
+                                                    ) {
+                                                        AppDropdownMenuItem(
+                                                            text = "设置相册封面",
+                                                            enabled = !album.isAll,
+                                                            onClick = {
+                                                                albumMoreMenuOpen = false
+                                                                openCoverPicker(album)
+                                                            }
+                                                        )
+                                                        AppDropdownMenuItem(
+                                                            text = "修改即另保存",
+                                                            selected = saveAsOnModify,
+                                                            trailing = {
+                                                                val trackColor = if (saveAsOnModify) appColors.primary else appColors.line
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(width = 34.dp, height = 20.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(trackColor)
+                                                                        .padding(2.dp)
+                                                                ) {
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .size(16.dp)
+                                                                            .align(if (saveAsOnModify) Alignment.CenterEnd else Alignment.CenterStart)
+                                                                            .clip(CircleShape)
+                                                                            .background(Color.White)
+                                                                    )
+                                                                }
+                                                            },
+                                                            onClick = {
+                                                                val next = !saveAsOnModify
+                                                                saveAsOnModify = next
+                                                                AlbumStore.setSaveAsOnModify(ctx, next)
+                                                                albumMoreMenuOpen = false
+                                                                toast(if (next) "已开启「修改即另保存」" else "已关闭「修改即另保存」")
+                                                            }
+                                                        )
+                                                    }
+                                                }
                                             } else {
                                                 if (hasAccess) {
                                                     AppTopBarIconButton(onClick = {
@@ -3980,7 +4541,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                             albums = albums + AlbumEntry.all(File(rootPath.trim()), total),
                                                             state = albumListState,
                                                             onOpen = { openAlbum(it) },
-                                                            onLongPress = { openCoverPicker(it) },
                                                             // 列表一直画到手势条后面，只把最后一行让开那一条
                                                             bottomInset = navBottom
                                                         )
@@ -4147,6 +4707,173 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 }
 
     }
+    BackHandler(enabled = coverPickerAlbum != null) { coverPickerAlbum = null }
+    AnimatedVisibility(
+        visible = coverPickerAlbum != null,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150)),
+        modifier = Modifier.zIndex(90f)
+    ) {
+        val scrimInteraction = remember { MutableInteractionSource() }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(appColors.scrim)
+                .clickable(
+                    interactionSource = scrimInteraction,
+                    indication = null,
+                    onClick = { coverPickerAlbum = null }
+                )
+        )
+    }
+    AnimatedVisibility(
+        visible = coverPickerAlbum != null,
+        enter = slideInVertically(tween(220, easing = FastOutSlowInEasing)) { -it } + fadeIn(tween(180)),
+        exit = slideOutVertically(tween(180)) { -it } + fadeOut(tween(140)),
+        modifier = Modifier.align(Alignment.TopCenter).zIndex(91f)
+    ) {
+        lastCoverPickerAlbum?.let { targetAlbum ->
+            val albumChoices = photos.filter { it.dirPath == targetAlbum.path }
+            val albumBusy = targetAlbum.path !in completedAlbums &&
+                (activeAlbumPath == targetAlbum.path || loadingAlbum)
+            val hasCustomCover = targetAlbum.path in customCovers
+            val sheetShape = RoundedCornerShape(bottomStart = AppRadius.sheet, bottomEnd = AppRadius.sheet)
+            val blockInteraction = remember { MutableInteractionSource() }
+            Surface(
+                shape = sheetShape,
+                color = appColors.surfaceChrome,
+                contentColor = appColors.text1,
+                border = BorderStroke(0.5.dp, appColors.line),
+                tonalElevation = 0.dp,
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = blockInteraction,
+                        indication = null,
+                        onClick = {}
+                    )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AppTopBarIconButton(onClick = { coverPickerAlbum = null }) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "关闭",
+                                tint = appColors.text1
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "设置相册封面",
+                            fontSize = AppText.Title,
+                            lineHeight = AppText.TitleLine,
+                            fontWeight = FontWeight.Medium,
+                            color = appColors.text1,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AppTopBarTextAction(
+                            text = "恢复默认封面",
+                            color = if (hasCustomCover) appColors.primary else appColors.text3,
+                            onClick = {
+                                if (hasCustomCover) {
+                                    clearAlbumCover(targetAlbum.path)
+                                    coverPickerAlbum = null
+                                } else {
+                                    toast("当前已是默认封面")
+                                }
+                            }
+                        )
+                    }
+                    AppDivider()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                    ) {
+                        when {
+                            albumBusy && albumChoices.isEmpty() -> Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(160.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = appColors.primary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            albumChoices.isEmpty() -> Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 28.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "该相册内暂无照片可设为封面",
+                                    fontSize = AppText.Secondary,
+                                    lineHeight = AppText.SecondaryLine,
+                                    color = appColors.text3
+                                )
+                            }
+                            else -> LazyVerticalGrid(
+                                columns = GridCells.Fixed(4),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 320.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                items(albumChoices, key = { it.path }) { photo ->
+                                    val isCurCover = targetAlbum.coverPath == photo.path
+                                    MediaGridTile(
+                                        path = photo.path,
+                                        contentDescription = photo.name,
+                                        thumbPx = ImageLoader.THUMB_PX,
+                                        isVideo = photo.isVideo,
+                                        durationMs = photo.durationMs,
+                                        showTags = true,
+                                        selectionMode = isCurCover,
+                                        selected = isCurCover,
+                                        onClick = {
+                                            setAlbumCover(targetAlbum.path, photo.path)
+                                            coverPickerAlbum = null
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .size(width = 36.dp, height = 4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(appColors.grabber)
+                        )
+                    }
+                }
+            }
+        }
+    }
     AppToastHost(
         toast = toastData,
         onDismiss = { toastData = null },
@@ -4204,95 +4931,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         )
     }
 
-    coverPickerAlbum?.let { targetAlbum ->
-        val albumChoices = photos.filter { it.dirPath == targetAlbum.path }
-        val albumBusy = targetAlbum.path !in completedAlbums &&
-            (activeAlbumPath == targetAlbum.path || loadingAlbum)
-        val hasCustomCover = targetAlbum.path in customCovers
-        AppAlertDialog(
-            onDismissRequest = { coverPickerAlbum = null },
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        "修改封面 · ${targetAlbum.name}",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (hasCustomCover) {
-                        Spacer(Modifier.width(8.dp))
-                        AppTextLink(
-                            text = "恢复默认",
-                            onClick = {
-                                clearAlbumCover(targetAlbum.path)
-                                coverPickerAlbum = null
-                            }
-                        )
-                    }
-                }
-            },
-            text = {
-                when {
-                    albumBusy && albumChoices.isEmpty() -> Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(160.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            color = appColors.primary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    albumChoices.isEmpty() -> Text(
-                        "该相册内暂无照片可设为封面",
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
-                        color = appColors.text3
-                    )
-                    else -> LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        items(albumChoices, key = { it.path }) { photo ->
-                            val isCurCover = targetAlbum.coverPath == photo.path
-                            MediaGridTile(
-                                path = photo.path,
-                                contentDescription = photo.name,
-                                thumbPx = ImageLoader.THUMB_PX,
-                                isVideo = photo.isVideo,
-                                durationMs = photo.durationMs,
-                                showTags = true,
-                                selectionMode = isCurCover,
-                                selected = isCurCover,
-                                onClick = {
-                                    setAlbumCover(targetAlbum.path, photo.path)
-                                    coverPickerAlbum = null
-                                }
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                AppButton(
-                    text = "关闭",
-                    onClick = { coverPickerAlbum = null },
-                    style = AppButtonStyle.Secondary,
-                    fillWidth = true
-                )
-            }
-        )
-    }
+    // coverPickerAlbum 已改为顶部抽屉（见上面 Box 内的 AnimatedVisibility）
 
     transferPending?.let { (itemsToTransfer, initialMode) ->
         var activeMode by remember(transferPending) { mutableStateOf(initialMode) }
@@ -4787,7 +5426,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             text = {
                 Column {
                     Text(
-                        "仅清除本应用写入的位置信息，原生位置不受影响。",
+                        "仅处理本应用写入的位置：无原生位置的照片将清空坐标，原有原生位置的照片将从备份还原为原生位置。",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
                         color = appColors.text2

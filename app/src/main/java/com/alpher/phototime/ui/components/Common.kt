@@ -554,7 +554,8 @@ fun AppDropdownMenuItem(
     enabled: Boolean = true,
     danger: Boolean = false,
     selected: Boolean = false,
-    leading: (@Composable () -> Unit)? = null
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null
 ) {
     val colors = AppColor.colors
     val interaction = remember { MutableInteractionSource() }
@@ -593,8 +594,13 @@ fun AppDropdownMenuItem(
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             color = fg,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = if (trailing != null) Modifier.weight(1f) else Modifier
         )
+        if (trailing != null) {
+            Spacer(Modifier.width(12.dp))
+            trailing()
+        }
     }
 }
 

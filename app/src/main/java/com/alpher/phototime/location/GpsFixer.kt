@@ -205,6 +205,48 @@ object GpsFixer {
             SingleResult(error == null, error, warning)
         }
 
+    /** 相册批量「清除位置」的单项结果：无原生位置则清空，原有原生位置则从备份还原 */
+    data class ClearOrRestoreResult(
+        val ok: Boolean,
+        val restored: Boolean = false,
+        val geo: GeoPoint? = null,
+        val altitudeText: String? = null,
+        val marker: String? = null,
+        val error: String? = null,
+        val warning: String? = null
+    )
+
+    /**
+     * 清除或还原本应用写入的位置：
+     * - 若备份里带有原生位置，直接从备份还原原生坐标/海拔/来源标记；
+     * - 否则（原图本来无位置），清除本应用写入的位置信息。
+     */
+    suspend fun clearOrRestoreOne(ctx: Context, path: String, isVideo: Boolean): ClearOrRestoreResult =
+        withContext(Dispatchers.IO) {
+            if (isVideo) {
+                return@withContext ClearOrRestoreResult(false, error = "视频里没有可清除的位置")
+            }
+            if (PtBackup.read(path)?.hasGps == true) {
+                val rr = restoreLocation(ctx, path, isVideo = false)
+                return@withContext ClearOrRestoreResult(
+                    ok = rr.ok,
+                    restored = rr.ok,
+                    geo = rr.geo,
+                    altitudeText = rr.altitudeText,
+                    marker = rr.marker,
+                    error = rr.error,
+                    warning = rr.warning
+                )
+            }
+            val cr = clearOne(ctx, path, isVideo = false)
+            ClearOrRestoreResult(
+                ok = cr.ok,
+                restored = false,
+                error = cr.error,
+                warning = cr.warning
+            )
+        }
+
     /** 还原原生位置的结果 */
     data class RestoreResult(
         val ok: Boolean,

@@ -802,11 +802,17 @@ fun MapStage(
     // 缩略图：逐张核对时是「目标照片 + 它参考的每一张」；选点页/拍摄位置页是「这一张」。
     // 目标照片自己的缩略图必须**总是**加载 —— 底栏那张是「我在看哪张照片」，跟有没有参考图无关。
     // 像素只要够 46dp 的针/底栏缩略图用，别按详情页的规格解。
-    val evidenceGeoKey = remember(evidence, pin, nearbyRefs, picking?.current) {
+    val evidenceGeoKey = remember(evidence, pin, nearbyRefs, picking?.current, picking?.auto) {
         buildString {
             append(pin?.wgs?.lat ?: "").append(',').append(pin?.wgs?.lon ?: "").append('|')
             append(picking?.current?.lat ?: "").append(',').append(picking?.current?.lon ?: "").append('|')
+            append(picking?.auto?.lat ?: "").append(',').append(picking?.auto?.lon ?: "").append('|')
             append(evidence?.inferred?.wgs?.lat ?: "").append(',').append(evidence?.inferred?.wgs?.lon ?: "").append('|')
+            evidence?.corridor?.let { c ->
+                append(c.from.lat).append(',').append(c.from.lon).append('>')
+                append(c.to.lat).append(',').append(c.to.lon)
+            }
+            append('|')
             evidence?.refs?.forEach { append(it.key).append('@').append(it.wgs.lat).append(',').append(it.wgs.lon).append(';') }
             append('|')
             evidence?.contextRefs?.forEach { append(it.key).append('@').append(it.wgs.lat).append(',').append(it.wgs.lon).append(';') }

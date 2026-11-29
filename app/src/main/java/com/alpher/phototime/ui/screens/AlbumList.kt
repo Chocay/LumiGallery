@@ -1,10 +1,8 @@
 package com.alpher.phototime.ui.screens
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,7 +57,6 @@ fun AlbumList(
     albums: List<AlbumEntry>,
     state: LazyGridState,
     onOpen: (AlbumEntry) -> Unit,
-    onLongPress: ((AlbumEntry) -> Unit)? = null,
     modifier: Modifier = Modifier,
     /** 手势条高度：列表要画到屏幕最底下，只靠内容留白躲开那条小白条 */
     bottomInset: Dp = 0.dp
@@ -80,30 +77,22 @@ fun AlbumList(
         items(albums, key = { it.key }) { album ->
             AlbumCard(
                 album = album,
-                onClick = { onOpen(album) },
-                onLongClick = if (!album.isAll && onLongPress != null) {
-                    { onLongPress(album) }
-                } else null
+                onClick = { onOpen(album) }
             )
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlbumCard(
     album: AlbumEntry,
-    onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null
+    onClick: () -> Unit
 ) {
     val colors = AppColor.colors
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(AppRadius.card))
-            .then(
-                if (onLongClick != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                else Modifier.clickable(onClick = onClick)
-            )
+            .clickable(onClick = onClick)
     ) {
         Box(
             modifier = Modifier

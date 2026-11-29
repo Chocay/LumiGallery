@@ -14,9 +14,17 @@ object AlbumStore {
     private const val PREF_NAME = "album_store_prefs"
     private const val KEY_COVERS = "custom_covers_json"
     private const val KEY_CREATED = "created_dirs"
+    private const val KEY_SAVE_AS_ON_MODIFY = "save_as_on_modify"
 
     private fun prefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+
+    fun isSaveAsOnModify(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(KEY_SAVE_AS_ON_MODIFY, false)
+
+    fun setSaveAsOnModify(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_SAVE_AS_ON_MODIFY, enabled).apply()
+    }
 
     fun loadCovers(ctx: Context): Map<String, String> {
         val raw = prefs(ctx).getString(KEY_COVERS, null).orEmpty()

@@ -139,12 +139,15 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.alpher.phototime.R
 import com.alpher.phototime.backup.PtBackup
 import com.alpher.phototime.file.FileOpen
+import com.alpher.phototime.file.MediaTransfer
 import com.alpher.phototime.file.formatDuration
 import com.alpher.phototime.location.GeoCoder
 import com.alpher.phototime.media.ImageLoader
+import com.alpher.phototime.media.MediaRefresh
 import com.alpher.phototime.media.MotionPhoto
 import com.alpher.phototime.media.PhotoComment
 import com.alpher.phototime.media.PhotoRotation
+import com.alpher.phototime.media.PhotoScanner
 import com.alpher.phototime.media.rememberImage
 import com.alpher.phototime.model.GeoPoint
 import com.alpher.phototime.model.ParamsFormat
@@ -237,7 +240,8 @@ fun PhotoViewer(
     onRefreshItem: (PhotoItem) -> Unit = {},
     onMoveToAlbum: ((PhotoItem) -> Unit)? = null,
     onCopyToAlbum: ((PhotoItem) -> Unit)? = null,
-    onSetAsAlbumCover: ((PhotoItem) -> Unit)? = null,
+    saveAsOnModify: Boolean = false,
+    onSavedAsCreated: (sourcePath: String, newItem: PhotoItem, notice: String) -> Unit = { _, _, _ -> },
     onMessage: (String) -> Unit,
     applying: Boolean
 ) {
@@ -669,20 +673,56 @@ fun PhotoViewer(
                                     AppDropdownMenuItem(
                                         text = "保存旋转（${shownRotation}°）",
                                         onClick = {
-                                            val targetPath = current.path
+                                            val targetItem = current
+                                            val targetPath = targetItem.path
                                             val targetDeg = shownRotation
                                             menuOpen = false
                                             scope.launch {
-                                                val res = PhotoRotation.saveOrientation(ctx, targetPath, targetDeg)
-                                                pendingRotation.remove(targetPath)
-                                                rotationEpoch++
-                                                onMessage(
-                                                    when (res) {
-                                                        PhotoRotation.SaveOutcome.SAVED_IN_EXIF -> "已将旋转方向写入照片文件"
-                                                        PhotoRotation.SaveOutcome.SAVED_LOCAL_ONLY -> "当前格式不支持写 EXIF，已仅在本应用内保存"
-                                                        PhotoRotation.SaveOutcome.NO_CHANGE -> "方向未变化"
+                                                val forked = if (saveAsOnModify) {
+                                                    withContext(Dispatchers.IO) {
+                                                        val clone = MediaTransfer.cloneForSaveAs(java.io.File(targetPath))
+                                                            ?: return@withContext null
+                                                        val res = PhotoRotation.saveOrientation(ctx, clone.absolutePath, targetDeg)
+                                                        if (res == PhotoRotation.SaveOutcome.NO_CHANGE) {
+                                                            runCatching { clone.delete() }
+                                                            res to null
+                                                        } else {
+                                                            MediaRefresh.forceScan(ctx.applicationContext, clone.absolutePath)
+                                                            ImageLoader.invalidate(clone.absolutePath)
+                                                            val fresh = PhotoScanner.scanFiles(
+                                                                ctx,
+                                                                listOf(clone to clone.extension.lowercase())
+                                                            ).firstOrNull() ?: targetItem.copy(file = clone)
+                                                            res to fresh
+                                                        }
                                                     }
-                                                )
+                                                } else null
+
+                                                if (saveAsOnModify) {
+                                                    if (forked == null) {
+                                                        onMessage("另存新文件失败")
+                                                        return@launch
+                                                    }
+                                                    val (res, fresh) = forked
+                                                    pendingRotation.remove(targetPath)
+                                                    rotationEpoch++
+                                                    if (fresh != null) {
+                                                        onSavedAsCreated(targetPath, fresh, "已另存为 ${fresh.name}")
+                                                    } else {
+                                                        onMessage("方向未变化")
+                                                    }
+                                                } else {
+                                                    val res = PhotoRotation.saveOrientation(ctx, targetPath, targetDeg)
+                                                    pendingRotation.remove(targetPath)
+                                                    rotationEpoch++
+                                                    onMessage(
+                                                        when (res) {
+                                                            PhotoRotation.SaveOutcome.SAVED_IN_EXIF -> "已将旋转方向写入照片文件"
+                                                            PhotoRotation.SaveOutcome.SAVED_LOCAL_ONLY -> "当前格式不支持写 EXIF，已仅在本应用内保存"
+                                                            PhotoRotation.SaveOutcome.NO_CHANGE -> "方向未变化"
+                                                        }
+                                                    )
+                                                }
                                             }
                                         }
                                     )
@@ -710,7 +750,7 @@ fun PhotoViewer(
                                         if (!r.ok) onMessage(r.message ?: "无法打开此文件")
                                     }
                                 )
-                                if (onMoveToAlbum != null || onCopyToAlbum != null || onSetAsAlbumCover != null) {
+                                if (onMoveToAlbum != null || onCopyToAlbum != null) {
                                     AppDropdownDivider()
                                     if (onMoveToAlbum != null) {
                                         AppDropdownMenuItem(
@@ -727,15 +767,6 @@ fun PhotoViewer(
                                             onClick = {
                                                 menuOpen = false
                                                 onCopyToAlbum(current)
-                                            }
-                                        )
-                                    }
-                                    if (onSetAsAlbumCover != null) {
-                                        AppDropdownMenuItem(
-                                            text = "设为相册封面",
-                                            onClick = {
-                                                menuOpen = false
-                                                onSetAsAlbumCover(current)
                                             }
                                         )
                                     }
@@ -931,18 +962,53 @@ fun PhotoViewer(
             onDismiss = { if (!commentSaving) commentEditorOpen = false },
             onSave = { next ->
                 if (commentSaving) return@CommentEditorDialog
-                val targetPath = current.path
+                val targetItem = current
+                val targetPath = targetItem.path
                 commentSaving = true
                 scope.launch {
-                    val res = PhotoComment.add(targetPath, next)
-                    commentSaving = false
-                    commentEditorOpen = false
-                    if (res.ok) {
-                        commentEpoch++
-                    } else if (res.status == PhotoComment.SaveStatus.NO_FILE_SPACE) {
-                        onMessage("图片内部无可用空间，无法写入评论")
-                    } else if (res.status == PhotoComment.SaveStatus.EMPTY_TEXT) {
-                        onMessage("评论内容不能为空")
+                    if (saveAsOnModify) {
+                        val forked = withContext(Dispatchers.IO) {
+                            val clone = MediaTransfer.cloneForSaveAs(java.io.File(targetPath))
+                                ?: return@withContext null
+                            val res = PhotoComment.add(clone.absolutePath, next)
+                            if (!res.ok) {
+                                runCatching { clone.delete() }
+                                res to null
+                            } else {
+                                MediaRefresh.forceScan(ctx.applicationContext, clone.absolutePath)
+                                val fresh = PhotoScanner.scanFiles(
+                                    ctx,
+                                    listOf(clone to clone.extension.lowercase())
+                                ).firstOrNull() ?: targetItem.copy(file = clone)
+                                res to fresh
+                            }
+                        }
+                        commentSaving = false
+                        commentEditorOpen = false
+                        if (forked == null) {
+                            onMessage("另存新文件失败")
+                            return@launch
+                        }
+                        val (res, fresh) = forked
+                        if (res.ok && fresh != null) {
+                            commentEpoch++
+                            onSavedAsCreated(targetPath, fresh, "已另存为 ${fresh.name}")
+                        } else if (res.status == PhotoComment.SaveStatus.NO_FILE_SPACE) {
+                            onMessage("图片内部无可用空间，无法写入评论")
+                        } else if (res.status == PhotoComment.SaveStatus.EMPTY_TEXT) {
+                            onMessage("评论内容不能为空")
+                        }
+                    } else {
+                        val res = PhotoComment.add(targetPath, next)
+                        commentSaving = false
+                        commentEditorOpen = false
+                        if (res.ok) {
+                            commentEpoch++
+                        } else if (res.status == PhotoComment.SaveStatus.NO_FILE_SPACE) {
+                            onMessage("图片内部无可用空间，无法写入评论")
+                        } else if (res.status == PhotoComment.SaveStatus.EMPTY_TEXT) {
+                            onMessage("评论内容不能为空")
+                        }
                     }
                 }
             }
@@ -978,16 +1044,49 @@ fun PhotoViewer(
                     enabled = !commentSaving,
                     onClick = {
                         if (commentSaving) return@AppButton
-                        val targetPath = current.path
+                        val targetItem = current
+                        val targetPath = targetItem.path
                         commentSaving = true
                         scope.launch {
-                            val res = PhotoComment.deleteAt(targetPath, idx)
-                            commentSaving = false
-                            deleteCommentIndex = null
-                            if (res.ok) {
-                                commentEpoch++
-                            } else if (res.status == PhotoComment.SaveStatus.NO_FILE_SPACE) {
-                                onMessage("图片内部无可用空间，无法修改评论")
+                            if (saveAsOnModify) {
+                                val forked = withContext(Dispatchers.IO) {
+                                    val clone = MediaTransfer.cloneForSaveAs(java.io.File(targetPath))
+                                        ?: return@withContext null
+                                    val res = PhotoComment.deleteAt(clone.absolutePath, idx)
+                                    if (!res.ok) {
+                                        runCatching { clone.delete() }
+                                        res to null
+                                    } else {
+                                        MediaRefresh.forceScan(ctx.applicationContext, clone.absolutePath)
+                                        val fresh = PhotoScanner.scanFiles(
+                                            ctx,
+                                            listOf(clone to clone.extension.lowercase())
+                                        ).firstOrNull() ?: targetItem.copy(file = clone)
+                                        res to fresh
+                                    }
+                                }
+                                commentSaving = false
+                                deleteCommentIndex = null
+                                if (forked == null) {
+                                    onMessage("另存新文件失败")
+                                    return@launch
+                                }
+                                val (res, fresh) = forked
+                                if (res.ok && fresh != null) {
+                                    commentEpoch++
+                                    onSavedAsCreated(targetPath, fresh, "已另存为 ${fresh.name}")
+                                } else if (res.status == PhotoComment.SaveStatus.NO_FILE_SPACE) {
+                                    onMessage("图片内部无可用空间，无法修改评论")
+                                }
+                            } else {
+                                val res = PhotoComment.deleteAt(targetPath, idx)
+                                commentSaving = false
+                                deleteCommentIndex = null
+                                if (res.ok) {
+                                    commentEpoch++
+                                } else if (res.status == PhotoComment.SaveStatus.NO_FILE_SPACE) {
+                                    onMessage("图片内部无可用空间，无法修改评论")
+                                }
                             }
                         }
                     },
@@ -2308,6 +2407,15 @@ private fun ParamGrid(rows: List<Pair<String, String>>) {
     }
 }
 
+private const val PRIMARY_STORAGE_PREFIX = "/storage/emulated/0"
+
+/** 详情页展示存储路径时隐藏固定的主存储前缀 `/storage/emulated/0` */
+internal fun displayStoragePath(path: String): String = when {
+    path == PRIMARY_STORAGE_PREFIX -> "/"
+    path.startsWith("$PRIMARY_STORAGE_PREFIX/") -> path.removePrefix(PRIMARY_STORAGE_PREFIX)
+    else -> path
+}
+
 /** 文件信息：格式/大小/分辨率/色彩空间 + 存储路径（13sp Monospace + 右侧 34dp 复制按钮） */
 @Composable
 private fun FileCard(item: PhotoItem, onCopyPath: () -> Unit) {
@@ -2340,7 +2448,7 @@ private fun FileCard(item: PhotoItem, onCopyPath: () -> Unit) {
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        item.path,
+                        displayStoragePath(item.path),
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
                         fontFamily = FontFamily.Monospace,

@@ -4,6 +4,7 @@ import com.alpher.phototime.media.PhotoScanner
 import com.alpher.phototime.model.AlbumEntry
 import com.alpher.phototime.model.PhotoItem
 import com.alpher.phototime.model.TimeSource
+import com.alpher.phototime.ui.viewer.displayStoragePath
 import java.io.File
 import java.nio.file.Files
 import java.time.LocalDateTime
@@ -129,5 +130,77 @@ class MediaTransferTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `nextSaveAsName appends _PTF1 and increments existing _PTFN suffix`() {
+        assertEquals(
+            "IMG_001_PTF1.jpg",
+            MediaTransfer.nextSaveAsName("IMG_001.jpg") { false }
+        )
+        assertEquals(
+            "IMG_001_PTF2.jpg",
+            MediaTransfer.nextSaveAsName("IMG_001_PTF1.jpg") { false }
+        )
+        assertEquals(
+            "IMG_001_PTF10.jpg",
+            MediaTransfer.nextSaveAsName("IMG_001_PTF9.jpg") { false }
+        )
+        assertEquals(
+            "IMG_001_PTF3.jpg",
+            MediaTransfer.nextSaveAsName("IMG_001.jpg") { it in setOf("IMG_001_PTF1.jpg", "IMG_001_PTF2.jpg") }
+        )
+        assertEquals(
+            "IMG_001_PTF4.jpg",
+            MediaTransfer.nextSaveAsName("IMG_001_PTF1.jpg") { it in setOf("IMG_001_PTF2.jpg", "IMG_001_PTF3.jpg") }
+        )
+        assertEquals(
+            "raw_file_PTF2",
+            MediaTransfer.nextSaveAsName("raw_file_PTF1") { false }
+        )
+    }
+
+    @Test
+    fun `cloneForSaveAs preserves mtime and increments _PTF suffix cleanly`() {
+        val dir = Files.createTempDirectory("save_as_clone_test").toFile()
+        try {
+            val fixedMtime = 1_740_123_456_000L
+            val orig = File(dir, "IMG_2026.jpg").apply {
+                writeText("original-payload")
+                setLastModified(fixedMtime)
+            }
+            val first = MediaTransfer.cloneForSaveAs(orig)
+            assertNotNull(first)
+            assertEquals("IMG_2026_PTF1.jpg", first!!.name)
+            assertEquals(fixedMtime, first.lastModified())
+            assertEquals("original-payload", first.readText())
+
+            val secondFromFirst = MediaTransfer.cloneForSaveAs(first)
+            assertNotNull(secondFromFirst)
+            assertEquals("IMG_2026_PTF2.jpg", secondFromFirst!!.name)
+            assertEquals(fixedMtime, secondFromFirst.lastModified())
+
+            val thirdFromOrig = MediaTransfer.cloneForSaveAs(orig)
+            assertNotNull(thirdFromOrig)
+            assertEquals("IMG_2026_PTF3.jpg", thirdFromOrig!!.name)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `displayStoragePath strips primary emulated storage prefix`() {
+        assertEquals(
+            "/DCIM/Camera/IMG_001.jpg",
+            displayStoragePath("/storage/emulated/0/DCIM/Camera/IMG_001.jpg")
+        )
+        assertEquals(
+            "/",
+            displayStoragePath("/storage/emulated/0")
+        )
+        assertEquals(
+            "/storage/1234-5678/Pictures/a.jpg",
+            displayStoragePath("/storage/1234-5678/Pictures/a.jpg")
+        )
     }
 }

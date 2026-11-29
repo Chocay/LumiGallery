@@ -807,8 +807,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var restoreLocPending by remember { mutableStateOf<PhotoItem?>(null) }
     // 「清空本相册全部推断位置」要清的那批；非 null = 确认框开着
     var clearAllPending by remember { mutableStateOf<List<PhotoItem>?>(null) }
-    /** 「清除本相册的位置」确认框里的两个勾选：推断默认勾，手动默认不勾 */
-    var clearPickInferred by remember { mutableStateOf(true) }
+    /** 「清除本相册的位置」确认框里的两个勾选：推断默认不勾，手动默认不勾 */
+    var clearPickInferred by remember { mutableStateOf(false) }
     var clearPickManual by remember { mutableStateOf(false) }
 
     // ---- 位置预览 ----
@@ -5162,7 +5162,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             },
             confirmButton = {
                 AppButton(
-                    text = "导出 (${selectedExportFields.size})",
+                    text = "导出",
                     enabled = selectedExportFields.isNotEmpty() && !exportingSamples,
                     onClick = {
                         exportFieldsDialogOpen = false
@@ -5426,7 +5426,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             text = {
                 Column {
                     Text(
-                        "仅处理本应用写入的位置：无原生位置的照片将清空坐标，原有原生位置的照片将从备份还原为原生位置。",
+                        "仅处理本应用写入的位置：无原生位置的照片将清空坐标，有原生位置但被手动覆盖的将从备份还原为原生位置。",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
                         color = appColors.text2

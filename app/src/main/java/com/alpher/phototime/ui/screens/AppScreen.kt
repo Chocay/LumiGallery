@@ -4667,6 +4667,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                     selectedPaths = selectedSet,
                                                                     state = gridState,
                                                                     actions = gridActions,
+                                                                    sortKey = sortKey,
                                                                     showYearTicks = sortKey.byMonth,
                                                                     // 非多选态不常驻底栏，仅在触发多选时为浮层底栏留出底部间距
                                                                     bottomInset = if (selectionMode) navBottom + BAR_SPACE else navBottom,

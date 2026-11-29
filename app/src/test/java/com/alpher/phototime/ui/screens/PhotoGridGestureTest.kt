@@ -1,5 +1,15 @@
 package com.alpher.phototime.ui.screens
 
+import com.alpher.phototime.ui.components.COL_TIERS
+import com.alpher.phototime.ui.components.computeDualLayerTransforms
+import com.alpher.phototime.ui.components.computeZeroBorderPivot
+import com.alpher.phototime.ui.components.estimateCellCenterX
+import com.alpher.phototime.ui.components.formatTierGroupHeaderTitle
+import com.alpher.phototime.ui.components.shouldSnapTierSwitch
+import com.alpher.phototime.ui.components.tierDecodePxFor
+import com.alpher.phototime.ui.components.tierGapFor
+import com.alpher.phototime.ui.components.tierHeaderHeightFor
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -121,5 +131,95 @@ class PhotoGridGestureTest {
         // Deselect sweep from "e" (idx 4) upward to "d" (idx 3) with selectTarget = false
         val deselect = computeDragSelectionRange(keys, forward, anchorIndex = 4, currentIndex = 3, selectTarget = false)
         assertEquals(setOf("a", "b", "c"), deselect)
+    }
+
+    @Test
+    fun `tier specs fixed at 5 8 16 with shared 256px bucket for 5 and 8 and 96px for 16`() {
+        assertEquals(listOf(5, 8, 16), COL_TIERS)
+        assertEquals(2.dp, tierGapFor(5))
+        assertEquals(1.5.dp, tierGapFor(8))
+        assertEquals(1.dp, tierGapFor(16))
+        assertEquals(40.dp, tierHeaderHeightFor(5))
+        assertEquals(40.dp, tierHeaderHeightFor(8))
+        assertEquals(30.dp, tierHeaderHeightFor(16))
+        assertEquals(256, tierDecodePxFor(5))
+        assertEquals(256, tierDecodePxFor(8))
+        assertEquals(96, tierDecodePxFor(16))
+    }
+
+    @Test
+    fun `semantic group headers hide item count and show day location only on 5 cols`() {
+        assertEquals("11月27日 · 重庆市，两江新区", formatTierGroupHeaderTitle("2026-11-27", "重庆市，两江新区", currentYear = 2026))
+        assertEquals("2025年12月31日 · 重庆市，江北区", formatTierGroupHeaderTitle("2025-12-31", "重庆市，江北区", currentYear = 2026))
+        assertEquals("11月27日", formatTierGroupHeaderTitle("2026-11-27", null, currentYear = 2026))
+        assertEquals("2026年11月", formatTierGroupHeaderTitle("2026-11", null, currentYear = 2026))
+        assertEquals("2026年", formatTierGroupHeaderTitle("2026", null, currentYear = 2026))
+    }
+
+    @Test
+    fun `dual layer transforms keep dense layer bottom at scale ge 1 and accelerate sparse fadeout`() {
+        // 5 -> 8 (zooming denser): bottom is 8 cols (1.6 -> 1.0), top is 5 cols (1.0 -> 0.625)
+        val tMidIn = computeDualLayerTransforms(curCols = 5, targetCols = 8, progress = 0.5f)
+        assertTrue(tMidIn.bottomIsTarget)
+        assertTrue(tMidIn.bottomScale >= 1f)
+        assertEquals(1.3f, tMidIn.bottomScale, 0.001f)
+        assertEquals(1f, tMidIn.bottomAlpha, 0.001f)
+        assertEquals(0.8125f, tMidIn.topScale, 0.001f)
+        assertEquals(0.425f, tMidIn.topAlpha, 0.001f)
+
+        // 16 -> 5 (tapping photo in 16 cols to zoom out): bottom is 16 cols (1.0 -> 3.2), top is 5 cols (0.3125 -> 1.0)
+        val tMidOut = computeDualLayerTransforms(curCols = 16, targetCols = 5, progress = 0.5f)
+        assertFalse(tMidOut.bottomIsTarget)
+        assertTrue(tMidOut.bottomScale >= 1f)
+        assertEquals(2.1f, tMidOut.bottomScale, 0.001f)
+        assertEquals(1f, tMidOut.bottomAlpha, 0.001f)
+        assertEquals(0.65625f, tMidOut.topScale, 0.01f)
+        assertEquals(0.5f, tMidOut.topAlpha, 0.001f)
+    }
+
+    @Test
+    fun `zero border pivot aligns anchor X between sparse and dense layers within viewport bounds`() {
+        val ratio = 1.6f
+        val sparseCx = 108f
+        val denseCx = 67.5f
+        val pivot = computeZeroBorderPivot(
+            anchorCenterX = sparseCx,
+            targetCenterX = denseCx,
+            anchorCenterY = 500f,
+            curCols = 5,
+            targetCols = 8,
+            viewportWidth = 1080f,
+            viewportHeight = 2000f,
+            minEdgePx = 72f
+        )
+        val ox = pivot.pivotFractionX * 1080f
+        // On dense layer scaled by `ratio` around `ox`, `ox + ratio * (denseCx - ox)` should equal `sparseCx`
+        val projectedDenseX = ox + ratio * (denseCx - ox)
+        assertEquals(sparseCx, projectedDenseX, 0.5f)
+
+        // Boundary clamp for oy (24dp minEdgePx)
+        val topPivot = computeZeroBorderPivot(
+            anchorCenterX = 540f,
+            targetCenterX = 540f,
+            anchorCenterY = 10f,
+            curCols = 5,
+            targetCols = 8,
+            viewportWidth = 1080f,
+            viewportHeight = 2000f,
+            minEdgePx = 72f
+        )
+        assertEquals(72f / 2000f, topPivot.pivotFractionY, 0.0001f)
+    }
+
+    @Test
+    fun `snap threshold accepts progress ge 0_35 or fast flick ge 0_18 and estimateCellCenterX maps columns`() {
+        assertFalse(shouldSnapTierSwitch(progress = 0.34f, velocityPerSec = 0.2f))
+        assertTrue(shouldSnapTierSwitch(progress = 0.35f, velocityPerSec = 0f))
+        assertTrue(shouldSnapTierSwitch(progress = 0.18f, velocityPerSec = 0.85f))
+        assertFalse(shouldSnapTierSwitch(progress = 0.17f, velocityPerSec = 2.0f))
+
+        // Row layout: [Header, C0, C1, C2, C3, C4] under 5 cols with width 1000, gap 0 -> C2 center = 500
+        val flags = listOf(true, false, false, false, false, false)
+        assertEquals(500f, estimateCellCenterX(flags, entryIndex = 3, columns = 5, viewportWidth = 1000f, gapPx = 0f), 0.1f)
     }
 }

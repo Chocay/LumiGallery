@@ -1,16 +1,16 @@
 package com.alpher.phototime.ui.screens
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateCentroid
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,7 +43,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,7 +58,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -71,18 +69,31 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.alpher.phototime.R
 import com.alpher.phototime.file.formatDuration
+import com.alpher.phototime.location.GeoCoder
 import com.alpher.phototime.media.ImageLoader
 import com.alpher.phototime.media.PhotoRotation
 import com.alpher.phototime.media.rememberImage
+import com.alpher.phototime.model.GeoPoint
 import com.alpher.phototime.model.PhotoItem
+import com.alpher.phototime.model.SortKey
+import com.alpher.phototime.model.groupModeOf
+import com.alpher.phototime.ui.components.DualLayerPinchHost
 import com.alpher.phototime.ui.components.GalleryFastScroller
+import com.alpher.phototime.ui.components.animateZoomToTier
 import com.alpher.phototime.ui.components.buildFastScrollYearAnchors
+import com.alpher.phototime.ui.components.estimateCellCenterX
+import com.alpher.phototime.ui.components.formatTierGroupHeaderTitle
+import com.alpher.phototime.ui.components.rememberDualLayerPinchController
 import com.alpher.phototime.ui.components.rememberPhotoFastScrollBubbleProvider
+import com.alpher.phototime.ui.components.tierDecodePxFor
+import com.alpher.phototime.ui.components.tierGapFor
+import com.alpher.phototime.ui.components.tierHeaderHeightFor
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppSize
 import com.alpher.phototime.ui.theme.AppText
@@ -168,6 +179,8 @@ fun PhotoGrid(
     /** 回调集合：实例恒定，网格不会因为它被重组（以前内联 lambda 每次都换实例） */
     actions: PhotoGridActions,
     modifier: Modifier = Modifier,
+    /** 排序规则，用于双指缩放预构建目标列数覆盖层时保持一致的年/月/日分组 */
+    sortKey: SortKey = SortKey.SHOT,
     /** 是否按时间顺序展示年份刻度（按名称/大小排序时关闭年份锚点） */
     showYearTicks: Boolean = true,
     /**
@@ -180,55 +193,34 @@ fun PhotoGrid(
     bottomInset: Dp = 0.dp
 ) {
     val density = LocalDensity.current
+    val ctx = LocalContext.current
     val columnsCb = rememberUpdatedState(actions.onColumns)
-    val columnsNow = rememberUpdatedState(columns)
     val selectedSetNow = rememberUpdatedState(selectedPaths.paths)
     val batchSelectCb = rememberUpdatedState(actions.onBatchSelect)
 
-    // 手势期间的连续缩放（由 BridgeScale + rubber-band 保持跨档跟手）
-    var pinchScale by remember { mutableFloatStateOf(1f) }
-    var gestureCols by remember { mutableIntStateOf(0) }
-    var gestureScale by remember { mutableFloatStateOf(1f) }
-    var lastAcc by remember { mutableFloatStateOf(1f) }
-    var steppedThisGesture by remember { mutableStateOf(false) }
-
-    // 捏合中点（0–1 屏幕坐标比例），缩放与底片对齐共同使用
-    var focusX by remember { mutableFloatStateOf(0.5f) }
-    var focusY by remember { mutableFloatStateOf(0.5f) }
-
-    var tierFading by remember { mutableStateOf(false) }
-    val fade = remember { Animatable(1f) }
-    var fadeReady by remember { mutableStateOf(false) }
-
-    // 换档前记录的锚点与底片参数，由 LaunchedEffect(columns) 在新网格滚动到位后再交叉淡入
-    var pendingAnchorPath by remember { mutableStateOf<String?>(null) }
-    var pendingAnchorPy by remember { mutableFloatStateOf(0f) }
-    var pendingSwitchScale by remember { mutableFloatStateOf(1f) }
-    var pendingSwitchFx by remember { mutableFloatStateOf(0.5f) }
-    var pendingSwitchFy by remember { mutableFloatStateOf(0.5f) }
-    var frozen by remember { mutableStateOf<FrozenSpec?>(null) }
-    var prevColumns by remember { mutableStateOf(columns) }
-    var prevGroups by remember { mutableStateOf(groups) }
     var gridWidth by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
-    val cellGap = gapFor(columns)
-    val gapPx = with(density) { cellGap.roundToPx() }
-    val headerPx = with(density) { HEADER_HEIGHT.toPx() }
-    val thumbPx = remember(gridWidth, columns, gapPx) {
-        val cell = if (gridWidth > 0)
-            ((gridWidth - gapPx * (columns - 1)) / columns).coerceAtLeast(1)
-        else ImageLoader.THUMB_PX
-        ImageLoader.bucketFor(cell)
-    }
+    val controller = rememberDualLayerPinchController()
+    val hasHeaders = remember(groups) { groups.items.any { it.first.isNotEmpty() } }
+    val allOrderedItems = remember(groups) { groups.items.flatMap { it.second } }
 
-    val entries = remember(groups) {
-        buildList {
-            groups.items.forEach { (key, list) ->
-                if (key.isNotEmpty()) add(GridEntry.Header(key, list.size))
-                list.forEach { p -> add(GridEntry.Cell(p)) }
+    val entries = remember(groups) { buildGridEntries(groups.items) }
+    val overlayEntriesCache = remember(groups, sortKey) { HashMap<Int, List<GridEntry>>(4) }
+    fun entriesForTier(targetCols: Int): List<GridEntry> {
+        if (targetCols == columns) return entries
+        return overlayEntriesCache.getOrPut(targetCols) {
+            if (!hasHeaders) entries
+            else {
+                val mode = groupModeOf(targetCols)
+                val grouped = LinkedHashMap<String, MutableList<PhotoItem>>()
+                for (p in allOrderedItems) {
+                    grouped.getOrPut(sortKey.groupOf(p, mode)) { ArrayList() }.add(p)
+                }
+                buildGridEntries(grouped.entries.map { it.key to it.value })
             }
         }
     }
+
     val orderedKeys = remember(entries) {
         entries.mapNotNull { (it as? GridEntry.Cell)?.item?.path }
     }
@@ -247,66 +239,10 @@ fun PhotoGrid(
         }
     }
 
-    LaunchedEffect(columns) {
-        if (!fadeReady) {
-            fadeReady = true
-            prevColumns = columns
-            prevGroups = groups
-            return@LaunchedEffect
-        }
-        val oldCols = prevColumns
-        val oldCell = cellWidthPx(oldCols, gridWidth, with(density) { gapFor(oldCols).roundToPx() })
-        val newCell = cellWidthPx(columns, gridWidth, gapPx)
-        val cellRatio = if (oldCell > 0f && newCell > 0f) newCell / oldCell else 1f
-        val switchScale = pendingSwitchScale
-        frozen = FrozenSpec(
-            columns = oldCols,
-            groups = prevGroups,
-            index = state.firstVisibleItemIndex,
-            offset = state.firstVisibleItemScrollOffset,
-            scale = switchScale,
-            cellRatio = cellRatio,
-            focusX = pendingSwitchFx,
-            focusY = pendingSwitchFy
-        )
-        tierFading = true
-        fade.snapTo(0f)
-        // 等新列数与新分组先完成一次组合/测量，再按 header+行高精确对齐锚点位置
-        withFrameNanos { }
-        val anchorPath = pendingAnchorPath
-        val anchorPy = pendingAnchorPy
-        pendingAnchorPath = null
-        val curEntries = entriesNow
-        if (anchorPath != null && newCell > 0f) {
-            val anchorIdx = curEntries.indexOfFirst { (it as? GridEntry.Cell)?.item?.path == anchorPath }
-            if (anchorIdx >= 0) {
-                val target = computeAnchorScrollTarget(
-                    isHeaderFlags = curEntries.map { it !is GridEntry.Cell },
-                    anchorIndex = anchorIdx,
-                    columns = columns,
-                    anchorCenterY = anchorPy,
-                    cellHeightPx = newCell,
-                    headerHeightPx = headerPx,
-                    gapPx = gapPx.toFloat()
-                )
-                state.scrollToItem(target.index, target.offsetPx)
-                val ahead = (target.index until (target.index + columns * 8).coerceAtMost(curEntries.size))
-                    .mapNotNull { (curEntries[it] as? GridEntry.Cell)?.item?.path }
-                if (ahead.isNotEmpty()) ImageLoader.prefetch(ahead, thumbPx)
-            }
-        }
-        withFrameNanos { }
-        fade.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
-        tierFading = false
-        frozen = null
-        prevColumns = columns
-        prevGroups = groups
-    }
-    LaunchedEffect(groups) {
-        if (!tierFading) prevGroups = groups
-    }
-    LaunchedEffect(state, thumbPx) {
-        if (entriesNow.isEmpty()) return@LaunchedEffect
+    // 5/8 列共用 256×256 解码桶，16 列使用 96×96；切档时无新位图重载、零闪白
+    val thumbPx = tierDecodePxFor(columns)
+    LaunchedEffect(state, thumbPx, entries) {
+        if (entries.isEmpty()) return@LaunchedEffect
         snapshotFlow {
             val info = state.layoutInfo
             val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
@@ -336,329 +272,193 @@ fun PhotoGrid(
             }
     }
 
-    /**
-     * 换一档并锁定底片与两指中点锚点，待新网格排版定位后再淡入，彻底消除闪动与跳行。
-     */
-    fun stepTo(target: Int, scaleAtSwitch: Float, fx: Float, fy: Float) {
-        val info = state.layoutInfo
-        val vw = info.viewportSize.width.toFloat()
-        val vh = info.viewportSize.height.toFloat()
-        val px = fx * vw
-        val py = fy * vh
-        val anchor = info.visibleItemsInfo.firstOrNull { i ->
-            i.key is String && px >= i.offset.x && px <= i.offset.x + i.size.width &&
-                py >= i.offset.y && py <= i.offset.y + i.size.height
-        } ?: info.visibleItemsInfo.firstOrNull { i ->
-            (i.key as? String)?.let { k -> orderedKeys.contains(k) } == true &&
-                py >= i.offset.y && py <= i.offset.y + i.size.height
-        }
-        pendingAnchorPath = anchor?.key as? String
-        pendingAnchorPy = if (vh > 0f) py else 0f
-        pendingSwitchScale = scaleAtSwitch
-        pendingSwitchFx = fx
-        pendingSwitchFy = fy
-        columnsCb.value?.invoke(target)
-    }
-
-    Box(Modifier.fillMaxSize()) {
-        // 底片在下（背景铺底防网格缝隙透色，并随新网格保持同比例/原点变换）
-        frozen?.let { spec ->
-            key(spec.columns, spec.groups) {
-                FrozenGrid(
-                    spec = spec,
-                    gridWidth = gridWidth,
-                    gapPx = gapPx,
-                    bottomInset = bottomInset,
-                    liveScale = pinchScale * spec.cellRatio,
-                    liveFocusX = focusX,
-                    liveFocusY = focusY
-                )
-            }
-        }
-
-        val bottomInsetPx = with(density) { bottomInset.toPx() }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(columns),
-            state = state,
-            modifier = modifier
-                .fillMaxSize()
-                .onSizeChanged { gridWidth = it.width }
-                .graphicsLayer {
-                    scaleX = pinchScale
-                    scaleY = pinchScale
-                    alpha = fade.value
-                    transformOrigin = TransformOrigin(focusX, focusY)
-                }
-                .then(
-                    if (actions.onColumns == null) Modifier
-                    else Modifier.pinchZoom(
-                        onZoom = { acc, fx, fy ->
-                            if (gestureCols <= 0) {
-                                gestureCols = columnsNow.value
-                                gestureScale = 1f
-                                lastAcc = 1f
-                                steppedThisGesture = false
-                            }
-                            if (focusX != fx) focusX = fx
-                            if (focusY != fy) focusY = fy
-                            val dz = if (lastAcc > 0f) acc / lastAcc else 1f
-                            lastAcc = acc
-
-                            val step = computePinchStep(
-                                currentCols = gestureCols,
-                                currentScale = gestureScale,
-                                dz = dz,
-                                steppedThisGesture = steppedThisGesture,
-                                gridWidth = gridWidth,
-                                gapPx = gapPx
-                            )
-                            if (step.switched) {
-                                val switchOldScale = (gestureScale * dz).coerceIn(0.35f, 3.0f)
-                                gestureCols = step.nextCols
-                                steppedThisGesture = true
-                                stepTo(step.nextCols, switchOldScale, fx, fy)
-                            }
-                            gestureScale = step.nextScale
-                            if (pinchScale != step.nextScale) pinchScale = step.nextScale
-                        },
-                        onEnd = { _ ->
-                            gestureCols = 0
-                            gestureScale = 1f
-                            lastAcc = 1f
-                            steppedThisGesture = false
-                            scope.launch {
-                                Animatable(pinchScale).animateTo(
-                                    targetValue = 1f,
-                                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
-                                ) { pinchScale = value }
-                            }
-                        }
-                    )
-                )
-                .then(
-                    if (actions.onBatchSelect == null) Modifier
-                    else Modifier.dragSelectGesture(
-                        state = state,
-                        orderedKeys = orderedKeys,
-                        selectedKeys = selectedSetNow.value,
-                        selectionMode = selectionMode,
-                        edgeScrollBottomInsetPx = bottomInsetPx,
-                        onSelectionChange = { next, enter ->
-                            batchSelectCb.value?.invoke(next, enter)
-                        }
-                    )
-                ),
-            contentPadding = PaddingValues(bottom = 12.dp + bottomInset),
-            horizontalArrangement = Arrangement.spacedBy(cellGap),
-            verticalArrangement = Arrangement.spacedBy(cellGap)
-        ) {
-            items(
-                items = entries,
-                key = { it.key },
-                span = { e -> if (e is GridEntry.Cell) GridItemSpan(1) else GridItemSpan(maxLineSpan) },
-                contentType = { it.type }
-            ) { e ->
-                when (e) {
-                    is GridEntry.Header -> GroupHeader(
-                        key = e.groupKey,
-                        count = e.count,
-                        scale = pinchScale,
-                        modifier = Modifier
-                    )
-
-                    is GridEntry.Cell -> {
-                        // 仅在 5/8 列且非换档交叉淡入期开启 item 位置变化动画，避免换列时残缺滑行
-                        val cellMod = if (columns >= TINY_COLUMNS || tierFading) Modifier
-                        else Modifier.animateItem(
-                            fadeInSpec = null,
-                            fadeOutSpec = null,
-                            placementSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
-                        )
-                        MediaGridTile(
-                            path = e.item.path,
-                            contentDescription = e.item.name,
-                            thumbPx = thumbPx,
-                            modifier = cellMod,
-                            isVideo = e.item.isVideo,
-                            durationMs = e.item.durationMs,
-                            isMotionPhoto = e.item.isMotionPhoto,
-                            hasGps = e.item.hasGps,
-                            showTags = columns < MAX_COLUMNS,
-                            selectionMode = selectionMode,
-                            selected = e.item.path in selectedPaths,
-                            onClick = {
-                                when {
-                                    selectionMode -> actions.onToggle(e.item)
-                                    columns >= TINY_COLUMNS -> {
-                                        val info = state.layoutInfo
-                                        val itemInfo = info.visibleItemsInfo.firstOrNull { it.key == e.key }
-                                        val py = if (itemInfo != null) {
-                                            itemInfo.offset.y + itemInfo.size.height * 0.5f
-                                        } else {
-                                            info.viewportSize.height * 0.5f
-                                        }
-                                        val fx = if (info.viewportSize.width > 0 && itemInfo != null) {
-                                            ((itemInfo.offset.x + itemInfo.size.width * 0.5f) / info.viewportSize.width).coerceIn(0f, 1f)
-                                        } else 0.5f
-                                        val fy = if (info.viewportSize.height > 0) {
-                                            (py / info.viewportSize.height).coerceIn(0f, 1f)
-                                        } else 0.5f
-                                        stepTo(sparserOf(columns), 1f, fx, fy)
-                                    }
-                                    else -> actions.onOpen(e.item)
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        if (!tierFading && entries.isNotEmpty()) {
-            GalleryFastScroller(
-                gridState = state,
-                totalItemCount = entries.size,
-                yearAnchors = yearAnchors,
-                bubbleInfoProvider = bubbleProvider,
-                showYearTicks = showYearTicks && yearAnchors.isNotEmpty(),
-                modifier = Modifier.padding(bottom = bottomInset)
-            )
-        }
-    }
-}
-
-/**
- * 换档瞬间的「旧布局底片」。
- *
- * 与上层新网格保持同一比例（[liveScale]）与缩放原点（[liveFocusX], [liveFocusY]），
- * 确保即使手指还在持续捏合，底层旧图与上层新图也严格同速同步，绝不重影错位。
- */
-private class FrozenSpec(
-    val columns: Int,
-    val groups: PhotoGroups,
-    val index: Int,
-    val offset: Int,
-    val scale: Float,
-    val cellRatio: Float,
-    val focusX: Float,
-    val focusY: Float
-)
-
-@Composable
-private fun FrozenGrid(
-    spec: FrozenSpec,
-    gridWidth: Int,
-    gapPx: Int,
-    bottomInset: Dp,
-    liveScale: Float,
-    liveFocusX: Float,
-    liveFocusY: Float
-) {
-    val cellPx = cellWidthPx(spec.columns, gridWidth, gapPx).toInt().coerceAtLeast(1)
-    val thumbPx = ImageLoader.bucketFor(cellPx)
-    val st = remember(spec) { LazyGridState(spec.index, spec.offset) }
-    val gap = gapFor(spec.columns)
-    val ctx = LocalContext.current
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(spec.columns),
-        state = st,
-        userScrollEnabled = false,
-        modifier = Modifier
+    val bottomInsetPx = with(density) { bottomInset.toPx() }
+    DualLayerPinchHost(
+        controller = controller,
+        columns = columns,
+        primaryState = state,
+        primaryEntries = entries,
+        entryKeyOf = { it.key },
+        isHeaderOf = { it is GridEntry.Header },
+        overlayEntriesForCols = ::entriesForTier,
+        onColumnsChanged = { nextCols -> columnsCb.value?.invoke(nextCols) },
+        onZoomingChanged = {},
+        modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .graphicsLayer {
-                scaleX = liveScale
-                scaleY = liveScale
-                transformOrigin = TransformOrigin(liveFocusX, liveFocusY)
-            },
-        contentPadding = PaddingValues(bottom = 12.dp + bottomInset),
-        horizontalArrangement = Arrangement.spacedBy(gap),
-        verticalArrangement = Arrangement.spacedBy(gap)
-    ) {
-        spec.groups.items.forEach { (key, list) ->
-            if (key.isNotEmpty()) {
-                item(
-                    key = "h:$key",
-                    span = { GridItemSpan(maxLineSpan) },
-                    contentType = "h"
-                ) {
-                    GroupHeaderRow(
-                        title = groupTitle(key),
-                        count = list.size,
-                        scale = liveScale
-                    )
-                }
+            .onSizeChanged { gridWidth = it.width },
+        pinchEnabled = actions.onColumns != null,
+        renderGrid = { cols, gridState, layerEntries, layerModifier, isOverlay ->
+            val layerGap = tierGapFor(cols)
+            val layerThumbPx = tierDecodePxFor(cols)
+            val isCompactYearTier = cols >= TINY_COLUMNS
+            val gridMod = if (isOverlay || actions.onBatchSelect == null) {
+                layerModifier
+            } else {
+                layerModifier.dragSelectGesture(
+                    state = gridState,
+                    orderedKeys = orderedKeys,
+                    selectedKeys = selectedSetNow.value,
+                    selectionMode = selectionMode,
+                    edgeScrollBottomInsetPx = bottomInsetPx,
+                    onSelectionChange = { next, enter ->
+                        batchSelectCb.value?.invoke(next, enter)
+                    }
+                )
             }
-            items(list, key = { "c:${it.path}" }, contentType = { "c" }) { p ->
-                val bmp = rememberImage(p.path, thumbPx)
-                val imgVer = ImageLoader.versionOf(p.path)
-                val rotation = remember(p.path, imgVer) { PhotoRotation.of(ctx, p.path) }
-                Box(
-                    Modifier
-                        .aspectRatio(1f)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { rotationZ = rotation.toFloat() }
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(cols),
+                state = gridState,
+                userScrollEnabled = !isOverlay && controller.session == null,
+                modifier = gridMod,
+                contentPadding = PaddingValues(bottom = 12.dp + bottomInset),
+                horizontalArrangement = Arrangement.spacedBy(layerGap),
+                verticalArrangement = Arrangement.spacedBy(layerGap)
+            ) {
+                items(
+                    items = layerEntries,
+                    key = { it.key },
+                    span = { e -> if (e is GridEntry.Cell) GridItemSpan(1) else GridItemSpan(maxLineSpan) },
+                    contentType = { it.type }
+                ) { e ->
+                    when (e) {
+                        is GridEntry.Header -> GroupHeader(
+                            key = e.groupKey,
+                            firstGeo = e.firstGeo,
+                            cols = cols
                         )
+
+                        is GridEntry.Cell -> {
+                            if (isCompactYearTier && !selectionMode) {
+                                // 16 列年份色彩瀑布：极简叶子节点，点击任意色块平滑缩放回 5 列
+                                val bmp = rememberImage(e.item.path, layerThumbPx)
+                                val imgVer = ImageLoader.versionOf(e.item.path)
+                                val rotation = remember(e.item.path, imgVer) { PhotoRotation.of(ctx, e.item.path) }
+                                Box(
+                                    modifier = Modifier
+                                        .aspectRatio(1f)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .then(
+                                            if (isOverlay || actions.onColumns == null) Modifier
+                                            else Modifier.clickable {
+                                                val info = gridState.layoutInfo
+                                                val vw = info.viewportSize.width.toFloat().coerceAtLeast(1f)
+                                                val vh = info.viewportSize.height.toFloat().coerceAtLeast(1f)
+                                                val itemInfo = info.visibleItemsInfo.firstOrNull { it.key == e.key }
+                                                val cx = if (itemInfo != null) {
+                                                    itemInfo.offset.x + itemInfo.size.width * 0.5f
+                                                } else vw * 0.5f
+                                                val cy = if (itemInfo != null) {
+                                                    itemInfo.offset.y + itemInfo.size.height * 0.5f
+                                                } else vh * 0.5f
+                                                val targetEntries = entriesForTier(MIN_COLUMNS)
+                                                val targetIdx = targetEntries.indexOfFirst {
+                                                    it is GridEntry.Cell && it.key == e.key
+                                                }
+                                                val targetCx = if (targetIdx >= 0 && gridWidth > 0) {
+                                                    estimateCellCenterX(
+                                                        isHeaderFlags = targetEntries.map { it is GridEntry.Header },
+                                                        entryIndex = targetIdx,
+                                                        columns = MIN_COLUMNS,
+                                                        viewportWidth = gridWidth.toFloat(),
+                                                        gapPx = with(density) { tierGapFor(MIN_COLUMNS).toPx() }
+                                                    )
+                                                } else vw * 0.5f
+                                                controller.animateZoomToTier(
+                                                    curCols = cols,
+                                                    targetCols = MIN_COLUMNS,
+                                                    anchorKey = e.key,
+                                                    anchorCenterX = cx,
+                                                    anchorCenterY = cy,
+                                                    targetCenterX = targetCx,
+                                                    scope = scope,
+                                                    onColumnsChanged = { nextCols -> columnsCb.value?.invoke(nextCols) },
+                                                    onZoomingChanged = {}
+                                                )
+                                            }
+                                        )
+                                ) {
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp,
+                                            contentDescription = e.item.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer { rotationZ = rotation.toFloat() }
+                                        )
+                                    }
+                                }
+                            } else {
+                                val cellMod = if (isCompactYearTier || isOverlay ||
+                                    controller.session != null || controller.pendingCommit != null
+                                ) {
+                                    Modifier
+                                } else {
+                                    Modifier.animateItem(
+                                        fadeInSpec = null,
+                                        fadeOutSpec = null,
+                                        placementSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                                    )
+                                }
+                                MediaGridTile(
+                                    path = e.item.path,
+                                    contentDescription = e.item.name,
+                                    thumbPx = layerThumbPx,
+                                    modifier = cellMod,
+                                    isVideo = e.item.isVideo,
+                                    durationMs = e.item.durationMs,
+                                    isMotionPhoto = e.item.isMotionPhoto,
+                                    hasGps = e.item.hasGps,
+                                    showTags = cols < MAX_COLUMNS,
+                                    selectionMode = selectionMode,
+                                    selected = e.item.path in selectedPaths,
+                                    onClick = {
+                                        if (!isOverlay) {
+                                            if (selectionMode) actions.onToggle(e.item)
+                                            else actions.onOpen(e.item)
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
+        },
+        foregroundOverlay = { isZooming ->
+            AnimatedVisibility(
+                visible = !isZooming && entries.isNotEmpty(),
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(100))
+            ) {
+                GalleryFastScroller(
+                    gridState = state,
+                    totalItemCount = entries.size,
+                    yearAnchors = yearAnchors,
+                    bubbleInfoProvider = bubbleProvider,
+                    showYearTicks = showYearTicks && yearAnchors.isNotEmpty(),
+                    modifier = Modifier.padding(bottom = bottomInset)
+                )
+            }
+        }
+    )
+}
+
+private fun buildGridEntries(groupedItems: List<Pair<String, List<PhotoItem>>>): List<GridEntry> =
+    buildList {
+        groupedItems.forEach { (key, list) ->
+            if (key.isNotEmpty()) {
+                val firstGeo = list.firstNotNullOfOrNull { item ->
+                    val lat = item.params.lat
+                    val lon = item.params.lon
+                    if (lat != null && lon != null) GeoPoint(lat, lon).takeIf { it.isValid } else null
+                }
+                add(GridEntry.Header(key, list.size, firstGeo))
+            }
+            list.forEach { p -> add(GridEntry.Cell(p)) }
         }
     }
-}
-
-/**
- * 双指缩放：连续跟随手指，松手才提交。
- *
- * 只在**两指及以上**时介入：单指拖拽原样放给列表滚动。
- * 事件在 Initial 阶段消费 —— 否则 LazyGrid 的滚动会先吃掉第二根手指，
- * 捏合就变成「一边滚一边缩」。
- *
- * [onZoom] 每帧回传累计倍数：画布跟着手指连续缩放，**一次手势最多换一档**
- * （换过之后剩下的距离只做视觉缩放），抬手时 [onEnd] 把残余缩放收回 1。
- * 这样"捏一次 = 动一档"，不会一按快就把 5 列直接甩到 16 列。
- */
-private fun Modifier.pinchZoom(
-    onZoom: (acc: Float, focusX: Float, focusY: Float) -> Unit,
-    onEnd: (acc: Float) -> Unit
-): Modifier = pointerInput(Unit) {
-    var acc = 1f
-    awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        var multi = false
-        do {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            if (event.changes.size >= 2) {
-                multi = true
-                val z = event.calculateZoom()
-                if (z.isFinite() && z > 0f) acc = (acc * z).coerceIn(0.2f, 5f)
-                val c = event.calculateCentroid(useCurrent = true)
-                val fx = if (size.width > 0) (c.x / size.width).coerceIn(0f, 1f) else 0.5f
-                val fy = if (size.height > 0) (c.y / size.height).coerceIn(0f, 1f) else 0.5f
-                onZoom(acc, fx, fy)
-                event.changes.forEach { it.consume() }
-            }
-        } while (event.changes.any { it.pressed })
-        if (multi) onEnd(acc)
-        acc = 1f
-    }
-}
-
-/**
- * 格子之间的缝：列数越多、每格越小，缝也得跟着收，否则 16 列时全是缝隙看不到图。
- * 换列判断用的是同一个像素值。
- */
-private fun gapFor(columns: Int) = when {
-    columns >= MAX_COLUMNS -> 0.5.dp
-    else -> 1.dp
-}
 
 /**
  * 列数只有这三档：5 → 8 → 16。
@@ -1057,7 +857,11 @@ private sealed class GridEntry {
     abstract val key: String
     abstract val type: String
 
-    data class Header(val groupKey: String, val count: Int) : GridEntry() {
+    data class Header(
+        val groupKey: String,
+        val count: Int,
+        val firstGeo: GeoPoint? = null
+    ) : GridEntry() {
         override val key get() = "header-$groupKey"
         override val type get() = "header"
     }
@@ -1068,76 +872,50 @@ private sealed class GridEntry {
     }
 }
 
-private val HEADER_HEIGHT = 40.dp
-
 @Composable
 private fun GroupHeader(
     key: String,
-    count: Int,
-    scale: Float,
+    firstGeo: GeoPoint?,
+    cols: Int,
     modifier: Modifier = Modifier
 ) {
+    val ctx = LocalContext.current
+    val cachedLoc = remember(key, firstGeo, cols) {
+        if (cols < MAX_COLUMNS && firstGeo != null) GeoCoder.peek(ctx, firstGeo) else null
+    }
+    var resolvedLoc by remember(key, firstGeo, cols) { mutableStateOf(cachedLoc) }
+    LaunchedEffect(key, firstGeo, cols) {
+        if (cols < MAX_COLUMNS && firstGeo != null && resolvedLoc == null) {
+            resolvedLoc = GeoCoder.resolve(ctx, firstGeo)
+        }
+    }
+    val title = remember(key, resolvedLoc, cols) {
+        formatTierGroupHeaderTitle(key, if (cols < MAX_COLUMNS) resolvedLoc else null)
+    }
+    val headerHeight = tierHeaderHeightFor(cols)
+    val isYearHeader = cols >= TINY_COLUMNS
+    val isMonthHeader = cols in MAX_COLUMNS until TINY_COLUMNS
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(HEADER_HEIGHT),
+            .height(headerHeight)
+            .padding(
+                start = AppSize.pageMargin,
+                end = AppSize.pageMargin,
+                bottom = if (isYearHeader) 4.dp else 6.dp
+            ),
         contentAlignment = Alignment.BottomStart
     ) {
-        GroupHeaderRow(title = groupTitle(key), count = count, scale = scale)
-    }
-}
-
-@Composable
-private fun GroupHeaderRow(
-    title: String,
-    count: Int,
-    scale: Float
-) {
-    val safe = if (scale <= 0.01f) 1f else scale
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(HEADER_HEIGHT)
-            .graphicsLayer {
-                scaleX = 1f / safe
-                scaleY = 1f / safe
-                transformOrigin = TransformOrigin(0f, 0.5f)
-            }
-            .padding(start = AppSize.pageMargin, end = AppSize.pageMargin, bottom = 6.dp),
-        verticalAlignment = Alignment.Bottom
-    ) {
         Text(
-            title,
-            fontSize = AppText.Primary,
-            lineHeight = AppText.PrimaryLine,
-            fontWeight = FontWeight.Medium,
-            color = AppColor.colors.text1
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            "$count 张",
-            style = AppTnum.secondary,
-            color = AppColor.colors.text3
+            text = title,
+            fontSize = if (isYearHeader) 17.sp else if (isMonthHeader) 14.sp else AppText.Primary,
+            lineHeight = if (isYearHeader) 22.sp else AppText.PrimaryLine,
+            fontWeight = if (isYearHeader) FontWeight.SemiBold else FontWeight.Medium,
+            color = AppColor.colors.text1,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
-}
-
-private fun groupTitle(key: String): String {
-    if (key == "未知时间") return key
-    val parts = key.split("-")
-    // 年 / 月 / 日三种粒度
-    if (parts.size == 1) return parts[0].toIntOrNull()?.let { "${it}年" } ?: key
-    if (parts.size == 3) {
-        val y = parts[0].toIntOrNull() ?: return key
-        val m = parts[1].toIntOrNull() ?: return key
-        val d = parts[2].toIntOrNull() ?: return key
-        // 今年的日期省掉年份：翻相册绝大多数时候就在今年，写上年份只是重复噪声
-        return if (y == java.time.LocalDate.now().year) "${m}月${d}日" else "${y}年${m}月${d}日"
-    }
-    if (parts.size != 2) return key
-    val y = parts[0].toIntOrNull() ?: return key
-    val m = parts[1].toIntOrNull() ?: return key
-    return "${y}年${m}月"
 }
 
 @Composable

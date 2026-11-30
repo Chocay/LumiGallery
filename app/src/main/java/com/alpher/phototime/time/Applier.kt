@@ -134,7 +134,14 @@ object Applier {
                     }
                 }
                 if (step.targetMtime != null) {
-                    val r = FileTimeSetter.set(f, step.targetMtime.toEpochMillis())
+                    val targetMs = step.targetMtime.toEpochMillis()
+                    if (step.updateTaken && targetMs / 1000L == originalMtime / 1000L) {
+                        if (f.lastModified() / 1000L == originalMtime / 1000L) {
+                            FileTimeSetter.set(f, originalMtime + 2_000L)
+                        }
+                        MediaRefresh.forceScan(appCtx, item.path)
+                    }
+                    val r = FileTimeSetter.set(f, targetMs)
                     if (!r.ok) warns.add("文件修改时间未能修改")
                 } else if (step.restoreMtime) {
                     // Android 11+ ModernMediaScanner 若发现 mtime 与文件大小均未变会直接跳过 EXIF 重扫；

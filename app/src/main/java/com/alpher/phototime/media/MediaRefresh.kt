@@ -124,31 +124,46 @@ object MediaRefresh {
                 return@repeat
             }
 
-            val cv = ContentValues()
-            if (takenMillis != null) cv.put(MediaStore.MediaColumns.DATE_TAKEN, takenMillis)
-            if (modifiedMillis != null) cv.put(MediaStore.MediaColumns.DATE_MODIFIED, modifiedMillis / 1000L)
+            // DATE_TAKEN 与 DATE_MODIFIED 必须分开更新：Android 11+ MediaProvider 视 DATE_MODIFIED
+            // 为只读系统列，同批携带会导致整次 update() 失败并连带吞掉 DATE_TAKEN 更新。
+            if (takenMillis != null) {
+                val cvTaken = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DATE_TAKEN, takenMillis)
+                }
+                runCatching { ctx.contentResolver.update(uri, cvTaken, null, null) }
+            }
 
-            val rows = runCatching { ctx.contentResolver.update(uri, cv, null, null) }.getOrDefault(0)
             stored = storedOf(ctx, path, video)
+            val takenOkNow = takenMillis == null || nearMillis(stored?.dateTaken, takenMillis, TAKEN_SLACK_MS)
+            val modOkNow = modifiedMillis == null || nearSeconds(stored?.dateModified, modifiedMillis / 1000L)
+            if (takenOkNow && modOkNow) return Outcome(takenOkNow, modOkNow, stored)
 
-            val takenOk = takenMillis == null || nearMillis(stored?.dateTaken, takenMillis, TAKEN_SLACK_MS)
-            val modOk = modifiedMillis == null ||
-                nearSeconds(stored?.dateModified, modifiedMillis / 1000L)
-            if (takenOk && modOk) return Outcome(takenOk, modOk, stored)
-
-            Log.w(
-                TAG,
-                "update mismatch for $path (rows=$rows, want taken=$takenMillis mod=${modifiedMillis?.div(1000)}, " +
-                    "got taken=${stored?.dateTaken} mod=${stored?.dateModified})"
-            )
             if (attempt == 0) {
-                // 第 2 轮：让系统扫描器按文件当前内容重算这两列，然后再覆盖一次
+                // 让系统扫描器按当前文件 mtime 与 EXIF 重新入库
                 scanBlocking(ctx, path)
+                stored = storedOf(ctx, path, video)
+                val modAfterScan = modifiedMillis == null ||
+                    nearSeconds(stored?.dateModified, modifiedMillis / 1000L)
+                if (!modAfterScan && modifiedMillis != null) {
+                    // 仅在扫描器仍未同步且目标 ROM 允许时，单独兜底尝试写入 DATE_MODIFIED
+                    val cvMod = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DATE_MODIFIED, modifiedMillis / 1000L)
+                    }
+                    runCatching { ctx.contentResolver.update(uri, cvMod, null, null) }
+                }
             }
         }
 
+        stored = storedOf(ctx, path, video) ?: stored
         val takenOk = takenMillis == null || nearMillis(stored?.dateTaken, takenMillis, TAKEN_SLACK_MS)
         val modOk = modifiedMillis == null || nearSeconds(stored?.dateModified, modifiedMillis / 1000L)
+        if (!takenOk || !modOk) {
+            Log.w(
+                TAG,
+                "refresh mismatch for $path (want taken=$takenMillis mod=${modifiedMillis?.div(1000)}, " +
+                    "got taken=${stored?.dateTaken} mod=${stored?.dateModified})"
+            )
+        }
         return Outcome(takenOk, modOk, stored)
     }
 
@@ -257,19 +272,22 @@ object MediaRefresh {
     fun rescan(ctx: Context, path: String): Uri? = scanBlocking(ctx, path)
 
     /**
-     * 安全清理旧路径残留的 MediaStore 行（仅当旧路径已物理消失、库中仍以旧路径登记、
-     * 且其 URI 与新路径当前行不同时才按 `_data = stalePath` 精准删除，防止 FUSE 自动改址后误删新文件）。
+     * 安全通知媒体库清理已消失旧路径的残留记录：
+     * 通过 `MediaScannerConnection.scanFile` 对已删除的 [stalePath] 触发对账，
+     * 绝不调用 `ContentResolver.delete(...)`，彻底杜绝 FUSE 复用 URI 时误删移动/改名后的新文件。
      */
-    @Suppress("DEPRECATION")
-    fun removeStalePath(ctx: Context, stalePath: String, activePath: String, video: Boolean) {
+    fun removeStalePath(ctx: Context, stalePath: String, activePath: String, @Suppress("UNUSED_PARAMETER") video: Boolean) {
         if (stalePath == activePath || File(stalePath).exists()) return
-        val activeUri = findByPath(ctx, activePath, video)
-        val staleUri = findByPath(ctx, stalePath, video)
-        if (staleUri != null && staleUri != activeUri) {
-            val sel = "${MediaStore.MediaColumns.DATA} = ?"
-            runCatching { ctx.contentResolver.delete(staleUri, sel, arrayOf(stalePath)) }
-                .onFailure { Log.w(TAG, "stale media row kept: $staleUri", it) }
+        val latch = CountDownLatch(1)
+        runCatching {
+            MediaScannerConnection.scanFile(ctx.applicationContext, arrayOf(stalePath), null) { _, _ ->
+                latch.countDown()
+            }
+        }.onFailure {
+            Log.w(TAG, "stale path scan cleanup failed: $stalePath", it)
+            latch.countDown()
         }
+        runCatching { latch.await(SCAN_WAIT_MS, TimeUnit.MILLISECONDS) }
     }
 
     @Suppress("DEPRECATION")

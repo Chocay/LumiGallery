@@ -2409,11 +2409,12 @@ private fun ParamGrid(rows: List<Pair<String, String>>) {
 
 private const val PRIMARY_STORAGE_PREFIX = "/storage/emulated/0"
 
-/** 详情页展示存储路径时隐藏固定的主存储前缀 `/storage/emulated/0` */
+/** 详情页展示存储路径时隐藏固定的主存储前缀 `/storage/emulated/0` 并去掉开头的 `/` */
 internal fun displayStoragePath(path: String): String = when {
-    path == PRIMARY_STORAGE_PREFIX -> "/"
-    path.startsWith("$PRIMARY_STORAGE_PREFIX/") -> path.removePrefix(PRIMARY_STORAGE_PREFIX)
-    else -> path
+    path == PRIMARY_STORAGE_PREFIX -> ""
+    path.startsWith("$PRIMARY_STORAGE_PREFIX/") ->
+        path.removePrefix("$PRIMARY_STORAGE_PREFIX/").trimStart('/')
+    else -> path.trimStart('/')
 }
 
 /** 文件信息：格式/大小/分辨率/色彩空间 + 存储路径（13sp Monospace + 右侧 34dp 复制按钮） */

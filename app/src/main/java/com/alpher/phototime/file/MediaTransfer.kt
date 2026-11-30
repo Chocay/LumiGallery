@@ -194,10 +194,6 @@ object MediaTransfer {
         }
         val dst = File(targetDir, uniqueName)
 
-        val oldUri = if (ctx != null && mode == Mode.MOVE) {
-            runCatching { MediaRefresh.findUri(ctx, src.absolutePath, item.isVideo) }.getOrNull()
-        } else null
-
         val err = when (mode) {
             Mode.COPY -> copyWithMtime(src, dst, origMtime)
             Mode.MOVE -> moveWithMtime(src, dst, origMtime)
@@ -205,14 +201,13 @@ object MediaTransfer {
         if (err != null) {
             return EntryResult(item.path, null, origMtime, err)
         }
+        if (!dst.isFile) {
+            return EntryResult(item.path, null, origMtime, "目标文件不存在：${dst.name}")
+        }
 
         taken.add(dst.name.lowercase())
         val finalMtime = dst.lastModified().takeIf { it > 0L } ?: origMtime
         if (ctx != null) {
-            if (mode == Mode.MOVE && oldUri != null && !src.exists()) {
-                runCatching { ctx.contentResolver.delete(oldUri, null, null) }
-                    .onFailure { Log.w(TAG, "stale media row kept: $oldUri", it) }
-            }
             runCatching {
                 MediaRefresh.refresh(
                     ctx = ctx,
@@ -222,6 +217,12 @@ object MediaTransfer {
                     video = item.isVideo
                 )
             }.onFailure { Log.w(TAG, "media refresh failed for ${dst.absolutePath}", it) }
+            if (mode == Mode.MOVE && !src.exists()) {
+                MediaRefresh.removeStalePath(ctx, src.absolutePath, dst.absolutePath, item.isVideo)
+            }
+        }
+        if (!dst.isFile) {
+            return EntryResult(item.path, null, origMtime, "移动后目标文件丢失：${dst.name}")
         }
         return EntryResult(item.path, dst.absolutePath, finalMtime)
     }

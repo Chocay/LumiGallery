@@ -189,17 +189,17 @@ class MediaTransferTest {
     }
 
     @Test
-    fun `displayStoragePath strips primary emulated storage prefix`() {
+    fun `displayStoragePath strips primary emulated storage prefix and leading slash`() {
         assertEquals(
-            "/DCIM/Camera/IMG_001.jpg",
+            "DCIM/Camera/IMG_001.jpg",
             displayStoragePath("/storage/emulated/0/DCIM/Camera/IMG_001.jpg")
         )
         assertEquals(
-            "/",
+            "",
             displayStoragePath("/storage/emulated/0")
         )
         assertEquals(
-            "/storage/1234-5678/Pictures/a.jpg",
+            "storage/1234-5678/Pictures/a.jpg",
             displayStoragePath("/storage/1234-5678/Pictures/a.jpg")
         )
     }

@@ -128,11 +128,10 @@ object MediaRenamer {
                 return "改名失败（目录不可写或文件名不被支持）"
             }
 
-            // 让扫描器按新路径建一行；旧行删掉，否则相册里会留一张空图
+            // 让扫描器按新路径建一行；若旧路径仍有残留幽灵行再精准删掉，防止 FUSE 自动改址后误删新文件
             MediaRefresh.rescan(ctx, to.absolutePath)
             if (row != null) {
-                runCatching { ctx.contentResolver.delete(row, null, null) }
-                    .onFailure { Log.w(TAG, "stale media row kept: $row", it) }
+                MediaRefresh.removeStalePath(ctx, from.absolutePath, to.absolutePath, video)
             }
             return if (to.exists()) null else "改名后找不到文件"
         }

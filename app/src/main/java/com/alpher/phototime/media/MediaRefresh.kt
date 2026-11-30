@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import android.util.Log
 import com.alpher.phototime.model.Geo
 import com.alpher.phototime.model.GeoPoint
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -254,6 +255,22 @@ object MediaRefresh {
 
     /** 给重命名用：同步扫一次，拿到新路径那一行（最多等 3 秒） */
     fun rescan(ctx: Context, path: String): Uri? = scanBlocking(ctx, path)
+
+    /**
+     * 安全清理旧路径残留的 MediaStore 行（仅当旧路径已物理消失、库中仍以旧路径登记、
+     * 且其 URI 与新路径当前行不同时才按 `_data = stalePath` 精准删除，防止 FUSE 自动改址后误删新文件）。
+     */
+    @Suppress("DEPRECATION")
+    fun removeStalePath(ctx: Context, stalePath: String, activePath: String, video: Boolean) {
+        if (stalePath == activePath || File(stalePath).exists()) return
+        val activeUri = findByPath(ctx, activePath, video)
+        val staleUri = findByPath(ctx, stalePath, video)
+        if (staleUri != null && staleUri != activeUri) {
+            val sel = "${MediaStore.MediaColumns.DATA} = ?"
+            runCatching { ctx.contentResolver.delete(staleUri, sel, arrayOf(stalePath)) }
+                .onFailure { Log.w(TAG, "stale media row kept: $staleUri", it) }
+        }
+    }
 
     @Suppress("DEPRECATION")
     private fun findByPath(ctx: Context, path: String, video: Boolean): Uri? {        val col = collection(video)

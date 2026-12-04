@@ -15,16 +15,77 @@ object AlbumStore {
     private const val KEY_COVERS = "custom_covers_json"
     private const val KEY_CREATED = "created_dirs"
     private const val KEY_SAVE_AS_ON_MODIFY = "save_as_on_modify"
+    private const val KEY_SAVE_AS_ALBUMS = "save_as_on_modify_albums"
     private const val KEY_HIDDEN = "hidden_albums"
+    private const val KEY_ALBUM_ORDER = "custom_album_order_json"
+    private const val ALL_ALBUM_KEY = "@all"
 
     private fun prefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
-    fun isSaveAsOnModify(ctx: Context): Boolean =
-        prefs(ctx).getBoolean(KEY_SAVE_AS_ON_MODIFY, false)
+    fun loadSaveAsAlbums(ctx: Context): Set<String> =
+        prefs(ctx).getStringSet(KEY_SAVE_AS_ALBUMS, emptySet())?.toHashSet() ?: emptySet()
 
-    fun setSaveAsOnModify(ctx: Context, enabled: Boolean) {
-        prefs(ctx).edit().putBoolean(KEY_SAVE_AS_ON_MODIFY, enabled).apply()
+    fun setSaveAsForAlbum(ctx: Context, albumKey: String, enabled: Boolean): Set<String> {
+        val next = loadSaveAsAlbums(ctx).toMutableSet()
+        if (enabled) next.add(albumKey) else next.remove(albumKey)
+        prefs(ctx).edit().putStringSet(KEY_SAVE_AS_ALBUMS, next).apply()
+        return next
+    }
+
+    /**
+     * 判断对某张照片执行修改时是否启用「修改即另保存」：
+     * - 当处于具体相册内时，按当前相册是否开启为准；
+     * - 当处于「全部照片」(@all) 视图时，只要「全部照片」本身或照片所在目录开启即生效。
+     */
+    fun shouldSaveAsFor(
+        photoDirPath: String,
+        currentAlbumKey: String?,
+        saveAsAlbums: Set<String>,
+    ): Boolean {
+        if (saveAsAlbums.isEmpty()) return false
+        if (currentAlbumKey == ALL_ALBUM_KEY) {
+            return ALL_ALBUM_KEY in saveAsAlbums || photoDirPath in saveAsAlbums
+        }
+        if (!currentAlbumKey.isNullOrEmpty() && currentAlbumKey in saveAsAlbums) return true
+        return photoDirPath in saveAsAlbums
+    }
+
+    fun loadAlbumOrder(ctx: Context): List<String> {
+        val raw = prefs(ctx).getString(KEY_ALBUM_ORDER, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val k = arr.optString(i)
+                    if (k.isNotBlank()) add(k)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveAlbumOrder(ctx: Context, orderedKeys: List<String>) {
+        val arr = org.json.JSONArray()
+        orderedKeys.forEach { arr.put(it) }
+        prefs(ctx).edit().putString(KEY_ALBUM_ORDER, arr.toString()).apply()
+    }
+
+    /** 按用户保存的相册排序顺序重排列表；未记录的新相册按原默认顺序追加在末尾。 */
+    fun applyAlbumOrder(
+        albums: List<AlbumEntry>,
+        savedOrder: List<String>,
+    ): List<AlbumEntry> {
+        if (savedOrder.isEmpty() || albums.size <= 1) return albums
+        val rank = HashMap<String, Int>(savedOrder.size * 2)
+        savedOrder.forEachIndexed { idx, key -> rank.putIfAbsent(key, idx) }
+        val known = ArrayList<AlbumEntry>(albums.size)
+        val unknown = ArrayList<AlbumEntry>()
+        for (a in albums) {
+            if (a.key in rank) known.add(a) else unknown.add(a)
+        }
+        known.sortBy { rank.getValue(it.key) }
+        return known + unknown
     }
 
     fun loadCovers(ctx: Context): Map<String, String> {

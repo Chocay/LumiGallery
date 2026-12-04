@@ -2,6 +2,7 @@ package com.alpher.phototime.model
 
 import com.alpher.phototime.file.AlbumStore
 import com.alpher.phototime.media.PhotoScanner
+import com.alpher.phototime.ui.screens.moveAlbumListItem
 import java.io.File
 import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
@@ -181,5 +182,32 @@ class AlbumTest {
             hiddenPaths = setOf(scr.path)
         )
         assertEquals(listOf(cam, all), visible)
+    }
+
+    @Test
+    fun apply_album_order_respects_saved_keys_and_appends_new_albums() {
+        val cam = album("Camera", count = 10)
+        val scr = album("Screenshots", count = 5)
+        val wx = album("WeChat", count = 8)
+        val all = AlbumEntry.all(root, 23)
+        val reordered = AlbumStore.applyAlbumOrder(
+            albums = listOf(cam, scr, wx, all),
+            savedOrder = listOf(wx.key, all.key, cam.key)
+        )
+        assertEquals(listOf(wx, all, cam, scr), reordered)
+        assertEquals(listOf("b", "c", "a"), moveAlbumListItem(listOf("a", "b", "c"), 0, 2))
+    }
+
+    @Test
+    fun should_save_as_for_is_isolated_per_album() {
+        val cam = album("Camera")
+        val scr = album("Screenshots")
+        val enabled = setOf(cam.path)
+        assertEquals(true, AlbumStore.shouldSaveAsFor(cam.path, cam.key, enabled))
+        assertEquals(false, AlbumStore.shouldSaveAsFor(scr.path, scr.key, enabled))
+        // 处于「全部照片」视图时，仅对已开启另保存的目录生效
+        val all = AlbumEntry.all(root, 1)
+        assertEquals(true, AlbumStore.shouldSaveAsFor(cam.path, all.key, enabled))
+        assertEquals(false, AlbumStore.shouldSaveAsFor(scr.path, all.key, enabled))
     }
 }

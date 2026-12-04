@@ -241,6 +241,7 @@ fun PhotoViewer(
     onMoveToAlbum: ((PhotoItem) -> Unit)? = null,
     onCopyToAlbum: ((PhotoItem) -> Unit)? = null,
     saveAsOnModify: Boolean = false,
+    isSaveAsForItem: (PhotoItem) -> Boolean = { saveAsOnModify },
     onSavedAsCreated: (sourcePath: String, newItem: PhotoItem, notice: String) -> Unit = { _, _, _ -> },
     onMessage: (String) -> Unit,
     applying: Boolean
@@ -678,7 +679,8 @@ fun PhotoViewer(
                                             val targetDeg = shownRotation
                                             menuOpen = false
                                             scope.launch {
-                                                val forked = if (saveAsOnModify) {
+                                                val itemSaveAs = isSaveAsForItem(targetItem)
+                                                val forked = if (itemSaveAs) {
                                                     withContext(Dispatchers.IO) {
                                                         val clone = MediaTransfer.cloneForSaveAs(java.io.File(targetPath))
                                                             ?: return@withContext null
@@ -698,7 +700,7 @@ fun PhotoViewer(
                                                     }
                                                 } else null
 
-                                                if (saveAsOnModify) {
+                                                if (itemSaveAs) {
                                                     if (forked == null) {
                                                         onMessage("另存新文件失败")
                                                         return@launch
@@ -966,7 +968,7 @@ fun PhotoViewer(
                 val targetPath = targetItem.path
                 commentSaving = true
                 scope.launch {
-                    if (saveAsOnModify) {
+                    if (isSaveAsForItem(targetItem)) {
                         val forked = withContext(Dispatchers.IO) {
                             val clone = MediaTransfer.cloneForSaveAs(java.io.File(targetPath))
                                 ?: return@withContext null
@@ -1048,7 +1050,7 @@ fun PhotoViewer(
                         val targetPath = targetItem.path
                         commentSaving = true
                         scope.launch {
-                            if (saveAsOnModify) {
+                            if (isSaveAsForItem(targetItem)) {
                                 val forked = withContext(Dispatchers.IO) {
                                     val clone = MediaTransfer.cloneForSaveAs(java.io.File(targetPath))
                                         ?: return@withContext null

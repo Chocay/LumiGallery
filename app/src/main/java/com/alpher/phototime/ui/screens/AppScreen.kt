@@ -755,8 +755,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     // ---- 相册封面 / 创建相册 / 移动与复制 / 修改即另保存 ----
     var customCovers by remember { mutableStateOf(AlbumStore.loadCovers(ctx)) }
+    var customAlbumOrder by remember { mutableStateOf(AlbumStore.loadAlbumOrder(ctx)) }
     var createdAlbumDirs by remember { mutableStateOf(AlbumStore.loadCreatedAlbums(ctx)) }
-    var saveAsOnModify by remember { mutableStateOf(AlbumStore.isSaveAsOnModify(ctx)) }
+    var saveAsAlbums by remember { mutableStateOf(AlbumStore.loadSaveAsAlbums(ctx)) }
     var coverPickerAlbum by remember { mutableStateOf<AlbumEntry?>(null) }
     var lastCoverPickerAlbum by remember { mutableStateOf<AlbumEntry?>(null) }
     coverPickerAlbum?.let { lastCoverPickerAlbum = it }
@@ -1091,6 +1092,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      */
     val outerAlbumPhotos: List<PhotoItem> = albumPhotos
 
+    fun isSaveAs(item: PhotoItem): Boolean =
+        AlbumStore.shouldSaveAsFor(item.dirPath, currentAlbum?.key, saveAsAlbums)
+
     // ---------------------------------------------------------------- 位置补全
 
     /**
@@ -1385,7 +1389,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         gpsWorking = true
         // 单张不显示进度框（progressTotal = 0 是它的开关）
         progressTotal = 0
-        val saveAs = saveAsOnModify
+        val saveAs = isSaveAs(item)
         val idxSnapshot = photos.indexOfFirst { it.path == item.path }
         val prevItem = if (idxSnapshot >= 0) photos[idxSnapshot] else null
         // 非「另保存」模式下乐观刷新内存项与地图状态，使返回「位置修改」或上层地图时零延迟同步
@@ -1503,7 +1507,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             message = "视频不支持写 GPS 位置"
             return
         }
-        val saveAs = saveAsOnModify
+        val allSaveAs = list.all { isSaveAs(it) }
         gpsWorking = true
         progressTitle = "正在设置同一位置"
         progressDone = 0
@@ -1512,7 +1516,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             var ok = 0
             var firstError: String? = null
             for ((i, item) in list.withIndex()) {
-                if (saveAs) {
+                val itemSaveAs = isSaveAs(item)
+                if (itemSaveAs) {
                     val created = withContext(Dispatchers.IO) {
                         val clone = MediaTransfer.cloneForSaveAs(item.file)
                             ?: return@withContext (GpsFixer.SingleResult(false, "另存新文件失败", null) to null)
@@ -1578,7 +1583,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             refreshGpsPlan()
             saveCache()
             message = when {
-                ok == list.size && saveAs -> "已为 $ok 张另存并设置相同位置"
+                ok == list.size && allSaveAs -> "已为 $ok 张另存并设置相同位置"
                 ok == list.size -> "已为 $ok 张设置相同位置"
                 ok == 0 -> "写入失败：${firstError ?: "未知原因"}"
                 else -> "已设置 $ok / ${list.size} 张，其余失败"
@@ -1609,7 +1614,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             toast("所选项暂无可用的各自对应位置")
             return
         }
-        val saveAs = saveAsOnModify
+        val allSaveAs = targets.all { (item, _, _) -> isSaveAs(item) }
         val skipped = candidates.size - targets.size
         gpsWorking = true
         progressTitle = "正在设置各自对应位置"
@@ -1620,7 +1625,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             var firstError: String? = null
             for ((i, entry) in targets.withIndex()) {
                 val (item, geo, marker) = entry
-                if (saveAs) {
+                if (isSaveAs(item)) {
                     val created = withContext(Dispatchers.IO) {
                         val clone = MediaTransfer.cloneForSaveAs(item.file)
                             ?: return@withContext (GpsFixer.SingleResult(false, "另存新文件失败", null) to null)
@@ -1685,7 +1690,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             saveCache()
             message = when {
                 ok == targets.size && skipped == 0 ->
-                    if (saveAs) "已为 $ok 张另存并设置各自对应位置" else "已为 $ok 张设置各自对应位置"
+                    if (allSaveAs) "已为 $ok 张另存并设置各自对应位置" else "已为 $ok 张设置各自对应位置"
                 ok == targets.size -> "已为 $ok 张设置各自对应位置（$skipped 张无对应位置已跳过）"
                 ok == 0 -> "写入失败：${firstError ?: "未知原因"}"
                 else -> "已设置 $ok / ${targets.size} 张，其余失败"
@@ -1710,7 +1715,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             return
         }
         if (gpsWorking) return
-        val saveAs = saveAsOnModify
+        val saveAs = isSaveAs(item)
         gpsWorking = true
         scope.launch {
             if (saveAs) {
@@ -1802,7 +1807,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             return
         }
         if (gpsWorking || applying) return
-        val saveAs = saveAsOnModify
+        val saveAs = isSaveAs(item)
         gpsWorking = true
         scope.launch {
             if (saveAs) {
@@ -1890,7 +1895,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      */
     fun runClearPositions(items: List<PhotoItem>) {
         if (gpsWorking || items.isEmpty()) return
-        val saveAs = saveAsOnModify
         // 先关确认框：否则它和进度框会叠在一起
         clearAllPending = null
         gpsWorking = true
@@ -1905,7 +1909,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             val saveAsCreations = ArrayList<Pair<PhotoItem, PhotoItem>>()
             withContext(Dispatchers.IO) {
                 items.forEachIndexed { i, item ->
-                    if (saveAs) {
+                    if (isSaveAs(item)) {
                         val clone = MediaTransfer.cloneForSaveAs(item.file)
                         if (clone == null) {
                             fail++
@@ -1962,11 +1966,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 }
             }
             if (clearedCount + restoredCount > 0) {
-                if (saveAs) {
+                if (saveAsCreations.isNotEmpty()) {
                     saveAsCreations.forEach { (origItem, newItem) ->
                         registerSavedAsItem(origItem.path, newItem, switchViewer = false)
                     }
-                } else {
+                }
+                if (inPlaceUpdates.isNotEmpty()) {
                     val byPath = inPlaceUpdates.associate { it.first.path to it.second }
                     for (i in photos.indices) {
                         val p = photos[i]
@@ -3213,18 +3218,21 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             toast(if (pairs.isEmpty()) "时间没有变化" else "已经是目标值，无需写入")
             return
         }
-        val saveAs = saveAsOnModify
+        val saveAsPairs = actionable.filter { (p, _) -> isSaveAs(p) }
+        val inPlacePairs = actionable.filter { (p, _) -> !isSaveAs(p) }
         applying = true
         progressDone = 0
         // 单张照片写得极快，不弹进度框避免一闪而过
         progressTotal = if (actionable.size > 1) actionable.size else 0
         scope.launch {
-            if (saveAs) {
-                val clonePairs = ArrayList<Pair<PhotoItem, TargetTimes>>(actionable.size)
-                val cloneOriginals = HashMap<String, PhotoItem>(actionable.size)
+            val allResults = ArrayList<Applier.ItemResult>(actionable.size)
+            val createdItems = ArrayList<Pair<PhotoItem, PhotoItem>>(saveAsPairs.size)
+            if (saveAsPairs.isNotEmpty()) {
+                val clonePairs = ArrayList<Pair<PhotoItem, TargetTimes>>(saveAsPairs.size)
+                val cloneOriginals = HashMap<String, PhotoItem>(saveAsPairs.size)
                 val failedClones = ArrayList<Applier.ItemResult>()
                 withContext(Dispatchers.IO) {
-                    actionable.forEach { (origItem, targetTimes) ->
+                    saveAsPairs.forEach { (origItem, targetTimes) ->
                         val cloneFile = MediaTransfer.cloneForSaveAs(origItem.file)
                         if (cloneFile == null) {
                             failedClones.add(
@@ -3236,19 +3244,17 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         }
                     }
                 }
-                val r = if (clonePairs.isNotEmpty()) {
-                    Applier.apply(ctx, clonePairs, false, null) { done, total ->
-                        if (total > 1) {
-                            mainHandler.post { progressDone = done; progressTotal = total }
+                val rSaveAs = if (clonePairs.isNotEmpty()) {
+                    Applier.apply(ctx, clonePairs, false, null) { done, _ ->
+                        if (actionable.size > 1) {
+                            mainHandler.post { progressDone = done; progressTotal = actionable.size }
                         }
                     }
                 } else {
                     Applier.Outcome(0, failedClones.size, failedClones)
                 }
-
-                val createdItems = ArrayList<Pair<PhotoItem, PhotoItem>>(r.results.size)
                 withContext(Dispatchers.IO) {
-                    r.results.forEach { res ->
+                    rSaveAs.results.forEach { res ->
                         val origItem = cloneOriginals[res.path] ?: return@forEach
                         val f = File(res.path)
                         if (!res.ok || res.unchanged) {
@@ -3268,47 +3274,22 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                         }
                     }
                 }
-                for (i in photos.indices) {
-                    if (photos[i].path in submittedPaths && !photos[i].plan.isEmpty) {
-                        photos[i] = photos[i].copy(plan = TimePlan.AUTO)
-                    }
-                }
-                createdItems.forEach { (origItem, newItem) ->
-                    registerSavedAsItem(origItem.path, newItem, switchViewer = (currentRoute == AppRoute.VIEWER))
-                }
-                applying = false
-                val mergedResults = failedClones + r.results
-                val mergedOutcome = Applier.Outcome(
-                    ok = mergedResults.count { it.ok },
-                    fail = mergedResults.count { !it.ok },
-                    results = mergedResults
-                )
-                if (createdItems.isNotEmpty()) {
-                    refreshGpsPlan()
-                    backupEpoch++
-                }
-                saveCache()
-                if (mergedOutcome.fail == 0 && mergedOutcome.warnCount == 0) {
-                    toast(
-                        when {
-                            createdItems.isEmpty() -> "已经是目标值，无需写入"
-                            createdItems.size == 1 -> "已另存为 ${createdItems.first().second.name}"
-                            else -> "已另存并写入 ${createdItems.size} 项"
-                        }
-                    )
-                } else {
-                    outcome = mergedOutcome
-                }
-                return@launch
+                allResults.addAll(failedClones)
+                allResults.addAll(rSaveAs.results)
             }
 
-            val r = Applier.apply(ctx, actionable, false, null) { done, total ->
-                if (total > 1) {
-                    mainHandler.post { progressDone = done; progressTotal = total }
+            if (inPlacePairs.isNotEmpty()) {
+                val baseDone = saveAsPairs.size
+                val rInPlace = Applier.apply(ctx, inPlacePairs, false, null) { done, _ ->
+                    if (actionable.size > 1) {
+                        mainHandler.post { progressDone = baseDone + done; progressTotal = actionable.size }
+                    }
                 }
+                allResults.addAll(rInPlace.results)
             }
+
             // 用**回读值**更新，不能用计划值；同时清除本次临时提交的 manual plan，避免后续复用残留计划
-            val okByPath = r.results.filter { it.ok }.associateBy { it.path }
+            val okByPath = allResults.filter { it.ok }.associateBy { it.path }
             for (i in photos.indices) {
                 val p = photos[i]
                 if (p.path !in submittedPaths && p.path !in okByPath) continue
@@ -3323,27 +3304,37 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     p.copy(plan = TimePlan.AUTO)
                 }
             }
+            createdItems.forEach { (origItem, newItem) ->
+                registerSavedAsItem(origItem.path, newItem, switchViewer = (currentRoute == AppRoute.VIEWER))
+            }
             applying = false
             saveCache()
-            if (r.results.any { it.ok && !it.unchanged }) {
+            val touched = allResults.any { it.ok && !it.unchanged } || createdItems.isNotEmpty()
+            if (touched) {
                 backupEpoch++
                 refreshGpsPlan()
             }
+            val mergedOutcome = Applier.Outcome(
+                ok = allResults.count { it.ok },
+                fail = allResults.count { !it.ok },
+                results = allResults
+            )
             // 全成功只 toast：让用户为了「知道了」再点一下，纯粹是打断。
             // 有失败或警告才弹窗 —— 那类信息 toast 显示不下，也不能一闪而过。
-            if (r.fail == 0 && r.warnCount == 0) {
+            if (mergedOutcome.fail == 0 && mergedOutcome.warnCount == 0) {
                 toast(
                     when {
-                        // 全部本来就已经是目标值：这是「无需写入」，不是一次写入成果
-                        r.ok > 0 && r.unchangedCount == r.ok -> "已经是目标值，无需写入"
-                        // 不报具体时间：写在哪个字段、相册跟不跟得上都是另一回事，
-                        // 把时间喷在 toast 里反而让人以为「只改了这一个」
-                        r.ok == 1 -> "时间已写入"
-                        else -> "已写入 ${r.ok} 项"
+                        createdItems.isNotEmpty() && inPlacePairs.isEmpty() -> when {
+                            createdItems.size == 1 -> "已另存为 ${createdItems.first().second.name}"
+                            else -> "已另存并写入 ${createdItems.size} 项"
+                        }
+                        mergedOutcome.ok > 0 && mergedOutcome.unchangedCount == mergedOutcome.ok -> "已经是目标值，无需写入"
+                        mergedOutcome.ok == 1 -> "时间已写入"
+                        else -> "已写入 ${mergedOutcome.ok} 项"
                     }
                 )
             } else {
-                outcome = r
+                outcome = mergedOutcome
             }
         }
     }
@@ -4082,7 +4073,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             onCopyToAlbum = { item ->
                                 transferPending = listOf(item) to MediaTransfer.Mode.COPY
                             },
-                            saveAsOnModify = saveAsOnModify,
+                            isSaveAsForItem = { item -> isSaveAs(item) },
                             onSavedAsCreated = { sourcePath, newItem, notice ->
                                 registerSavedAsItem(sourcePath, newItem, switchViewer = true)
                                 backupEpoch++
@@ -4455,11 +4446,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                 openCoverPicker(album)
                                                             }
                                                         )
+                                                        val albumSaveAs = album.key in saveAsAlbums
                                                         AppDropdownMenuItem(
                                                             text = "修改即另保存",
-                                                            selected = saveAsOnModify,
+                                                            selected = albumSaveAs,
                                                             trailing = {
-                                                                val trackColor = if (saveAsOnModify) appColors.primary else appColors.line
+                                                                val trackColor = if (albumSaveAs) appColors.primary else appColors.line
                                                                 Box(
                                                                     modifier = Modifier
                                                                         .size(width = 34.dp, height = 20.dp)
@@ -4470,18 +4462,20 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                     Box(
                                                                         modifier = Modifier
                                                                             .size(16.dp)
-                                                                            .align(if (saveAsOnModify) Alignment.CenterEnd else Alignment.CenterStart)
+                                                                            .align(if (albumSaveAs) Alignment.CenterEnd else Alignment.CenterStart)
                                                                             .clip(CircleShape)
                                                                             .background(Color.White)
                                                                     )
                                                                 }
                                                             },
                                                             onClick = {
-                                                                val next = !saveAsOnModify
-                                                                saveAsOnModify = next
-                                                                AlbumStore.setSaveAsOnModify(ctx, next)
+                                                                val next = !albumSaveAs
+                                                                saveAsAlbums = AlbumStore.setSaveAsForAlbum(ctx, album.key, next)
                                                                 albumMoreMenuOpen = false
-                                                                toast(if (next) "已开启「修改即另保存」" else "已关闭「修改即另保存」")
+                                                                toast(
+                                                                    if (next) "已为「${album.name}」开启「修改即另保存」"
+                                                                    else "已为「${album.name}」关闭「修改即另保存」"
+                                                                )
                                                             }
                                                         )
                                                     }
@@ -4563,6 +4557,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                 val total = remember(visibleAlbums) {
                                                     visibleAlbums.sumOf { it.photoCount }
                                                 }
+                                                val orderedHomeAlbums = remember(visibleAlbums, total, customAlbumOrder, rootPath) {
+                                                    AlbumStore.applyAlbumOrder(
+                                                        visibleAlbums + AlbumEntry.all(File(rootPath.trim()), total),
+                                                        customAlbumOrder
+                                                    )
+                                                }
                                                 when {
                                                     // 扫到相册就直接摆出来，边扫边补；不再用「正在建立索引」挡界面
                                                     visibleAlbums.isNotEmpty() -> AppPullToRefreshBox(
@@ -4576,9 +4576,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         modifier = Modifier.fillMaxSize()
                                                     ) {
                                                         AlbumList(
-                                                            albums = visibleAlbums + AlbumEntry.all(File(rootPath.trim()), total),
+                                                            albums = orderedHomeAlbums,
                                                             state = albumListState,
                                                             onOpen = { openAlbum(it) },
+                                                            onReorder = { keys ->
+                                                                customAlbumOrder = keys
+                                                                AlbumStore.saveAlbumOrder(ctx, keys)
+                                                            },
                                                             // 列表一直画到手势条后面，只把最后一行让开那一条
                                                             bottomInset = navBottom
                                                         )

@@ -1,5 +1,10 @@
 package com.alpher.phototime.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -49,6 +55,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.alpher.phototime.media.ImageLoader
@@ -61,6 +68,7 @@ import com.alpher.phototime.ui.theme.AppSize
 import com.alpher.phototime.ui.theme.AppText
 import com.alpher.phototime.ui.theme.AppTnum
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * 相册列表：一个文件夹一个格子，跟小米相册的「相册」页一个意思。
@@ -78,12 +86,18 @@ internal fun <T> moveAlbumListItem(items: List<T>, fromIndex: Int, toIndex: Int)
     return out
 }
 
-private fun findHitAlbumItem(visible: List<LazyGridItemInfo>, pos: Offset): LazyGridItemInfo? =
+private fun findHitAlbumItem(
+    visible: List<LazyGridItemInfo>,
+    pos: Offset,
+    insetPx: Float = 0f
+): LazyGridItemInfo? =
     visible.firstOrNull { item ->
-        pos.x >= item.offset.x &&
-            pos.x <= item.offset.x + item.size.width &&
-            pos.y >= item.offset.y &&
-            pos.y <= item.offset.y + item.size.height
+        val maxInsetX = (item.size.width * 0.25f).coerceAtMost(insetPx)
+        val maxInsetY = (item.size.height * 0.25f).coerceAtMost(insetPx)
+        pos.x >= item.offset.x + maxInsetX &&
+            pos.x <= item.offset.x + item.size.width - maxInsetX &&
+            pos.y >= item.offset.y + maxInsetY &&
+            pos.y <= item.offset.y + item.size.height - maxInsetY
     }
 
 @Composable
@@ -98,34 +112,88 @@ fun AlbumList(
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val edgeZonePx = with(density) { 64.dp.toPx() }
     val maxScrollPerFramePx = with(density) { 18.dp.toPx() }
+    val swapInsetPx = with(density) { 10.dp.toPx() }
     val bottomInsetPx = with(density) { bottomInset.toPx() }
 
-    var localOrder by remember(albums) { mutableStateOf(albums) }
+    var localOrder by remember { mutableStateOf(albums) }
     var draggingKey by remember { mutableStateOf<String?>(null) }
-    var dragOffset by remember { mutableStateOf(Offset.Zero) }
-    var pointerY by remember { mutableFloatStateOf(0f) }
-    var pointerX by remember { mutableFloatStateOf(0f) }
+    var settlingKey by remember { mutableStateOf<String?>(null) }
+    var grabPointInItem by remember { mutableStateOf(Offset.Zero) }
+    var pointerPos by remember { mutableStateOf(Offset.Zero) }
+    var lastKnownSlotOffset by remember { mutableStateOf(IntOffset.Zero) }
+    var awaitingSwapLayout by remember { mutableStateOf(false) }
+    val settleAnim = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
 
     val latestOnReorder by rememberUpdatedState(onReorder)
 
+    // 仅在非拖拽、非归位动画期间同步外部列表，避免拖拽中途被重组重置顺序
+    LaunchedEffect(albums, draggingKey, settlingKey) {
+        if (draggingKey == null && settlingKey == null) {
+            localOrder = albums
+        }
+    }
+
+    // 每次交换顺序后，等 LazyVerticalGrid 真正完成一帧布局再允许下一次交换，彻底消除来回跳变
+    LaunchedEffect(localOrder) {
+        if (awaitingSwapLayout) {
+            withFrameNanos { }
+            awaitingSwapLayout = false
+        }
+    }
+
+    fun currentSlotOffsetFor(key: String): IntOffset {
+        val live = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.offset
+        if (live != null) {
+            lastKnownSlotOffset = live
+            return live
+        }
+        return lastKnownSlotOffset
+    }
+
+    fun currentDragTranslationFor(key: String): Offset {
+        val slot = currentSlotOffsetFor(key)
+        return Offset(
+            x = (pointerPos.x - grabPointInItem.x) - slot.x,
+            y = (pointerPos.y - grabPointInItem.y) - slot.y
+        )
+    }
+
     fun swapIfNeeded(pos: Offset) {
+        if (awaitingSwapLayout) return
         val key = draggingKey ?: return
         val vis = state.layoutInfo.visibleItemsInfo
-        val hit = findHitAlbumItem(vis, pos) ?: return
+        val hit = findHitAlbumItem(vis, pos, swapInsetPx) ?: return
         val hitKey = hit.key as? String ?: return
         if (hitKey == key) return
         val fromIdx = localOrder.indexOfFirst { it.key == key }
         val toIdx = localOrder.indexOfFirst { it.key == hitKey }
         if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) return
-        val oldItemOffset = vis.firstOrNull { it.key == key }?.offset
+        awaitingSwapLayout = true
         localOrder = moveAlbumListItem(localOrder, fromIdx, toIdx)
-        if (oldItemOffset != null) {
-            dragOffset += Offset(
-                x = (oldItemOffset.x - hit.offset.x).toFloat(),
-                y = (oldItemOffset.y - hit.offset.y).toFloat()
+    }
+
+    fun finishDrag() {
+        val key = draggingKey ?: return
+        val residual = currentDragTranslationFor(key)
+        settlingKey = key
+        draggingKey = null
+        awaitingSwapLayout = false
+        latestOnReorder(localOrder.map { it.key })
+        scope.launch {
+            settleAnim.snapTo(residual)
+            settleAnim.animateTo(
+                targetValue = Offset.Zero,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
             )
+            if (settlingKey == key) {
+                settlingKey = null
+            }
         }
     }
 
@@ -134,7 +202,7 @@ fun AlbumList(
         while (isActive && draggingKey != null) {
             withFrameNanos { }
             val vh = (state.layoutInfo.viewportSize.height - bottomInsetPx).coerceAtLeast(1f)
-            val py = pointerY
+            val py = pointerPos.y
             val speed = when {
                 py < edgeZonePx -> -((edgeZonePx - py) / edgeZonePx).coerceIn(0f, 1f) * maxScrollPerFramePx
                 py > vh - edgeZonePx -> ((py - (vh - edgeZonePx)) / edgeZonePx).coerceIn(0f, 1f) * maxScrollPerFramePx
@@ -143,8 +211,7 @@ fun AlbumList(
             if (speed != 0f) {
                 val consumed = state.scrollBy(speed)
                 if (consumed != 0f) {
-                    dragOffset += Offset(0f, consumed)
-                    swapIfNeeded(Offset(pointerX, pointerY))
+                    swapIfNeeded(pointerPos)
                 }
             }
         }
@@ -161,34 +228,25 @@ fun AlbumList(
                         val hit = findHitAlbumItem(state.layoutInfo.visibleItemsInfo, startOffset)
                             ?: return@detectDragGesturesAfterLongPress
                         val key = hit.key as? String ?: return@detectDragGesturesAfterLongPress
+                        settlingKey = null
+                        awaitingSwapLayout = false
+                        lastKnownSlotOffset = hit.offset
+                        grabPointInItem = Offset(
+                            x = startOffset.x - hit.offset.x,
+                            y = startOffset.y - hit.offset.y
+                        )
+                        pointerPos = startOffset
                         draggingKey = key
-                        dragOffset = Offset.Zero
-                        pointerX = startOffset.x
-                        pointerY = startOffset.y
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     },
-                    onDrag = { change, dragAmount ->
+                    onDrag = { change, _ ->
                         if (draggingKey == null) return@detectDragGesturesAfterLongPress
                         change.consume()
-                        dragOffset += dragAmount
-                        pointerX = change.position.x
-                        pointerY = change.position.y
+                        pointerPos = change.position
                         swapIfNeeded(change.position)
                     },
-                    onDragEnd = {
-                        if (draggingKey != null) {
-                            draggingKey = null
-                            dragOffset = Offset.Zero
-                            latestOnReorder(localOrder.map { it.key })
-                        }
-                    },
-                    onDragCancel = {
-                        if (draggingKey != null) {
-                            draggingKey = null
-                            dragOffset = Offset.Zero
-                            latestOnReorder(localOrder.map { it.key })
-                        }
-                    }
+                    onDragEnd = { finishDrag() },
+                    onDragCancel = { finishDrag() }
                 )
             },
         contentPadding = PaddingValues(
@@ -202,18 +260,49 @@ fun AlbumList(
     ) {
         items(localOrder, key = { it.key }) { album ->
             val isDragging = draggingKey == album.key
-            val itemModifier = if (isDragging) {
-                Modifier
+            val isSettling = settlingKey == album.key
+            val cardScale by animateFloatAsState(
+                targetValue = if (isDragging) 1.05f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "album_drag_scale"
+            )
+            val cardElevation by animateFloatAsState(
+                targetValue = if (isDragging) 20f else 0f,
+                animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                label = "album_drag_elevation"
+            )
+            val itemModifier = when {
+                isDragging -> Modifier
+                    .zIndex(2f)
+                    .graphicsLayer {
+                        val t = currentDragTranslationFor(album.key)
+                        translationX = t.x
+                        translationY = t.y
+                        scaleX = cardScale
+                        scaleY = cardScale
+                        shadowElevation = cardElevation
+                    }
+                isSettling -> Modifier
                     .zIndex(1f)
                     .graphicsLayer {
-                        translationX = dragOffset.x
-                        translationY = dragOffset.y
-                        scaleX = 1.04f
-                        scaleY = 1.04f
-                        shadowElevation = 18f
+                        val t = settleAnim.value
+                        translationX = t.x
+                        translationY = t.y
+                        scaleX = cardScale
+                        scaleY = cardScale
+                        shadowElevation = cardElevation
                     }
-            } else {
-                Modifier.animateItem()
+                else -> Modifier.animateItem(
+                    fadeInSpec = null,
+                    fadeOutSpec = null,
+                    placementSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
             }
             AlbumCard(
                 album = album,

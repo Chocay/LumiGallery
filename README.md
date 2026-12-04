@@ -690,10 +690,10 @@ v2.14 去掉整体偏移 / 备份原图 / 同时写入 GPS，v2.16 又去掉「�
 | 项 | 值 |
 |---|---|
 | 包名 | `com.alpher.phototime` |
-| 调试版 SHA1 | `EF:0B:9B:2A:3A:5C:DE:F9:02:DF:FD:C4:75:DE:71:EC:18:22:B1:C7`（`~/.android/debug.keystore`，**本机专属**） |
-| 发布版 SHA1 | `3E:82:28:7F:B2:49:2D:84:9B:3F:18:45:64:40:3E:91:67:3F:3A:60`（`phototime-release.jks`，**永久固定**） |
+| 调试版 SHA1 | `EF:0B:9B:…:B1:C7`（`~/.android/debug.keystore`，**本机专属**，用 `keytool -list -v` 自己看） |
+| 发布版 SHA1 | `3E:82:28:…:3A:60`（`phototime-release.jks`，**永久固定**；完整指纹不出现在仓库里） |
 | 配置位置 | 工程根目录 `local.properties` 加一行 `amap.key=你的key`，重新打包生效 |
-| 当前状态 | 已配置（`577d4d…f48a`），v2.5 起内置地图可用 |
+| 当前状态 | 已在本机 `local.properties` 配好，v2.5 起内置地图可用（key 不进仓库） |
 
 **两个 SHA1 槽位要都登记。** 控制台的「调试版」「发布版」是同一个 key 下的两个坑，
 不是两个 key：只填发布版 SHA1 的话，装 debug 包一样白屏（反之亦然）。

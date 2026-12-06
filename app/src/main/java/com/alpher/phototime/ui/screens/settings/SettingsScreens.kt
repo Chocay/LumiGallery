@@ -319,7 +319,7 @@ internal fun GpsPanelScreen(
 ) {
     PanelScaffold(
         title = "推算位置",
-        subtitle = "根据相邻带定位照片自动推算并补全",
+        subtitle = "根据带定位的照片推算",
         onBack = onBack
     ) {
         GpsSheet(

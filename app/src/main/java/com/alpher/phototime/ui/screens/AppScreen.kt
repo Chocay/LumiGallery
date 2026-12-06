@@ -1432,7 +1432,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
             val fresh = withContext(Dispatchers.IO) {
                 val f = File(newPath)
-                PhotoScanner.scanFiles(ctx, listOf(f to f.extension)).firstOrNull()
+                val scanned = PhotoScanner.scanFiles(ctx, listOf(f to f.extension)).firstOrNull()
+                if (scanned != null && newPath == item.path) {
+                    scanned.copy(visualSig = item.visualSig)
+                } else {
+                    scanned
+                }
             }
             val idx = photos.indexOfFirst { it.path == item.path }
             if (idx >= 0 && fresh != null) {
@@ -2784,8 +2789,15 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     it.remove()
                 } else {
                     seenPaths.add(p.path)
-                    if (updated != p) {
-                        it.set(updated)
+                    val mtimeUnchanged = newMtimes[p.path] == cacheMtime[p.path] &&
+                        updated.sizeBytes == p.sizeBytes
+                    val merged = if (updated.visualSig == null && p.visualSig != null && mtimeUnchanged) {
+                        updated.copy(visualSig = p.visualSig)
+                    } else {
+                        updated
+                    }
+                    if (merged != p) {
+                        it.set(merged)
                     }
                 }
             }
@@ -2825,17 +2837,31 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     return@launch
                 }
                 val cur = photos[idx]
-                val fresh = scanned?.let {
-                    if (cur.plan.manual) it.copy(plan = cur.plan) else it
-                } ?: return@launch
                 val mtimeChanged = mtime > 0L && cacheMtime[item.path] != mtime
+                val preserveSig = !mtimeChanged && scanned != null && scanned.sizeBytes == cur.sizeBytes
+                val freshSig = when {
+                    preserveSig -> cur.visualSig
+                    scanned != null && cur.visualSig != null -> {
+                        // 文件被外部软件实际改写过：现场重算一张指纹，避免切到相似排序时突然掉到末尾
+                        withContext(Dispatchers.IO) {
+                            VisualFingerprint.extractMissing(ctx, listOf(scanned))[item.path]
+                        }
+                    }
+                    else -> null
+                }
+                val fresh = scanned?.let {
+                    it.copy(
+                        plan = if (cur.plan.manual) cur.plan else it.plan,
+                        visualSig = freshSig
+                    )
+                } ?: return@launch
                 if (fresh != cur || mtimeChanged) {
                     if (fresh != cur) {
                         photos[idx] = fresh
                         refreshGpsPlan()
                     }
                     if (mtime > 0L) cacheMtime[item.path] = mtime
-                    ImageLoader.invalidate(item.path)
+                    if (mtimeChanged) ImageLoader.invalidate(item.path)
                     backupEpoch++
                     saveCache()
                 }

@@ -8,6 +8,7 @@ import com.alpher.phototime.ui.components.computeZeroBorderPivot
 import com.alpher.phototime.ui.components.estimateCellCenterX
 import com.alpher.phototime.ui.components.formatSelectionBadgeOrder
 import com.alpher.phototime.ui.components.formatTierGroupHeaderTitle
+import com.alpher.phototime.ui.components.moveReorderItem
 import com.alpher.phototime.ui.components.isTierZoomDirectionAllowed
 import com.alpher.phototime.ui.components.shouldSnapTierSwitch
 import com.alpher.phototime.ui.components.tierDecodePxFor
@@ -282,5 +283,11 @@ class PhotoGridGestureTest {
         assertEquals("999", formatSelectionBadgeOrder(999))
         assertEquals("999+", formatSelectionBadgeOrder(1000))
         assertEquals("999+", formatSelectionBadgeOrder(2500))
+
+        // Drag reorder list helper preserves all other items cleanly
+        val list = listOf("p1", "p2", "p3", "p4")
+        assertEquals(listOf("p3", "p1", "p2", "p4"), moveReorderItem(list, fromIndex = 2, toIndex = 0))
+        assertEquals(listOf("p2", "p3", "p1", "p4"), moveReorderItem(list, fromIndex = 0, toIndex = 2))
+        assertEquals(list, moveReorderItem(list, fromIndex = 1, toIndex = 1))
     }
 }

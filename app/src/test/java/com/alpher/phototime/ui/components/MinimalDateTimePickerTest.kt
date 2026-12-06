@@ -4,7 +4,9 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MinimalDateTimePickerTest {
@@ -72,5 +74,33 @@ class MinimalDateTimePickerTest {
         // 2026-11-01 本身是周日，首格就是 2026-11-01
         assertEquals(LocalDate.of(2026, 11, 1), grid.first())
         assertEquals(LocalDate.of(2026, 12, 12), grid.last())
+    }
+
+    @Test
+    fun bottom_sheet_drag_guard_locks_during_protected_touches_and_clears_on_outside_touch() {
+        val guard = BottomSheetDragGuard()
+        assertFalse(guard.isLocked(1000L))
+
+        guard.onProtectedPointerDown()
+        guard.onProtectedPointerDown()
+        assertEquals(2, guard.activeProtectedTouches)
+        assertTrue(guard.isLocked(1000L))
+
+        guard.onProtectedPointerEnd(1100L)
+        assertEquals(1, guard.activeProtectedTouches)
+        assertTrue(guard.isLocked(1500L))
+
+        // 最后一个受保护触点抬起后，保留短暂防甩动冷却窗口
+        guard.onProtectedPointerEnd(1200L)
+        assertEquals(0, guard.activeProtectedTouches)
+        assertTrue(guard.isLocked(1300L))
+        assertFalse(guard.isLocked(1500L))
+
+        // 在卡片外新起手触摸时立即清掉冷却，不阻碍卡片外下拉关闭抽屉
+        guard.onProtectedPointerDown()
+        guard.onProtectedPointerEnd(2000L)
+        assertTrue(guard.isLocked(2050L))
+        guard.clearCooldownIfIdle()
+        assertFalse(guard.isLocked(2050L))
     }
 }

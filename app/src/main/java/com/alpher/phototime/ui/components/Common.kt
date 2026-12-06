@@ -1,5 +1,6 @@
 package com.alpher.phototime.ui.components
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -65,6 +66,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -75,10 +77,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,6 +105,9 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -883,11 +891,83 @@ private val BlockParentVerticalDrag = object : NestedScrollConnection {
         Velocity(0f, available.y)
 }
 
+internal class BottomSheetDragGuard {
+    var activeProtectedTouches by mutableIntStateOf(0)
+        private set
+    var suppressDismissUntilUptimeMs by mutableLongStateOf(0L)
+        private set
+
+    fun onProtectedPointerDown() {
+        activeProtectedTouches++
+    }
+
+    fun onProtectedPointerEnd(nowUptimeMs: Long = SystemClock.uptimeMillis()) {
+        activeProtectedTouches = (activeProtectedTouches - 1).coerceAtLeast(0)
+        if (activeProtectedTouches == 0) {
+            suppressDismissUntilUptimeMs = nowUptimeMs + 250L
+        }
+    }
+
+    fun clearCooldownIfIdle() {
+        if (activeProtectedTouches == 0) {
+            suppressDismissUntilUptimeMs = 0L
+        }
+    }
+
+    fun isLocked(nowUptimeMs: Long = SystemClock.uptimeMillis()): Boolean =
+        activeProtectedTouches > 0 || nowUptimeMs < suppressDismissUntilUptimeMs
+}
+
+internal val LocalBottomSheetDragGuard = staticCompositionLocalOf<BottomSheetDragGuard?> { null }
+
+/**
+ * 保护「日历/时间选择器卡片」整块区域：
+ * - 追踪起手落在卡片内部的触摸点并联动抽屉的 `confirmValueChange`；
+ * - 拦截卡片内未消费垂直滚动与甩动，阻止 `WheelColumn` / 日历区域拖拽或甩动误触关闭抽屉。
+ * 卡片之外的区域不挂此拦截，可正常下拉关闭抽屉。
+ */
+@Composable
+internal fun Modifier.blockSheetDragInsideCard(): Modifier {
+    val guard = LocalBottomSheetDragGuard.current
+    return this
+        .pointerInput(guard) {
+            val activeIds = HashSet<PointerId>()
+            try {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        var downCount = 0
+                        var upCount = 0
+                        for (change in event.changes) {
+                            if (change.pressed && activeIds.add(change.id)) {
+                                downCount++
+                            } else if (!change.pressed && activeIds.remove(change.id)) {
+                                upCount++
+                            }
+                        }
+                        repeat(downCount) { guard?.onProtectedPointerDown() }
+                        repeat(upCount) { guard?.onProtectedPointerEnd() }
+                    }
+                }
+            } finally {
+                if (activeIds.isNotEmpty()) {
+                    repeat(activeIds.size) { guard?.onProtectedPointerEnd() }
+                    activeIds.clear()
+                }
+            }
+        }
+        .nestedScroll(BlockParentVerticalDrag)
+        .draggable(
+            orientation = Orientation.Vertical,
+            state = rememberDraggableState { }
+        )
+}
+
 /**
  * 半屏底部抽屉（Bottom Sheet）：#F4F5F7 背景，顶部 16dp 圆角，居中 36dp × 4dp 浅灰把手（#D8DCE2），
  * 18sp Medium 标题 + 关闭按钮，底部预留系统导航栏安全区（navigationBarsPadding）。
  *
- * 仅允许拖拽「顶部把手与标题栏」区域来关闭抽屉：抽屉内容区拦截未消费垂直滚动与拖拽，避免选日期/时间时误触关闭。
+ * 拖拽日历/时间选择器卡片之外的区域可下拉关闭抽屉；选择器卡片内部通过 [blockSheetDragInsideCard] 禁止拖拽关闭。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -897,7 +977,13 @@ fun AppBottomSheet(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = AppColor.colors
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val dragGuard = remember { BottomSheetDragGuard() }
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target ->
+            target != SheetValue.Hidden || !dragGuard.isLocked()
+        }
+    )
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
@@ -922,57 +1008,62 @@ fun AppBottomSheet(
             }
         }
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-        ) {
-            // 仅此「标题栏」与顶部 dragHandle 一并允许拖拽关闭抽屉
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(42.dp)
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = title,
-                    fontSize = AppText.Title,
-                    lineHeight = AppText.TitleLine,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.text1,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(AppRadius.ctrl))
-                        .clickable(onClick = onDismissRequest),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Filled.Close,
-                        contentDescription = "关闭",
-                        tint = colors.text2,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            // 内容区吸收所有余量垂直滚动与未消费垂直拖拽，彻底屏蔽内容区误触下拉关闭
+        CompositionLocalProvider(LocalBottomSheetDragGuard provides dragGuard) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .nestedScroll(BlockParentVerticalDrag)
-                    .draggable(
-                        orientation = Orientation.Vertical,
-                        state = rememberDraggableState { }
+                    .pointerInput(dragGuard) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                if (event.changes.any { it.pressed && !it.previousPressed }) {
+                                    dragGuard.clearCooldownIfIdle()
+                                }
+                            }
+                        }
+                    }
+                    .navigationBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = AppText.Title,
+                        lineHeight = AppText.TitleLine,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.text1,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                    .padding(start = 14.dp, end = 14.dp, bottom = 20.dp),
-                content = content
-            )
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(AppRadius.ctrl))
+                            .clickable(onClick = onDismissRequest),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "关闭",
+                            tint = colors.text2,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 20.dp),
+                    content = content
+                )
+            }
         }
     }
 }

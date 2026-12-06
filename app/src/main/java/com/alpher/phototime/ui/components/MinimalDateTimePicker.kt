@@ -602,6 +602,7 @@ internal fun DateTimePickerField(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 10.dp)
+                    .blockSheetDragInsideCard()
                     .clip(RoundedCornerShape(AppRadius.card))
                     .background(colors.surfaceCard)
                     .border(1.dp, colors.line, RoundedCornerShape(AppRadius.card))

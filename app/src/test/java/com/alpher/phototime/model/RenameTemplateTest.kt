@@ -298,4 +298,29 @@ class RenameTemplateTest {
             RenameTemplate.pickPreviewByPrefix(single, nameOf = { it.name }, kindOf = { it.kind }).map { it.name }
         )
     }
+
+    @Test
+    fun next_unique_name_appends_after_max_sequence_without_filling_gaps() {
+        val taken = mutableSetOf("img_20240305_001.jpg", "img_20240305_003.jpg")
+        val a = RenameTemplate.nextUniqueName("IMG_20240305", "jpg", taken)
+        taken.add(a.lowercase())
+        val b = RenameTemplate.nextUniqueName("IMG_20240305", "jpg", taken)
+        taken.add(b.lowercase())
+        val c = RenameTemplate.nextUniqueName("IMG_20240305", "jpg", taken)
+
+        assertEquals("IMG_20240305_004.jpg", a)
+        assertEquals("IMG_20240305_005.jpg", b)
+        assertEquals("IMG_20240305_006.jpg", c)
+    }
+
+    @Test
+    fun next_unique_name_starts_bare_when_no_existing_matches() {
+        val taken = mutableSetOf("other.jpg")
+        val a = RenameTemplate.nextUniqueName("IMG_20240305", "jpg", taken)
+        taken.add(a.lowercase())
+        val b = RenameTemplate.nextUniqueName("IMG_20240305", "jpg", taken)
+
+        assertEquals("IMG_20240305.jpg", a)
+        assertEquals("IMG_20240305_001.jpg", b)
+    }
 }

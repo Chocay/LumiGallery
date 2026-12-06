@@ -154,7 +154,7 @@ object MediaRenamer {
         val pending = ArrayList<PlannedMove>(candidates.size)
         for (c in candidates) {
             val taken = takenIn(c.dir)
-            val unique = RenameTemplate.uniqueName(c.base, c.ext) { taken.contains(it.lowercase()) }
+            val unique = RenameTemplate.nextUniqueName(c.base, c.ext, taken)
             val target = File(c.dir, unique)
             if (!target.extension.equals(c.ext, ignoreCase = true)) {
                 // 理论上已在候选筛选拦截，再兜底一次并把旧名放回占用表

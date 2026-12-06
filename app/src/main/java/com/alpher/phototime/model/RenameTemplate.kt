@@ -267,6 +267,48 @@ object RenameTemplate {
         return withExt("${safeBase}_${System.currentTimeMillis()}", ext)
     }
 
+    /**
+     * 为批量重命名分配不冲突的目标文件名（且不回填历史断档）：
+     * 若目录中已存在 `base.ext` 或 `base_NNN.ext`（3~4 位序号），
+     * 则直接从「现有最大序号 + 1」顺延，确保同一批次紧邻连续，不会插进前一批次的空档里。
+     */
+    fun nextUniqueName(base: String, ext: String, existingLowerNames: Set<String>): String {
+        val safeBase = stripKnownExt(base, ext).ifBlank { "IMG" }
+        val cleanExt = ext.trimStart('.')
+        val safeBaseLower = safeBase.lowercase()
+        val extSuffixLower = if (cleanExt.isEmpty()) "" else ".${cleanExt.lowercase()}"
+        val exactLower = "$safeBaseLower$extSuffixLower"
+        val numberedPrefixLower = "${safeBaseLower}_"
+
+        var hasAnyExisting = exactLower in existingLowerNames
+        var maxSeq = if (hasAnyExisting) 0 else -1
+        for (name in existingLowerNames) {
+            if (!name.startsWith(numberedPrefixLower)) continue
+            if (extSuffixLower.isNotEmpty() && !name.endsWith(extSuffixLower)) continue
+            val seqPart = name.substring(
+                numberedPrefixLower.length,
+                name.length - extSuffixLower.length
+            )
+            if (seqPart.length in 3..4 && seqPart.all { it in '0'..'9' }) {
+                val seq = seqPart.toIntOrNull() ?: continue
+                if (seq in 1..9999) {
+                    hasAnyExisting = true
+                    if (seq > maxSeq) maxSeq = seq
+                }
+            }
+        }
+
+        if (!hasAnyExisting) {
+            return withExt(safeBase, ext)
+        }
+        for (n in (maxSeq + 1).coerceAtLeast(1)..9999) {
+            val suffix = n.toString().padStart(3, '0')
+            val candidate = withExt("${safeBase}_$suffix", ext)
+            if (candidate.lowercase() !in existingLowerNames) return candidate
+        }
+        return withExt("${safeBase}_${System.currentTimeMillis()}", ext)
+    }
+
     /** 给用户看的字段说明 */
     fun helpText(): String = listOf(
         "yyyy 年（4 位）· yy 年（2 位）",

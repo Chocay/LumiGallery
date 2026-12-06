@@ -93,10 +93,11 @@ class SortKeyTest {
 
     @Test
     fun `换方式时用的默认方向`() {
-        // 时间 / 大小默认从新（大）到旧（小），名称默认 A→Z
+        // 所有排序方式统一默认降序
         assertTrue(SortKey.SHOT.descFirst)
         assertTrue(SortKey.ADDED.descFirst)
         assertTrue(SortKey.SIZE.descFirst)
-        assertEquals(false, SortKey.NAME.descFirst)
+        assertTrue(SortKey.NAME.descFirst)
+        assertTrue(SortKey.SIMILAR.descFirst)
     }
 }

@@ -162,12 +162,15 @@ object VisualSimilarity {
 
     /**
      * 全局相似聚簇链式排序：
-     * 按 [SortKey.SHOT] 默认序做种子先后顺序，将视觉相近的图片通过最近邻链拉在一起；
-     * 缺指纹的条目固定留在末尾。返回每条路径对应的顺序 rank（从 0 开始）。
+     * - 将视觉相近的图片通过最近邻链聚簇，多张组成的相似系列默认（[desc] = true，「相似程度降序」）优先排在前面，
+     *   同簇规模相等时按簇内最新照片拍摄时间保持稳定；
+     * - [desc] = false（相似程度升序）将顺序倒转；
+     * - 缺指纹的条目无论正反序固定留在末尾。
+     * 返回每条路径对应的顺序 rank（从 0 开始）。
      */
     fun computeGlobalClusterRanks(
         items: List<PhotoItem>,
-        desc: Boolean = false
+        desc: Boolean = true
     ): Map<String, Int> {
         if (items.isEmpty()) return emptyMap()
         val withSig = ArrayList<PhotoItem>(items.size)
@@ -180,8 +183,11 @@ object VisualSimilarity {
 
         val ranks = HashMap<String, Int>(items.size * 2)
         if (withSig.isNotEmpty()) {
-            val orderedSig = chainOrder(withSig)
-            val finalSig = if (desc) orderedSig.asReversed() else orderedSig
+            val clusters = chainOrderClusters(withSig)
+                .sortedWith(compareByDescending<List<PhotoItem>> { it.size >= 2 }.thenByDescending { it.size })
+            val orderedSig = ArrayList<PhotoItem>(withSig.size)
+            for (cluster in clusters) orderedSig.addAll(cluster)
+            val finalSig = if (desc) orderedSig else orderedSig.asReversed()
             finalSig.forEachIndexed { idx, p -> ranks[p.path] = idx }
         }
         val offset = withSig.size
@@ -189,13 +195,13 @@ object VisualSimilarity {
         return ranks
     }
 
-    private fun chainOrder(items: List<PhotoItem>): List<PhotoItem> {
+    private fun chainOrderClusters(items: List<PhotoItem>): List<List<PhotoItem>> {
         val n = items.size
-        if (n <= 2) return items
+        if (n <= 1) return listOf(items)
 
         val sigs = Array(n) { items[it].visualSig!! }
         val visited = BooleanArray(n)
-        val out = ArrayList<PhotoItem>(n)
+        val clusters = ArrayList<List<PhotoItem>>()
 
         // > 2500 张时用 4 段 16-bit LSH 桶索引加速近邻搜索，避免 O(N^2) 卡顿
         val useLsh = n > 2500
@@ -257,16 +263,20 @@ object VisualSimilarity {
         }
 
         var nextSeed = 0
-        while (out.size < n) {
+        var assigned = 0
+        while (assigned < n) {
             while (nextSeed < n && visited[nextSeed]) nextSeed++
             if (nextSeed >= n) break
+            val cluster = ArrayList<PhotoItem>()
             var cur = nextSeed
             while (cur >= 0) {
                 visited[cur] = true
-                out.add(items[cur])
+                cluster.add(items[cur])
+                assigned++
                 cur = findNearestNext(cur)
             }
+            clusters.add(cluster)
         }
-        return out
+        return clusters
     }
 }

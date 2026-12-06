@@ -95,6 +95,7 @@ class VisualSimilarityTest {
     @Test
     fun `global cluster ranks pull scattered visually similar photos next to each other`() {
         val t = LocalDateTime.of(2024, 5, 1, 12, 0)
+        val solo = photo("Solo.jpg", t.plusMinutes(15), VisualSig(0xFFFF_0000_FFFF_0000uL.toLong(), 0x7070_7070_7070_7070L))
         val seriesA1 = photo("A1.jpg", t.plusMinutes(10), VisualSig(0x0001_0001_0001_0001L, 0x4000_4000_4000_4000L))
         val seriesB1 = photo("B1.jpg", t.plusMinutes(9), VisualSig(0x7777_7777_7777_7777L, 0x1010_1010_1010_1010L))
         val seriesA2 = photo("A2.jpg", t.plusMinutes(8), VisualSig(0x0001_0001_0001_0003L, 0x4000_4000_4000_4000L))
@@ -102,13 +103,20 @@ class VisualSimilarityTest {
         val seriesA3 = photo("A3.jpg", t.plusMinutes(6), VisualSig(0x0001_0001_0001_0007L, 0x4000_4000_4000_4000L))
         val noSig = photo("no_sig.jpg", t.plusMinutes(20), null)
 
-        val input = listOf(seriesA1, seriesB1, seriesA2, seriesB2, seriesA3, noSig)
-        val ranks = VisualSimilarity.computeGlobalClusterRanks(input, desc = false)
-        val ordered = input.sortedBy { ranks[it.path] }.map { it.name }
+        val input = listOf(solo, seriesA1, seriesB1, seriesA2, seriesB2, seriesA3, noSig)
+        val descRanks = VisualSimilarity.computeGlobalClusterRanks(input, desc = true)
+        val orderedDesc = input.sortedBy { descRanks[it.path] }.map { it.name }
 
-        // A1 (newest with sig) pulls A2 and A3 together, then B1 pulls B2, and missing-sig sits last
-        assertEquals(listOf("A1.jpg", "A2.jpg", "A3.jpg", "B1.jpg", "B2.jpg", "no_sig.jpg"), ordered)
+        // 默认降序：多图相似簇（A 3 张 → B 2 张）排最前，孤立单图在后，缺指纹始终垫底
+        assertEquals(listOf("A1.jpg", "A2.jpg", "A3.jpg", "B1.jpg", "B2.jpg", "Solo.jpg", "no_sig.jpg"), orderedDesc)
+
+        // 升序（翻转）时有指纹部分反序，缺指纹依然垫底
+        val ascRanks = VisualSimilarity.computeGlobalClusterRanks(input, desc = false)
+        val orderedAsc = input.sortedBy { ascRanks[it.path] }.map { it.name }
+        assertEquals(listOf("Solo.jpg", "B2.jpg", "B1.jpg", "A3.jpg", "A2.jpg", "A1.jpg", "no_sig.jpg"), orderedAsc)
+
         assertFalse(SortKey.SIMILAR.byMonth)
+        assertTrue(SortKey.SIMILAR.descFirst)
         assertEquals("", SortKey.SIMILAR.groupOf(seriesA1))
     }
 

@@ -1856,12 +1856,12 @@ private fun DraggableThumbOrderGrid(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
-    val cols = 4
+    val cols = 5
     val rowsTotal = (items.size + cols - 1) / cols
-    val thumbPx = with(density) { 76.dp.roundToPx().coerceAtLeast(96) }
+    val thumbPx = with(density) { 64.dp.roundToPx().coerceAtLeast(96) }
     val edgeZonePx = with(density) { 42.dp.toPx() }
     val maxScrollPerFramePx = with(density) { 14.dp.toPx() }
-    val swapInsetPx = with(density) { 6.dp.toPx() }
+    val swapInsetPx = with(density) { 5.dp.toPx() }
 
     var localOrder by remember { mutableStateOf(items) }
     var draggingKey by remember { mutableStateOf<String?>(null) }
@@ -1962,14 +1962,14 @@ private fun DraggableThumbOrderGrid(
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val visibleRows = rowsTotal.coerceIn(1, 3)
-        val cellSide = ((maxWidth - 30.dp) / cols).coerceAtLeast(48.dp)
-        val gridHeight = cellSide * visibleRows + 6.dp * (visibleRows - 1) + 12.dp
+        val cellSide = ((maxWidth - 32.dp) / cols).coerceAtLeast(40.dp)
+        val gridHeight = cellSide * visibleRows + 5.dp * (visibleRows - 1) + 12.dp
         LazyVerticalGrid(
             columns = GridCells.Fixed(cols),
             state = gridState,
             contentPadding = PaddingValues(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(gridHeight)
@@ -2077,18 +2077,18 @@ private fun DraggableThumbOrderGrid(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(3.dp)
-                            .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
-                            .height(18.dp)
+                            .padding(2.dp)
+                            .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                            .height(16.dp)
                             .clip(CircleShape)
                             .background(if (isDragging) colors.primary else Color.Black.copy(alpha = 0.62f))
-                            .padding(horizontal = if (badgeText.length >= 2) 4.dp else 0.dp),
+                            .padding(horizontal = if (badgeText.length >= 2) 3.5.dp else 0.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = badgeText,
                             color = Color.White,
-                            fontSize = if (badgeText.length == 1) 10.sp else 9.sp,
+                            fontSize = if (badgeText.length == 1) 9.5.sp else 8.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false,

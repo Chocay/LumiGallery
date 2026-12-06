@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -607,6 +608,35 @@ object ImageLoader {
             }
         }
         pathVersions[path] = (pathVersions[path] ?: 0) + 1
+    }
+
+    /** 后台线程清理指定路径集合的磁盘缩略图缓存（改名/搬移覆盖旧路径后调用） */
+    fun clearDiskForPaths(paths: Collection<String>) {
+        if (paths.isEmpty() || diskDir == null) return
+        for (path in paths) {
+            val src = File(path)
+            for (bucket in DISK_BUCKETS) {
+                diskFile(path, src, bucket)?.let { f ->
+                    runCatching { if (f.exists()) f.delete() }
+                }
+            }
+        }
+    }
+
+    /**
+     * 清掉内存中指定路径的缓存并递增版本号：
+     * 即使 LazyGrid 在原路径 key（如 A↔B 互换、前移顶替）上复用了槽位，
+     * `rememberImage` 也能立刻丢弃旧位图并从新文件重新解码。
+     */
+    fun invalidateMemoryAndVersions(paths: Collection<String>) {
+        if (paths.isEmpty()) return
+        val uniq = paths.toHashSet()
+        forget(uniq)
+        Snapshot.withMutableSnapshot {
+            for (p in uniq) {
+                pathVersions[p] = (pathVersions[p] ?: 0) + 1
+            }
+        }
     }
 
     fun forget(paths: Collection<String>) {

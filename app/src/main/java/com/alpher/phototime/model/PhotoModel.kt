@@ -179,9 +179,9 @@ enum class SortKey(
 ) {
     ADDED("添加时间", true, true),
     SHOT("拍摄时间", true, true),
-    NAME("文件名称", false, false),
+    NAME("文件名称", true, false),
     SIZE("文件大小", true, false),
-    SIMILAR("相似程度", false, false);
+    SIMILAR("相似程度", true, false);
 
     /** 参与排序的时间值；NAME / SIZE / SIMILAR 不按时间排 */
     fun timeOf(p: PhotoItem): LocalDateTime? = when (this) {

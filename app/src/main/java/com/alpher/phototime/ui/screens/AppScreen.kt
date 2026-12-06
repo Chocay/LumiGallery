@@ -626,6 +626,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var simDone by remember { mutableStateOf(0) }
     var simTotal by remember { mutableStateOf(0) }
     var simJob by remember { mutableStateOf<Job?>(null) }
+    var simCancelledAlbumKey by remember { mutableStateOf<String?>(null) }
+    val failedVisualSigPaths = remember { HashSet<String>() }
 
     // ---- 相册索引（只 stat，不读 EXIF）----
     var albums by remember { mutableStateOf<List<AlbumEntry>>(emptyList()) }
@@ -1452,6 +1454,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 gpsOverrides.remove(item.path)
                 cacheMtime.remove(item.path)
                 ImageLoader.invalidate(item.path)
+                ImageLoader.invalidate(newPath)
             }
             val restoredMtime = runCatching { File(newPath).lastModified() }.getOrDefault(0L)
             if (restoredMtime > 0L) cacheMtime[newPath] = restoredMtime
@@ -3250,6 +3253,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     /** 回相册列表：方向是"返回"，入场动画从左边进来 */
     fun backToAlbums() {
         similarityAnchorPath = null
+        simCancelledAlbumKey = null
         navForward = false
         syncCtrl.fgAlbumPath = null
         syncCtrl.fgIsAll = false
@@ -3258,6 +3262,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     fun openAlbum(a: AlbumEntry) {
         similarityAnchorPath = null
+        simCancelledAlbumKey = null
         if (selectionMode) exitSelection()
         // 进相册是"往里走"：相册内容从右边切入
         navForward = true
@@ -3304,19 +3309,22 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     /** 确保 [targets] 都已具备轻量视觉指纹，缺失时后台分批提取并弹窗显示进度 */
     fun ensureVisualSigsThen(targets: List<PhotoItem>, onReady: () -> Unit) {
-        val missingCount = targets.count { it.visualSig == null }
-        if (missingCount == 0) {
+        val missing = targets.filter { it.visualSig == null && it.path !in failedVisualSigPaths }
+        if (missing.isEmpty()) {
             onReady()
             return
         }
         simJob?.cancel()
         simAnalyzing = true
         simDone = 0
-        simTotal = missingCount
+        simTotal = missing.size
         simJob = scope.launch {
             try {
-                val extracted = VisualFingerprint.extractMissing(ctx, targets) { done, _ ->
+                val extracted = VisualFingerprint.extractMissing(ctx, missing) { done, _ ->
                     mainHandler.post { simDone = done }
+                }
+                for (m in missing) {
+                    if (m.path !in extracted) failedVisualSigPaths.add(m.path)
                 }
                 if (extracted.isNotEmpty()) {
                     Snapshot.withMutableSnapshot {
@@ -3337,6 +3345,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     /** 以指定照片 [item] 为基准，把当前相册相似照片聚在一起排到最前面 */
     fun findSimilarTo(item: PhotoItem, popViewer: Boolean = false) {
+        simCancelledAlbumKey = null
         val targets = if (albumPhotos.any { it.path == item.path }) albumPhotos else photos.toList()
         ensureVisualSigsThen(targets) {
             if (popViewer && backStack.lastOrNull() == AppRoute.VIEWER) {
@@ -3353,13 +3362,20 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      */
     fun flipOrder() {
         similarityAnchorPath = null
+        simCancelledAlbumKey = null
         newestFirst = !newestFirst
     }
 
-    /** 换排序方式：方向跟着这一项的默认值走（时间类从新到旧、名称 A→Z、大小从大到小、相似优先相近） */
+    /** 换排序方式：全部统一默认降序 */
     fun chooseSort(key: SortKey) {
         similarityAnchorPath = null
-        if (key == sortKey) return
+        simCancelledAlbumKey = null
+        if (key == sortKey) {
+            if (key == SortKey.SIMILAR) {
+                ensureVisualSigsThen(albumPhotos) {}
+            }
+            return
+        }
         if (key == SortKey.SIMILAR) {
             ensureVisualSigsThen(albumPhotos) {
                 sortKey = SortKey.SIMILAR
@@ -3368,6 +3384,26 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         } else {
             sortKey = key
             newestFirst = key.descFirst
+        }
+    }
+
+    // 在相似度排序状态下切进另一个相册，或增量扫描补入新图后，自动为该相册补算缺失的视觉指纹
+    LaunchedEffect(
+        album?.key,
+        sortKey,
+        similarityAnchorPath,
+        activeAlbumPath,
+        loadingAlbum,
+        indexing,
+        albumPhotos.size
+    ) {
+        val a = currentAlbum ?: return@LaunchedEffect
+        if (sortKey != SortKey.SIMILAR && similarityAnchorPath == null) return@LaunchedEffect
+        val syncingCur = if (a.isAll) activeAlbumPath != null || loadingAlbum else activeAlbumPath == a.path || loadingAlbum
+        if (syncingCur || indexing || simAnalyzing) return@LaunchedEffect
+        if (simCancelledAlbumKey == a.key) return@LaunchedEffect
+        if (albumPhotos.any { it.visualSig == null && it.path !in failedVisualSigPaths }) {
+            ensureVisualSigsThen(albumPhotos) {}
         }
     }
 
@@ -3615,7 +3651,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 if (np != r.oldPath) oldToNew[r.oldPath] = np
             }
             if (oldToNew.isNotEmpty()) {
+                val touchedPaths = (oldToNew.keys + oldToNew.values).toList()
+                withContext(Dispatchers.IO) {
+                    ImageLoader.clearDiskForPaths(touchedPaths)
+                }
+                // 同一事务内更新路径并递增图片版本号，防止 LazyGrid 同名槽位（互换/前移顶替）沿用旧位图
                 Snapshot.withMutableSnapshot {
+                    ImageLoader.invalidateMemoryAndVersions(touchedPaths)
                     for (i in photos.indices) {
                         val np = oldToNew[photos[i].path] ?: continue
                         photos[i] = photos[i].copy(file = File(np))
@@ -3632,8 +3674,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 similarityAnchorPath?.let { cur ->
                     oldToNew[cur]?.let { similarityAnchorPath = it }
                 }
-                // 缩略图缓存按路径存的，互换或搬移时要把新旧两边键都清掉，防止看到旧图
-                ImageLoader.forget(oldToNew.keys + oldToNew.values)
                 var coversChanged = false
                 customCovers.forEach { (albumPath, coverPath) ->
                     val newCover = oldToNew[coverPath]
@@ -5846,6 +5886,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             done = simDone,
             total = simTotal,
             onCancel = {
+                simCancelledAlbumKey = currentAlbum?.key
                 simJob?.cancel()
                 simAnalyzing = false
             }

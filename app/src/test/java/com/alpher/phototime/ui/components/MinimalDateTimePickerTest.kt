@@ -90,11 +90,11 @@ class MinimalDateTimePickerTest {
         assertEquals(1, guard.activeProtectedTouches)
         assertTrue(guard.isLocked(1500L))
 
-        // 最后一个受保护触点抬起后，保留短暂防甩动冷却窗口
+        // 最后一个受保护触点抬起后，保留短暂防甩动冷却窗口（300ms）
         guard.onProtectedPointerEnd(1200L)
         assertEquals(0, guard.activeProtectedTouches)
-        assertTrue(guard.isLocked(1300L))
-        assertFalse(guard.isLocked(1500L))
+        assertTrue(guard.isLocked(1450L))
+        assertFalse(guard.isLocked(1550L))
 
         // 在卡片外新起手触摸时立即清掉冷却，不阻碍卡片外下拉关闭抽屉
         guard.onProtectedPointerDown()

@@ -904,7 +904,7 @@ internal class BottomSheetDragGuard {
     fun onProtectedPointerEnd(nowUptimeMs: Long = SystemClock.uptimeMillis()) {
         activeProtectedTouches = (activeProtectedTouches - 1).coerceAtLeast(0)
         if (activeProtectedTouches == 0) {
-            suppressDismissUntilUptimeMs = nowUptimeMs + 250L
+            suppressDismissUntilUptimeMs = nowUptimeMs + 300L
         }
     }
 
@@ -978,11 +978,15 @@ fun AppBottomSheet(
 ) {
     val colors = AppColor.colors
     val dragGuard = remember { BottomSheetDragGuard() }
+    // 必须用 remember(dragGuard) 固定 lambda 实例：rememberModalBottomSheetState 内部以 confirmValueChange
+    // 作为 rememberSaveable 的 key，若每次重组都新建 lambda，拨动时分秒更新文本时会重建 SheetState 并重启展开动画，
+    // 导致 ModalBottomSheet 的 startDragImmediately 变 true，下一次触摸卡片直接误拖关闭抽屉。
+    val confirmChange = remember(dragGuard) {
+        { target: SheetValue -> target != SheetValue.Hidden || !dragGuard.isLocked() }
+    }
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { target ->
-            target != SheetValue.Hidden || !dragGuard.isLocked()
-        }
+        confirmValueChange = confirmChange
     )
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,

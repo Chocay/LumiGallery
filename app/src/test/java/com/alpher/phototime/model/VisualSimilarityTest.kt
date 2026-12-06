@@ -36,7 +36,8 @@ class VisualSimilarityTest {
     private fun photo(
         name: String,
         shot: LocalDateTime? = null,
-        sig: VisualSig? = null
+        sig: VisualSig? = null,
+        sizeBytes: Long = 0L
     ) = PhotoItem(
         file = File("/albums/$name"),
         exifTime = shot,
@@ -46,6 +47,7 @@ class VisualSimilarityTest {
         guessSource = TimeSource.NONE,
         guessNote = null,
         writable = true,
+        sizeBytes = sizeBytes,
         visualSig = sig
     )
 
@@ -142,5 +144,21 @@ class VisualSimilarityTest {
         val ranks = VisualSimilarity.computeGlobalClusterRanks(list)
         assertEquals(2700, ranks.size)
         assertEquals((0 until 2700).toSet(), ranks.values.toSet())
+    }
+
+    @Test
+    fun `near-similar photos in descending similarity sort put larger file size first`() {
+        val t = LocalDateTime.of(2024, 6, 1, 10, 0)
+        val sig = VisualSig(0x1111_2222_3333_4444L, 0x2000_2000_2000_2000L)
+        val smallNewer = photo("small.jpg", t.plusMinutes(5), sig, sizeBytes = 350_000L)
+        val largeOlder = photo("large.jpg", t, VisualSig(sig.dHash xor 1L, sig.colorSig), sizeBytes = 6_200_000L)
+        val mediumMid = photo("medium.jpg", t.plusMinutes(2), VisualSig(sig.dHash xor 2L, sig.colorSig), sizeBytes = 1_800_000L)
+
+        val ranks = VisualSimilarity.computeGlobalClusterRanks(
+            listOf(smallNewer, largeOlder, mediumMid),
+            desc = true
+        )
+        val ordered = listOf(smallNewer, largeOlder, mediumMid).sortedBy { ranks[it.path] }.map { it.name }
+        assertEquals(listOf("large.jpg", "medium.jpg", "small.jpg"), ordered)
     }
 }

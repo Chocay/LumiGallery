@@ -361,6 +361,36 @@ private class OrderSnapshot(
  * 某一环没登记上就会永远停在空表（这个坑之前踩过，表现为"相册显示为空"）。
  * `remember` + 值指纹没有这个失效模式 —— 指纹变了就一定重算。
  */
+private class SimRankMemo {
+    var albumKey: String? = null
+    var desc: Boolean = true
+    var epoch: Int = 0
+    var ranks: Map<String, Int> = emptyMap()
+    var sigPaths: Set<String> = emptySet()
+
+    fun resolve(
+        filtered: List<PhotoItem>,
+        albumKey: String,
+        desc: Boolean,
+        epoch: Int
+    ): Map<String, Int> {
+        val needRecompute = this.albumKey != albumKey ||
+            this.desc != desc ||
+            this.epoch != epoch ||
+            filtered.any { it.path !in ranks || (it.visualSig != null && it.path !in sigPaths) }
+        if (needRecompute) {
+            this.albumKey = albumKey
+            this.desc = desc
+            this.epoch = epoch
+            this.ranks = VisualSimilarity.computeGlobalClusterRanks(filtered, desc = desc)
+            this.sigPaths = filtered.mapNotNullTo(HashSet(filtered.size * 2)) {
+                if (it.visualSig != null) it.path else null
+            }
+        }
+        return ranks
+    }
+}
+
 @Composable
 private fun rememberOrder(
     photos: List<PhotoItem>,
@@ -369,12 +399,15 @@ private fun rememberOrder(
     sortKey: SortKey,
     newestFirst: Boolean,
     groupMode: GroupMode,
-    similarityAnchorPath: String? = null
+    similarityAnchorPath: String? = null,
+    albumKey: String = "",
+    simRankEpoch: Int = 0,
+    simMemo: SimRankMemo? = null
 ): OrderSnapshot {
     // 顺序敏感、身份敏感：换元素、增删、重排都会变
     var print = photos.size
     for (p in photos) print = print * 31 + System.identityHashCode(p)
-    return remember(print, keywordKeys, filters, sortKey, newestFirst, groupMode, similarityAnchorPath) {
+    return remember(print, keywordKeys, filters, sortKey, newestFirst, groupMode, similarityAnchorPath, albumKey, simRankEpoch) {
         val base = if (keywordKeys.isEmpty()) photos
         else photos.filter { Keyword.matches(it.name, keywordKeys) }
         val filtered = base.filter { PhotoFilter.matchesFilters(it, filters) }
@@ -382,7 +415,8 @@ private fun rememberOrder(
             similarityAnchorPath != null ->
                 VisualSimilarity.sortByReference(filtered, similarityAnchorPath, desc = false)
             sortKey == SortKey.SIMILAR -> {
-                val ranks = VisualSimilarity.computeGlobalClusterRanks(filtered, desc = newestFirst)
+                val ranks = simMemo?.resolve(filtered, albumKey, newestFirst, simRankEpoch)
+                    ?: VisualSimilarity.computeGlobalClusterRanks(filtered, desc = newestFirst)
                 filtered.sortedBy { ranks[it.path] ?: Int.MAX_VALUE }
             }
             else -> filtered.sortedWith(sortKey.comparator(newestFirst))
@@ -628,6 +662,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var simJob by remember { mutableStateOf<Job?>(null) }
     var simCancelledAlbumKey by remember { mutableStateOf<String?>(null) }
     val failedVisualSigPaths = remember { HashSet<String>() }
+    var simRankEpoch by remember { mutableStateOf(0) }
+    val simRankMemo = remember { SimRankMemo() }
 
     // ---- 相册索引（只 stat，不读 EXIF）----
     var albums by remember { mutableStateOf<List<AlbumEntry>>(emptyList()) }
@@ -2181,7 +2217,18 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // 按名称/大小/相似度或基准图相似聚集时顺序跨月，不插月份表头（空 key 不画表头）
     // 分表头的粒度跟列数走：格子小（>=5 列）按月，格子大（<=4 列）按日，16 列按年
     val groupMode = if (sortKey.byMonth && similarityAnchorPath == null) groupModeOf(columns) else GroupMode.NONE
-    val order = rememberOrder(albumPhotos, keywordKeys, filters, sortKey, newestFirst, groupMode, similarityAnchorPath)
+    val order = rememberOrder(
+        albumPhotos,
+        keywordKeys,
+        filters,
+        sortKey,
+        newestFirst,
+        groupMode,
+        similarityAnchorPath,
+        albumKey = album?.key.orEmpty(),
+        simRankEpoch = simRankEpoch,
+        simMemo = simRankMemo
+    )
     val keywordBase: List<PhotoItem> = order.keywordBase
     val ordered: List<PhotoItem> = order.ordered
     val groups: List<Pair<String, List<PhotoItem>>> = order.groups
@@ -3372,11 +3419,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         simCancelledAlbumKey = null
         if (key == sortKey) {
             if (key == SortKey.SIMILAR) {
+                simRankEpoch++
                 ensureVisualSigsThen(albumPhotos) {}
             }
             return
         }
         if (key == SortKey.SIMILAR) {
+            simRankEpoch++
             ensureVisualSigsThen(albumPhotos) {
                 sortKey = SortKey.SIMILAR
                 newestFirst = SortKey.SIMILAR.descFirst

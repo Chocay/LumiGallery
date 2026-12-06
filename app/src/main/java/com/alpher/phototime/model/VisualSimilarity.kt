@@ -20,6 +20,9 @@ object VisualSimilarity {
     /** 全局聚类连排时认为「仍属同一视觉簇 / 同系列连拍」的最大综合距离阈值 */
     const val CLUSTER_CHAIN_MAX_DIST = 52
 
+    /** 判定两张图「非常相似（如重压缩/同画面微调）」，该子段内优先按体积从大到小排 */
+    const val VERY_SIMILAR_DIST = 28
+
     /** 基于 ARGB_8888 像素数组提取 9×8 dHash 与 2×2 象限色彩签名 */
     fun computeFromArgb(pixels: IntArray, width: Int, height: Int): VisualSig {
         if (width <= 0 || height <= 0 || pixels.size < width * height) {
@@ -151,7 +154,11 @@ object VisualSimilarity {
             val da = distance(a.visualSig!!, anchorSig)
             val db = distance(b.visualSig!!, anchorSig)
             val cmp = if (desc) db.compareTo(da) else da.compareTo(db)
-            if (cmp != 0) cmp else a.name.compareTo(b.name, ignoreCase = true)
+            if (cmp != 0) cmp
+            else {
+                val bySize = b.sizeBytes.compareTo(a.sizeBytes)
+                if (bySize != 0) bySize else a.name.compareTo(b.name, ignoreCase = true)
+            }
         }
         return buildList(items.size) {
             add(anchor)
@@ -184,6 +191,7 @@ object VisualSimilarity {
         val ranks = HashMap<String, Int>(items.size * 2)
         if (withSig.isNotEmpty()) {
             val clusters = chainOrderClusters(withSig)
+                .map { orderClusterByVisualAndSize(it) }
                 .sortedWith(compareByDescending<List<PhotoItem>> { it.size >= 2 }.thenByDescending { it.size })
             val orderedSig = ArrayList<PhotoItem>(withSig.size)
             for (cluster in clusters) orderedSig.addAll(cluster)
@@ -193,6 +201,61 @@ object VisualSimilarity {
         val offset = withSig.size
         noSig.forEachIndexed { idx, p -> ranks[p.path] = offset + idx }
         return ranks
+    }
+
+    /**
+     * 对单个相似簇内部精排：
+     * 从簇内体积最大（[PhotoItem.sizeBytes]）的照片起手做最近邻连排（同等距离优先体积大），
+     * 并确保邻近「非常相似（distance <= VERY_SIMILAR_DIST）」的连续照片严格按体积从大到小排列。
+     */
+    private fun orderClusterByVisualAndSize(cluster: List<PhotoItem>): List<PhotoItem> {
+        if (cluster.size <= 1) return cluster
+        if (cluster.size == 2) {
+            return if (cluster[1].sizeBytes > cluster[0].sizeBytes) listOf(cluster[1], cluster[0]) else cluster
+        }
+        val n = cluster.size
+        val used = BooleanArray(n)
+        // 从体积最大的照片开始连排
+        var startIdx = 0
+        for (i in 1 until n) {
+            if (cluster[i].sizeBytes > cluster[startIdx].sizeBytes) startIdx = i
+        }
+        val chained = ArrayList<PhotoItem>(n)
+        var cur = startIdx
+        while (cur >= 0) {
+            used[cur] = true
+            chained.add(cluster[cur])
+            val curSig = cluster[cur].visualSig!!
+            var best = -1
+            var bestDist = Int.MAX_VALUE
+            for (j in 0 until n) {
+                if (used[j]) continue
+                val d = distance(curSig, cluster[j].visualSig!!)
+                if (d < bestDist || (d == bestDist && cluster[j].sizeBytes > cluster[best].sizeBytes)) {
+                    bestDist = d
+                    best = j
+                }
+            }
+            cur = best
+        }
+        // 对连续且非常相似（distance <= VERY_SIMILAR_DIST）的邻近子段按体积从大到小排序
+        var i = 0
+        while (i < chained.size) {
+            var j = i
+            while (j + 1 < chained.size &&
+                distance(chained[i].visualSig!!, chained[j + 1].visualSig!!) <= VERY_SIMILAR_DIST
+            ) {
+                j++
+            }
+            if (j > i) {
+                val sub = chained.subList(i, j + 1).sortedByDescending { it.sizeBytes }
+                for (k in sub.indices) {
+                    chained[i + k] = sub[k]
+                }
+            }
+            i = j + 1
+        }
+        return chained
     }
 
     private fun chainOrderClusters(items: List<PhotoItem>): List<List<PhotoItem>> {

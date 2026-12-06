@@ -141,9 +141,9 @@ class PhotoGridGestureTest {
     @Test
     fun `tier specs fixed at 5 8 16 with shared 256px bucket for 5 and 8 and 96px for 16`() {
         assertEquals(listOf(5, 8, 16), COL_TIERS)
-        assertEquals(2.dp, tierGapFor(5))
-        assertEquals(1.5.dp, tierGapFor(8))
-        assertEquals(1.dp, tierGapFor(16))
+        assertEquals(1.dp, tierGapFor(5))
+        assertEquals(1.dp, tierGapFor(8))
+        assertEquals(0.5.dp, tierGapFor(16))
         assertEquals(40.dp, tierHeaderHeightFor(5))
         assertEquals(40.dp, tierHeaderHeightFor(8))
         assertEquals(30.dp, tierHeaderHeightFor(16))

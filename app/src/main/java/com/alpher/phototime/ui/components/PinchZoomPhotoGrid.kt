@@ -103,9 +103,8 @@ data class GalleryPhotoItem(
 )
 
 internal fun tierGapFor(columns: Int): Dp = when {
-    columns >= 16 -> 1.dp
-    columns >= 8 -> 1.5.dp
-    else -> 2.dp
+    columns >= 16 -> 0.5.dp
+    else -> 1.dp
 }
 
 internal fun tierHeaderHeightFor(columns: Int): Dp =

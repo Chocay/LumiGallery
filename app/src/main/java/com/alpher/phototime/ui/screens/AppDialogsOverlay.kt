@@ -505,16 +505,37 @@ internal fun AppScreenState.AppDialogsOverlay() {
 
     if (createAlbumOpen) {
         val validName = MediaTransfer.validateAlbumName(createAlbumName)
+        val rootDir = remember(rootPath) { File(rootPath.trim()) }
+        val parentOptions = remember(rootDir) { MediaTransfer.albumParentOptions(rootDir) }
+        val selectedParent = parentOptions.firstOrNull { it.absolutePath == createAlbumParentPath }
+            ?: parentOptions.first()
         AppAlertDialog(
             onDismissRequest = { createAlbumOpen = false },
             title = { Text("新建相册") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "将在 ${MediaTransfer.defaultAlbumParent(File(rootPath.trim())).name} 下创建相册文件夹：",
+                        "选择创建路径：",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
                         color = appColors.text2
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        parentOptions.forEach { option ->
+                            val label = if (option.absolutePath == rootDir.absolutePath) "根目录" else option.name
+                            AppChip(
+                                selected = option.absolutePath == selectedParent.absolutePath,
+                                onClick = { createAlbumParentPath = option.absolutePath }
+                            ) {
+                                Text(label, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                    Text(
+                        "将在 ${selectedParent.name} 下创建相册文件夹：",
+                        fontSize = AppText.Micro,
+                        lineHeight = AppText.MicroLine,
+                        color = appColors.text3
                     )
                     AppTextField(
                         value = createAlbumName,
@@ -528,7 +549,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
                     text = "创建",
                     enabled = validName != null,
                     onClick = {
-                        val created = createUserAlbum(createAlbumName)
+                        val created = createUserAlbum(createAlbumName, selectedParent)
                         if (created != null) {
                             createAlbumOpen = false
                             createAlbumName = ""

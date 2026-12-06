@@ -757,17 +757,8 @@ fun PhotoViewer(
                                         if (!r.ok) onMessage(r.message ?: "无法打开此文件")
                                     }
                                 )
-                                if (onMoveToAlbum != null || onCopyToAlbum != null || onFindSimilar != null) {
+                                if (onMoveToAlbum != null || onCopyToAlbum != null) {
                                     AppDropdownDivider()
-                                    if (onFindSimilar != null) {
-                                        AppDropdownMenuItem(
-                                            text = "按与这张相似排序",
-                                            onClick = {
-                                                menuOpen = false
-                                                onFindSimilar(current)
-                                            }
-                                        )
-                                    }
                                     if (onMoveToAlbum != null) {
                                         AppDropdownMenuItem(
                                             text = "移动到相册",

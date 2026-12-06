@@ -330,9 +330,9 @@ internal fun AppScreenState.clearAlbumCover(albumPath: String) {
     toast("已恢复默认封面")
 }
 
-internal fun AppScreenState.createUserAlbum(rawName: String): AlbumEntry? {
+internal fun AppScreenState.createUserAlbum(rawName: String, parentDir: File? = null): AlbumEntry? {
     val root = File(rootPath.trim())
-    val r = MediaTransfer.createAlbum(root, rawName)
+    val r = MediaTransfer.createAlbum(root, rawName, parentDir)
     val dir = r.dir
     if (!r.ok || dir == null) {
         toast(r.error ?: "创建相册失败")
@@ -968,6 +968,12 @@ internal fun AppScreenState.findSimilarTo(item: PhotoItem, popViewer: Boolean = 
         if (popViewer && backStack.lastOrNull() == AppRoute.VIEWER) {
             back()
         }
+        val latest = photos.firstOrNull { it.path == item.path }
+        if (latest?.visualSig == null) {
+            toast("无法提取该项目的视觉特征")
+            return@ensureVisualSigsThen
+        }
+        if (selectionMode) exitSelection()
         similarityAnchorPath = item.path
     }
 }

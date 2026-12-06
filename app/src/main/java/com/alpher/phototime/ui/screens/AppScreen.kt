@@ -716,6 +716,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                 if (hasAccess) {
                                                     AppTopBarIconButton(onClick = {
                                                         createAlbumName = ""
+                                                        createAlbumParentPath = MediaTransfer.defaultAlbumParent(File(rootPath.trim())).absolutePath
                                                         createAlbumOpen = true
                                                     }) {
                                                         Icon(

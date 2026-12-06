@@ -472,6 +472,7 @@ internal class AppScreenState(
     var albumMoreMenuOpen by mutableStateOf(false)
     var createAlbumOpen by mutableStateOf(false)
     var createAlbumName by mutableStateOf("")
+    var createAlbumParentPath by mutableStateOf("")
     var transferPending by mutableStateOf<Pair<List<PhotoItem>, MediaTransfer.Mode>?>(null)
     var transferring by mutableStateOf(false)
 

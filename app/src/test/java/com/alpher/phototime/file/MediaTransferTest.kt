@@ -39,15 +39,20 @@ class MediaTransferTest {
     }
 
     @Test
-    fun `createAlbum places album under DCIM when present and keeps empty album in scanAlbums and fromCache`() {
+    fun `createAlbum places album under Pictures by default and keeps empty album in scanAlbums and fromCache`() {
         val root = Files.createTempDirectory("ptf-root").toFile()
         try {
+            val pictures = File(root, "Pictures").apply { mkdirs() }
             val dcim = File(root, "DCIM").apply { mkdirs() }
             val created = MediaTransfer.createAlbum(root, "旅行精选")
             assertTrue(created.ok)
             assertNotNull(created.dir)
-            assertEquals(File(dcim, "旅行精选").absolutePath, created.dir!!.absolutePath)
+            assertEquals(File(pictures, "旅行精选").absolutePath, created.dir!!.absolutePath)
             assertTrue(created.dir!!.isDirectory)
+
+            val createdInDcim = MediaTransfer.createAlbum(root, "相机精选", parentDir = dcim)
+            assertTrue(createdInDcim.ok)
+            assertEquals(File(dcim, "相机精选").absolutePath, createdInDcim.dir!!.absolutePath)
 
             val scanned = PhotoScanner.scanAlbums(root, extraEmptyDirs = setOf(created.dir!!.absolutePath))
             assertTrue(scanned.any { it.path == created.dir!!.absolutePath && it.photoCount == 0 && it.coverPath == null })

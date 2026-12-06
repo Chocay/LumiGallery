@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -269,11 +270,6 @@ fun AlbumList(
                 ),
                 label = "album_drag_scale"
             )
-            val cardElevation by animateFloatAsState(
-                targetValue = if (isDragging) 20f else 0f,
-                animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                label = "album_drag_elevation"
-            )
             val itemModifier = when {
                 isDragging -> Modifier
                     .zIndex(2f)
@@ -283,7 +279,6 @@ fun AlbumList(
                         translationY = t.y
                         scaleX = cardScale
                         scaleY = cardScale
-                        shadowElevation = cardElevation
                     }
                 isSettling -> Modifier
                     .zIndex(1f)
@@ -293,7 +288,6 @@ fun AlbumList(
                         translationY = t.y
                         scaleX = cardScale
                         scaleY = cardScale
-                        shadowElevation = cardElevation
                     }
                 else -> Modifier.animateItem(
                     fadeInSpec = null,
@@ -322,18 +316,15 @@ private fun AlbumCard(
     onClick: () -> Unit
 ) {
     val colors = AppColor.colors
-    // 外层仅用轻量底角（6dp）留出点击水波纹，避免 AppRadius.card 的大圆角切掉下方路径小字
+    val clickInteraction = remember { MutableInteractionSource() }
+    // 长按拖动时不触发半透明波纹/白块，点击无水波纹直接打开相册
     Column(
         modifier = modifier
-            .clip(
-                RoundedCornerShape(
-                    topStart = AppRadius.card,
-                    topEnd = AppRadius.card,
-                    bottomStart = 6.dp,
-                    bottomEnd = 6.dp
-                )
+            .clickable(
+                interactionSource = clickInteraction,
+                indication = null,
+                onClick = onClick
             )
-            .clickable(onClick = onClick)
             .padding(bottom = 2.dp)
     ) {
         Box(
@@ -374,52 +365,37 @@ private fun AlbumCard(
                 }
             }
 
-            // 底部渐变 + 名称 / 张数
+            // 底部渐变 + 张数（路径已在封面下方展示，封面内不再重复显示相册名）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))
                         )
                     )
-                    .padding(start = 10.dp, end = 10.dp, top = 22.dp, bottom = 8.dp)
+                    .padding(start = 10.dp, end = 10.dp, top = 18.dp, bottom = 8.dp)
             ) {
-                Column {
-                    Text(
-                        album.name,
-                        fontSize = AppText.Primary,
-                        lineHeight = AppText.PrimaryLine,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        "${album.photoCount} 项",
-                        style = AppTnum.micro,
-                        color = Color.White.copy(alpha = 0.80f)
-                    )
-                }
+                Text(
+                    "${album.photoCount} 项",
+                    style = AppTnum.micro,
+                    color = Color.White.copy(alpha = 0.90f)
+                )
             }
         }
 
-        // 同名目录（DCIM/WeChat 与 Pictures/WeChat）靠这行区分
+        // 封面下方显示相册路径（全部相册展示「全部照片」）
         Spacer(Modifier.height(4.dp))
-        if (album.subPath != album.name) {
-            Text(
-                album.subPath,
-                fontSize = AppText.Micro,
-                lineHeight = AppText.MicroLine,
-                color = colors.text3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
-        } else {
-            Spacer(Modifier.height(12.dp))
-        }
+        Text(
+            text = album.subPath.ifBlank { album.name },
+            fontSize = AppText.Micro,
+            lineHeight = AppText.MicroLine,
+            color = colors.text3,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
     }
 }
 

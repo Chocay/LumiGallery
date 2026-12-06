@@ -14,9 +14,9 @@ enum class DedupSensitivity(
     val desc: String,
     val maxDistance: Int
 ) {
-    STRICT("严格一致", "仅完全相同或极轻度重压缩", 4),
-    NORMAL("高度相似", "同画面重压缩、曝光微调或副本", 18),
-    BURST("连拍相似", "同场景连拍或角度/构图微移", 44)
+    STRICT("严格一致", "仅完全相同或极轻度重压缩", 6),
+    NORMAL("高度相似", "同画面重压缩、曝光微调或副本", 24),
+    BURST("连拍相似", "同场景连拍或角度/构图微移", 56)
 }
 
 /**

@@ -104,14 +104,24 @@ object MediaTransfer {
 
     /** 默认把新建相册放到 `root/DCIM/`（若 `root` 本身就是 `DCIM` 或不存在 `DCIM` 子目录则放 `root` 下）。 */
     fun defaultAlbumParent(root: File): File {
-        val dcim = File(root, "DCIM")
-        return if (!root.name.equals("DCIM", ignoreCase = true) && dcim.isDirectory) dcim else root
+        return if (!root.name.equals("Pictures", ignoreCase = true) && !root.name.equals("DCIM", ignoreCase = true)) {
+            File(root, "Pictures")
+        } else {
+            root
+        }
     }
 
-    fun createAlbum(root: File, rawName: String): CreateResult {
+    fun albumParentOptions(root: File): List<File> {
+        if (root.name.equals("Pictures", ignoreCase = true) || root.name.equals("DCIM", ignoreCase = true)) {
+            return listOf(root)
+        }
+        return listOf(File(root, "Pictures"), File(root, "DCIM"), root)
+    }
+
+    fun createAlbum(root: File, rawName: String, parentDir: File? = null): CreateResult {
         val name = validateAlbumName(rawName)
             ?: return CreateResult(false, null, error = "相册名不能为空，且不能包含斜杠或以点开头")
-        val parent = defaultAlbumParent(root)
+        val parent = parentDir ?: defaultAlbumParent(root)
         val dir = File(parent, name)
         if (dir.exists()) {
             return if (dir.isDirectory) {

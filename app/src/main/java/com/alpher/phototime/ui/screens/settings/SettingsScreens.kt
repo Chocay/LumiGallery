@@ -319,7 +319,7 @@ internal fun GpsPanelScreen(
 ) {
     PanelScaffold(
         title = "推算位置",
-        subtitle = null,
+        subtitle = "根据相邻带定位照片自动推算并补全",
         onBack = onBack
     ) {
         GpsSheet(
@@ -476,6 +476,9 @@ internal fun HiddenAlbumsScreen(
     onBack: () -> Unit,
 ) {
     val colors = AppColor.colors
+    val sortedAlbums = remember(albums) {
+        albums.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    }
     val hiddenCount = remember(albums, hiddenAlbums) {
         albums.count { it.path in hiddenAlbums }
     }
@@ -507,7 +510,7 @@ internal fun HiddenAlbumsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(albums, key = { it.path }) { album ->
+                items(sortedAlbums, key = { it.path }) { album ->
                     val blocked = album.path in hiddenAlbums
                     Surface(
                         shape = RoundedCornerShape(AppRadius.card),
@@ -547,24 +550,31 @@ internal fun HiddenAlbumsScreen(
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = album.name,
-                                    fontSize = AppText.Primary,
-                                    lineHeight = AppText.PrimaryLine,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (blocked) colors.text3 else colors.text1,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val meta = buildString {
-                                    append("${album.photoCount} 项")
-                                    if (album.subPath != album.name) {
-                                        append(" · ${album.subPath}")
-                                    }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = album.name,
+                                        fontSize = AppText.Primary,
+                                        lineHeight = AppText.PrimaryLine,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (blocked) colors.text3 else colors.text1,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Text(
+                                        text = "${album.photoCount} 项目",
+                                        style = AppTnum.secondary,
+                                        color = colors.text3,
+                                        maxLines = 1
+                                    )
                                 }
                                 Text(
-                                    text = meta,
-                                    style = AppTnum.secondary,
+                                    text = album.subPath.ifBlank { album.path },
+                                    fontSize = AppText.Micro,
+                                    lineHeight = AppText.MicroLine,
                                     color = colors.text3,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis

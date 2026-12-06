@@ -18,7 +18,7 @@ data class VisualSig(
 object VisualSimilarity {
 
     /** 全局聚类连排时认为「仍属同一视觉簇 / 同系列连拍」的最大综合距离阈值 */
-    const val CLUSTER_CHAIN_MAX_DIST = 52
+    const val CLUSTER_CHAIN_MAX_DIST = 56
 
     /** 判定两张图「非常相似（如重压缩/同画面微调）」，该子段内优先按体积从大到小排 */
     const val VERY_SIMILAR_DIST = 28
@@ -127,9 +127,9 @@ object VisualSimilarity {
         return acc
     }
 
-    /** 综合视觉距离：0 表示完全一致，越小越相似 */
+    /** 综合视觉距离：0 表示完全一致，越小越相似（结构梯度权重高于色彩均值） */
     fun distance(a: VisualSig, b: VisualSig): Int =
-        dHashDistance(a, b) * 4 + colorDistance(a, b)
+        dHashDistance(a, b) * 6 + colorDistance(a, b)
 
     /**
      * 以单张照片 [anchorPath] 为基准排序：

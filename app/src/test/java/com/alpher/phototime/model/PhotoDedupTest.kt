@@ -65,10 +65,10 @@ class PhotoDedupTest {
     @Test
     fun `sensitivity controls threshold strictly`() {
         val sigA = VisualSig(0x123456789ABCDEF0L, 0x4000400040004000L)
-        // dHash diff = 3 bits -> distance = 12 (> STRICT 4, <= NORMAL 18)
-        val sigNormal = VisualSig(sigA.dHash xor 0x7L, sigA.colorSig)
-        // dHash diff = 6 bits -> distance = 24 (> NORMAL 18, <= BURST 44)
-        val sigBurst = VisualSig(sigA.dHash xor 0x3FL, sigA.colorSig)
+        // dHash diff = 2 bits -> distance = 12 (> STRICT 6, <= NORMAL 24)
+        val sigNormal = VisualSig(sigA.dHash xor 0x3L, sigA.colorSig)
+        // dHash diff = 5 bits -> distance = 30 (> NORMAL 24, <= BURST 56)
+        val sigBurst = VisualSig(sigA.dHash xor 0x1FL, sigA.colorSig)
 
         val normalItems = listOf(
             photo("a.jpg", 3_000_000L, sigA),

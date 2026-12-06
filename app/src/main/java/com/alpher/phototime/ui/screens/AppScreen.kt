@@ -657,14 +657,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         expanded = albumMoreMenuOpen,
                                                         onDismissRequest = { albumMoreMenuOpen = false }
                                                     ) {
-                                                        AppDropdownMenuItem(
-                                                            text = "设置相册封面",
-                                                            enabled = !album.isAll,
-                                                            onClick = {
-                                                                albumMoreMenuOpen = false
-                                                                openCoverPicker(album)
-                                                            }
-                                                        )
                                                         val albumSaveAs = album.key in saveAsAlbums
                                                         AppDropdownMenuItem(
                                                             text = "修改即另保存",
@@ -695,6 +687,27 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                     if (next) "已为「${album.name}」开启「修改即另保存」"
                                                                     else "已为「${album.name}」关闭「修改即另保存」"
                                                                 )
+                                                            }
+                                                        )
+
+                                                        AppDropdownMenuItem(
+                                                            text = "设置相册封面",
+                                                            enabled = !album.isAll,
+                                                            onClick = {
+                                                                albumMoreMenuOpen = false
+                                                                openCoverPicker(album)
+                                                            }
+                                                        )
+
+                                                        AppDropdownMenuItem(
+                                                            text = "相似照片去重",
+                                                            enabled = albumPhotos.size >= 2,
+                                                            onClick = {
+                                                                albumMoreMenuOpen = false
+                                                                ensureVisualSigsThen(albumPhotos) {
+                                                                    dedupSelectedPaths = null
+                                                                    go(AppRoute.DEDUP)
+                                                                }
                                                             }
                                                         )
                                                     }

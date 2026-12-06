@@ -32,5 +32,6 @@ object AppRoute {
     const val TRASH = "trash"
     const val SETTINGS = "settings"
     const val HIDDEN_ALBUMS = "settings/hidden_albums"
+    const val DEDUP = "dedup"
     const val ABOUT = "about"
 }

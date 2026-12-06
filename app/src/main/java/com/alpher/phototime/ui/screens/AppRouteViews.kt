@@ -210,6 +210,7 @@ import com.alpher.phototime.ui.components.rememberPhotoFastScrollBubbleProvider
 import com.alpher.phototime.ui.location.GpsConfigScreen
 import com.alpher.phototime.ui.location.GpsDots
 import com.alpher.phototime.ui.location.GpsPreviewScreen
+import com.alpher.phototime.ui.screens.dedup.DedupScreen
 import com.alpher.phototime.ui.location.GpsScope
 import com.alpher.phototime.ui.location.GpsSheet
 import com.alpher.phototime.ui.location.GpsSummary
@@ -728,6 +729,26 @@ internal fun AppScreenState.AppRouteViews(
                                 AlbumStore.setHiddenAlbums(ctx, emptySet())
                                 hiddenAlbums = emptySet()
                                 toast("已恢复全部相册显示")
+                            },
+                            onBack = { back() }
+                        )
+                    }
+
+                    AppRoute.DEDUP -> {
+                        DedupScreen(
+                            albumName = currentAlbum?.name ?: "相册",
+                            photos = albumPhotos,
+                            sensitivity = dedupSensitivity,
+                            selectedPaths = dedupSelectedPaths,
+                            onSensitivityChange = { dedupSensitivity = it },
+                            onSelectedPathsChange = { dedupSelectedPaths = it },
+                            onOpenPhoto = { groupItems, idx ->
+                                viewerPaths = groupItems.map { it.path }
+                                viewerIndex = idx
+                                go(AppRoute.VIEWER)
+                            },
+                            onDelete = { items ->
+                                if (items.isNotEmpty()) deletePending = items
                             },
                             onBack = { back() }
                         )

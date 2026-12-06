@@ -158,6 +158,7 @@ import com.alpher.phototime.media.PhotoScanner
 import com.alpher.phototime.media.VisualFingerprint
 import com.alpher.phototime.media.rememberImage
 import com.alpher.phototime.model.AlbumEntry
+import com.alpher.phototime.model.DedupSensitivity
 import com.alpher.phototime.model.GeoPoint
 import com.alpher.phototime.model.GroupMode
 import com.alpher.phototime.model.Keyword
@@ -322,6 +323,8 @@ internal class AppScreenState(
     val failedVisualSigPaths = HashSet<String>()
     var simRankEpoch by mutableStateOf(0)
     val simRankMemo = SimRankMemo()
+    var dedupSensitivity by mutableStateOf(DedupSensitivity.NORMAL)
+    var dedupSelectedPaths by mutableStateOf<Set<String>?>(null)
 
     // ---- 相册索引（只 stat，不读 EXIF）----
     var albums by mutableStateOf<List<AlbumEntry>>(emptyList())

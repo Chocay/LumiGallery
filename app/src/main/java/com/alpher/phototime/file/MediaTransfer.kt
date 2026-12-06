@@ -168,10 +168,17 @@ object MediaTransfer {
         }
 
         val results = ArrayList<EntryResult>(todo.size)
+        val staleMovePairs = if (ctx != null && mode == Mode.MOVE) ArrayList<Pair<String, String>>(todo.size) else null
         todo.forEachIndexed { idx, item ->
             val res = transferSingle(ctx, item, targetDir, mode, taken)
             results.add(res)
+            if (staleMovePairs != null && res.ok && res.newPath != null) {
+                staleMovePairs.add(res.oldPath to res.newPath)
+            }
             onProgress(idx + 1, todo.size)
+        }
+        if (ctx != null && !staleMovePairs.isNullOrEmpty()) {
+            MediaRefresh.removeStalePathsAsync(ctx, staleMovePairs)
         }
         return BatchResult(mode = mode, targetDir = targetDir, entries = results, skippedSameDir = skippedSameDir)
     }
@@ -217,9 +224,6 @@ object MediaTransfer {
                     video = item.isVideo
                 )
             }.onFailure { Log.w(TAG, "media refresh failed for ${dst.absolutePath}", it) }
-            if (mode == Mode.MOVE && !src.exists()) {
-                MediaRefresh.removeStalePath(ctx, src.absolutePath, dst.absolutePath, item.isVideo)
-            }
         }
         if (!dst.isFile) {
             return EntryResult(item.path, null, origMtime, "移动后目标文件丢失：${dst.name}")

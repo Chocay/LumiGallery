@@ -203,4 +203,47 @@ class MediaTransferTest {
             displayStoragePath("/storage/1234-5678/Pictures/a.jpg")
         )
     }
+
+    @Test
+    fun `scanAlbumDirs updates affected directories accurately without scanning root`() {
+        val root = Files.createTempDirectory("ptf-scan-dirs").toFile()
+        try {
+            val dirA = File(root, "AlbumA").apply { mkdirs() }
+            val dirB = File(root, "AlbumB").apply { mkdirs() }
+            val a1 = File(dirA, "a1.jpg").apply {
+                writeText("1")
+                setLastModified(1_000_000L)
+            }
+            val a2 = File(dirA, "a2.jpg").apply {
+                writeText("2")
+                setLastModified(2_000_000L)
+            }
+            val b1 = File(dirB, "b1.jpg").apply {
+                writeText("3")
+                setLastModified(1_500_000L)
+            }
+            val res = PhotoScanner.scanAlbumDirs(root, setOf(dirA.absolutePath, dirB.absolutePath))
+            assertEquals(2, res[dirA.absolutePath]?.photoCount)
+            assertEquals(a2.absolutePath, res[dirA.absolutePath]?.coverPath)
+            assertEquals(1, res[dirB.absolutePath]?.photoCount)
+            assertEquals(b1.absolutePath, res[dirB.absolutePath]?.coverPath)
+
+            // 清空 dirB 后，非自建空相册应返回 null；若在 extraEmptyDirs 中则保留 0 张条目
+            assertTrue(b1.delete())
+            assertTrue(a2.delete())
+            val resAfter = PhotoScanner.scanAlbumDirs(root, setOf(dirA.absolutePath, dirB.absolutePath))
+            assertEquals(1, resAfter[dirA.absolutePath]?.photoCount)
+            assertEquals(a1.absolutePath, resAfter[dirA.absolutePath]?.coverPath)
+            assertNull(resAfter[dirB.absolutePath])
+
+            val resKeepEmpty = PhotoScanner.scanAlbumDirs(
+                root,
+                setOf(dirB.absolutePath),
+                extraEmptyDirs = setOf(dirB.absolutePath)
+            )
+            assertEquals(0, resKeepEmpty[dirB.absolutePath]?.photoCount)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

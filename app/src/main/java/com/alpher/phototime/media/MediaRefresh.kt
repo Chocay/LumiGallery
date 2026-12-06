@@ -290,6 +290,23 @@ object MediaRefresh {
         runCatching { latch.await(SCAN_WAIT_MS, TimeUnit.MILLISECONDS) }
     }
 
+    /**
+     * 批量异步通知媒体库清理已消失旧路径的残留记录，分块调用 `scanFile` 且不阻塞批量传输收尾。
+     */
+    fun removeStalePathsAsync(ctx: Context, staleActivePairs: List<Pair<String, String>>) {
+        if (staleActivePairs.isEmpty()) return
+        val stalePaths = staleActivePairs.mapNotNull { (stalePath, activePath) ->
+            if (stalePath == activePath || File(stalePath).exists()) null else stalePath
+        }
+        if (stalePaths.isEmpty()) return
+        val appCtx = ctx.applicationContext ?: ctx
+        stalePaths.chunked(200).forEach { chunk ->
+            runCatching {
+                MediaScannerConnection.scanFile(appCtx, chunk.toTypedArray(), null, null)
+            }.onFailure { Log.w(TAG, "batch stale path cleanup failed", it) }
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun findByPath(ctx: Context, path: String, video: Boolean): Uri? {        val col = collection(video)
         return runCatching {

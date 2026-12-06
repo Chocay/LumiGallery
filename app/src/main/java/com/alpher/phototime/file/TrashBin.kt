@@ -53,9 +53,12 @@ object TrashBin {
 
     data class Result(val ok: Int, val failed: List<String>)
 
+    @Volatile
+    internal var dirOverride: File? = null
+
     /** 回收站根目录：`<内部存储>/DCIM/.photoTimeTrash` */
     fun dir(): File =
-        File(File(Environment.getExternalStorageDirectory(), "DCIM"), DIR_NAME)
+        dirOverride ?: File(File(Environment.getExternalStorageDirectory(), "DCIM"), DIR_NAME)
 
     // ---------------------------------------------------------------- 纯函数（可单测）
 
@@ -137,9 +140,13 @@ object TrashBin {
      * 把文件移进回收站。
      *
      * 先 `renameTo`（同卷瞬间完成），失败再复制 + 删源（跨卷，比如文件在 SD 卡上）。
-     * 移动完通知媒体库重新扫描原路径 —— 否则相册里会留一条指向已不存在文件的记录。
+     * 移动完分块通知媒体库重新扫描原路径 —— 否则相册里会留一条指向已不存在文件的记录。
      */
-    fun moveToTrash(ctx: Context, paths: List<String>): Result {
+    fun moveToTrash(
+        ctx: Context?,
+        paths: List<String>,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): Result {
         if (paths.isEmpty()) return Result(0, emptyList())
         val d = dir()
         if (!d.isDirectory && !d.mkdirs()) {
@@ -148,80 +155,120 @@ object TrashBin {
         val index = readIndex(d)
         val taken = runCatching { d.list()?.toHashSet() }.getOrNull() ?: HashSet()
         val failed = ArrayList<String>()
-        val moved = ArrayList<String>()
+        val moved = ArrayList<String>(paths.size)
 
-        for (p in paths) {
+        paths.forEachIndexed { idx, p ->
             val src = File(p)
             if (!src.isFile) {
                 failed.add(p)
-                continue
+            } else {
+                val name = uniqueTrashName(taken, src.name)
+                val dst = File(d, name)
+                if (!moveFile(src, dst)) {
+                    Log.w(TAG, "move to trash failed: $p")
+                    failed.add(p)
+                } else {
+                    taken.add(name)
+                    val meta = JSONObject()
+                    meta.put("original", p)
+                    meta.put("size", dst.length())
+                    meta.put("at", System.currentTimeMillis())
+                    index.put(name, meta)
+                    moved.add(p)
+                }
             }
-            val name = uniqueTrashName(taken, src.name)
-            val dst = File(d, name)
-            if (!moveFile(src, dst)) {
-                Log.w(TAG, "move to trash failed: $p")
-                failed.add(p)
-                continue
-            }
-            taken.add(name)
-            index.put(
-                name,
-                JSONObject()
-                    .put("original", p)
-                    .put("size", dst.length())
-                    .put("at", System.currentTimeMillis())
-            )
-            moved.add(p)
+            onProgress(idx + 1, paths.size)
         }
 
         writeIndex(d, index)
-        if (moved.isNotEmpty()) rescan(ctx, moved)
+        if (moved.isNotEmpty() && ctx != null) rescan(ctx, moved)
         return Result(moved.size, failed)
     }
 
+    /**
+     * 不经回收站，直接从存储设备彻底删除指定文件。
+     */
+    fun deletePermanently(
+        ctx: Context?,
+        paths: List<String>,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): Result {
+        if (paths.isEmpty()) return Result(0, emptyList())
+        val deleted = ArrayList<String>(paths.size)
+        val failed = ArrayList<String>()
+
+        paths.forEachIndexed { idx, p ->
+            val f = File(p)
+            val gone = if (!f.exists()) false else runCatching { f.delete() }.getOrDefault(false)
+            if (gone) {
+                deleted.add(p)
+            } else {
+                Log.w(TAG, "permanent delete failed: $p")
+                failed.add(p)
+            }
+            onProgress(idx + 1, paths.size)
+        }
+
+        if (deleted.isNotEmpty() && ctx != null) rescan(ctx, deleted)
+        return Result(deleted.size, failed)
+    }
+
     /** 恢复：挪回原路径、去掉点前缀，再让媒体库重新扫描 */
-    fun restore(ctx: Context, entries: List<Entry>): Result {
+    fun restore(
+        ctx: Context?,
+        entries: List<Entry>,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): Result {
         if (entries.isEmpty()) return Result(0, emptyList())
         val d = dir()
         val index = readIndex(d)
         val failed = ArrayList<String>()
-        val restored = ArrayList<String>()
+        val restored = ArrayList<String>(entries.size)
+        val dirCache = HashMap<String, MutableSet<String>>()
 
-        for (e in entries) {
+        entries.forEachIndexed { idx, e ->
             val original = e.originalPath
             if (original == null) {
                 failed.add(e.name)
-                continue
+            } else {
+                val target = File(original)
+                val parent = target.parentFile
+                if (parent != null && !parent.isDirectory) parent.mkdirs()
+                val parentKey = parent?.absolutePath.orEmpty()
+                val taken = dirCache.getOrPut(parentKey) {
+                    runCatching { parent?.list()?.toHashSet() }.getOrNull() ?: HashSet()
+                }
+                val dstName = uniqueTargetName(taken, target.name)
+                val dst = File(parent, dstName)
+                if (!moveFile(e.file, dst)) {
+                    Log.w(TAG, "restore failed: ${e.file.absolutePath}")
+                    failed.add(e.name)
+                } else {
+                    taken.add(dstName)
+                    index.remove(e.file.name)
+                    restored.add(dst.absolutePath)
+                }
             }
-            val target = File(original)
-            target.parentFile?.let { if (!it.isDirectory) it.mkdirs() }
-            val taken = runCatching {
-                target.parentFile?.list()?.toHashSet() ?: emptySet()
-            }.getOrNull() ?: emptySet()
-            val dst = File(target.parentFile, uniqueTargetName(taken, target.name))
-            if (!moveFile(e.file, dst)) {
-                Log.w(TAG, "restore failed: ${e.file.absolutePath}")
-                failed.add(e.name)
-                continue
-            }
-            index.remove(e.file.name)
-            restored.add(dst.absolutePath)
+            onProgress(idx + 1, entries.size)
         }
 
         writeIndex(d, index)
-        if (restored.isNotEmpty()) rescan(ctx, restored)
+        if (restored.isNotEmpty() && ctx != null) rescan(ctx, restored)
         return Result(restored.size, failed)
     }
 
     /** 彻底删除：真删，不可恢复 */
-    fun purge(entries: List<Entry>): Result {
+    fun purge(
+        entries: List<Entry>,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): Result {
         if (entries.isEmpty()) return Result(0, emptyList())
         val d = dir()
         val index = readIndex(d)
         var ok = 0
         val failed = ArrayList<String>()
 
-        for (e in entries) {
+        entries.forEachIndexed { idx, e ->
             val gone = runCatching { e.file.delete() }.getOrDefault(false)
             if (gone) {
                 ok++
@@ -229,6 +276,7 @@ object TrashBin {
             } else {
                 failed.add(e.name)
             }
+            onProgress(idx + 1, entries.size)
         }
 
         writeIndex(d, index)
@@ -251,10 +299,15 @@ object TrashBin {
         return runCatching { src.delete() }.getOrDefault(false)
     }
 
+    private const val RESCAN_CHUNK = 200
+
     private fun rescan(ctx: Context, paths: List<String>) {
-        runCatching {
-            MediaScannerConnection.scanFile(ctx, paths.toTypedArray(), null, null)
-        }.onFailure { Log.w(TAG, "rescan failed", it) }
+        val appCtx = ctx.applicationContext ?: ctx
+        paths.chunked(RESCAN_CHUNK).forEach { chunk ->
+            runCatching {
+                MediaScannerConnection.scanFile(appCtx, chunk.toTypedArray(), null, null)
+            }.onFailure { Log.w(TAG, "rescan failed", it) }
+        }
     }
 
     private fun readIndex(dir: File): JSONObject {
@@ -264,7 +317,15 @@ object TrashBin {
     }
 
     private fun writeIndex(dir: File, o: JSONObject) {
-        runCatching { File(dir, INDEX_NAME).writeText(o.toString()) }
-            .onFailure { Log.w(TAG, "write index failed", it) }
+        runCatching {
+            val json = o.toString() ?: return@runCatching
+            val target = File(dir, INDEX_NAME)
+            val tmp = File(dir, "$INDEX_NAME.tmp")
+            tmp.writeText(json)
+            if (!tmp.renameTo(target)) {
+                target.delete()
+                if (!tmp.renameTo(target)) tmp.delete()
+            }
+        }.onFailure { Log.w(TAG, "write index failed", it) }
     }
 }

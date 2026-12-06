@@ -129,6 +129,61 @@ object PhotoScanner {
         return sorted
     }
 
+    /**
+     * 仅扫描指定相册目录的张数与最新封面（不递归子目录），用于移动/复制/删除后的毫秒级局部刷新。
+     * 返回映射中值为 null 表示该目录已空或不存在（且不在 [extraEmptyDirs] 中）。
+     */
+    fun scanAlbumDirs(
+        root: File,
+        dirs: Collection<String>,
+        extraEmptyDirs: Set<String> = emptySet(),
+    ): Map<String, AlbumEntry?> {
+        if (dirs.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, AlbumEntry?>(dirs.size * 2)
+        for (dirPath in dirs) {
+            val dir = File(dirPath)
+            if (!dir.isDirectory || shouldSkipDir(dir.name)) {
+                out[dirPath] = null
+                continue
+            }
+            val children = try {
+                dir.listFiles()
+            } catch (_: Throwable) {
+                null
+            }
+            if (children == null) {
+                out[dirPath] = null
+                continue
+            }
+            var count = 0
+            var cover: File? = null
+            var newest = Long.MIN_VALUE
+            for (f in children) {
+                if (f.isDirectory || skipFile(f.name)) continue
+                val ext = f.extension.lowercase()
+                if (!MediaExt.isMedia(ext)) continue
+                count++
+                val m = f.lastModified()
+                if (m > newest) {
+                    newest = m
+                    cover = f
+                }
+            }
+            out[dirPath] = if ((count > 0 && cover != null) || dir.absolutePath in extraEmptyDirs) {
+                AlbumEntry(
+                    folder = dir,
+                    root = root,
+                    photoCount = count,
+                    coverPath = cover?.absolutePath,
+                    newestMtime = if (count > 0) newest.coerceAtLeast(0L) else dir.lastModified().coerceAtLeast(0L)
+                )
+            } else {
+                null
+            }
+        }
+        return out
+    }
+
     // ------------------------------------------------------------ 第二级：单个相册
 
     /**

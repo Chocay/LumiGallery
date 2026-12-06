@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.RoundedCorner
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -100,6 +101,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -752,6 +754,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var diagText by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var deletePending by remember { mutableStateOf<List<PhotoItem>?>(null) }
+    var deleting by remember { mutableStateOf(false) }
 
     // ---- 相册封面 / 创建相册 / 移动与复制 / 修改即另保存 ----
     var customCovers by remember { mutableStateOf(AlbumStore.loadCovers(ctx)) }
@@ -911,6 +914,22 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     /** 进度对话框的标题（补位置和清位置共用一套进度） */
     var progressTitle by remember { mutableStateOf("正在写入位置") }
 
+    /** 节流进度回报：大批量操作时避免向主线程消息队列连续投递上千条 Runnable */
+    fun createProgressReporter(totalItems: Int): (Int, Int) -> Unit {
+        if (totalItems <= 1) return { _, _ -> }
+        var lastPostAt = 0L
+        return { done, total ->
+            val now = SystemClock.uptimeMillis()
+            if (done >= total || done <= 1 || now - lastPostAt >= 25L) {
+                lastPostAt = now
+                mainHandler.post {
+                    progressDone = done
+                    progressTotal = total
+                }
+            }
+        }
+    }
+
     /**
      * 整体偏移已移除；自动模式下**不再让修改时间跟随拍摄时间**。
      *
@@ -945,10 +964,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         cacheJob?.cancel()
         cacheJob = scope.launch {
             delay(800)
-            // 仅落盘已完成扫描的相册，防止中途暂停的部分进度在下次冷启动被误判为已完整缓存
+            // 仅在主线程做轻量浅拷贝，过滤与全量序列化全部放到后台 IO 线程
             val doneDirs = completedAlbums.toHashSet()
-            val snapshot = photos.filter { it.dirPath in doneDirs }
-            withContext(Dispatchers.IO) { PhotoCache.save(ctx, snapshot) }
+            val allPhotos = photos.toList()
+            withContext(Dispatchers.IO) {
+                val snapshot = allPhotos.filter { it.dirPath in doneDirs }
+                PhotoCache.save(ctx, snapshot)
+            }
         }
     }
 
@@ -1191,15 +1213,22 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      */
     fun refreshGpsPlan() {
         gpsPlanJob?.cancel()
+        val hadPlan = gpsPlan != null
         val hasPickContext = positionTarget != null || positionBatch != null || pickSessionStack.isNotEmpty()
-        if (gpsPlan != null) {
-            val nextPlan = buildGpsPlan(gpsParams)
-            gpsPlan = nextPlan
-            refreshOverlayHook?.invoke(nextPlan)
-        } else if (hasPickContext) {
-            refreshOverlayHook?.invoke(buildGpsPlan(gpsParams))
-        } else {
+        if (!hadPlan && !hasPickContext) {
             refreshOverlayHook?.invoke(null)
+            return
+        }
+        val snapshot = gpsSamples()
+        val params = gpsParams
+        gpsPlanJob = scope.launch {
+            val computed = withContext(Dispatchers.Default) {
+                GpsCluster.plan(snapshot, params)
+            }
+            if (hadPlan || gpsPlan != null) {
+                gpsPlan = computed
+            }
+            refreshOverlayHook?.invoke(computed)
         }
     }
 
@@ -1228,23 +1257,97 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     /**
+     * 在后台线程对受影响相册目录做局部重扫（替代全盘 `scanAlbums`）并校验自定义封面。
+     */
+    fun mergeAlbumDirsOffMain(
+        currentAlbums: List<AlbumEntry>,
+        affectedDirs: Set<String>,
+        root: File,
+        extraEmptyDirs: Set<String>,
+        coversSnapshot: Map<String, String>
+    ): Pair<List<AlbumEntry>, Set<String>> {
+        val scanned = PhotoScanner.scanAlbumDirs(root, affectedDirs, extraEmptyDirs)
+        val merged = ArrayList<AlbumEntry>(currentAlbums.size + scanned.size)
+        val seen = HashSet<String>(currentAlbums.size * 2)
+        for (a in currentAlbums) {
+            seen.add(a.path)
+            if (a.path in affectedDirs) {
+                val updated = scanned[a.path]
+                if (updated != null) merged.add(updated)
+            } else {
+                merged.add(a)
+            }
+        }
+        for ((dirPath, entry) in scanned) {
+            if (dirPath !in seen && entry != null) {
+                merged.add(entry)
+            }
+        }
+        merged.sortByDescending { it.newestMtime }
+        val (withCovers, stale) = AlbumStore.applyCoverOverrides(merged, coversSnapshot)
+        if (stale.isNotEmpty()) {
+            AlbumStore.clearCovers(ctx, stale)
+        }
+        return withCovers to stale
+    }
+
+    /**
      * 恢复 / 彻底删除。
      *
      * 自己搬文件之后不再有系统确认框：恢复是可逆的，直接做；
      * 彻底删除仍然要问一次（[purgePending]），删了就找不回来。
      */
     fun runTrashAction(action: TrashBin.Action, items: List<TrashBin.Entry>) {
-        if (items.isEmpty() || trashWorking) return
+        if (items.isEmpty() || trashWorking || deleting || transferring) return
+        purgePending = null
         trashWorking = true
+        progressTitle = if (action == TrashBin.Action.RESTORE) "正在恢复" else "正在彻底删除"
+        progressDone = 0
+        progressTotal = if (items.size > 1) items.size else 0
+        val reporter = createProgressReporter(items.size)
+        val albumsSnap = albums
+        val coversSnap = customCovers
+        val root = File(rootPath.trim())
+        val extraEmptySnap = createdAlbumDirs
+
         scope.launch {
-            val r = withContext(Dispatchers.IO) {
-                when (action) {
-                    TrashBin.Action.RESTORE -> TrashBin.restore(ctx, items)
-                    TrashBin.Action.PURGE -> TrashBin.purge(items)
+            var updatedAlbums: List<AlbumEntry>? = null
+            var reloadedCovers: Map<String, String>? = null
+            val r = try {
+                withContext(Dispatchers.IO) {
+                    val res = when (action) {
+                        TrashBin.Action.RESTORE -> TrashBin.restore(ctx, items, reporter)
+                        TrashBin.Action.PURGE -> TrashBin.purge(items, reporter)
+                    }
+                    if (action == TrashBin.Action.RESTORE && res.ok > 0) {
+                        val failedSet = res.failed.toHashSet()
+                        val affectedDirs = items.asSequence()
+                            .filter { it.name !in failedSet }
+                            .mapNotNull { it.originalPath?.let { p -> File(p).parent } }
+                            .toHashSet()
+                        if (affectedDirs.isNotEmpty()) {
+                            val (withCovers, stale) = mergeAlbumDirsOffMain(
+                                albumsSnap,
+                                affectedDirs,
+                                root,
+                                extraEmptySnap,
+                                coversSnap
+                            )
+                            if (stale.isNotEmpty()) {
+                                reloadedCovers = AlbumStore.loadCovers(ctx)
+                            }
+                            updatedAlbums = withCovers
+                        }
+                    }
+                    res
                 }
+            } finally {
+                trashWorking = false
+                progressTotal = 0
             }
-            trashWorking = false
-            purgePending = null
+
+            if (reloadedCovers != null) customCovers = reloadedCovers!!
+            if (updatedAlbums != null) albums = updatedAlbums!!
             val label = if (action == TrashBin.Action.RESTORE) "已恢复" else "已删除"
             if (r.failed.isEmpty()) {
                 toast("$label ${r.ok} 项")
@@ -3436,31 +3539,58 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // ---------------------------------------------------------------- 删除
 
     /**
-     * 从本地状态里移除（**只在确实删成功之后调用**）。
-     * 顺带修正相册的张数与封面 —— 否则列表里那个相册会一直显示删之前的数量，
-     * 封面被删掉的那格还会空着。
+     * 删掉之后把本地列表、相册摘要和缓存清理干净，不必再重新扫一遍盘。
+     *
+     * 采用单次整批替换 [Snapshot.withMutableSnapshot]，避免在大列表上循环逐项删除触发千次数组搬移与重组风暴。
      */
-    fun removeLocal(paths: Set<String>) {
+    fun removeLocal(
+        paths: Set<String>,
+        precomputedAlbums: List<AlbumEntry>? = null,
+        coversForgotten: Boolean = false
+    ) {
         if (paths.isEmpty()) return
-        photos.removeAll { it.path in paths }
-        val byDir = paths.groupBy { File(it).parent.orEmpty() }
-        albums = withCustomCovers(
-            albums.map { a ->
-                val gone = byDir[a.path]?.size ?: 0
-                if (gone == 0) a else {
-                    val remain = photos.filter { it.dirPath == a.path }
-                    a.copy(
-                        photoCount = (a.photoCount - gone).coerceAtLeast(remain.size),
-                        coverPath = if (a.coverPath != null && a.coverPath in paths) {
-                            remain.firstOrNull()?.path
-                        } else {
-                            a.coverPath
-                        }
-                    )
+        val nextPhotos = ArrayList<PhotoItem>(photos.size)
+        for (p in photos) {
+            if (p.path !in paths) nextPhotos.add(p)
+        }
+        if (nextPhotos.size != photos.size) {
+            Snapshot.withMutableSnapshot {
+                photos.clear()
+                photos.addAll(nextPhotos)
+            }
+        }
+        albums = precomputedAlbums ?: run {
+            val byDirGone = HashMap<String, Int>()
+            paths.forEach { p ->
+                val dir = File(p).parent.orEmpty()
+                byDirGone[dir] = (byDirGone[dir] ?: 0) + 1
+            }
+            val remainCountByDir = HashMap<String, Int>()
+            val firstRemainByDir = HashMap<String, String>()
+            for (p in nextPhotos) {
+                if (p.dirPath in byDirGone) {
+                    remainCountByDir[p.dirPath] = (remainCountByDir[p.dirPath] ?: 0) + 1
+                    firstRemainByDir.putIfAbsent(p.dirPath, p.path)
                 }
             }
-        )
-        ImageLoader.forget(paths)
+            withCustomCovers(
+                albums.map { a ->
+                    val gone = byDirGone[a.path] ?: 0
+                    if (gone == 0) a else {
+                        val remainCount = remainCountByDir[a.path] ?: 0
+                        a.copy(
+                            photoCount = (a.photoCount - gone).coerceAtLeast(remainCount),
+                            coverPath = if (a.coverPath != null && a.coverPath in paths) {
+                                firstRemainByDir[a.path]
+                            } else {
+                                a.coverPath
+                            }
+                        )
+                    }
+                }
+            )
+        }
+        if (!coversForgotten) ImageLoader.forget(paths)
         paths.forEach { gpsOverrides.remove(it) }
         paths.forEach { cacheMtime.remove(it) }
         refreshGpsPlan()
@@ -3479,24 +3609,68 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     /**
-     * 真正执行删除：**一律搬进应用专属回收站**（`DCIM/.photoTimeTrash`）。
-     *
-     * 不走 `MediaStore.createTrashRequest`：那个在不同 ROM 上行为不一致，有的原地改名、
-     * 有的不写 `IS_TRASHED`，结果就是「文件还在原相册、回收站里又看不到」。
-     * 自己搬之后回收站的意义才成立 —— App 里能列出来，也真的能恢复回原目录。
+     * 真正执行删除：
+     * - [moveToTrash] = true：移入应用专属回收站（`DCIM/.photoTimeTrash`），可恢复；
+     * - [moveToTrash] = false：直接从存储设备彻底删除，不可恢复。
      */
-    fun doDelete(items: List<PhotoItem>) {
+    fun doDelete(items: List<PhotoItem>, moveToTrash: Boolean = true) {
+        if (deleting || transferring || applying || gpsWorking || items.isEmpty()) return
         deletePending = null
-        if (items.isEmpty()) return
+        deleting = true
+        progressTitle = if (moveToTrash) "正在移入回收站" else "正在彻底删除"
+        progressDone = 0
+        progressTotal = if (items.size > 1) items.size else 0
+
+        val paths = items.map { it.path }
+        val reporter = createProgressReporter(paths.size)
+        val albumsSnap = albums
+        val coversSnap = customCovers
+        val root = File(rootPath.trim())
+        val extraEmptySnap = createdAlbumDirs
+
         scope.launch {
-            val paths = items.map { it.path }
-            val r = withContext(Dispatchers.IO) { TrashBin.moveToTrash(ctx, paths) }
-            val movedPaths = paths.filter { it !in r.failed }.toSet()
-            removeLocal(movedPaths)
+            var movedPaths: Set<String> = emptySet()
+            var nextAlbums: List<AlbumEntry>? = null
+            var reloadedCovers: Map<String, String>? = null
+            val r = try {
+                withContext(Dispatchers.IO) {
+                    val res = if (moveToTrash) {
+                        TrashBin.moveToTrash(ctx, paths, reporter)
+                    } else {
+                        TrashBin.deletePermanently(ctx, paths, reporter)
+                    }
+                    val failedSet = res.failed.toHashSet()
+                    val okPaths = paths.filterTo(HashSet(paths.size)) { it !in failedSet }
+                    movedPaths = okPaths
+                    if (okPaths.isNotEmpty()) {
+                        ImageLoader.forget(okPaths)
+                        val affectedDirs = okPaths.mapTo(HashSet()) { File(it).parent.orEmpty() }
+                        val (merged, stale) = mergeAlbumDirsOffMain(
+                            albumsSnap,
+                            affectedDirs,
+                            root,
+                            extraEmptySnap,
+                            coversSnap
+                        )
+                        nextAlbums = merged
+                        if (stale.isNotEmpty()) {
+                            reloadedCovers = AlbumStore.loadCovers(ctx)
+                        }
+                    }
+                    res
+                }
+            } finally {
+                deleting = false
+                progressTotal = 0
+            }
+
+            if (reloadedCovers != null) customCovers = reloadedCovers!!
+            removeLocal(movedPaths, precomputedAlbums = nextAlbums, coversForgotten = true)
             if (r.failed.isEmpty()) {
-                toast("已移到回收站 ${r.ok} 项")
+                toast(if (moveToTrash) "已移到回收站 ${r.ok} 项" else "已彻底删除 ${r.ok} 项")
             } else {
-                message = "移到回收站 ${r.ok} 项，失败 ${r.failed.size} 项"
+                val verb = if (moveToTrash) "移到回收站" else "彻底删除"
+                message = "${verb} ${r.ok} 项，失败 ${r.failed.size} 项"
             }
         }
     }
@@ -3504,7 +3678,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // ---------------------------------------------------------------- 选择 / 方案
 
     fun runTransfer(items: List<PhotoItem>, targetAlbum: AlbumEntry, mode: MediaTransfer.Mode) {
-        if (transferring || applying || gpsWorking || items.isEmpty()) return
+        if (transferring || deleting || applying || gpsWorking || items.isEmpty()) return
         transferPending = null
         val targetDir = targetAlbum.folder
         transferring = true
@@ -3512,36 +3686,68 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         progressDone = 0
         progressTotal = if (items.size > 1) items.size else 0
 
+        val reporter = createProgressReporter(items.size)
+        val albumsSnap = albums
+        val coversSnap = customCovers
+        val root = File(rootPath.trim())
+        val extraEmptySnap = createdAlbumDirs
+        val affectedDirs = (items.map { it.dirPath } + targetAlbum.path).toSet()
+
         scope.launch {
-            val batch = withContext(Dispatchers.IO) {
-                MediaTransfer.transfer(ctx, items, targetDir, mode) { done, total ->
-                    if (total > 1) {
-                        mainHandler.post { progressDone = done; progressTotal = total }
+            var nextAlbums: List<AlbumEntry>? = null
+            var reloadedCovers: Map<String, String>? = null
+            val batch = try {
+                withContext(Dispatchers.IO) {
+                    val res = MediaTransfer.transfer(ctx, items, targetDir, mode, reporter)
+                    val succeeded = res.entries.filter { it.ok }
+                    if (succeeded.isNotEmpty()) {
+                        if (mode == MediaTransfer.Mode.MOVE) {
+                            ImageLoader.forget(succeeded.map { it.oldPath })
+                        }
+                        val (merged, stale) = mergeAlbumDirsOffMain(
+                            albumsSnap,
+                            affectedDirs,
+                            root,
+                            extraEmptySnap,
+                            coversSnap
+                        )
+                        nextAlbums = merged
+                        if (stale.isNotEmpty()) {
+                            reloadedCovers = AlbumStore.loadCovers(ctx)
+                        }
                     }
+                    res
                 }
+            } finally {
+                transferring = false
+                progressTotal = 0
             }
+
             val succeeded = batch.entries.filter { it.ok }
             if (succeeded.isNotEmpty()) {
                 val okByOld = succeeded.associateBy { it.oldPath }
                 val targetLoaded = targetAlbum.path in completedAlbums || photos.any { it.dirPath == targetAlbum.path }
                 if (mode == MediaTransfer.Mode.MOVE) {
-                    val movedOldPaths = okByOld.keys
-                    for (i in photos.indices.reversed()) {
-                        val p = photos[i]
-                        val hit = okByOld[p.path] ?: continue
-                        val np = hit.newPath ?: continue
-                        val movedItem = p.copy(file = File(np))
-                        if (targetLoaded) {
-                            photos[i] = movedItem
+                    val nextPhotos = ArrayList<PhotoItem>(photos.size)
+                    for (p in photos) {
+                        val hit = okByOld[p.path]
+                        if (hit == null) {
+                            nextPhotos.add(p)
                         } else {
-                            photos.removeAt(i)
+                            val np = hit.newPath
+                            if (np != null && targetLoaded) {
+                                nextPhotos.add(p.copy(file = File(np)))
+                                val mt = hit.mtimeMs ?: cacheMtime[p.path]
+                                if (mt != null) cacheMtime[np] = mt
+                            }
+                            cacheMtime.remove(p.path)
+                            gpsOverrides.remove(p.path)
                         }
-                        val mt = hit.mtimeMs ?: cacheMtime[p.path]
-                        cacheMtime.remove(p.path)
-                        if (mt != null && targetLoaded) cacheMtime[np] = mt
-                        gpsOverrides.remove(p.path)
                     }
-                    ImageLoader.forget(movedOldPaths)
+                    Snapshot.withMutableSnapshot {
+                        photos.clear()
+                        photos.addAll(nextPhotos)
+                    }
                     if (currentRoute == AppRoute.VIEWER) {
                         viewerPaths = viewerPaths?.map { p -> okByOld[p]?.newPath ?: p }
                     }
@@ -3552,12 +3758,18 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 } else {
                     if (targetLoaded) {
                         val srcByPath = items.associateBy { it.path }
+                        val added = ArrayList<PhotoItem>(succeeded.size)
                         succeeded.forEach { entry ->
                             val srcItem = srcByPath[entry.oldPath] ?: return@forEach
                             val np = entry.newPath ?: return@forEach
-                            photos.add(srcItem.copy(file = File(np), plan = TimePlan.AUTO))
+                            added.add(srcItem.copy(file = File(np), plan = TimePlan.AUTO))
                             val mt = entry.mtimeMs ?: cacheMtime[entry.oldPath]
                             if (mt != null) cacheMtime[np] = mt
+                        }
+                        if (added.isNotEmpty()) {
+                            Snapshot.withMutableSnapshot {
+                                photos.addAll(added)
+                            }
                         }
                     }
                     if (selectionMode) {
@@ -3566,23 +3778,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     }
                 }
 
-                // 同步受影响相册的张数与封面（若移动走原封面则会回退为目录最新图）
-                val affectedDirs = (items.map { it.dirPath } + targetAlbum.path).toSet()
-                val rescanAffected = withContext(Dispatchers.IO) {
-                    val root = File(rootPath.trim())
-                    PhotoScanner.scanAlbums(root, extraEmptyDirs = createdAlbumDirs)
-                }
-                albums = withCustomCovers(
-                    rescanAffected.map { refreshed ->
-                        if (refreshed.path in affectedDirs) refreshed else refreshed
-                    }
-                )
+                if (reloadedCovers != null) customCovers = reloadedCovers!!
+                if (nextAlbums != null) albums = nextAlbums!!
                 refreshGpsPlan()
                 saveCache()
             }
-
-            transferring = false
-            progressTotal = 0
 
             val verb = if (mode == MediaTransfer.Mode.MOVE) "移动" else "复制"
             when {
@@ -4082,7 +4282,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 toast(notice)
                             },
                             onMessage = { message = it },
-                            applying = applying
+                            applying = applying || transferring || deleting
                         )
                     }
 
@@ -4729,7 +4929,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         selected = pageSelectedCount,
                                         total = ordered.size,
                                         willApply = pageScopeCount,
-                                        applying = applying || transferring,
+                                        applying = applying || transferring || deleting,
                                         renaming = renaming,
                                         onRename = { renameOpen = true },
                                         onMove = {
@@ -4999,7 +5199,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     // 进度对话框只服务批量操作；单张（progressTotal 被清零）不弹
-    if ((gpsWorking || exportingSamples || transferring) && progressTotal > 0) {
+    if ((gpsWorking || exportingSamples || transferring || deleting || trashWorking) && progressTotal > 0) {
         ProgressDialog(progressTitle, progressDone, progressTotal)
     }
 
@@ -5672,9 +5872,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     deletePending?.let { list ->
         val n = list.size
         val sample = list.firstOrNull()
+        var moveToTrash by remember(list) { mutableStateOf(true) }
         AppAlertDialog(
             onDismissRequest = { deletePending = null },
-            title = { Text(if (n == 1) "删除这 1 项？" else "删除 $n 项？") },
+            title = { Text(if (n == 1) "删除这 1 项？" else "删除选中的 $n 项？") },
             text = {
                 Column {
                     if (n == 1 && sample != null) {
@@ -5686,15 +5887,45 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             overflow = TextOverflow.Ellipsis,
                             color = appColors.text3
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(10.dp))
                     }
-                    Text("将移入回收站，可在「设置 → 回收站」恢复，彻底删除后无法找回。")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(AppRadius.icon))
+                            .clickable { moveToTrash = !moveToTrash }
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.width(30.dp), contentAlignment = Alignment.CenterStart) {
+                            SelectionBadge(selected = moveToTrash)
+                        }
+                        Text(
+                            "移动到回收站",
+                            fontSize = AppText.Primary,
+                            lineHeight = AppText.PrimaryLine,
+                            color = appColors.text1,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (moveToTrash) {
+                            "开启后照片将先移至「设置 → 回收站」，需要时可随时恢复；取消勾选则直接从设备永久删除。"
+                        } else {
+                            "当前未勾选「移动到回收站」，确认后将直接从存储设备永久删除且无法恢复。"
+                        },
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = if (moveToTrash) appColors.text3 else appColors.danger
+                    )
                 }
             },
             confirmButton = {
                 AppButton(
-                    text = "删除",
-                    onClick = { doDelete(list) },
+                    text = if (moveToTrash) "删除" else "彻底删除",
+                    onClick = { doDelete(list, moveToTrash) },
                     style = AppButtonStyle.Danger,
                     fillWidth = true
                 )

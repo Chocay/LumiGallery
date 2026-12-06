@@ -12,14 +12,39 @@ object MediaExt {
     /** ExifInterface 能写时间的格式 */
     val IMAGE_WRITABLE = setOf("jpg", "jpeg", "png", "webp")
 
-    /** 能读、能列出，但写不进 EXIF（HEIF 要自己重写 ISOBMFF，v1 不做）；仍可改修改时间 */
-    val IMAGE_READONLY = setOf("heic", "heif", "gif", "dng")
+    /**
+     * 相机 RAW 原片扩展名：
+     * - 支持扫描识别、读取拍摄时间/参数/GPS、提取内嵌 JPEG 预览图、修改 mtime / 重命名 / 移动 / 删除；
+     * - 不原地回写 RAW 容器内部 EXIF，避免破坏厂商私有 MakerNote。
+     */
+    val IMAGE_RAW = setOf(
+        "dng",               // Adobe / 通用数字负片（手机 / 徕卡 / 宾得等）
+        "nef", "nrw",        // 尼康 Nikon
+        "cr2", "cr3", "crw", // 佳能 Canon
+        "arw", "sr2", "srf", // 索尼 Sony
+        "raf",               // 富士 Fujifilm
+        "orf",               // 奥林巴斯 / OM System
+        "rw2",               // 松下 Panasonic
+        "pef",               // 宾得 Pentax
+        "srw",               // 三星 Samsung
+        "3fr", "fff",        // 哈苏 Hasselblad
+        "iiq",               // 飞思 Phase One
+        "x3f",               // 适马 Sigma
+        "mrw",               // 美能达 Minolta
+        "mos",               // 利图 Leaf
+        "rwl"                // 徕卡 Leica
+    )
+
+    /** 能读、能列出，但写不进 EXIF（HEIF / GIF 及各品牌相机 RAW）；仍可改修改时间 */
+    val IMAGE_READONLY = setOf("heic", "heif", "gif") + IMAGE_RAW
 
     /** ISOBMFF 容器（mp4/mov/3gp）：时间在 moov/mvhd 里，可以原地覆盖 */
     val VIDEO_WRITABLE = setOf("mp4", "m4v", "mov", "3gp", "3gpp", "f4v")
 
     /** 其他容器（Matroska/AVI/WebM…）：结构完全不同，只能改 mtime + 媒体库 */
     val VIDEO_READONLY = setOf("mkv", "avi", "webm", "wmv", "flv", "ts", "mts", "m2ts", "mpg", "mpeg", "rmvb")
+
+    fun isRaw(ext: String) = ext.lowercase() in IMAGE_RAW
 
     fun isImage(ext: String) = ext.lowercase().let { it in IMAGE_WRITABLE || it in IMAGE_READONLY }
 

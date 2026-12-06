@@ -47,6 +47,8 @@ import coil.request.ImageRequest
 import coil.request.Options
 import coil.size.Dimension
 import coil.size.Scale
+import com.alpher.phototime.file.MediaExt
+import com.alpher.phototime.media.RawMediaReader
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
@@ -59,6 +61,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import okio.Buffer
 import okio.buffer
 import okio.source
 
@@ -183,6 +186,33 @@ class MediaStoreThumbnailFetcher(
     }
 }
 
+/**
+ * 相机 RAW 本地文件内嵌 JPEG 预览图 Fetcher：
+ * 适配 Coil 网格加载 `.NEF` / `.CR2` / `.CR3` / `.ARW` / `.RAF` 等相机原片，零额外原生库体积。
+ */
+private class RawFilePreviewFetcher(
+    private val context: Context,
+    private val file: File,
+) : Fetcher {
+    override suspend fun fetch(): FetchResult {
+        val preview = RawMediaReader.extractPreviewJpeg(file)
+            ?: throw IllegalStateException("No embedded JPEG preview in ${file.name}")
+        val buf = Buffer().write(preview.jpegBytes)
+        return SourceResult(
+            source = ImageSource(source = buf, context = context),
+            mimeType = "image/jpeg",
+            dataSource = DataSource.DISK
+        )
+    }
+
+    class Factory(private val context: Context) : Fetcher.Factory<File> {
+        override fun create(data: File, options: Options, imageLoader: ImageLoader): Fetcher? {
+            if (!MediaExt.isRaw(data.extension)) return null
+            return RawFilePreviewFetcher(context.applicationContext, data)
+        }
+    }
+}
+
 private object GalleryImageLoaderHolder {
     @Volatile
     private var instance: ImageLoader? = null
@@ -229,6 +259,7 @@ fun createGalleryImageLoader(
         .crossfade(false)
         .components {
             add(MediaStoreThumbnailFetcher.Factory(appCtx))
+            add(RawFilePreviewFetcher.Factory(appCtx))
             add(VideoFrameDecoder.Factory())
         }
         .build()

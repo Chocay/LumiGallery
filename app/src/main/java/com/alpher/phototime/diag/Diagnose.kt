@@ -193,9 +193,16 @@ object Diagnose {
             at(0) == 0x47 && at(1) == 0x49 && at(2) == 0x46 -> "GIF"
             at(0) == 0x52 && at(1) == 0x49 && at(2) == 0x46 && at(3) == 0x46 &&
                 at(8) == 0x57 && at(9) == 0x45 && at(10) == 0x42 && at(11) == 0x50 -> "WebP"
+            String(head, 0, minOf(15, n), Charsets.US_ASCII) == "FUJIFILMCCD-RAW" -> "富士 RAW（RAF）"
+            at(0) == 0x49 && at(1) == 0x49 && at(2) == 0x55 && at(3) == 0x00 -> "松下 RAW（RW2）"
+            at(0) == 0x49 && at(1) == 0x49 && at(2) == 0x52 && (at(3) == 0x4F || at(3) == 0x53) -> "奥林巴斯 RAW（ORF）"
+            at(0) == 0x4D && at(1) == 0x4D && at(2) == 0x4F && at(3) == 0x52 -> "奥林巴斯 RAW（ORF）"
+            at(0) == 0x49 && at(1) == 0x49 && at(2) == 0x2A && at(3) == 0x00 -> "TIFF / 相机 RAW（LE）"
+            at(0) == 0x4D && at(1) == 0x4D && at(2) == 0x00 && at(3) == 0x2A -> "TIFF / 相机 RAW（BE）"
             at(4) == 0x66 && at(5) == 0x74 && at(6) == 0x79 && at(7) == 0x70 -> {
                 val brand = String(head, 8, 4, Charsets.US_ASCII).trim { it <= ' ' || it == '\u0000' }
                 when {
+                    brand == "crx" -> "佳能 RAW（CR3）"
                     brand.startsWith("hei") || brand.startsWith("hev") ||
                         brand.startsWith("mif") || brand == "msf1" -> "HEIF/HEIC（$brand）"
                     brand.startsWith("avi") -> "AVIF（$brand）"

@@ -48,13 +48,21 @@ object ExifOps {
             val raw = e.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
                 ?: e.getAttribute(ExifInterface.TAG_DATETIME_DIGITIZED)
                 ?: e.getAttribute(ExifInterface.TAG_DATETIME)
+            val params = readParams(e, fallback)
+            if (raw == null && params.make == null && com.alpher.phototime.file.MediaExt.isRaw(fallback.format)) {
+                RawMediaReader.readCr3Meta(file, fallback)
+                    ?.let { return it }
+            }
             Meta(
                 time = parse(raw),
                 rawOriginal = raw,
                 hasGps = hasGps(e),
-                params = readParams(e, fallback)
+                params = params
             )
         } catch (_: Throwable) {
+            if (com.alpher.phototime.file.MediaExt.isRaw(fallback.format)) {
+                RawMediaReader.readCr3Meta(file, fallback)?.let { return it }
+            }
             Meta(null, null, false, fallback)
         }
     }
@@ -101,8 +109,8 @@ object ExifOps {
             whiteBalance = ParamsFormat.whiteBalance(intAttr(ExifInterface.TAG_WHITE_BALANCE)),
             metering = ParamsFormat.metering(intAttr(ExifInterface.TAG_METERING_MODE)),
             program = ParamsFormat.program(intAttr(ExifInterface.TAG_EXPOSURE_PROGRAM)),
-            width = intAttr(ExifInterface.TAG_PIXEL_X_DIMENSION) ?: 0,
-            height = intAttr(ExifInterface.TAG_PIXEL_Y_DIMENSION) ?: 0,
+            width = intAttr(ExifInterface.TAG_PIXEL_X_DIMENSION) ?: intAttr(ExifInterface.TAG_IMAGE_WIDTH) ?: 0,
+            height = intAttr(ExifInterface.TAG_PIXEL_Y_DIMENSION) ?: intAttr(ExifInterface.TAG_IMAGE_LENGTH) ?: 0,
             orientation = intAttr(ExifInterface.TAG_ORIENTATION) ?: 0,
             colorSpace = ParamsFormat.colorSpace(intAttr(ExifInterface.TAG_COLOR_SPACE)),
             dateOriginal = attr(ExifInterface.TAG_DATETIME_ORIGINAL),
@@ -261,8 +269,14 @@ object ExifOps {
     }
 
     /** 只读某个 tag 的原始字符串；读不到返回 null（不抛异常） */
-    fun readRaw(path: String, tag: String): String? =
-        runCatching { ExifInterface(path).getAttribute(tag) }.getOrNull()
+    fun readRaw(path: String, tag: String): String? {
+        val direct = runCatching { ExifInterface(path).getAttribute(tag) }.getOrNull()
+        if (direct != null) return direct
+        val f = java.io.File(path)
+        return if (com.alpher.phototime.file.MediaExt.isRaw(f.extension)) {
+            RawMediaReader.readCr3Tag(f, tag)
+        } else null
+    }
 
     /**
      * 只写坐标，**一个时间字段都不碰**。
@@ -443,14 +457,21 @@ object ExifOps {
     }
 
     /** 读坐标；顺带把来源标记带出来（原图是 `GPS`，推断的是 `INFERRED_*`） */
-    fun readGps(path: String): Pair<GeoPoint, String?>? = runCatching {
-        val e = ExifInterface(path)
-        val ll = e.latLong ?: return@runCatching null
-        if (ll.size < 2) return@runCatching null
-        val p = GeoPoint(ll[0], ll[1])
-        if (!p.isValid) return@runCatching null
-        p to e.getAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD)
-    }.getOrNull()
+    fun readGps(path: String): Pair<GeoPoint, String?>? {
+        val fromExif = runCatching {
+            val e = ExifInterface(path)
+            val ll = e.latLong ?: return@runCatching null
+            if (ll.size < 2) return@runCatching null
+            val p = GeoPoint(ll[0], ll[1])
+            if (!p.isValid) return@runCatching null
+            p to e.getAttribute(ExifInterface.TAG_GPS_PROCESSING_METHOD)
+        }.getOrNull()
+        if (fromExif != null) return fromExif
+        val f = java.io.File(path)
+        return if (com.alpher.phototime.file.MediaExt.isRaw(f.extension)) {
+            RawMediaReader.readCr3Gps(f)
+        } else null
+    }
 
     /** 只取拍摄时间，不解析拍摄参数 —— 批量回读时用它，比 read() 轻得多 */
     fun readTime(path: String): LocalDateTime? =

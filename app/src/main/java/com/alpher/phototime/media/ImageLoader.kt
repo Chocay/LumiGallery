@@ -6,6 +6,7 @@ import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.util.LruCache
+import androidx.exifinterface.media.ExifInterface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -17,7 +18,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.alpher.phototime.file.MediaExt
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
@@ -379,35 +382,92 @@ object ImageLoader {
      * `byShort` = false（详情页预览）：按**长边**对齐，因为大图是整张铺满看的。
      */
     private fun decodeImage(f: File, targetPx: Int, byShort: Boolean): Bitmap? {
-        val bmp = runCatching {
-            val source = ImageDecoder.createSource(f)
-            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                // SOFTWARE 解码：硬件位图不能用于自定义绘制，部分 ROM 上还会直接抛异常
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                decoder.isMutableRequired = false
-                val w = info.size.width
-                val h = info.size.height
-                val longest = maxOf(w, h)
-                val shortest = minOf(w, h)
-                if (w <= 0 || h <= 0) return@decodeBitmap
-
-                var scale = when {
-                    byShort -> targetPx.toFloat() / shortest
-                    else -> targetPx.toFloat() / longest
-                }
-                // 短边对齐时长边会跟着变长，给它一个上限（全景图专用）
-                if (byShort && longest * scale > targetPx * 2.5f) {
-                    scale = targetPx * 2.5f / longest
-                }
-                if (scale >= 1f) return@decodeBitmap      // 原图本来就小，不放大
-                decoder.setTargetSize(
-                    (w * scale).toInt().coerceAtLeast(1),
-                    (h * scale).toInt().coerceAtLeast(1)
+        if (MediaExt.isRaw(f.extension)) {
+            val outerOri = runCatching {
+                ExifInterface(f.absolutePath).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_UNDEFINED
                 )
+            }.getOrDefault(ExifInterface.ORIENTATION_UNDEFINED)
+            val preview = RawMediaReader.extractPreviewJpeg(f, outerOri)
+            if (preview != null) {
+                val bmp = decodeFromImageDecoderSource(
+                    ImageDecoder.createSource(ByteBuffer.wrap(preview.jpegBytes)),
+                    targetPx,
+                    byShort
+                )
+                if (bmp != null) {
+                    val embeddedOri = runCatching {
+                        ExifInterface(ByteArrayInputStream(preview.jpegBytes)).getAttributeInt(
+                            ExifInterface.TAG_ORIENTATION,
+                            ExifInterface.ORIENTATION_UNDEFINED
+                        )
+                    }.getOrDefault(ExifInterface.ORIENTATION_UNDEFINED)
+                    val upright = if (embeddedOri <= 1 && preview.outerOrientation in 2..8) {
+                        applyExifOrientation(bmp, preview.outerOrientation)
+                    } else {
+                        bmp
+                    }
+                    return if (byShort) squareCenter(upright) else upright
+                }
             }
-        }.getOrNull() ?: return null
+        }
+        val bmp = decodeFromImageDecoderSource(ImageDecoder.createSource(f), targetPx, byShort)
+            ?: return null
         // 缩略图裁成正方形：和 `ContentScale.Crop` 会显示的那块完全一致，只是内存更小
         return if (byShort) squareCenter(bmp) else bmp
+    }
+
+    private fun decodeFromImageDecoderSource(
+        source: ImageDecoder.Source,
+        targetPx: Int,
+        byShort: Boolean
+    ): Bitmap? = runCatching {
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            // SOFTWARE 解码：硬件位图不能用于自定义绘制，部分 ROM 上还会直接抛异常
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.isMutableRequired = false
+            val w = info.size.width
+            val h = info.size.height
+            val longest = maxOf(w, h)
+            val shortest = minOf(w, h)
+            if (w <= 0 || h <= 0) return@decodeBitmap
+
+            var scale = when {
+                byShort -> targetPx.toFloat() / shortest
+                else -> targetPx.toFloat() / longest
+            }
+            // 短边对齐时长边会跟着变长，给它一个上限（全景图专用）
+            if (byShort && longest * scale > targetPx * 2.5f) {
+                scale = targetPx * 2.5f / longest
+            }
+            if (scale >= 1f) return@decodeBitmap      // 原图本来就小，不放大
+            decoder.setTargetSize(
+                (w * scale).toInt().coerceAtLeast(1),
+                (h * scale).toInt().coerceAtLeast(1)
+            )
+        }
+    }.getOrNull()
+
+    private fun applyExifOrientation(src: Bitmap, orientation: Int): Bitmap {
+        val m = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> m.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> m.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> m.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> m.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> m.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                m.postRotate(90f); m.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                m.postRotate(270f); m.postScale(-1f, 1f)
+            }
+            else -> return src
+        }
+        return runCatching {
+            Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+        }.getOrDefault(src)
     }
 
     /**

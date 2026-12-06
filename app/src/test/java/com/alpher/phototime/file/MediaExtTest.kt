@@ -44,6 +44,24 @@ class MediaExtTest {
     }
 
     @Test
+    fun camera_raw_formats_are_recognized_as_readonly_images() {
+        listOf(
+            "nef", "NEF", "nrw",
+            "cr2", "CR3", "crw",
+            "arw", "ARW", "sr2", "srf",
+            "raf", "orf", "rw2", "pef", "dng", "srw", "3fr", "iiq", "x3f", "rwl"
+        ).forEach { ext ->
+            assertTrue("$ext 应该被扫描为图片", MediaExt.isImage(ext))
+            assertTrue("$ext 应该被识别为图片/媒体", MediaExt.isMedia(ext))
+            assertTrue("$ext 应该判定为 RAW", MediaExt.isRaw(ext))
+            assertFalse("$ext 不应被当成视频", MediaExt.isVideo(ext))
+            assertFalse("$ext 不应原地写回 EXIF", MediaExt.writable(ext))
+        }
+        assertFalse(MediaExt.isRaw("jpg"))
+        assertFalse(MediaExt.isRaw("heic"))
+    }
+
+    @Test
     fun jpeg_can_be_written() {
         assertTrue(MediaExt.isImage("jpg"))
         assertTrue(MediaExt.writable("jpg"))

@@ -845,16 +845,17 @@ fun AppButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val shape = RoundedCornerShape(AppRadius.ctrl)
+    val dangerFill = if (colors.isDark) colors.danger else Color(0xFFEF4444)
     val baseBg = when {
         !enabled -> colors.line
         style == AppButtonStyle.Primary -> colors.primary
-        style == AppButtonStyle.Danger -> colors.danger
+        style == AppButtonStyle.Danger -> dangerFill
         else -> colors.surfaceCard
     }
     val bg = when {
         !enabled || !pressed -> baseBg
         style == AppButtonStyle.Primary -> lerp(colors.primary, Color.Black, 0.08f)
-        style == AppButtonStyle.Danger -> lerp(colors.danger, Color.Black, 0.08f)
+        style == AppButtonStyle.Danger -> lerp(dangerFill, Color.Black, 0.08f)
         else -> colors.surfacePressed
     }
     val fg = when {
@@ -866,7 +867,7 @@ fun AppButton(
     val stroke = when {
         !enabled -> Color.Transparent
         style == AppButtonStyle.Primary -> colors.primary
-        style == AppButtonStyle.Danger -> colors.danger
+        style == AppButtonStyle.Danger -> dangerFill
         else -> colors.line
     }
     Box(

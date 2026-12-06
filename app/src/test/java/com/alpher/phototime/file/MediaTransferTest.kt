@@ -82,7 +82,7 @@ class MediaTransferTest {
             assertTrue(photo1.isFile)
             val copiedFile = File(copyRes.entries.first().newPath!!)
             assertTrue(copiedFile.isFile)
-            assertEquals("IMG_001_1.jpg", copiedFile.name)
+            assertEquals("IMG_001_001.jpg", copiedFile.name)
             assertEquals(fixedMtime, copiedFile.lastModified())
 
             // MOVE moves photo2 and preserves exact mtime

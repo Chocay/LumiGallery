@@ -249,15 +249,9 @@ object RenameTemplate {
     }
 
     /**
-     * 重名处理：`基名.ext` 被占了就 `基名_01.ext`、`_02`…（用户要的 `_xx` 后缀）。
-     *
-     * @param exists 该名字是否已被占用（区分大小写交给调用方，建议用 lowercase 集合）
-     */
-    /**
      * 取一个不撞名的文件名。
      *
-     * 基名本身优先；撞了就依次试 `_1`、`_2`……
-     * （两位的 `_01` 看着像编号而不是「第几个重名」，一位就够用，1 万张以上才会到四位数）。
+     * 基名本身优先；撞了就依次试 `_001`、`_002`……（3 位补零，999 张内严格保持字典序）。
      */
     fun uniqueName(base: String, ext: String, exists: (String) -> Boolean): String {
         // 先剥掉模板里自带的扩展名，保证最终**只有一个**扩展名，且是文件本来的那个
@@ -265,7 +259,8 @@ object RenameTemplate {
         val first = withExt(safeBase, ext)
         if (!exists(first)) return first
         for (n in 1..9999) {
-            val candidate = withExt("${safeBase}_$n", ext)
+            val suffix = n.toString().padStart(3, '0')
+            val candidate = withExt("${safeBase}_$suffix", ext)
             if (!exists(candidate)) return candidate
         }
         // 一万个同名几乎不可能；真到了就加时间戳兜底，别死循环

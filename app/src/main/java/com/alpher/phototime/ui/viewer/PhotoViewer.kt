@@ -244,6 +244,7 @@ fun PhotoViewer(
     onRefreshItem: (PhotoItem) -> Unit = {},
     onMoveToAlbum: ((PhotoItem) -> Unit)? = null,
     onCopyToAlbum: ((PhotoItem) -> Unit)? = null,
+    onFindSimilar: ((PhotoItem) -> Unit)? = null,
     saveAsOnModify: Boolean = false,
     isSaveAsForItem: (PhotoItem) -> Boolean = { saveAsOnModify },
     onSavedAsCreated: (sourcePath: String, newItem: PhotoItem, notice: String) -> Unit = { _, _, _ -> },
@@ -756,8 +757,17 @@ fun PhotoViewer(
                                         if (!r.ok) onMessage(r.message ?: "无法打开此文件")
                                     }
                                 )
-                                if (onMoveToAlbum != null || onCopyToAlbum != null) {
+                                if (onMoveToAlbum != null || onCopyToAlbum != null || onFindSimilar != null) {
                                     AppDropdownDivider()
+                                    if (onFindSimilar != null) {
+                                        AppDropdownMenuItem(
+                                            text = "按与这张相似排序",
+                                            onClick = {
+                                                menuOpen = false
+                                                onFindSimilar(current)
+                                            }
+                                        )
+                                    }
                                     if (onMoveToAlbum != null) {
                                         AppDropdownMenuItem(
                                             text = "移动到相册",
@@ -2544,7 +2554,7 @@ private fun paramGridRows(p: ShootingParams): List<Pair<String, String>> {
 
 private val DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 private val CLOCK_FMT = DateTimeFormatter.ofPattern("HH:mm")
-private val CLOCK_SEC_FMT = DateTimeFormatter.ofPattern("ss")
+private val CLOCK_SEC_FMT = DateTimeFormatter.ofPattern(".ss")
 
 /**
  * 这张照片在某个角度下，"完整放进 w×h 的框"需要的比例系数。

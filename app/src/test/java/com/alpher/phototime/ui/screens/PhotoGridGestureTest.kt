@@ -6,6 +6,7 @@ import com.alpher.phototime.ui.components.computeDualLayerTransforms
 import com.alpher.phototime.ui.components.computeHeaderTransition
 import com.alpher.phototime.ui.components.computeZeroBorderPivot
 import com.alpher.phototime.ui.components.estimateCellCenterX
+import com.alpher.phototime.ui.components.formatSelectionBadgeOrder
 import com.alpher.phototime.ui.components.formatTierGroupHeaderTitle
 import com.alpher.phototime.ui.components.isTierZoomDirectionAllowed
 import com.alpher.phototime.ui.components.shouldSnapTierSwitch
@@ -263,5 +264,23 @@ class PhotoGridGestureTest {
         // 8 cols: both directions allowed
         assertTrue(isTierZoomDirectionAllowed(curCols = 8, zoomFactor = 0.80f))
         assertTrue(isTierZoomDirectionAllowed(curCols = 8, zoomFactor = 1.20f))
+    }
+
+    @Test
+    fun `drag selection preserves sweep direction and badge order caps at 999+`() {
+        val keys = listOf("a", "b", "c", "d", "e")
+        val base = linkedSetOf("a", "e")
+
+        val forward = computeDragSelectionRange(keys, base, anchorIndex = 1, currentIndex = 3, selectTarget = true)
+        assertEquals(listOf("a", "e", "b", "c", "d"), forward.toList())
+
+        val backward = computeDragSelectionRange(keys, base, anchorIndex = 3, currentIndex = 1, selectTarget = true)
+        assertEquals(listOf("a", "e", "d", "c", "b"), backward.toList())
+
+        assertEquals("1", formatSelectionBadgeOrder(1))
+        assertEquals("42", formatSelectionBadgeOrder(42))
+        assertEquals("999", formatSelectionBadgeOrder(999))
+        assertEquals("999+", formatSelectionBadgeOrder(1000))
+        assertEquals("999+", formatSelectionBadgeOrder(2500))
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,6 +48,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +60,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -109,7 +115,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -124,8 +132,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.alpher.phototime.media.ImageLoader
+import com.alpher.phototime.media.PhotoRotation
+import com.alpher.phototime.media.rememberImage
 import com.alpher.phototime.model.RenameTemplate
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
@@ -143,7 +155,12 @@ private val EaseSpec = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
  * 进度弹窗：确定进度的细圆角条，18sp Medium 标题 + 13sp tnum 计数。
  */
 @Composable
-fun ProgressDialog(title: String, done: Int, total: Int) {
+fun ProgressDialog(
+    title: String,
+    done: Int,
+    total: Int,
+    onCancel: (() -> Unit)? = null
+) {
     val colors = AppColor.colors
     val safeTotal = total.coerceAtLeast(1)
     val frac = (done.toFloat() / safeTotal).coerceIn(0f, 1f)
@@ -178,7 +195,17 @@ fun ProgressDialog(title: String, done: Int, total: Int) {
                 )
             }
         },
-        confirmButton = {}
+        confirmButton = {},
+        dismissButton = if (onCancel != null) {
+            {
+                AppButton(
+                    text = "取消",
+                    onClick = onCancel,
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
+            }
+        } else null
     )
 }
 
@@ -437,32 +464,56 @@ fun MiniAction(text: String, active: Boolean = false, onClick: () -> Unit) {
     }
 }
 
+/** 格式化多选序号角标文字：1..999 原样显示，超过 999 显示 `999+` 防止胶囊过长 */
+fun formatSelectionBadgeOrder(order: Int): String =
+    if (order > 999) "999+" else order.coerceAtLeast(1).toString()
+
 /**
- * 多选标记：20dp 圆点。
- * 未选中：#FFFFFF 底 + 1.5dp #8A9099（text4）描边；选中：#2F6BFF 实心 + 白勾。
+ * 多选标记：基础 20dp 圆点；当传入 [order] 时自适应撑开为圆角胶囊显示勾选序号。
+ * 未选中：#FFFFFF 底 + 1.5dp #8A9099（text4）描边；选中：#2F6BFF 实心 + 白勾或白字序号。
  */
 @Composable
-fun SelectionBadge(selected: Boolean, modifier: Modifier = Modifier) {
+fun SelectionBadge(
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    order: Int? = null
+) {
     val colors = AppColor.colors
+    val badgeText = if (selected && order != null && order > 0) formatSelectionBadgeOrder(order) else null
+    val multiDigit = badgeText != null && badgeText.length >= 2
     Box(
         modifier
-            .size(20.dp)
+            .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+            .height(20.dp)
             .clip(CircleShape)
             .background(if (selected) colors.primary else colors.surfaceCard)
             .border(
                 1.5.dp,
                 if (selected) colors.primary else colors.text4,
                 CircleShape
-            ),
+            )
+            .padding(horizontal = if (multiDigit) 5.dp else 0.dp),
         contentAlignment = Alignment.Center
     ) {
         if (selected) {
-            Icon(
-                Icons.Filled.Check,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(12.dp)
-            )
+            if (badgeText != null) {
+                Text(
+                    text = badgeText,
+                    color = Color.White,
+                    fontSize = if (badgeText.length == 1) 11.sp else 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
+            } else {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
         }
     }
 }
@@ -1573,36 +1624,41 @@ fun MotionPhotoIcon(tint: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/** 预览一行：旧文件名、用来命名的时刻、是不是视频 / 动态照片 */
+/** 重命名待执行项：文件路径、旧文件名 */
 data class RenameSample(
-    val oldName: String,
-    val time: LocalDateTime,
-    val isVideo: Boolean,
-    val isMotionPhoto: Boolean = false
+    val path: String,
+    val oldName: String
 )
 
 /**
- * 按拍摄时间批量重命名的对话框（纯白 16dp 圆角确认框 + 46dp 输入框 + 8dp 预设芯片 + 46dp 按钮）。
+ * 按拍摄时间批量重命名的对话框（纯白 16dp 圆角确认框 + 46dp 输入框 + 8dp 预设芯片 + 顺序微调 + 46dp 按钮）。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RenameDialog(
     subject: String,
     template: String,
-    samples: List<RenameSample>,
+    items: List<RenameSample>,
     skipCount: Int,
+    allowReorder: Boolean,
     onTemplate: (String) -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
+    onConfirm: (template: String, orderedPaths: List<String>) -> Unit
 ) {
     val colors = AppColor.colors
     var text by remember { mutableStateOf(template) }
+    var orderedItems by remember(items) { mutableStateOf(items) }
+    var orderEditorExpanded by remember { mutableStateOf(false) }
+
     val parsed = remember(text) { RenameTemplate.parse(text) }
     val err = parsed.exceptionOrNull()?.message
-    val videoTemplate = remember(text) { RenameTemplate.videoVariant(text) }
-    val videoParsed = remember(videoTemplate, parsed) {
-        if (videoTemplate == text) parsed.getOrNull()
-        else RenameTemplate.parse(videoTemplate).getOrNull()
+
+    fun swapOrder(fromIdx: Int, toIdx: Int) {
+        if (fromIdx !in orderedItems.indices || toIdx !in orderedItems.indices || fromIdx == toIdx) return
+        val next = orderedItems.toMutableList()
+        val moved = next.removeAt(fromIdx)
+        next.add(toIdx, moved)
+        orderedItems = next
     }
 
     AppAlertDialog(
@@ -1641,7 +1697,7 @@ fun RenameDialog(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "扩展名保持不变，重名将自动添加序号后缀",
+                    "扩展名保持不变，重名将自动添加 _001 序号后缀",
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
                     color = colors.text3
@@ -1680,51 +1736,124 @@ fun RenameDialog(
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "预览",
-                    fontSize = AppText.Micro,
-                    lineHeight = AppText.MicroLine,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.text3
-                )
-                Spacer(Modifier.height(6.dp))
-                samples.forEach { s ->
-                    val use = if (s.isVideo) videoParsed else parsed.getOrNull()
-                    val base = use?.let { RenameTemplate.format(it, s.time) }
-                    val ext = s.oldName.substringAfterLast('.', "")
-                    Text(
-                        when {
-                            s.isVideo -> "视频 · ${s.oldName}"
-                            s.isMotionPhoto -> "动态照片 · ${s.oldName}"
-                            else -> s.oldName
-                        },
-                        fontSize = AppText.Micro,
-                        lineHeight = AppText.MicroLine,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = colors.text3
-                    )
-                    Text(
-                        "→ " + (base?.let { RenameTemplate.withExt(it, ext) } ?: "模板有误"),
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = if (base != null) colors.primary else colors.danger
-                    )
-                    Spacer(Modifier.height(4.dp))
+                if (allowReorder && orderedItems.size > 1) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (orderEditorExpanded) "收起顺序 ▴" else "调整顺序 (${orderedItems.size}) ▾",
+                            fontSize = AppText.Micro,
+                            lineHeight = AppText.MicroLine,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable { orderEditorExpanded = !orderEditorExpanded }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    }
+                    if (orderEditorExpanded) {
+                        Spacer(Modifier.height(6.dp))
+                        val ctx = LocalContext.current
+                        val thumbPx = with(LocalDensity.current) { 38.dp.roundToPx().coerceAtLeast(96) }
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(0.5.dp, colors.line, RoundedCornerShape(8.dp))
+                        ) {
+                            itemsIndexed(orderedItems, key = { _, it -> it.path }) { idx, item ->
+                                val bmp = rememberImage(item.path, thumbPx, allowLoad = true)
+                                val imgVer = ImageLoader.versionOf(item.path)
+                                val rot = remember(item.path, imgVer) { PhotoRotation.of(ctx, item.path) }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        "${idx + 1}.",
+                                        fontSize = AppText.Micro,
+                                        style = AppTnum.secondary,
+                                        color = colors.text3,
+                                        modifier = Modifier.width(24.dp)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(colors.line)
+                                    ) {
+                                        if (bmp != null) {
+                                            Image(
+                                                bitmap = bmp,
+                                                contentDescription = item.oldName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .graphicsLayer { rotationZ = rot.toFloat() }
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        item.oldName,
+                                        fontSize = AppText.Micro,
+                                        lineHeight = AppText.MicroLine,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = colors.text2,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        Icons.Filled.KeyboardArrowUp,
+                                        contentDescription = "上移",
+                                        tint = if (idx > 0) colors.text2 else colors.text4.copy(alpha = 0.4f),
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .clickable(enabled = idx > 0) { swapOrder(idx, idx - 1) }
+                                            .padding(3.dp)
+                                    )
+                                    Icon(
+                                        Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = "下移",
+                                        tint = if (idx < orderedItems.lastIndex) colors.text2 else colors.text4.copy(alpha = 0.4f),
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .clickable(enabled = idx < orderedItems.lastIndex) { swapOrder(idx, idx + 1) }
+                                            .padding(3.dp)
+                                    )
+                                }
+                                if (idx < orderedItems.lastIndex) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(0.5.dp)
+                                            .background(colors.line)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-                if (samples.isEmpty()) {
+
+                if (orderedItems.isEmpty()) {
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        "所选项目均缺少拍摄时间，无法预览",
+                        "所选项目均缺少拍摄时间，无法重命名",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
                         color = colors.danger
                     )
                 }
                 if (skipCount > 0) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         "另有 $skipCount 项缺少拍摄时间，将自动跳过",
                         fontSize = AppText.Secondary,
@@ -1738,8 +1867,8 @@ fun RenameDialog(
         confirmButton = {
             AppButton(
                 text = "重命名",
-                onClick = { onConfirm(text) },
-                enabled = err == null && samples.isNotEmpty(),
+                onClick = { onConfirm(text, orderedItems.map { it.path }) },
+                enabled = err == null && orderedItems.isNotEmpty(),
                 fillWidth = true
             )
         },

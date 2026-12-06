@@ -82,15 +82,15 @@ class RenameTemplateTest {
     // ---------------------------------------------------------- 重名后缀
 
     @Test
-    fun duplicate_names_start_at_1() {
-        // 第一张就叫原名，撞了才从 _1 开始（一位数，不是 _01）
+    fun duplicate_names_start_at_001() {
+        // 第一张就叫原名，撞了默认从 _001 开始（3 位补零）
         val taken = mutableSetOf("IMG_20240305_090708.jpg")
         val first = RenameTemplate.uniqueName("IMG_20240305_090708", "jpg") { it in taken }
-        assertEquals("IMG_20240305_090708_1.jpg", first)
+        assertEquals("IMG_20240305_090708_001.jpg", first)
 
         taken.add(first)
         val second = RenameTemplate.uniqueName("IMG_20240305_090708", "jpg") { it in taken }
-        assertEquals("IMG_20240305_090708_2.jpg", second)
+        assertEquals("IMG_20240305_090708_002.jpg", second)
     }
 
     @Test
@@ -105,7 +105,7 @@ class RenameTemplateTest {
     fun suffix_keeps_counting_past_99() {
         val taken = HashSet<String>()
         taken.add("a.jpg")
-        (1..99).forEach { taken.add("a_$it.jpg") }
+        (1..99).forEach { taken.add("a_${it.toString().padStart(3, '0')}.jpg") }
         val got = RenameTemplate.uniqueName("a", "jpg") { it in taken }
         assertEquals("a_100.jpg", got)
     }
@@ -172,9 +172,9 @@ class RenameTemplateTest {
 
     @Test
     fun dedup_suffix_goes_before_the_single_extension() {
-        // 去重也要落在唯一的扩展名之前，不能出 `IMG_1.3gp.3gp`
+        // 去重也要落在唯一的扩展名之前，不能出 `IMG_001.3gp.3gp`
         val taken = setOf("img_20240305.3gp")
-        assertEquals("IMG_20240305_1.3gp", RenameTemplate.uniqueName("IMG_20240305.3gp", "3gp") {
+        assertEquals("IMG_20240305_001.3gp", RenameTemplate.uniqueName("IMG_20240305.3gp", "3gp") {
             it.lowercase() in taken
         })
     }

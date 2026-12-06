@@ -155,11 +155,13 @@ import com.alpher.phototime.media.ImageLoader
 import com.alpher.phototime.media.MediaRefresh
 import com.alpher.phototime.media.PhotoCache
 import com.alpher.phototime.media.PhotoScanner
+import com.alpher.phototime.media.VisualFingerprint
 import com.alpher.phototime.media.rememberImage
 import com.alpher.phototime.model.AlbumEntry
 import com.alpher.phototime.model.GeoPoint
 import com.alpher.phototime.model.GroupMode
 import com.alpher.phototime.model.Keyword
+import com.alpher.phototime.model.OrderedSelection
 import com.alpher.phototime.model.ParamsFormat
 import com.alpher.phototime.model.PhotoFilter
 import com.alpher.phototime.model.PhotoFilterGroup
@@ -169,8 +171,8 @@ import com.alpher.phototime.model.SortKey
 import com.alpher.phototime.model.TargetTimes
 import com.alpher.phototime.model.TimePlan
 import com.alpher.phototime.model.TimeSource
+import com.alpher.phototime.model.VisualSimilarity
 import com.alpher.phototime.model.groupModeOf
-import com.alpher.phototime.model.selectAllIn
 import com.alpher.phototime.time.Applier
 import com.alpher.phototime.time.PhotoSync
 import com.alpher.phototime.time.TimeResolver
@@ -366,18 +368,28 @@ private fun rememberOrder(
     filters: Set<PhotoFilter>,
     sortKey: SortKey,
     newestFirst: Boolean,
-    groupMode: GroupMode
+    groupMode: GroupMode,
+    similarityAnchorPath: String? = null
 ): OrderSnapshot {
     // 顺序敏感、身份敏感：换元素、增删、重排都会变
     var print = photos.size
     for (p in photos) print = print * 31 + System.identityHashCode(p)
-    return remember(print, keywordKeys, filters, sortKey, newestFirst, groupMode) {
+    return remember(print, keywordKeys, filters, sortKey, newestFirst, groupMode, similarityAnchorPath) {
         val base = if (keywordKeys.isEmpty()) photos
         else photos.filter { Keyword.matches(it.name, keywordKeys) }
-        val ordered = base.filter { PhotoFilter.matchesFilters(it, filters) }
-            .sortedWith(sortKey.comparator(newestFirst))
-        val groups = if (groupMode != GroupMode.NONE)
-            ordered.groupBy { sortKey.groupOf(it, groupMode) }.toList()
+        val filtered = base.filter { PhotoFilter.matchesFilters(it, filters) }
+        val ordered = when {
+            similarityAnchorPath != null ->
+                VisualSimilarity.sortByReference(filtered, similarityAnchorPath, desc = false)
+            sortKey == SortKey.SIMILAR -> {
+                val ranks = VisualSimilarity.computeGlobalClusterRanks(filtered, desc = newestFirst)
+                filtered.sortedBy { ranks[it.path] ?: Int.MAX_VALUE }
+            }
+            else -> filtered.sortedWith(sortKey.comparator(newestFirst))
+        }
+        val effectiveGroupMode = if (similarityAnchorPath != null) GroupMode.NONE else groupMode
+        val groups = if (effectiveGroupMode != GroupMode.NONE)
+            ordered.groupBy { sortKey.groupOf(it, effectiveGroupMode) }.toList()
         else listOf("" to ordered)
         val counts = PhotoFilter.countsFor(base, filters)
         OrderSnapshot(base, ordered, groups, counts, print)
@@ -606,8 +618,14 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var columns by remember { mutableStateOf(MIN_COLUMNS) }
     /** 排序方向：true = 从新到旧（也就等于「降序」）；具体按什么排看 [sortKey] */
     var newestFirst by remember { mutableStateOf(true) }
-    /** 当前排序方式：添加时间 / 拍摄时间 / 文件名称 / 文件大小 */
+    /** 当前排序方式：添加时间 / 拍摄时间 / 文件名称 / 文件大小 / 相似程度 */
     var sortKey by remember { mutableStateOf(SortKey.SHOT) }
+    /** 非空时处于「以指定照片为基准按相似程度排序」模式 */
+    var similarityAnchorPath by remember { mutableStateOf<String?>(null) }
+    var simAnalyzing by remember { mutableStateOf(false) }
+    var simDone by remember { mutableStateOf(0) }
+    var simTotal by remember { mutableStateOf(0) }
+    var simJob by remember { mutableStateOf<Job?>(null) }
 
     // ---- 相册索引（只 stat，不读 EXIF）----
     var albums by remember { mutableStateOf<List<AlbumEntry>>(emptyList()) }
@@ -694,22 +712,24 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var keyword by remember { mutableStateOf("") }
     var selectionMode by remember { mutableStateOf(false) }
     /**
-     * 勾选中的照片路径。
+     * 勾选中的照片路径（严格保序）。
      *
      * 之前把 `selected` 塞在每张 PhotoItem 里：长按进多选时要先把整表 copy 一遍清空标记，
      * 一千多张的相册就是一千多次列表写入 + 一千多个对象分配，`LazyGrid` 还要按新列表重建一遍
-     * —— 这就是「长按半天没反应」。现在勾选只在下面这一个集合里，切换一次改一个字符串。
+     * —— 这就是「长按半天没反应」。现在只在下面这一个有序状态里维护，切换一次改一条记录。
      */
-    var selection by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectionState by remember { mutableStateOf(OrderedSelection()) }
 
     /**
      * 传给网格的勾选集合（稳定类型的包装）。
      *
-     * `selection` 每次都是新 Set 实例（`selection + path` 那套），所以这里
-     * `remember(selection)` 命中时是**同一个包装**、不命中时是新包装 —— 网格既不会漏刷新，
+     * `selectionState` 每次变更都是新实例，所以这里
+     * `remember(selectionState)` 命中时是**同一个包装**、不命中时是新包装 —— 网格既不会漏刷新，
      * 也不会因为参数不稳定而整块重组。
      */
-    val selectedSet = remember(selection) { SelectedPaths(selection) }
+    val selectedSet = remember(selectionState) {
+        SelectedPaths(selectionState.paths, showOrderNumbers = !selectionState.bySelectAll)
+    }
 
     /**
      * 网格的回调集合。实例只建一次，字段在每次重组时刷新（见网格调用点的说明）。
@@ -2150,20 +2170,20 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // 整条链（收窄 → 过滤 → 排序 → 分组 → 五项计数）放进 [rememberOrder]：
     // 一万张时它是二十几毫秒的量级，不能跟着每一次重组重算。
     val keywordKeys = remember(keyword) { Keyword.parse(keyword) }
-    // 按名称/大小排时顺序是跨月的，再插月份表头只会更乱，所以那两项不分组（空 key 不画表头）
+    // 按名称/大小/相似度或基准图相似聚集时顺序跨月，不插月份表头（空 key 不画表头）
     // 分表头的粒度跟列数走：格子小（>=5 列）按月，格子大（<=4 列）按日，16 列按年
-    val groupMode = if (sortKey.byMonth) groupModeOf(columns) else GroupMode.NONE
-    val order = rememberOrder(albumPhotos, keywordKeys, filters, sortKey, newestFirst, groupMode)
+    val groupMode = if (sortKey.byMonth && similarityAnchorPath == null) groupModeOf(columns) else GroupMode.NONE
+    val order = rememberOrder(albumPhotos, keywordKeys, filters, sortKey, newestFirst, groupMode, similarityAnchorPath)
     val keywordBase: List<PhotoItem> = order.keywordBase
     val ordered: List<PhotoItem> = order.ordered
     val groups: List<Pair<String, List<PhotoItem>>> = order.groups
 
-    // 排序/筛选/换相册之后回到顶部。
+    // 排序/筛选/换相册/切换相似基准之后回到顶部。
     //
     // 不能在点击回调里直接 scrollToItem(0)：LazyGrid 是**按 key 记住可见项**的，
     // 顺序一变它会把原来那张"追"到新位置 —— 图片少的时候就是"停在最底部"。
     // 放到 LaunchedEffect 里，等新顺序重组、且锚点重算完之后再归零，才是真的顶部。
-    LaunchedEffect(filters, sortKey, newestFirst, album?.key) {
+    LaunchedEffect(filters, sortKey, newestFirst, album?.key, similarityAnchorPath) {
         gridState.scrollToItem(0)
     }
 
@@ -2181,11 +2201,14 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      * 之前数全部 photos，于是筛到「缺 GPS」再全选时，底部会显示一个比屏幕上多得多的数字，
      * 而且批量操作会连带改掉被筛掉的照片 —— 看到 3 张、实际动了 20 张。
      */
-    val selectedCount = if (selectionMode) ordered.count { it.path in selection } else 0
+    val selectedCount = if (selectionMode) ordered.count { it.path in selectionState.pathSet } else 0
 
-    /** 应用范围：多选模式只作用于勾选的，否则作用于当前相册（含筛选）下的全部 */
-    fun scopeItems(): List<PhotoItem> =
-        if (selectionMode) ordered.filter { it.path in selection } else ordered
+    /** 应用范围：多选模式按勾选（或全选列表）先后顺序作用于可见选中项，否则按当前排序作用于全部可见项 */
+    fun scopeItems(): List<PhotoItem> {
+        if (!selectionMode) return ordered
+        val byPath = ordered.associateBy { it.path }
+        return selectionState.paths.mapNotNull { byPath[it] }
+    }
 
     /**
      * 落点预览的数据。
@@ -2600,30 +2623,26 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     fun toggle(path: String, on: Boolean) {
-        selection = if (on) selection + path else selection - path
+        selectionState = selectionState.toggle(path, on)
     }
 
     fun enterSelection(item: PhotoItem) {
-        // 长按直接「只选中这一张」：不需要再清一遍全表
-        selection = setOf(item.path)
+        // 长按直接「只选中这一张」作为第 1 项：不需要再清一遍全表
+        selectionState = selectionState.enterWith(item.path)
         selectionMode = true
     }
 
     fun exitSelection() {
         selectionMode = false
-        selection = emptySet()
+        selectionState = OrderedSelection()
     }
 
     /**
      * 全选 / 全不选：**只作用于当前筛选下看得见的项**。
-     *
-     * 原来遍历的是整个 photos 并按目录匹配，于是筛到「缺 GPS」再点全选，
-     * 被筛掉的那些也一起被勾上了；批量改时间时就成了「只看到 3 张、实际改了 20 张」。
+     * 全选时严格保持当前列表 [ordered] 原有顺序，避免之前顺手长按进多选的照片插队。
      */
     fun selectAllVisible(on: Boolean) {
-        // 作用范围仍然是「当前筛选下看得见的那些」，逻辑见 selectAllIn（顺手修掉了取消勾选不生效）
-        val visible = ordered.mapTo(HashSet(ordered.size * 2)) { it.path }
-        selection = selectAllIn(selection, visible, on)
+        selectionState = selectionState.selectAllVisible(ordered.map { it.path }, on)
     }
 
     /**
@@ -2636,7 +2655,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         val keeping = keywordBase.asSequence()
             .filter { PhotoFilter.matchesFilters(it, next) }
             .mapTo(HashSet()) { it.path }
-        selection = selection.intersect(keeping)
+        selectionState = selectionState.pruneTo(keeping)
     }
 
     // ---------------------------------------------------------------- 索引 / 加载
@@ -3128,7 +3147,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             indexInfo = "正在统计文件夹…"
             currentAlbum = null
             selectionMode = false
-            selection = emptySet()
+            selectionState = OrderedSelection()
             viewerIndex = null
             viewerPaths = null
             // 换了目录，之前拖出来的位置全部作废
@@ -3204,6 +3223,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     /** 回相册列表：方向是"返回"，入场动画从左边进来 */
     fun backToAlbums() {
+        similarityAnchorPath = null
         navForward = false
         syncCtrl.fgAlbumPath = null
         syncCtrl.fgIsAll = false
@@ -3211,6 +3231,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     }
 
     fun openAlbum(a: AlbumEntry) {
+        similarityAnchorPath = null
         if (selectionMode) exitSelection()
         // 进相册是"往里走"：相册内容从右边切入
         navForward = true
@@ -3255,20 +3276,73 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     // ---------------------------------------------------------------- 下拉刷新
 
+    /** 确保 [targets] 都已具备轻量视觉指纹，缺失时后台分批提取并弹窗显示进度 */
+    fun ensureVisualSigsThen(targets: List<PhotoItem>, onReady: () -> Unit) {
+        val missingCount = targets.count { it.visualSig == null }
+        if (missingCount == 0) {
+            onReady()
+            return
+        }
+        simJob?.cancel()
+        simAnalyzing = true
+        simDone = 0
+        simTotal = missingCount
+        simJob = scope.launch {
+            try {
+                val extracted = VisualFingerprint.extractMissing(ctx, targets) { done, _ ->
+                    mainHandler.post { simDone = done }
+                }
+                if (extracted.isNotEmpty()) {
+                    Snapshot.withMutableSnapshot {
+                        for (i in photos.indices) {
+                            val sig = extracted[photos[i].path] ?: continue
+                            photos[i] = photos[i].copy(visualSig = sig)
+                        }
+                    }
+                    saveCache()
+                }
+                onReady()
+            } finally {
+                simAnalyzing = false
+                simJob = null
+            }
+        }
+    }
+
+    /** 以指定照片 [item] 为基准，把当前相册相似照片聚在一起排到最前面 */
+    fun findSimilarTo(item: PhotoItem, popViewer: Boolean = false) {
+        val targets = if (albumPhotos.any { it.path == item.path }) albumPhotos else photos.toList()
+        ensureVisualSigsThen(targets) {
+            if (popViewer && backStack.lastOrNull() == AppRoute.VIEWER) {
+                back()
+            }
+            similarityAnchorPath = item.path
+        }
+    }
+
     /**
      * 换排序方向（菜单里点当前那一项）。
      *
      * 只翻方向，不重扫、不动文件：顺序是每次渲染时按 [sortKey] 现排的。
      */
     fun flipOrder() {
+        similarityAnchorPath = null
         newestFirst = !newestFirst
     }
 
-    /** 换排序方式：方向跟着这一项的默认值走（时间类从新到旧、名称 A→Z、大小从大到小） */
+    /** 换排序方式：方向跟着这一项的默认值走（时间类从新到旧、名称 A→Z、大小从大到小、相似优先相近） */
     fun chooseSort(key: SortKey) {
+        similarityAnchorPath = null
         if (key == sortKey) return
-        sortKey = key
-        newestFirst = key.descFirst
+        if (key == SortKey.SIMILAR) {
+            ensureVisualSigsThen(albumPhotos) {
+                sortKey = SortKey.SIMILAR
+                newestFirst = SortKey.SIMILAR.descFirst
+            }
+        } else {
+            sortKey = key
+            newestFirst = key.descFirst
+        }
     }
 
     /**
@@ -3451,17 +3525,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     fun nameTimeOf(p: PhotoItem): LocalDateTime? =
         targetOf(p).shot ?: p.exifTime ?: p.guessTime
 
-    /** 可重命名的项（有时间的那些） */
-    fun renamable(): List<Pair<PhotoItem, LocalDateTime>> =
-        scopeItems().mapNotNull { p -> nameTimeOf(p)?.let { p to it } }
-
     /**
-     * 按模板批量改名。
+     * 按模板批量改名（遵循勾选顺序或当前列表顺序，并支持 `{nnn}` 补零序号）。
      *
      * 只动文件名：扩展名、时间、GPS、媒体库里的两列全都不碰。
      * 改完必须把内存里的 `file` 一起换掉，否则网格用旧路径取缩略图会全部变成灰块。
      */
-    fun runRename(template: String) {
+    fun runRename(template: String, orderedPaths: List<String>? = null) {
         renameOpen = false
         val parsed = RenameTemplate.parse(template).getOrNull()
         if (parsed == null) {
@@ -3474,38 +3544,70 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         val videoParsed = if (videoTemplate == template) parsed
         else RenameTemplate.parse(videoTemplate).getOrNull() ?: parsed
 
-        val pairs = renamable()
+        val currentScope = scopeItems()
+        val orderedScope = if (orderedPaths != null) {
+            val byPath = currentScope.associateBy { it.path }
+            val explicit = orderedPaths.mapNotNull { byPath[it] }
+            val seen = explicit.mapTo(HashSet(explicit.size * 2)) { it.path }
+            explicit + currentScope.filter { it.path !in seen }
+        } else {
+            currentScope
+        }
+
+        val pairs = orderedScope.mapNotNull { p ->
+            nameTimeOf(p)?.let { p to it }
+        }
         if (pairs.isEmpty()) {
             message = "这些项没有拍摄时间"
             return
         }
+
+        if (selectionMode && orderedPaths != null && !selectionState.bySelectAll) {
+            // 若用户在重命名弹窗里微调了顺序，同步反映到当前勾选顺序上
+            val hidden = selectionState.paths.filter { path -> currentScope.none { it.path == path } }
+            selectionState = selectionState.withOrderedPaths(hidden + orderedScope.map { it.path }, bySelectAll = false)
+        }
+
+        val tasks = pairs.map { (p, time) ->
+            val base = RenameTemplate.format(if (p.isVideo) videoParsed else parsed, time)
+            p to base
+        }
         renaming = true
         progressDone = 0
-        progressTotal = pairs.size
+        progressTotal = tasks.size
         scope.launch {
             val results = withContext(Dispatchers.IO) {
-                val session = MediaRenamer.Session(ctx)
-                val out = ArrayList<MediaRenamer.Result>(pairs.size)
-                pairs.forEachIndexed { i, (p, time) ->
-                    val base = RenameTemplate.format(if (p.isVideo) videoParsed else parsed, time)
-                    out.add(session.renameTo(p, base))
-                    mainHandler.post { progressDone = i + 1 }
+                MediaRenamer.Session(ctx).renameBatch(tasks) { done ->
+                    mainHandler.post { progressDone = done }
                 }
-                out
             }
 
-            // 成功的把 file 换掉（path / name / dirPath 都是从 file 派生的）
+            // 成功的按映射一次性更新内存 file（用原子映射避免 A↔B 互换时 indexOfFirst 撞到中间态）
             val oldToNew = HashMap<String, String>(results.size * 2)
             results.forEach { r ->
                 val np = r.newPath ?: return@forEach
-                if (np == r.oldPath) return@forEach
-                val idx = photos.indexOfFirst { it.path == r.oldPath }
-                if (idx >= 0) photos[idx] = photos[idx].copy(file = File(np))
-                oldToNew[r.oldPath] = np
+                if (np != r.oldPath) oldToNew[r.oldPath] = np
             }
             if (oldToNew.isNotEmpty()) {
-                // 缩略图缓存按路径存的，旧键不清会一直占着；新路径没缓存，会自己重新解码
-                ImageLoader.forget(oldToNew.keys)
+                Snapshot.withMutableSnapshot {
+                    for (i in photos.indices) {
+                        val np = oldToNew[photos[i].path] ?: continue
+                        photos[i] = photos[i].copy(file = File(np))
+                    }
+                }
+                val movedMtimes = HashMap<String, Long>(oldToNew.size * 2)
+                oldToNew.keys.forEach { oldPath ->
+                    cacheMtime.remove(oldPath)?.let { mt -> movedMtimes[oldPath] = mt }
+                }
+                oldToNew.forEach { (oldPath, newPath) ->
+                    movedMtimes[oldPath]?.let { mt -> cacheMtime[newPath] = mt }
+                }
+                selectionState = selectionState.remapPaths(oldToNew)
+                similarityAnchorPath?.let { cur ->
+                    oldToNew[cur]?.let { similarityAnchorPath = it }
+                }
+                // 缩略图缓存按路径存的，互换或搬移时要把新旧两边键都清掉，防止看到旧图
+                ImageLoader.forget(oldToNew.keys + oldToNew.values)
                 var coversChanged = false
                 customCovers.forEach { (albumPath, coverPath) ->
                     val newCover = oldToNew[coverPath]
@@ -3529,7 +3631,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             val failed = results.filter { !it.ok }
             // 全成功只 toast；失败才弹窗，且只报第一条原因 —— 同一批失败通常是同一个原因
             if (failed.isEmpty()) {
-                toast("已重命名 ${oldToNew.size} 项")
+                toast(if (oldToNew.isEmpty()) "文件名已是最新" else "已重命名 ${oldToNew.size} 项")
             } else {
                 message = "重命名 ${oldToNew.size} 项，失败 ${failed.size} 项"
             }
@@ -3593,6 +3695,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         if (!coversForgotten) ImageLoader.forget(paths)
         paths.forEach { gpsOverrides.remove(it) }
         paths.forEach { cacheMtime.remove(it) }
+        if (similarityAnchorPath in paths) similarityAnchorPath = null
         refreshGpsPlan()
         saveCache()
         // 删掉的正好是详情页里看的那张：把详情页弹掉，别留一个空壳页
@@ -3604,7 +3707,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         // 删完退出多选（这里不调 exitSelection，那个函数定义在后面）
         if (selectionMode) {
             selectionMode = false
-            selection = emptySet()
+            selectionState = OrderedSelection()
         }
     }
 
@@ -3753,7 +3856,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     }
                     if (selectionMode) {
                         selectionMode = false
-                        selection = emptySet()
+                        selectionState = OrderedSelection()
                     }
                 } else {
                     if (targetLoaded) {
@@ -3774,7 +3877,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     }
                     if (selectionMode) {
                         selectionMode = false
-                        selection = emptySet()
+                        selectionState = OrderedSelection()
                     }
                 }
 
@@ -4273,6 +4376,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             onCopyToAlbum = { item ->
                                 transferPending = listOf(item) to MediaTransfer.Mode.COPY
                             },
+                            onFindSimilar = { item -> findSimilarTo(item, popViewer = true) },
                             isSaveAsForItem = { item -> isSaveAs(item) },
                             onSavedAsCreated = { sourcePath, newItem, notice ->
                                 registerSavedAsItem(sourcePath, newItem, switchViewer = true)
@@ -4447,7 +4551,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             }
                             val localKeys = remember(keyword) { Keyword.parse(keyword) }
                             val localGroupMode =
-                                if (sortKey.byMonth) groupModeOf(columns) else GroupMode.NONE
+                                if (sortKey.byMonth && similarityAnchorPath == null) groupModeOf(columns) else GroupMode.NONE
                             // 缓存活动态最后一次计算好的快照：返回/切出动画期间（key != albumKey）直接沿用该快照，
                             // 避免外层 order 随 currentAlbum=null 清空，同时零重排成本不卡离场第一帧。
                             val lastOrder = remember(key) { mutableStateOf<OrderSnapshot?>(null) }
@@ -4458,13 +4562,13 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             }
                             val pageFilters = key?.let { filtersByAlbum[it] } ?: emptySet()
                             val pageOrder = if (key == albumKey) order else (lastOrder.value ?: rememberOrder(
-                                albumPhotos, localKeys, pageFilters, sortKey, newestFirst, localGroupMode
+                                albumPhotos, localKeys, pageFilters, sortKey, newestFirst, localGroupMode, similarityAnchorPath
                             ))
                             val pageTotal = if (key == albumKey) albumPhotos.size else lastTotal.value.coerceAtLeast(albumPhotos.size)
                             val keywordBase = pageOrder.keywordBase
                             val ordered = pageOrder.ordered
                             val groups = pageOrder.groups
-                            val pageSelectedCount = if (selectionMode) ordered.count { it.path in selection } else 0
+                            val pageSelectedCount = if (selectionMode) ordered.count { it.path in selectionState.pathSet } else 0
                             val pageScopeCount = if (selectionMode) pageSelectedCount else ordered.size
                             val gridState = remember(album?.key) {
                                 if (album == null) LazyGridState()
@@ -4520,8 +4624,19 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                     },
                                     actions = {
                                         if (selectionMode) {
+                                            if (pageSelectedCount == 1) {
+                                                AppTopBarTextAction(
+                                                    text = "找相似",
+                                                    enabled = !simAnalyzing && !applying && !renaming,
+                                                    onClick = {
+                                                        val picked = ordered.firstOrNull { it.path in selectionState.pathSet }
+                                                            ?: return@AppTopBarTextAction
+                                                        findSimilarTo(picked)
+                                                    }
+                                                )
+                                            }
                                             val allSelected = ordered.isNotEmpty() &&
-                                                ordered.all { it.path in selection }
+                                                ordered.all { it.path in selectionState.pathSet }
                                             AppTopBarTextAction(
                                                 text = if (allSelected) "取消全选" else "全选",
                                                 onClick = { selectAllVisible(!allSelected) }
@@ -4603,7 +4718,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         onDismissRequest = { sortMenuOpen = false }
                                                     ) {
                                                         SortKey.entries.forEach { k ->
-                                                            val active = k == sortKey
+                                                            val active = k == sortKey && similarityAnchorPath == null
                                                             AppDropdownMenuItem(
                                                                 text = k.label,
                                                                 selected = active,
@@ -4849,6 +4964,47 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                             total = pageTotal,
                                                             onKeyword = { keyword = it }
                                                         )
+                                                        similarityAnchorPath?.let { anchorPath ->
+                                                            val anchorName = ordered.firstOrNull { it.path == anchorPath }?.name
+                                                                ?: File(anchorPath).name
+                                                            Surface(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .padding(horizontal = AppSize.pageMargin, vertical = 4.dp),
+                                                                shape = RoundedCornerShape(10.dp),
+                                                                color = appColors.primarySoftBg,
+                                                                border = BorderStroke(0.5.dp, appColors.primarySoftBorder)
+                                                            ) {
+                                                                Row(
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        "按与「$anchorName」相似排序",
+                                                                        fontSize = AppText.Secondary,
+                                                                        lineHeight = AppText.SecondaryLine,
+                                                                        color = appColors.primary,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis,
+                                                                        modifier = Modifier.weight(1f)
+                                                                    )
+                                                                    Spacer(Modifier.width(8.dp))
+                                                                    Text(
+                                                                        "退出",
+                                                                        fontSize = AppText.Secondary,
+                                                                        lineHeight = AppText.SecondaryLine,
+                                                                        fontWeight = FontWeight.Medium,
+                                                                        color = appColors.primary,
+                                                                        modifier = Modifier
+                                                                            .clip(RoundedCornerShape(6.dp))
+                                                                            .clickable { similarityAnchorPath = null }
+                                                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
                                                         if (ordered.isEmpty()) {
                                                             GridPlaceholder(
                                                                 if (keywordKeys.isNotEmpty()) "没有名字里带「$keyword」的项目" else "当前筛选下没有照片",
@@ -4886,11 +5042,14 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                     }
                                                                 }
                                                                 gridActions.onToggle = { item ->
-                                                                    toggle(item.path, item.path !in selection)
+                                                                    toggle(item.path, item.path !in selectionState.pathSet)
                                                                 }
                                                                 gridActions.onEnterSelection = { item -> enterSelection(item) }
                                                                 gridActions.onBatchSelect = { next, enter ->
-                                                                    selection = next
+                                                                    selectionState = selectionState.withOrderedPaths(
+                                                                        next.toList(),
+                                                                        bySelectAll = false
+                                                                    )
                                                                     if (enter && !selectionMode) selectionMode = true
                                                                 }
                                                                 gridActions.onColumns = { n -> columns = normalizeColumns(n) }
@@ -4903,7 +5062,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                     state = gridState,
                                                                     actions = gridActions,
                                                                     sortKey = sortKey,
-                                                                    showYearTicks = sortKey.byMonth,
+                                                                    showYearTicks = sortKey.byMonth && similarityAnchorPath == null,
                                                                     // 非多选态不常驻底栏，仅在触发多选时为浮层底栏留出底部间距
                                                                     bottomInset = if (selectionMode) navBottom + BAR_SPACE else navBottom,
                                                                 )
@@ -4933,12 +5092,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         renaming = renaming,
                                         onRename = { renameOpen = true },
                                         onMove = {
-                                            val picked = ordered.filter { it.path in selection }
+                                            val picked = ordered.filter { it.path in selectionState.pathSet }
                                             if (picked.isEmpty()) toast("还没勾选项目")
                                             else transferPending = picked to MediaTransfer.Mode.MOVE
                                         },
                                         onCopy = {
-                                            val picked = ordered.filter { it.path in selection }
+                                            val picked = ordered.filter { it.path in selectionState.pathSet }
                                             if (picked.isEmpty()) toast("还没勾选项目")
                                             else transferPending = picked to MediaTransfer.Mode.COPY
                                         },
@@ -4946,7 +5105,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                             if (scopeItems().isEmpty()) toast("还没勾选项目") else batchEditing = true
                                         },
                                         onDelete = {
-                                            val picked = ordered.filter { it.path in selection }
+                                            val picked = ordered.filter { it.path in selectionState.pathSet }
                                             if (picked.isEmpty()) toast("还没勾选项目") else deletePending = picked
                                         }
                                     )
@@ -5629,31 +5788,43 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
     // ---- 批量重命名 ----
     if (renameOpen) {
-        val pairs = renamable()
+        val scoped = scopeItems()
+        val withTime = scoped.filter { nameTimeOf(it) != null }
+        val dialogItems = withTime.map { p ->
+            RenameSample(path = p.path, oldName = p.name)
+        }
+        val subject = when {
+            selectionMode && selectionState.bySelectAll -> "按当前列表顺序 · 已选 ${dialogItems.size} 项"
+            selectionMode -> "按勾选顺序 · 已选 ${dialogItems.size} 项"
+            else -> "按当前列表顺序 · 共 ${dialogItems.size} 项"
+        }
         RenameDialog(
-            subject = if (selectionMode) "已选 ${pairs.size} 项" else "当前列表 ${pairs.size} 项",
+            subject = subject,
             template = renameTemplate,
-            samples = RenameTemplate.pickPreviewByPrefix(
-                pairs,
-                nameOf = { it.first.name },
-                kindOf = { (p, _) ->
-                    when {
-                        p.isVideo -> 2
-                        p.isMotionPhoto -> 1
-                        else -> 0
-                    }
-                }
-            ).map { (p, t) -> RenameSample(p.name, t, p.isVideo, p.isMotionPhoto) },
-            skipCount = scopeItems().size - pairs.size,
+            items = dialogItems,
+            skipCount = scoped.size - withTime.size,
+            allowReorder = dialogItems.size > 1,
             onTemplate = { renameTemplate = it },
             onDismiss = { renameOpen = false },
-            onConfirm = { runRename(it) }
+            onConfirm = { tpl, orderedPaths -> runRename(tpl, orderedPaths) }
         )
     }
 
     if (renaming) ProgressDialog("正在重命名", progressDone, progressTotal)
 
     if (applying && progressTotal > 0) ProgressDialog("正在写入", progressDone, progressTotal)
+
+    if (simAnalyzing && simTotal > 0) {
+        ProgressDialog(
+            title = "正在分析照片相似特征",
+            done = simDone,
+            total = simTotal,
+            onCancel = {
+                simJob?.cancel()
+                simAnalyzing = false
+            }
+        )
+    }
 
     outcome?.let { r ->
         // 全成功且无警告：一条 toast 收工；有失败或有警告才弹窗说清原因。

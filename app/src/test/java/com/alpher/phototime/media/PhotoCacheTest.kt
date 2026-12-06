@@ -4,6 +4,7 @@ import com.alpher.phototime.model.PhotoItem
 import com.alpher.phototime.model.ShootingParams
 import com.alpher.phototime.model.TimePlan
 import com.alpher.phototime.model.TimeSource
+import com.alpher.phototime.model.VisualSig
 import java.io.File
 import java.nio.file.Files
 import java.time.LocalDateTime
@@ -146,5 +147,17 @@ class PhotoCacheTest {
         val short = PhotoCache.decode("photoindex5\nx.jpg\t123\t\n")
         assertEquals(1, short.size)
         assertEquals("x.jpg", File(short.single().item.path).name)
+        assertNull(short.single().item.visualSig)
+    }
+
+    @Test
+    fun 视觉指纹往返保留且兼容高位有符号Long() {
+        val sig = VisualSig(
+            dHash = 0xFEDCBA9876543210uL.toLong(),
+            colorSig = 0x8001020304050607uL.toLong()
+        )
+        val src = item(tempFile("vis.jpg")).copy(visualSig = sig)
+        val decoded = PhotoCache.decode(PhotoCache.encode(listOf(src))).single().item
+        assertEquals(sig, decoded.visualSig)
     }
 }

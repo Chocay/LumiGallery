@@ -89,7 +89,9 @@ data class PhotoItem(
     /** 是视频：缩略图要从视频里抽帧，详情页可播放，且没有 GPS */
     val isVideo: Boolean = false,
     /** 是动态照片（JPEG 末尾内嵌短 MP4）：缩略图左下角标记并在详情页支持播放 */
-    val isMotionPhoto: Boolean = false
+    val isMotionPhoto: Boolean = false,
+    /** 轻量视觉指纹（dHash + 色彩签名），按需提取并随索引缓存持久化 */
+    val visualSig: VisualSig? = null
 ) {
     val path: String get() = file.absolutePath
     val name: String get() = file.name
@@ -178,9 +180,10 @@ enum class SortKey(
     ADDED("添加时间", true, true),
     SHOT("拍摄时间", true, true),
     NAME("文件名称", false, false),
-    SIZE("文件大小", true, false);
+    SIZE("文件大小", true, false),
+    SIMILAR("相似程度", false, false);
 
-    /** 参与排序的时间值；NAME / SIZE 不按时间排 */
+    /** 参与排序的时间值；NAME / SIZE / SIMILAR 不按时间排 */
     fun timeOf(p: PhotoItem): LocalDateTime? = when (this) {
         ADDED -> p.mediaModify
         SHOT -> p.displayTime
@@ -211,6 +214,22 @@ enum class SortKey(
         SIZE -> Comparator<PhotoItem> { a, b ->
             a.sizeBytes.compareTo(b.sizeBytes)
         }.let { if (desc) it.reversed() else it }.then(NAME_TIE)
+
+        // 全局相似排序由 VisualSimilarity.computeGlobalClusterRanks 提前算好位置表，
+        // 这里兜底保留两两比较器给封面选择器等轻量列表使用
+        SIMILAR -> Comparator<PhotoItem> { a, b ->
+            val sa = a.visualSig
+            val sb = b.visualSig
+            when {
+                sa == null && sb == null -> 0
+                sa == null -> 1
+                sb == null -> -1
+                else -> {
+                    val c = sa.dHash.compareTo(sb.dHash)
+                    if (desc) -c else c
+                }
+            }
+        }.then(NAME_TIE)
     }
 
     /**
@@ -348,3 +367,82 @@ fun Long.toLocalDateTime(): LocalDateTime =
  */
 fun selectAllIn(selection: Set<String>, visible: Collection<String>, on: Boolean): Set<String> =
     if (on) selection + visible else selection - visible
+
+/**
+ * 保持勾选顺序的选中状态。
+ *
+ * - [paths]：按先后顺序记录的路径列表；
+ * - [bySelectAll]：当前选择是否由「全选」产生（含全选后只做了个别取消）。
+ *   全选时会直接按当前网格顺序 [visibleOrdered] 重建列表并显示统一 `✓`，
+ *   避免此前长按进入多选的那张照片插队到第 1 位。
+ */
+data class OrderedSelection(
+    val paths: List<String> = emptyList(),
+    val bySelectAll: Boolean = false
+) {
+    val pathSet: Set<String> = if (paths.isEmpty()) emptySet() else LinkedHashSet(paths)
+    val isEmpty: Boolean get() = paths.isEmpty()
+    val size: Int get() = paths.size
+
+    fun enterWith(path: String): OrderedSelection =
+        OrderedSelection(paths = listOf(path), bySelectAll = false)
+
+    fun toggle(path: String, on: Boolean): OrderedSelection {
+        if (on) {
+            if (path in pathSet) return this
+            return OrderedSelection(paths = paths + path, bySelectAll = false)
+        }
+        if (path !in pathSet) return this
+        val next = paths.filter { it != path }
+        return OrderedSelection(paths = next, bySelectAll = bySelectAll && next.isNotEmpty())
+    }
+
+    /**
+     * 全选 / 全不选（只作用于当前可见列表 [visibleOrdered]）：
+     * - 全选：不可见的已有选中保留在前，当前可见项严格按 [visibleOrdered] 原有顺序排列；
+     * - 全不选：仅移除当前可见项，保留被筛选挡住的已有选中及其顺序。
+     */
+    fun selectAllVisible(visibleOrdered: List<String>, on: Boolean): OrderedSelection {
+        if (visibleOrdered.isEmpty()) return this
+        val visibleSet = HashSet<String>(visibleOrdered.size * 2).apply { addAll(visibleOrdered) }
+        val hidden = paths.filter { it !in visibleSet }
+        return if (on) {
+            val next = ArrayList<String>(hidden.size + visibleOrdered.size)
+            next.addAll(hidden)
+            next.addAll(visibleOrdered)
+            OrderedSelection(paths = next, bySelectAll = true)
+        } else {
+            OrderedSelection(paths = hidden, bySelectAll = bySelectAll && hidden.isNotEmpty())
+        }
+    }
+
+    fun withOrderedPaths(orderedPaths: List<String>, bySelectAll: Boolean = false): OrderedSelection {
+        if (orderedPaths.isEmpty()) return OrderedSelection()
+        val deduped = ArrayList<String>(orderedPaths.size)
+        val seen = HashSet<String>(orderedPaths.size * 2)
+        for (p in orderedPaths) {
+            if (seen.add(p)) deduped.add(p)
+        }
+        return OrderedSelection(paths = deduped, bySelectAll = bySelectAll)
+    }
+
+    fun pruneTo(keeping: Set<String>): OrderedSelection {
+        if (paths.isEmpty()) return this
+        val next = paths.filter { it in keeping }
+        return if (next.size == paths.size) this
+        else OrderedSelection(paths = next, bySelectAll = bySelectAll && next.isNotEmpty())
+    }
+
+    fun remapPaths(oldToNew: Map<String, String>): OrderedSelection {
+        if (paths.isEmpty() || oldToNew.isEmpty()) return this
+        var changed = false
+        val out = ArrayList<String>(paths.size)
+        val seen = HashSet<String>(paths.size * 2)
+        for (p in paths) {
+            val np = oldToNew[p] ?: p
+            if (np != p) changed = true
+            if (seen.add(np)) out.add(np)
+        }
+        return if (changed) copy(paths = out) else this
+    }
+}

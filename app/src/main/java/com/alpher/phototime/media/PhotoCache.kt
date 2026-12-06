@@ -5,6 +5,7 @@ import com.alpher.phototime.model.PhotoItem
 import com.alpher.phototime.model.ShootingParams
 import com.alpher.phototime.model.TimePlan
 import com.alpher.phototime.model.TimeSource
+import com.alpher.phototime.model.VisualSig
 import com.alpher.phototime.model.toEpochMillis
 import com.alpher.phototime.model.toLocalDateTime
 import java.io.File
@@ -115,6 +116,10 @@ object PhotoCache {
             d(q.lat); d(q.lon); s(q.altitude); s(q.gpsSource)
             s(q.format); l(q.fileSize); l(q.durationMs)
             n(if (p.isMotionPhoto) 1 else 0)
+            // 尾部可选列（向后兼容旧缓存，不废掉已扫描的 EXIF 索引）：16 进制视觉指纹
+            val vs = p.visualSig
+            s(vs?.dHash?.toULong()?.toString(16))
+            s(vs?.colorSig?.toULong()?.toString(16))
 
             append(cols.joinToString("\t") { esc(it) }).append('\n')
         }
@@ -156,6 +161,13 @@ object PhotoCache {
                 format = r.str().orEmpty(), fileSize = r.long(), durationMs = r.long()
             )
             val motionPhoto = r.int() == 1
+            val dHashHex = r.str()
+            val colorSigHex = r.str()
+            val visualSig = if (dHashHex != null && colorSigHex != null) {
+                val dh = runCatching { dHashHex.toULong(16).toLong() }.getOrNull()
+                val cs = runCatching { colorSigHex.toULong(16).toLong() }.getOrNull()
+                if (dh != null && cs != null) VisualSig(dh, cs) else null
+            } else null
             val item = PhotoItem(
                 file = File(path),
                 exifTime = exif,
@@ -169,7 +181,8 @@ object PhotoCache {
                 sizeBytes = size,
                 params = params,
                 isVideo = video,
-                isMotionPhoto = motionPhoto
+                isMotionPhoto = motionPhoto,
+                visualSig = visualSig
             )
             out.add(Cached(item, mtime))
         }

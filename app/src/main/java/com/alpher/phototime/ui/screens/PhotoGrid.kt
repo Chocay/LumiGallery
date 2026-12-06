@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -68,6 +69,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -91,6 +93,7 @@ import com.alpher.phototime.ui.components.animateZoomToTier
 import com.alpher.phototime.ui.components.buildFastScrollYearAnchors
 import com.alpher.phototime.ui.components.computeTierAnchorScrollTarget
 import com.alpher.phototime.ui.components.estimateCellCenterX
+import com.alpher.phototime.ui.components.formatSelectionBadgeOrder
 import com.alpher.phototime.ui.components.formatTierGroupHeaderTitle
 import com.alpher.phototime.ui.components.progressiveHeaderMotion
 import com.alpher.phototime.ui.components.rememberDualLayerPinchController
@@ -137,14 +140,31 @@ class PhotoGroups(val items: List<Pair<String, List<PhotoItem>>>) {
 }
 
 /**
- * 勾选集合的包装（同样是稳定类型）。
+ * 勾选集合的包装（同样是稳定类型），附带可选的顺序编号表。
  *
- * 由 AppScreen 用 `remember(selection)` 生成:选中项没变时实例不变，
+ * 由 AppScreen 用 `remember(selectionState)` 生成：选中项及顺序没变时实例不变，
  * 变了一定是新实例，网格该刷新的时候不会漏。
  */
 @Immutable
-class SelectedPaths(val paths: Set<String>) {
+class SelectedPaths(
+    val orderedPaths: List<String> = emptyList(),
+    val showOrderNumbers: Boolean = false
+) {
+    val paths: Set<String> = if (orderedPaths.isEmpty()) emptySet() else LinkedHashSet(orderedPaths)
+
+    private val orderMap: Map<String, Int> = if (!showOrderNumbers || orderedPaths.isEmpty()) {
+        emptyMap()
+    } else {
+        HashMap<String, Int>(orderedPaths.size * 2).apply {
+            orderedPaths.forEachIndexed { idx, p -> put(p, idx + 1) }
+        }
+    }
+
+    constructor(paths: Set<String>) : this(paths.toList(), showOrderNumbers = false)
+
     operator fun contains(path: String): Boolean = path in paths
+
+    fun orderOf(path: String): Int? = orderMap[path]
 }
 
 /**
@@ -456,6 +476,7 @@ fun PhotoGrid(
                                     showTags = cols < MAX_COLUMNS,
                                     selectionMode = selectionMode,
                                     selected = e.item.path in selectedPaths,
+                                    selectedOrder = selectedPaths.orderOf(e.item.path),
                                     onClick = {
                                         if (!isOverlay) {
                                             if (selectionMode) actions.onToggle(e.item)
@@ -652,7 +673,7 @@ internal fun computeAnchorScrollTarget(
 
 /**
  * 计算滑动多选的连续区间结果：保持起手快照 [baseSelection] 为基准，
- * 仅对 `[min(anchorIndex, currentIndex)..max(anchorIndex, currentIndex)]` 应用 [selectTarget]。
+ * 从 [anchorIndex] 向 [currentIndex] 方向依次应用 [selectTarget]（保留手指扫过的先后顺序）。
  * 来回回扫时，退出区间的格子会自动还原为起手前的勾选状态。
  */
 internal fun computeDragSelectionRange(
@@ -665,12 +686,14 @@ internal fun computeDragSelectionRange(
     if (orderedKeys.isEmpty() || anchorIndex !in orderedKeys.indices || currentIndex !in orderedKeys.indices) {
         return baseSelection
     }
-    val lo = minOf(anchorIndex, currentIndex)
-    val hi = maxOf(anchorIndex, currentIndex)
     val out = LinkedHashSet(baseSelection)
-    for (i in lo..hi) {
+    val step = if (currentIndex >= anchorIndex) 1 else -1
+    var i = anchorIndex
+    while (true) {
         val k = orderedKeys[i]
         if (selectTarget) out.add(k) else out.remove(k)
+        if (i == currentIndex) break
+        i += step
     }
     return out
 }
@@ -983,6 +1006,7 @@ internal fun MediaGridTile(
     showTags: Boolean = true,
     selectionMode: Boolean = false,
     selected: Boolean = false,
+    selectedOrder: Int? = null,
     onClick: () -> Unit
 ) {
     val bmp = rememberImage(path, thumbPx, allowLoad = allowLoad)
@@ -1100,23 +1124,41 @@ internal fun MediaGridTile(
         }
 
         if (selectionMode) {
+            val badgeText = if (selected && selectedOrder != null && selectedOrder > 0) {
+                formatSelectionBadgeOrder(selectedOrder)
+            } else null
+            val multiDigit = badgeText != null && badgeText.length >= 2
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(4.dp)
-                    .size(20.dp)
+                    .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                    .height(20.dp)
                     .clip(CircleShape)
                     .background(if (selected) AppColor.colors.primary else Color.Black.copy(alpha = 0.35f))
-                    .border(1.5.dp, if (selected) AppColor.colors.primary else Color.White.copy(alpha = 0.9f), CircleShape),
+                    .border(1.5.dp, if (selected) AppColor.colors.primary else Color.White.copy(alpha = 0.9f), CircleShape)
+                    .padding(horizontal = if (multiDigit) 5.dp else 0.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (selected) {
-                    Icon(
-                        Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(12.dp)
-                    )
+                    if (badgeText != null) {
+                        Text(
+                            text = badgeText,
+                            color = Color.White,
+                            fontSize = if (badgeText.length == 1) 11.sp else 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                    } else {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
                 }
             }
             if (selected) {

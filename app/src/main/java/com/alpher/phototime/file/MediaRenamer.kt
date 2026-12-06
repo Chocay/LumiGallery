@@ -38,102 +38,297 @@ object MediaRenamer {
     }
 
     /**
-     * 一次批量改名用一个 Session：它缓存每个目录里已占用的文件名，
-     * 免得每张都 `listFiles()` 一遍（一万张同目录时会慢到没法用）。
+     * 一次批量改名用一个 Session，提供单张与整批规划执行入口。
      */
     class Session(private val ctx: Context) {
 
-        private val taken = HashMap<String, MutableSet<String>>()
+        /**
+         * 把 [item] 改成 [base]（不含扩展名），重名自动加 `_001`、`_002`。
+         * 时间和其它元数据都不动。
+         */
+        fun renameTo(item: PhotoItem, base: String): Result =
+            renameBatch(listOf(item to base)).first()
 
-        /** 目录 -> 已占用的名字（小写） */
-        private fun setOf(dir: File): MutableSet<String> = taken.getOrPut(dir.absolutePath) {
+        /**
+         * 整批规划并执行改名：先扣除本批参与改名的所有旧文件名，按传入先后顺序分配最终目标名，
+         * 再用拓扑序直接搬移；遇到互相换名/闭环（如 A↔B）或大小写变更时自动经临时文件名中转，
+         * 避免多出不必要的 `_001`/`_002` 或互相阻塞。
+         */
+        fun renameBatch(
+            tasks: List<Pair<PhotoItem, String>>,
+            onProgress: (Int) -> Unit = {}
+        ): List<Result> = executeBatch(tasks, onProgress) { from, to, video ->
+            try {
+                move(ctx, from, to, video)
+            } catch (t: Throwable) {
+                Log.w(TAG, "rename failed: ${from.absolutePath} -> ${to.absolutePath}", t)
+                t.message ?: t.javaClass.simpleName
+            }
+        }
+    }
+
+    private data class PlannedMove(
+        val idx: Int,
+        val item: PhotoItem,
+        val origFrom: File,
+        var currentFile: File,
+        val target: File,
+        val dirKey: String,
+        val ext: String
+    ) {
+        val currentKey: Pair<String, String> get() = dirKey to currentFile.name.lowercase()
+        val targetKey: Pair<String, String> get() = dirKey to target.name.lowercase()
+    }
+
+    internal fun executeBatch(
+        tasks: List<Pair<PhotoItem, String>>,
+        onProgress: (Int) -> Unit = {},
+        mover: (from: File, to: File, video: Boolean) -> String?
+    ): List<Result> {
+        if (tasks.isEmpty()) return emptyList()
+
+        val results = arrayOfNulls<Result>(tasks.size)
+        val dirDiskNames = HashMap<String, Set<String>>()
+        val plannedTaken = HashMap<String, MutableSet<String>>()
+
+        fun takenIn(dir: File): MutableSet<String> = plannedTaken.getOrPut(dir.absolutePath) {
             val s = HashSet<String>()
             runCatching { dir.listFiles() }.getOrNull()?.forEach { s.add(it.name.lowercase()) }
+            dirDiskNames[dir.absolutePath] = HashSet(s)
             s
         }
 
-        /**
-         * 把 [item] 改成 [base]（不含扩展名），重名自动加 `_1`、`_2`。
-         * 时间和其它元数据都不动。
-         */
-        fun renameTo(item: PhotoItem, base: String): Result {
+        // 第一步：筛出真实存在、目录可读且扩展名不会被破坏的候选条目
+        data class Candidate(
+            val idx: Int,
+            val item: PhotoItem,
+            val base: String,
+            val file: File,
+            val dir: File,
+            val ext: String
+        )
+
+        val candidates = ArrayList<Candidate>(tasks.size)
+        val seenSrc = HashSet<Pair<String, String>>(tasks.size * 2)
+        var doneCount = 0
+
+        fun markDone(idx: Int, result: Result) {
+            results[idx] = result
+            doneCount++
+            onProgress(doneCount)
+        }
+
+        tasks.forEachIndexed { idx, (item, base) ->
             val f = item.file
             val dir = f.parentFile
-                ?: return Result(item.path, null, "文件没有所在目录：${item.path}")
-            if (!f.exists()) return Result(item.path, null, "文件已经不在了")
-
+            if (dir == null) {
+                markDone(idx, Result(item.path, null, "文件没有所在目录：${item.path}"))
+                return@forEachIndexed
+            }
+            if (!f.exists()) {
+                markDone(idx, Result(item.path, null, "文件已经不在了"))
+                return@forEachIndexed
+            }
+            val taken = takenIn(dir)
+            val srcKey = dir.absolutePath to f.name.lowercase()
+            if (!seenSrc.add(srcKey)) {
+                markDone(idx, Result(item.path, item.path))
+                return@forEachIndexed
+            }
             val ext = f.extension
-            val names = setOf(dir)
-            val unique = RenameTemplate.uniqueName(base, ext) { names.contains(it.lowercase()) }
-            val target = File(dir, unique)
-
-            // 硬保险：扩展名必须和原文件一致。
-            // 扩展名决定系统怎么认这个文件（MediaStore 的 MIME、播放器、相册），
-            // 变成 `xxx.3gp.mp4` 之后相册可能就当它是个坏文件。宁可这一项不改并报出来。
-            val targetExt = target.extension
-            if (!targetExt.equals(ext, ignoreCase = true)) {
-                return Result(item.path, null, "扩展名会被改动（.$ext → .$targetExt），已放弃这一项")
+            // 提前校验扩展名不变量（后缀 _001 与真实扩展名之间只有主干变化，不会改 ext）
+            val safeBase = RenameTemplate.stripKnownExt(base, ext).ifBlank { "IMG" }
+            val probe = File(dir, RenameTemplate.withExt(safeBase, ext))
+            if (!probe.extension.equals(ext, ignoreCase = true)) {
+                markDone(idx, Result(item.path, null, "扩展名会被改动（.$ext → .${probe.extension}），已放弃这一项"))
+                return@forEachIndexed
             }
-
-            if (target.absolutePath == f.absolutePath) {
-                return Result(item.path, item.path)   // 本来就叫这个，不必动
-            }
-
-            // 这里**不**写备份：改名本身不碰 EXIF，为了记一个名字单独重写整个文件不值得
-            // （ExifInterface 保存时是把整份文件重写一遍，见 PtBackup 的注释）。
-            // 代价是「只改过名、没改过时间/位置」的照片没有备份，改不回去；
-            // 改过时间或位置的，那份备份里已经带着当时的文件名，仍然能恢复原名。
-            val moved = try {
-                move(ctx, f, target, item.isVideo)
-            } catch (t: Throwable) {
-                Log.w(TAG, "rename failed: ${f.absolutePath} -> ${target.absolutePath}", t)
-                t.message ?: t.javaClass.simpleName
-            }
-            if (moved != null) return Result(item.path, null, moved)
-
-            // 缓存同步：旧名字放出来，新名字占上
-            names.remove(f.name.lowercase())
-            names.add(target.name.lowercase())
-            return Result(item.path, target.absolutePath)
+            candidates.add(Candidate(idx, item, base, f, dir, ext))
         }
 
-        /**
-         * 真正搬文件。
-         * @return null = 成功；否则是给用户看的原因
-         */
-        private fun move(ctx: Context, from: File, to: File, video: Boolean): String? {
-            val row = MediaRefresh.findUri(ctx, from.absolutePath, video)
+        // 本批所有有效文件先把旧名占位从「他人占用表」中腾出来，再严格按先后顺序分派最终名字
+        for (c in candidates) {
+            takenIn(c.dir).remove(c.file.name.lowercase())
+        }
 
-            // 1) 库里有的：改 DISPLAY_NAME，让 MediaProvider 自己搬。
-            //    比 renameTo 好的地方是行还是那一行，DATE_TAKEN / 收藏 / 分组都不用重建
-            if (row != null) {
-                val cv = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, to.name)
+        val pending = ArrayList<PlannedMove>(candidates.size)
+        for (c in candidates) {
+            val taken = takenIn(c.dir)
+            val unique = RenameTemplate.uniqueName(c.base, c.ext) { taken.contains(it.lowercase()) }
+            val target = File(c.dir, unique)
+            if (!target.extension.equals(c.ext, ignoreCase = true)) {
+                // 理论上已在候选筛选拦截，再兜底一次并把旧名放回占用表
+                taken.add(c.file.name.lowercase())
+                markDone(
+                    c.idx,
+                    Result(c.item.path, null, "扩展名会被改动（.${c.ext} → .${target.extension}），已放弃这一项")
+                )
+                continue
+            }
+            taken.add(unique.lowercase())
+            if (target.absolutePath == c.file.absolutePath) {
+                markDone(c.idx, Result(c.item.path, c.item.path))
+            } else {
+                pending.add(
+                    PlannedMove(
+                        idx = c.idx,
+                        item = c.item,
+                        origFrom = c.file,
+                        currentFile = c.file,
+                        target = target,
+                        dirKey = c.dir.absolutePath,
+                        ext = c.ext
+                    )
+                )
+            }
+        }
+
+        // 第二步：优先按无阻塞拓扑序直接改名；遇到闭环（如 A↔B 互换）或仅改大小写时借临时名拆环
+        val activeByKey = HashMap<Pair<String, String>, PlannedMove>(pending.size * 2)
+        for (p in pending) {
+            activeByKey[p.currentKey] = p
+        }
+        val failedOccupiedKeys = HashSet<Pair<String, String>>()
+        var tempSeq = 0
+
+        fun allocateTempFile(plan: PlannedMove): File {
+            val dir = plan.currentFile.parentFile!!
+            val taken = takenIn(dir)
+            val disk = dirDiskNames[plan.dirKey].orEmpty()
+            while (true) {
+                tempSeq++
+                val tmpName = RenameTemplate.withExt("__ptmp_${plan.idx}_$tempSeq", plan.ext)
+                val key = plan.dirKey to tmpName.lowercase()
+                val cand = File(dir, tmpName)
+                if (!taken.contains(tmpName.lowercase()) &&
+                    !disk.contains(tmpName.lowercase()) &&
+                    key !in activeByKey &&
+                    !cand.exists()
+                ) {
+                    return cand
                 }
-                val claimed = runCatching {
-                    ctx.contentResolver.update(row, cv, null, null) > 0
-                }.getOrDefault(false)
-
-                // 只认「源文件真的不在了」这一种成功：个别 ROM 会返回 1 行但文件没动，
-                // 那种情况直接当没改过，走下面的 renameTo
-                if (claimed && !from.exists()) return null
-                if (claimed) Log.w(TAG, "update claimed ok but file not moved")
             }
-
-            if (!from.exists()) return "文件已经不在了"
-            if (to.exists()) return "目标文件名已被占用：${to.name}"
-
-            // 2) 直接改名。renameTo 在同一个目录里就是改目录项，不搬数据
-            if (!runCatching { from.renameTo(to) }.getOrDefault(false)) {
-                return "改名失败（目录不可写或文件名不被支持）"
-            }
-
-            // 让扫描器按新路径建一行；若旧路径仍有残留幽灵行再精准删掉，防止 FUSE 自动改址后误删新文件
-            MediaRefresh.rescan(ctx, to.absolutePath)
-            if (row != null) {
-                MediaRefresh.removeStalePath(ctx, from.absolutePath, to.absolutePath, video)
-            }
-            return if (to.exists()) null else "改名后找不到文件"
         }
+
+        while (pending.isNotEmpty()) {
+            var progressed = false
+            val it = pending.iterator()
+            while (it.hasNext()) {
+                val plan = it.next()
+                val destKey = plan.targetKey
+                if (destKey in failedOccupiedKeys) {
+                    activeByKey.remove(plan.currentKey)
+                    val cur = plan.currentFile
+                    val restoredPath = if (cur.absolutePath != plan.origFrom.absolutePath && !plan.origFrom.exists()) {
+                        if (mover(cur, plan.origFrom, plan.item.isVideo) == null) {
+                            failedOccupiedKeys.add(plan.dirKey to plan.origFrom.name.lowercase())
+                            null
+                        } else {
+                            failedOccupiedKeys.add(plan.currentKey)
+                            cur.absolutePath
+                        }
+                    } else {
+                        failedOccupiedKeys.add(plan.currentKey)
+                        null
+                    }
+                    markDone(plan.idx, Result(plan.item.path, restoredPath, "目标文件名已被占用：${plan.target.name}"))
+                    it.remove()
+                    progressed = true
+                    continue
+                }
+                if (destKey in activeByKey) continue
+
+                val err = mover(plan.currentFile, plan.target, plan.item.isVideo)
+                if (err == null) {
+                    activeByKey.remove(plan.currentKey)
+                    markDone(plan.idx, Result(plan.item.path, plan.target.absolutePath))
+                    it.remove()
+                    progressed = true
+                } else {
+                    activeByKey.remove(plan.currentKey)
+                    var reportedPath: String? = null
+                    if (plan.currentFile.absolutePath != plan.origFrom.absolutePath && !plan.origFrom.exists()) {
+                        // 临时名步骤已成功但落盘失败：尝试回滚到原名，避免留下 __ptmp_ 临时文件
+                        val rolledBack = mover(plan.currentFile, plan.origFrom, plan.item.isVideo) == null
+                        if (rolledBack) {
+                            failedOccupiedKeys.add(plan.dirKey to plan.origFrom.name.lowercase())
+                        } else {
+                            failedOccupiedKeys.add(plan.currentKey)
+                            reportedPath = plan.currentFile.absolutePath
+                        }
+                    } else {
+                        failedOccupiedKeys.add(plan.currentKey)
+                    }
+                    markDone(plan.idx, Result(plan.item.path, reportedPath, err))
+                    it.remove()
+                    progressed = true
+                }
+            }
+
+            if (!progressed && pending.isNotEmpty()) {
+                // 沿着占用链找真正落在环上的节点（例如 A↔B 或 a.jpg→A.jpg），借 1 个临时名即可拆环
+                var cur: PlannedMove? = pending.first()
+                val seen = HashSet<Int>()
+                while (cur != null && seen.add(cur.idx)) {
+                    cur = activeByKey[cur.targetKey]
+                }
+                val pivot = cur ?: pending.first()
+                val tmpFile = allocateTempFile(pivot)
+                val err = mover(pivot.currentFile, tmpFile, pivot.item.isVideo)
+                if (err == null) {
+                    activeByKey.remove(pivot.currentKey)
+                    pivot.currentFile = tmpFile
+                    activeByKey[pivot.currentKey] = pivot
+                } else {
+                    activeByKey.remove(pivot.currentKey)
+                    failedOccupiedKeys.add(pivot.currentKey)
+                    markDone(pivot.idx, Result(pivot.item.path, null, err))
+                    pending.remove(pivot)
+                }
+            }
+        }
+
+        return results.mapIndexed { idx, r ->
+            r ?: Result(tasks[idx].first.path, null, "未知状态")
+        }
+    }
+
+    /**
+     * 真正搬文件。
+     * @return null = 成功；否则是给用户看的原因
+     */
+    private fun move(ctx: Context, from: File, to: File, video: Boolean): String? {
+        val row = MediaRefresh.findUri(ctx, from.absolutePath, video)
+
+        // 1) 库里有的：改 DISPLAY_NAME，让 MediaProvider 自己搬。
+        //    比 renameTo 好的地方是行还是那一行，DATE_TAKEN / 收藏 / 分组都不用重建
+        if (row != null) {
+            val cv = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, to.name)
+            }
+            val claimed = runCatching {
+                ctx.contentResolver.update(row, cv, null, null) > 0
+            }.getOrDefault(false)
+
+            // 只认「源文件真的不在了」这一种成功：个别 ROM 会返回 1 行但文件没动，
+            // 那种情况直接当没改过，走下面的 renameTo
+            if (claimed && !from.exists()) return null
+            if (claimed) Log.w(TAG, "update claimed ok but file not moved")
+        }
+
+        if (!from.exists()) return "文件已经不在了"
+        if (to.exists()) return "目标文件名已被占用：${to.name}"
+
+        // 2) 直接改名。renameTo 在同一个目录里就是改目录项，不搬数据
+        if (!runCatching { from.renameTo(to) }.getOrDefault(false)) {
+            return "改名失败（目录不可写或文件名不被支持）"
+        }
+
+        // 让扫描器按新路径建一行；若旧路径仍有残留幽灵行再精准删掉，防止 FUSE 自动改址后误删新文件
+        MediaRefresh.rescan(ctx, to.absolutePath)
+        if (row != null) {
+            MediaRefresh.removeStalePath(ctx, from.absolutePath, to.absolutePath, video)
+        }
+        return if (to.exists()) null else "改名后找不到文件"
     }
 }

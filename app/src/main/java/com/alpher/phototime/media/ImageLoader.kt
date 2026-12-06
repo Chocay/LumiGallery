@@ -312,6 +312,38 @@ object ImageLoader {
         image
     }
 
+    /**
+     * 为视觉指纹 / 去重分析取一张轻量软件位图（不占 UI 内存池）：
+     * 优先读取磁盘缓存里已存在的最小档位；未缓存时按 96px 解码并写回磁盘缓存。
+     */
+    suspend fun loadAnalysisBitmap(path: String): Bitmap? = withContext(Dispatchers.IO) {
+        val src = File(path)
+        if (!src.exists() || !src.canRead()) return@withContext null
+
+        if (diskDir != null) {
+            for (i in DISK_BUCKETS.indices.reversed()) {
+                val bucket = DISK_BUCKETS[i]
+                val f = diskFile(path, src, bucket) ?: continue
+                if (!f.exists()) continue
+                val cached = decodeFileBitmap(f)
+                if (cached != null) return@withContext cached
+            }
+        }
+
+        val targetPx = 96
+        val rawBmp = decodeSlots.withPermit {
+            if (MediaExt.isVideo(src.extension.lowercase())) {
+                decodeVideo(src, targetPx, byShort = true)
+            } else {
+                decodeImage(src, targetPx, byShort = true)
+            }
+        } ?: return@withContext null
+
+        val bmp = toRgb565IfOpaque(rawBmp)
+        diskFile(path, src, targetPx)?.let { writeDisk(it, bmp) }
+        bmp
+    }
+
     private fun toRgb565IfOpaque(src: Bitmap): Bitmap {
         if (src.hasAlpha() || src.config == Bitmap.Config.RGB_565) return src
         val converted = runCatching { src.copy(Bitmap.Config.RGB_565, false) }.getOrNull() ?: return src

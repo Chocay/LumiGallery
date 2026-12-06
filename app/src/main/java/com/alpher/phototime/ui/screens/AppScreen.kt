@@ -5871,24 +5871,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     // ---- 删除确认 ----
     deletePending?.let { list ->
         val n = list.size
-        val sample = list.firstOrNull()
         var moveToTrash by remember(list) { mutableStateOf(true) }
         AppAlertDialog(
             onDismissRequest = { deletePending = null },
-            title = { Text(if (n == 1) "删除这 1 项？" else "删除选中的 $n 项？") },
+            title = { Text("删除 $n 项？") },
             text = {
                 Column {
-                    if (n == 1 && sample != null) {
-                        Text(
-                            sample.name,
-                            fontSize = AppText.Secondary,
-                            lineHeight = AppText.SecondaryLine,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            color = appColors.text3
-                        )
-                        Spacer(Modifier.height(10.dp))
-                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

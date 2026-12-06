@@ -65,15 +65,24 @@ class PhotoDedupTest {
     @Test
     fun `sensitivity controls threshold strictly`() {
         val sigA = VisualSig(0x123456789ABCDEF0L, 0x4000400040004000L)
-        // dHash diff = 5 bits -> distance = 5 * 4 = 20 (> STRICT 12, <= NORMAL 28)
-        val sigB = VisualSig(sigA.dHash xor 0x1FL, sigA.colorSig)
-        val items = listOf(
-            photo("a.jpg", 3_000_000L, sigA),
-            photo("b.jpg", 2_000_000L, sigB)
-        )
+        // dHash diff = 3 bits -> distance = 12 (> STRICT 4, <= NORMAL 18)
+        val sigNormal = VisualSig(sigA.dHash xor 0x7L, sigA.colorSig)
+        // dHash diff = 6 bits -> distance = 24 (> NORMAL 18, <= BURST 44)
+        val sigBurst = VisualSig(sigA.dHash xor 0x3FL, sigA.colorSig)
 
-        assertTrue(PhotoDedup.analyze(items, DedupSensitivity.STRICT).groups.isEmpty())
-        assertEquals(1, PhotoDedup.analyze(items, DedupSensitivity.NORMAL).groups.size)
+        val normalItems = listOf(
+            photo("a.jpg", 3_000_000L, sigA),
+            photo("b.jpg", 2_000_000L, sigNormal)
+        )
+        assertTrue(PhotoDedup.analyze(normalItems, DedupSensitivity.STRICT).groups.isEmpty())
+        assertEquals(1, PhotoDedup.analyze(normalItems, DedupSensitivity.NORMAL).groups.size)
+
+        val burstItems = listOf(
+            photo("a.jpg", 3_000_000L, sigA),
+            photo("c.jpg", 2_000_000L, sigBurst)
+        )
+        assertTrue(PhotoDedup.analyze(burstItems, DedupSensitivity.NORMAL).groups.isEmpty())
+        assertEquals(1, PhotoDedup.analyze(burstItems, DedupSensitivity.BURST).groups.size)
     }
 
     @Test

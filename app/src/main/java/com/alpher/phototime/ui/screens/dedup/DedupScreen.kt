@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -247,24 +248,24 @@ internal fun DedupScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = "智能选重",
-                            fontSize = AppText.Label,
+                            fontSize = AppText.Primary,
                             fontWeight = FontWeight.Normal,
                             color = colors.primary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable { onSelectedPathsChange(result.defaultDeletePaths()) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = "清空",
-                            fontSize = AppText.Label,
+                            fontSize = AppText.Primary,
                             fontWeight = FontWeight.Normal,
                             color = colors.text2,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable { onSelectedPathsChange(emptySet()) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
                 }
@@ -328,10 +329,14 @@ internal fun DedupScreen(
                                 }
                                 onSelectedPathsChange(next)
                             },
-                            onKeepBestOnly = {
+                            onToggleKeepBestOnly = { allDupSelected ->
                                 val groupPaths = group.items.map { it.path }.toSet()
-                                val next = (effectiveSelected - groupPaths) +
-                                    group.items.filter { it.path != group.keepPath }.map { it.path }
+                                val next = if (allDupSelected) {
+                                    effectiveSelected - groupPaths
+                                } else {
+                                    (effectiveSelected - groupPaths) +
+                                        group.items.filter { it.path != group.keepPath }.map { it.path }
+                                }
                                 onSelectedPathsChange(next)
                             },
                             onOpenPhoto = { itemIdx -> onOpenPhoto(group.items, itemIdx) }
@@ -349,11 +354,12 @@ private fun DedupGroupCard(
     group: DedupGroup,
     selectedPaths: Set<String>,
     onToggleItem: (String) -> Unit,
-    onKeepBestOnly: () -> Unit,
+    onToggleKeepBestOnly: (Boolean) -> Unit,
     onOpenPhoto: (Int) -> Unit
 ) {
     val colors = AppColor.colors
     val groupSelectedCount = group.items.count { it.path in selectedPaths }
+    val allDupSelected = group.items.all { it.path == group.keepPath || it.path in selectedPaths }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -384,14 +390,14 @@ private fun DedupGroupCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "仅留最佳",
-                fontSize = AppText.Micro,
-                fontWeight = FontWeight.Medium,
-                color = colors.primary,
+                text = if (allDupSelected) "取消勾选" else "仅留最佳",
+                fontSize = AppText.Secondary,
+                fontWeight = FontWeight.Normal,
+                color = if (allDupSelected) colors.text2 else colors.primary,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable(onClick = onKeepBestOnly)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .clickable { onToggleKeepBestOnly(allDupSelected) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -468,14 +474,19 @@ private fun DedupThumbTile(
                     )
                 }
             }
-            // 右上角勾选框
+            // 右上角勾选框：44dp 无波纹热区，避免触摸时出现半透明方框背景
+            val checkInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .size(28.dp)
-                    .clickable(onClick = onToggle),
-                contentAlignment = Alignment.Center
+                    .size(44.dp)
+                    .clickable(
+                        interactionSource = checkInteraction,
+                        indication = null,
+                        onClick = onToggle
+                    )
+                    .padding(top = 6.dp, end = 6.dp),
+                contentAlignment = Alignment.TopEnd
             ) {
                 Box(
                     modifier = Modifier

@@ -823,14 +823,14 @@ fun ParamRow(
 }
 
 
-/** 按钮的三种语义：主操作实心主色、次操作白底描边、破坏性操作浅红底 */
+/** 按钮的三种语义：主操作实心主色、次操作白底描边、破坏性操作实心红色 */
 enum class AppButtonStyle { Primary, Secondary, Danger }
 
 /**
  * 标准按钮：46dp 高、12dp 圆角、15sp Medium。
  * - Primary: #2F6BFF 白字（禁用态 #E3E6EB 底 + #8A9099 字）
  * - Secondary: #FFFFFF 底 + 1dp #E3E6EB 边框 + #14161A 字
- * - Danger: #FEF2F2 底 + 1dp #F5C2C2 边框 + #C42B2B 字
+ * - Danger: 实心红色底 + 白字
  */
 @Composable
 fun AppButton(
@@ -848,25 +848,25 @@ fun AppButton(
     val baseBg = when {
         !enabled -> colors.line
         style == AppButtonStyle.Primary -> colors.primary
-        style == AppButtonStyle.Danger -> colors.dangerSoftBg
+        style == AppButtonStyle.Danger -> colors.danger
         else -> colors.surfaceCard
     }
     val bg = when {
         !enabled || !pressed -> baseBg
         style == AppButtonStyle.Primary -> lerp(colors.primary, Color.Black, 0.08f)
-        style == AppButtonStyle.Danger -> lerp(colors.dangerSoftBg, colors.danger, 0.08f)
+        style == AppButtonStyle.Danger -> lerp(colors.danger, Color.Black, 0.08f)
         else -> colors.surfacePressed
     }
     val fg = when {
         !enabled -> colors.text4
         style == AppButtonStyle.Primary -> Color.White
-        style == AppButtonStyle.Danger -> colors.danger
+        style == AppButtonStyle.Danger -> Color.White
         else -> colors.text1
     }
     val stroke = when {
         !enabled -> Color.Transparent
         style == AppButtonStyle.Primary -> colors.primary
-        style == AppButtonStyle.Danger -> colors.dangerSoftBorder
+        style == AppButtonStyle.Danger -> colors.danger
         else -> colors.line
     }
     Box(

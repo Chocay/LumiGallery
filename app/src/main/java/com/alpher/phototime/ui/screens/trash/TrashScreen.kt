@@ -301,7 +301,7 @@ internal fun TrashScreen(
         subtitle = when {
             loading || entries.isEmpty() -> null
             multi -> "已选 ${selected.size} / ${entries.size} 项"
-            else -> "${entries.size} 项"
+            else -> "共 ${entries.size} 项"
         },
         actions = {
             if (!loading && entries.isNotEmpty()) {

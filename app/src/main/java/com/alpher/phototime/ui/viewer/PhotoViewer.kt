@@ -1775,7 +1775,7 @@ private fun TimeTile(
                         withStyle(
                             SpanStyle(
                                 fontSize = AppText.Secondary,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.Normal,
                                 letterSpacing = (-0.2).sp,
                                 color = colors.text3
                             )
@@ -2544,7 +2544,7 @@ private fun paramGridRows(p: ShootingParams): List<Pair<String, String>> {
 
 private val DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 private val CLOCK_FMT = DateTimeFormatter.ofPattern("HH:mm")
-private val CLOCK_SEC_FMT = DateTimeFormatter.ofPattern(":ss")
+private val CLOCK_SEC_FMT = DateTimeFormatter.ofPattern("ss")
 
 /**
  * 这张照片在某个角度下，"完整放进 w×h 的框"需要的比例系数。

@@ -108,6 +108,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -956,11 +957,21 @@ internal fun Modifier.blockSheetDragInsideCard(): Modifier {
                 }
             }
         }
+        // Main pass 由子到父执行：子滚轮/日历点击先处理，剩余未消费的任意位移（哪怕 1px 或 startDragImmediately）
+        // 在此处全部消费掉，确保外层 verticalScroll 与 ModalBottomSheet 的 anchoredDraggable 零感知。
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    for (change in event.changes) {
+                        if (!change.isConsumed && change.pressed && change.positionChanged()) {
+                            change.consume()
+                        }
+                    }
+                }
+            }
+        }
         .nestedScroll(BlockParentVerticalDrag)
-        .draggable(
-            orientation = Orientation.Vertical,
-            state = rememberDraggableState { }
-        )
 }
 
 /**

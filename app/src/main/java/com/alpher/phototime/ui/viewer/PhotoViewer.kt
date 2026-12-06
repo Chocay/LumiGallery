@@ -116,11 +116,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -129,6 +132,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
@@ -1750,19 +1754,39 @@ private fun TimeTile(
                     fontSize = AppText.Primary,
                     lineHeight = AppText.PrimaryLine,
                     fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.2).sp,
                     style = AppTnum.style,
                     color = colors.text1,
                     maxLines = 1
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(
-                    old.format(CLOCK_FMT),
-                    fontSize = AppText.Primary,
+                    text = buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                fontSize = AppText.Primary,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.2).sp,
+                                color = colors.text3
+                            )
+                        ) {
+                            append(old.format(CLOCK_FMT))
+                        }
+                        withStyle(
+                            SpanStyle(
+                                fontSize = AppText.Secondary,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.2).sp,
+                                color = colors.text3
+                            )
+                        ) {
+                            append(old.format(CLOCK_SEC_FMT))
+                        }
+                    },
                     lineHeight = AppText.PrimaryLine,
-                    fontWeight = FontWeight.Bold,
                     style = AppTnum.style,
-                    color = colors.text3,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -2520,6 +2544,7 @@ private fun paramGridRows(p: ShootingParams): List<Pair<String, String>> {
 
 private val DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 private val CLOCK_FMT = DateTimeFormatter.ofPattern("HH:mm")
+private val CLOCK_SEC_FMT = DateTimeFormatter.ofPattern(":ss")
 
 /**
  * 这张照片在某个角度下，"完整放进 w×h 的框"需要的比例系数。

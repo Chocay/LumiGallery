@@ -487,7 +487,7 @@ internal fun HiddenAlbumsScreen(
         subtitle = if (hiddenCount > 0) "已屏蔽 $hiddenCount 个" else "开启后不在首页展示",
         actions = {
             if (hiddenCount > 0) {
-                AppTextLink(text = "全部恢复", onClick = onRestoreAll)
+                AppTopBarTextAction(text = "全部恢复", onClick = onRestoreAll)
             }
         },
         onBack = onBack

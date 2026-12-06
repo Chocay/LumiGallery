@@ -1,0 +1,628 @@
+package com.alpher.phototime.ui.components
+
+import android.os.SystemClock
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
+import com.alpher.phototime.media.ImageLoader
+import com.alpher.phototime.media.PhotoRotation
+import com.alpher.phototime.media.rememberImage
+import com.alpher.phototime.model.RenameTemplate
+import com.alpher.phototime.ui.theme.AppColor
+import com.alpher.phototime.ui.theme.AppRadius
+import com.alpher.phototime.ui.theme.AppSize
+import com.alpher.phototime.ui.theme.AppText
+import com.alpher.phototime.ui.theme.AppTnum
+import java.time.LocalDateTime
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+
+/** 重命名待执行项：文件路径、旧文件名 */
+data class RenameSample(
+    val path: String,
+    val oldName: String
+)
+
+/**
+ * 按拍摄时间批量重命名的对话框（纯白 16dp 圆角确认框 + 46dp 输入框 + 8dp 预设芯片 + 缩略图拖拽调序 + 46dp 按钮）。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RenameDialog(
+    subject: String,
+    template: String,
+    items: List<RenameSample>,
+    skipCount: Int,
+    allowReorder: Boolean,
+    onTemplate: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: (template: String, orderedPaths: List<String>) -> Unit
+) {
+    val colors = AppColor.colors
+    var text by remember { mutableStateOf(template) }
+    var orderedItems by remember(items) { mutableStateOf(items) }
+    var orderEditorExpanded by remember(allowReorder, items.size) {
+        mutableStateOf(allowReorder && items.size > 1)
+    }
+
+    val parsed = remember(text) { RenameTemplate.parse(text) }
+    val err = parsed.exceptionOrNull()?.message
+
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("按拍摄时间重命名") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    subject,
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    style = AppTnum.secondary,
+                    color = colors.text3
+                )
+                Spacer(Modifier.height(10.dp))
+
+                Text(
+                    "文件名模板",
+                    fontSize = AppText.Micro,
+                    lineHeight = AppText.MicroLine,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.text3
+                )
+                Spacer(Modifier.height(6.dp))
+                AppTextField(
+                    value = text,
+                    onValueChange = { text = it; onTemplate(it) },
+                    isError = err != null,
+                    placeholder = "IMG_yyyyMMdd_HHmmss",
+                    textStyle = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "扩展名保持不变，重名将自动添加 _001 序号后缀",
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = colors.text3
+                )
+                if (err != null) {
+                    Spacer(Modifier.height(6.dp))
+                    ValidationMsgRow(text = err, isSoftWarning = false)
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "常用写法",
+                    fontSize = AppText.Micro,
+                    lineHeight = AppText.MicroLine,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.text3
+                )
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    RenameTemplate.PRESETS.forEach { p ->
+                        AppChip(
+                            selected = text == p,
+                            onClick = { text = p; onTemplate(p) }
+                        ) {
+                            Text(
+                                p,
+                                fontSize = AppText.Micro,
+                                lineHeight = AppText.MicroLine,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                if (allowReorder && orderedItems.size > 1) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "长按拖动缩略图调整顺序 (${orderedItems.size})",
+                            fontSize = AppText.Micro,
+                            lineHeight = AppText.MicroLine,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.text3,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            if (orderEditorExpanded) "收起 ▴" else "展开 ▾",
+                            fontSize = AppText.Micro,
+                            lineHeight = AppText.MicroLine,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable { orderEditorExpanded = !orderEditorExpanded }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    }
+                    if (orderEditorExpanded) {
+                        Spacer(Modifier.height(6.dp))
+                        DraggableThumbOrderGrid(
+                            items = orderedItems,
+                            onOrderChanged = { orderedItems = it }
+                        )
+                    }
+                }
+
+                if (orderedItems.isEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "所选项目均缺少拍摄时间，无法重命名",
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = colors.danger
+                    )
+                }
+                if (skipCount > 0) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "另有 $skipCount 项缺少拍摄时间，将自动跳过",
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        style = AppTnum.secondary,
+                        color = colors.text3
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            AppButton(
+                text = "重命名",
+                onClick = { onConfirm(text, orderedItems.map { it.path }) },
+                enabled = err == null && orderedItems.isNotEmpty(),
+                fillWidth = true
+            )
+        },
+        dismissButton = {
+            AppButton(
+                text = "取消",
+                onClick = onDismiss,
+                style = AppButtonStyle.Secondary,
+                fillWidth = true
+            )
+        }
+    )
+}
+
+internal fun <T> moveReorderItem(items: List<T>, fromIndex: Int, toIndex: Int): List<T> {
+    if (fromIndex == toIndex || fromIndex !in items.indices || toIndex !in items.indices) return items
+    val out = items.toMutableList()
+    val moved = out.removeAt(fromIndex)
+    out.add(toIndex, moved)
+    return out
+}
+
+private fun findHitThumbGridItem(
+    visible: List<LazyGridItemInfo>,
+    pos: Offset,
+    insetPx: Float = 0f
+): LazyGridItemInfo? =
+    visible.firstOrNull { item ->
+        val maxInsetX = (item.size.width * 0.25f).coerceAtMost(insetPx)
+        val maxInsetY = (item.size.height * 0.25f).coerceAtMost(insetPx)
+        pos.x >= item.offset.x + maxInsetX &&
+            pos.x <= item.offset.x + item.size.width - maxInsetX &&
+            pos.y >= item.offset.y + maxInsetY &&
+            pos.y <= item.offset.y + item.size.height - maxInsetY
+    }
+
+/**
+ * 缩略图拖拽排序网格：长按任意缩略图后拖动即可实时换位，带跟手位移、阴影抬起、相邻让位与边缘自动滚屏。
+ */
+@Composable
+private fun DraggableThumbOrderGrid(
+    items: List<RenameSample>,
+    onOrderChanged: (List<RenameSample>) -> Unit
+) {
+    val colors = AppColor.colors
+    val ctx = LocalContext.current
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val gridState = rememberLazyGridState()
+    val cols = 5
+    val rowsTotal = (items.size + cols - 1) / cols
+    val thumbPx = with(density) { 64.dp.roundToPx().coerceAtLeast(96) }
+    val edgeZonePx = with(density) { 42.dp.toPx() }
+    val maxScrollPerFramePx = with(density) { 14.dp.toPx() }
+    val swapInsetPx = with(density) { 5.dp.toPx() }
+
+    var localOrder by remember { mutableStateOf(items) }
+    var draggingKey by remember { mutableStateOf<String?>(null) }
+    var settlingKey by remember { mutableStateOf<String?>(null) }
+    var grabPointInItem by remember { mutableStateOf(Offset.Zero) }
+    var pointerPos by remember { mutableStateOf(Offset.Zero) }
+    var lastKnownSlotOffset by remember { mutableStateOf(IntOffset.Zero) }
+    var awaitingSwapLayout by remember { mutableStateOf(false) }
+    val settleAnim = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val latestOnChanged by rememberUpdatedState(onOrderChanged)
+
+    LaunchedEffect(items, draggingKey, settlingKey) {
+        if (draggingKey == null && settlingKey == null) {
+            localOrder = items
+        }
+    }
+
+    LaunchedEffect(localOrder) {
+        if (awaitingSwapLayout) {
+            withFrameNanos { }
+            awaitingSwapLayout = false
+        }
+    }
+
+    fun currentSlotOffsetFor(key: String): IntOffset {
+        val live = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.offset
+        if (live != null) {
+            lastKnownSlotOffset = live
+            return live
+        }
+        return lastKnownSlotOffset
+    }
+
+    fun currentDragTranslationFor(key: String): Offset {
+        val slot = currentSlotOffsetFor(key)
+        return Offset(
+            x = (pointerPos.x - grabPointInItem.x) - slot.x,
+            y = (pointerPos.y - grabPointInItem.y) - slot.y
+        )
+    }
+
+    fun swapIfNeeded(pos: Offset) {
+        if (awaitingSwapLayout) return
+        val key = draggingKey ?: return
+        val hit = findHitThumbGridItem(gridState.layoutInfo.visibleItemsInfo, pos, swapInsetPx) ?: return
+        val hitKey = hit.key as? String ?: return
+        if (hitKey == key) return
+        val fromIdx = localOrder.indexOfFirst { it.path == key }
+        val toIdx = localOrder.indexOfFirst { it.path == hitKey }
+        if (fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) return
+        awaitingSwapLayout = true
+        val next = moveReorderItem(localOrder, fromIdx, toIdx)
+        localOrder = next
+        latestOnChanged(next)
+    }
+
+    fun finishDrag() {
+        val key = draggingKey ?: return
+        val residual = currentDragTranslationFor(key)
+        settlingKey = key
+        draggingKey = null
+        awaitingSwapLayout = false
+        latestOnChanged(localOrder)
+        scope.launch {
+            settleAnim.snapTo(residual)
+            settleAnim.animateTo(
+                targetValue = Offset.Zero,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+            if (settlingKey == key) {
+                settlingKey = null
+            }
+        }
+    }
+
+    LaunchedEffect(draggingKey) {
+        if (draggingKey == null) return@LaunchedEffect
+        while (isActive && draggingKey != null) {
+            withFrameNanos { }
+            val vh = gridState.layoutInfo.viewportSize.height.coerceAtLeast(1)
+            val py = pointerPos.y
+            val speed = when {
+                py < edgeZonePx -> -((edgeZonePx - py) / edgeZonePx).coerceIn(0f, 1f) * maxScrollPerFramePx
+                py > vh - edgeZonePx -> ((py - (vh - edgeZonePx)) / edgeZonePx).coerceIn(0f, 1f) * maxScrollPerFramePx
+                else -> 0f
+            }
+            if (speed != 0f) {
+                val consumed = gridState.scrollBy(speed)
+                if (consumed != 0f) {
+                    swapIfNeeded(pointerPos)
+                }
+            }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val visibleRows = rowsTotal.coerceIn(1, 3)
+        val cellSide = ((maxWidth - 32.dp) / cols).coerceAtLeast(40.dp)
+        val gridHeight = cellSide * visibleRows + 5.dp * (visibleRows - 1) + 12.dp
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(cols),
+            state = gridState,
+            contentPadding = PaddingValues(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(gridHeight)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.surfaceChrome)
+                .border(0.5.dp, colors.line, RoundedCornerShape(10.dp))
+                .pointerInput(Unit) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { startOffset ->
+                            val hit = findHitThumbGridItem(gridState.layoutInfo.visibleItemsInfo, startOffset)
+                                ?: return@detectDragGesturesAfterLongPress
+                            val key = hit.key as? String ?: return@detectDragGesturesAfterLongPress
+                            settlingKey = null
+                            awaitingSwapLayout = false
+                            lastKnownSlotOffset = hit.offset
+                            grabPointInItem = Offset(
+                                x = startOffset.x - hit.offset.x,
+                                y = startOffset.y - hit.offset.y
+                            )
+                            pointerPos = startOffset
+                            draggingKey = key
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        },
+                        onDrag = { change, _ ->
+                            if (draggingKey == null) return@detectDragGesturesAfterLongPress
+                            change.consume()
+                            pointerPos = change.position
+                            swapIfNeeded(change.position)
+                        },
+                        onDragEnd = { finishDrag() },
+                        onDragCancel = { finishDrag() }
+                    )
+                }
+        ) {
+            itemsIndexed(localOrder, key = { _, it -> it.path }) { idx, item ->
+                val isDragging = draggingKey == item.path
+                val isSettling = settlingKey == item.path
+                val cardScale by animateFloatAsState(
+                    targetValue = if (isDragging) 1.08f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "rename_thumb_scale"
+                )
+                val cardElevation by animateFloatAsState(
+                    targetValue = if (isDragging) 16f else 0f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    label = "rename_thumb_elevation"
+                )
+                val tileMod = when {
+                    isDragging -> Modifier
+                        .zIndex(2f)
+                        .graphicsLayer {
+                            val t = currentDragTranslationFor(item.path)
+                            translationX = t.x
+                            translationY = t.y
+                            scaleX = cardScale
+                            scaleY = cardScale
+                            shadowElevation = cardElevation
+                        }
+                    isSettling -> Modifier
+                        .zIndex(1f)
+                        .graphicsLayer {
+                            val t = settleAnim.value
+                            translationX = t.x
+                            translationY = t.y
+                            scaleX = cardScale
+                            scaleY = cardScale
+                            shadowElevation = cardElevation
+                        }
+                    else -> Modifier.animateItem(
+                        fadeInSpec = null,
+                        fadeOutSpec = null,
+                        placementSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
+                }
+                val bmp = rememberImage(item.path, thumbPx, allowLoad = true)
+                val imgVer = ImageLoader.versionOf(item.path)
+                val rot = remember(item.path, imgVer) { PhotoRotation.of(ctx, item.path) }
+                val badgeText = formatSelectionBadgeOrder(idx + 1)
+                Box(
+                    modifier = tileMod
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.line)
+                        .then(
+                            if (isDragging) Modifier.border(2.dp, colors.primary, RoundedCornerShape(8.dp))
+                            else Modifier
+                        )
+                ) {
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = item.oldName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { rotationZ = rot.toFloat() }
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(2.dp)
+                            .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                            .height(16.dp)
+                            .clip(CircleShape)
+                            .background(if (isDragging) colors.primary else Color.Black.copy(alpha = 0.62f))
+                            .padding(horizontal = if (badgeText.length >= 2) 3.5.dp else 0.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = badgeText,
+                            color = Color.White,
+                            fontSize = if (badgeText.length == 1) 9.5.sp else 8.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

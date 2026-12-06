@@ -188,17 +188,17 @@ object PhotoDedup {
 
     /**
      * 组内保留优先级（排在最前的项推荐保留）：
-     * 1) 像素分辨率更高；
-     * 2) 文件体积更大（保留原图/低压缩版本）；
+     * 1) 文件体积更大（保留原图/低压缩版本）；
+     * 2) 像素分辨率更高；
      * 3) 有 GPS 位置信息；
      * 4) 有拍摄时间（EXIF / 容器时间）；
      * 5) 文件名字典序兜底。
      */
     private fun keepPriorityComparator(): Comparator<PhotoItem> = Comparator { a, b ->
+        if (a.sizeBytes != b.sizeBytes) return@Comparator b.sizeBytes.compareTo(a.sizeBytes)
         val areaA = a.params.width.toLong() * a.params.height.toLong()
         val areaB = b.params.width.toLong() * b.params.height.toLong()
         if (areaA != areaB) return@Comparator areaB.compareTo(areaA)
-        if (a.sizeBytes != b.sizeBytes) return@Comparator b.sizeBytes.compareTo(a.sizeBytes)
         if (a.hasGps != b.hasGps) return@Comparator if (a.hasGps) -1 else 1
         val hasExifA = a.exifTime != null
         val hasExifB = b.exifTime != null

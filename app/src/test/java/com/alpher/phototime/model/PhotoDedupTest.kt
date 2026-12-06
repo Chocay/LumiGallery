@@ -121,6 +121,20 @@ class PhotoDedupTest {
     }
 
     @Test
+    fun `keep priority prefers larger file size before resolution then gps then exifTime`() {
+        val sig = VisualSig(0x2222222222222222L, 0x2000200020002000L)
+        val highResSmallSize = photo("hi_res_small.jpg", 1_500_000L, sig, width = 6000, height = 4000, hasGps = true)
+        val largerFile = photo("larger.jpg", 4_000_000L, sig, width = 4000, height = 3000, hasGps = false)
+        val sameSizeHiRes = photo("same_size_hi.jpg", 4_000_000L, sig, width = 4032, height = 3024, hasGps = false)
+
+        val res = PhotoDedup.analyze(listOf(highResSmallSize, largerFile, sameSizeHiRes), DedupSensitivity.STRICT)
+        assertEquals(1, res.groups.size)
+        val group = res.groups.first()
+        assertEquals(sameSizeHiRes.path, group.keepPath)
+        assertEquals(listOf(sameSizeHiRes.path, largerFile.path, highResSmallSize.path), group.items.map { it.path })
+    }
+
+    @Test
     fun `formatBytes formats B KB MB GB cleanly`() {
         assertEquals("0 B", PhotoDedup.formatBytes(0))
         assertEquals("512 B", PhotoDedup.formatBytes(512))

@@ -1,5 +1,6 @@
 package com.alpher.phototime.ui.screens.dedup
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,8 +22,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -57,6 +60,7 @@ import com.alpher.phototime.model.PhotoDedup
 import com.alpher.phototime.model.PhotoItem
 import com.alpher.phototime.ui.components.AppButton
 import com.alpher.phototime.ui.components.AppButtonStyle
+import com.alpher.phototime.ui.components.AppChip
 import com.alpher.phototime.ui.components.AppDivider
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
@@ -77,12 +81,14 @@ internal fun DedupScreen(
     photos: List<PhotoItem>,
     sensitivity: DedupSensitivity,
     selectedPaths: Set<String>?,
+    listState: LazyListState = rememberLazyListState(),
     onSensitivityChange: (DedupSensitivity) -> Unit,
     onSelectedPathsChange: (Set<String>?) -> Unit,
     onOpenPhoto: (groupItems: List<PhotoItem>, index: Int) -> Unit,
     onDelete: (List<PhotoItem>) -> Unit,
     onBack: () -> Unit
 ) {
+    BackHandler(onBack = onBack)
     val colors = AppColor.colors
     var analyzing by remember { mutableStateOf(true) }
     var result by remember {
@@ -104,8 +110,8 @@ internal fun DedupScreen(
     val validGroupedPaths = remember(allGroupedItems) {
         allGroupedItems.mapTo(HashSet()) { it.path }
     }
-    val effectiveSelected = remember(selectedPaths, result, validGroupedPaths) {
-        val raw = selectedPaths ?: result.defaultDeletePaths()
+    val effectiveSelected = remember(selectedPaths, validGroupedPaths) {
+        val raw = selectedPaths ?: emptySet()
         raw.filterTo(HashSet()) { it in validGroupedPaths }
     }
     val selectedItems = remember(allGroupedItems, effectiveSelected) {
@@ -211,32 +217,16 @@ internal fun DedupScreen(
                 ) {
                     DedupSensitivity.entries.forEach { level ->
                         val active = level == sensitivity
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(AppRadius.icon))
-                                .background(if (active) colors.primary.copy(alpha = 0.14f) else colors.surfacePressed)
-                                .border(
-                                    width = if (active) 1.dp else 0.5.dp,
-                                    color = if (active) colors.primary else colors.line,
-                                    shape = RoundedCornerShape(AppRadius.icon)
-                                )
-                                .clickable {
-                                    if (level != sensitivity) {
-                                        onSensitivityChange(level)
-                                        onSelectedPathsChange(null)
-                                    }
+                        AppChip(
+                            selected = active,
+                            onClick = {
+                                if (level != sensitivity) {
+                                    onSensitivityChange(level)
+                                    onSelectedPathsChange(emptySet())
                                 }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
+                            }
                         ) {
-                            Text(
-                                text = level.label,
-                                fontSize = AppText.Label,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (active) colors.primary else colors.text2,
-                                maxLines = 1
-                            )
+                            Text(level.label, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -258,7 +248,7 @@ internal fun DedupScreen(
                         Text(
                             text = "智能选重",
                             fontSize = AppText.Label,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Normal,
                             color = colors.primary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -269,6 +259,7 @@ internal fun DedupScreen(
                         Text(
                             text = "清空",
                             fontSize = AppText.Label,
+                            fontWeight = FontWeight.Normal,
                             color = colors.text2,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -319,6 +310,7 @@ internal fun DedupScreen(
                 }
 
                 else -> LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = AppSize.pageMargin, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -458,31 +450,23 @@ private fun DedupThumbTile(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            // 左上角状态标签
-            val badgeBg = when {
-                selectedForDelete -> colors.danger.copy(alpha = 0.90f)
-                isRecommendedKeep -> colors.primary.copy(alpha = 0.90f)
-                else -> Color.Black.copy(alpha = 0.55f)
-            }
-            val badgeText = when {
-                selectedForDelete -> "待删"
-                isRecommendedKeep -> "最佳保留"
-                else -> "保留"
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(badgeBg)
-                    .padding(horizontal = 5.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = badgeText,
-                    fontSize = AppText.Micro,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White
-                )
+            // 左上角仅在推荐项上显示「最佳」标签，去掉「保留 / 待删」标签
+            if (isRecommendedKeep) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(colors.primary.copy(alpha = 0.90f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "最佳",
+                        fontSize = AppText.Micro,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White
+                    )
+                }
             }
             // 右上角勾选框
             Box(

@@ -325,6 +325,7 @@ internal class AppScreenState(
     val simRankMemo = SimRankMemo()
     var dedupSensitivity by mutableStateOf(DedupSensitivity.NORMAL)
     var dedupSelectedPaths by mutableStateOf<Set<String>?>(null)
+    val dedupListState = LazyListState()
 
     // ---- 相册索引（只 stat，不读 EXIF）----
     var albums by mutableStateOf<List<AlbumEntry>>(emptyList())

@@ -1,5 +1,6 @@
 package com.alpher.phototime.model
 
+import java.time.LocalDateTime
 import java.util.Locale
 
 /**
@@ -32,6 +33,8 @@ data class DedupGroup(
     val duplicateCount: Int get() = (items.size - 1).coerceAtLeast(0)
     val reclaimableBytes: Long
         get() = items.sumOf { if (it.path == keepPath) 0L else it.sizeBytes }
+    val latestTime: LocalDateTime?
+        get() = items.mapNotNull { it.displayTime }.maxOrNull()
 }
 
 /**
@@ -158,9 +161,23 @@ object PhotoDedup {
         }
 
         val sortedGroups = groups.sortedWith(
-            compareByDescending<DedupGroup> { it.items.size }
-                .thenByDescending { it.reclaimableBytes }
-                .thenBy { it.keepPath }
+            Comparator { a, b ->
+                val ta = a.latestTime
+                val tb = b.latestTime
+                when {
+                    ta != null && tb != null -> {
+                        val cmp = tb.compareTo(ta)
+                        if (cmp != 0) return@Comparator cmp
+                    }
+                    ta != null -> return@Comparator -1
+                    tb != null -> return@Comparator 1
+                }
+                val bySize = b.items.size.compareTo(a.items.size)
+                if (bySize != 0) return@Comparator bySize
+                val byBytes = b.reclaimableBytes.compareTo(a.reclaimableBytes)
+                if (byBytes != 0) return@Comparator byBytes
+                a.keepPath.compareTo(b.keepPath)
+            }
         )
         return DedupResult(
             sensitivity = sensitivity,

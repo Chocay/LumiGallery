@@ -740,6 +740,7 @@ internal fun AppScreenState.AppRouteViews(
                             photos = albumPhotos,
                             sensitivity = dedupSensitivity,
                             selectedPaths = dedupSelectedPaths,
+                            listState = dedupListState,
                             onSensitivityChange = { dedupSensitivity = it },
                             onSelectedPathsChange = { dedupSelectedPaths = it },
                             onOpenPhoto = { groupItems, idx ->

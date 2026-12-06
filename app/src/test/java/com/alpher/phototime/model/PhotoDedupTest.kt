@@ -89,6 +89,29 @@ class PhotoDedupTest {
     }
 
     @Test
+    fun `groups are sorted by newest timestamp first`() {
+        val sigOlder = VisualSig(0x1111111111111111L, 0x1000100010001000L)
+        val sigNewer = VisualSig(0x7F7F7F7F7F7F7F7FL, 0x7000700070007000L)
+        val old1 = photo("old1.jpg", 2_000_000L, sigOlder).copy(
+            exifTime = LocalDateTime.of(2025, 1, 1, 10, 0, 0)
+        )
+        val old2 = photo("old2.jpg", 1_500_000L, sigOlder).copy(
+            exifTime = LocalDateTime.of(2025, 1, 1, 10, 0, 1)
+        )
+        val new1 = photo("new1.jpg", 2_000_000L, sigNewer).copy(
+            exifTime = LocalDateTime.of(2026, 12, 1, 18, 0, 0)
+        )
+        val new2 = photo("new2.jpg", 1_500_000L, sigNewer).copy(
+            exifTime = LocalDateTime.of(2026, 12, 1, 18, 0, 1)
+        )
+
+        val res = PhotoDedup.analyze(listOf(old1, old2, new1, new2), DedupSensitivity.NORMAL)
+        assertEquals(2, res.groups.size)
+        assertEquals(new1.path, res.groups[0].keepPath)
+        assertEquals(old1.path, res.groups[1].keepPath)
+    }
+
+    @Test
     fun `formatBytes formats B KB MB GB cleanly`() {
         assertEquals("0 B", PhotoDedup.formatBytes(0))
         assertEquals("512 B", PhotoDedup.formatBytes(512))

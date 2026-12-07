@@ -323,4 +323,20 @@ class RenameTemplateTest {
         assertEquals("IMG_20240305.jpg", a)
         assertEquals("IMG_20240305_001.jpg", b)
     }
+
+    @Test
+    fun next_unique_name_preserves_selection_order_across_different_extensions() {
+        val taken = mutableSetOf<String>()
+        val first = RenameTemplate.nextUniqueName("IMG_20240305_120000", "png", taken)
+        taken.add(first.lowercase())
+        val second = RenameTemplate.nextUniqueName("IMG_20240305_120000", "jpg", taken)
+        taken.add(second.lowercase())
+        val third = RenameTemplate.nextUniqueName("IMG_20240305_120000", "heic", taken)
+
+        assertEquals("IMG_20240305_120000.png", first)
+        assertEquals("IMG_20240305_120000_001.jpg", second)
+        assertEquals("IMG_20240305_120000_002.heic", third)
+        assertTrue(first.compareTo(second, ignoreCase = true) < 0)
+        assertTrue(second.compareTo(third, ignoreCase = true) < 0)
+    }
 }

@@ -268,27 +268,27 @@ object RenameTemplate {
     }
 
     /**
-     * 为批量重命名分配不冲突的目标文件名（且不回填历史断档）：
-     * 若目录中已存在 `base.ext` 或 `base_NNN.ext`（3~4 位序号），
-     * 则直接从「现有最大序号 + 1」顺延，确保同一批次紧邻连续，不会插进前一批次的空档里。
+     * 为批量重命名分配不冲突的目标文件名（且不回填历史断档、跨扩展名共享序号）：
+     * 若目录中已存在 `base.*` 或 `base_NNN.*`（3~4 位序号），
+     * 则直接从「现有最大序号 + 1」顺延，确保同一时刻不同后缀/扩展名的照片也严格按勾选顺序递增。
      */
     fun nextUniqueName(base: String, ext: String, existingLowerNames: Set<String>): String {
         val safeBase = stripKnownExt(base, ext).ifBlank { "IMG" }
-        val cleanExt = ext.trimStart('.')
         val safeBaseLower = safeBase.lowercase()
-        val extSuffixLower = if (cleanExt.isEmpty()) "" else ".${cleanExt.lowercase()}"
-        val exactLower = "$safeBaseLower$extSuffixLower"
         val numberedPrefixLower = "${safeBaseLower}_"
 
-        var hasAnyExisting = exactLower in existingLowerNames
-        var maxSeq = if (hasAnyExisting) 0 else -1
+        var hasAnyExisting = false
+        var maxSeq = -1
         for (name in existingLowerNames) {
-            if (!name.startsWith(numberedPrefixLower)) continue
-            if (extSuffixLower.isNotEmpty() && !name.endsWith(extSuffixLower)) continue
-            val seqPart = name.substring(
-                numberedPrefixLower.length,
-                name.length - extSuffixLower.length
-            )
+            val dotIdx = name.lastIndexOf('.')
+            val stem = if (dotIdx > 0) name.substring(0, dotIdx) else name
+            if (stem == safeBaseLower) {
+                hasAnyExisting = true
+                if (maxSeq < 0) maxSeq = 0
+                continue
+            }
+            if (!stem.startsWith(numberedPrefixLower)) continue
+            val seqPart = stem.substring(numberedPrefixLower.length)
             if (seqPart.length in 3..4 && seqPart.all { it in '0'..'9' }) {
                 val seq = seqPart.toIntOrNull() ?: continue
                 if (seq in 1..9999) {
@@ -301,10 +301,17 @@ object RenameTemplate {
         if (!hasAnyExisting) {
             return withExt(safeBase, ext)
         }
+        val usedStemsLower = HashSet<String>(existingLowerNames.size * 2)
+        for (name in existingLowerNames) {
+            val dotIdx = name.lastIndexOf('.')
+            usedStemsLower.add(if (dotIdx > 0) name.substring(0, dotIdx) else name)
+        }
         for (n in (maxSeq + 1).coerceAtLeast(1)..9999) {
             val suffix = n.toString().padStart(3, '0')
-            val candidate = withExt("${safeBase}_$suffix", ext)
-            if (candidate.lowercase() !in existingLowerNames) return candidate
+            val candidateStemLower = "${safeBaseLower}_$suffix"
+            if (candidateStemLower !in usedStemsLower) {
+                return withExt("${safeBase}_$suffix", ext)
+            }
         }
         return withExt("${safeBase}_${System.currentTimeMillis()}", ext)
     }

@@ -291,4 +291,13 @@ class PhotoStageGeometryTest {
         assertEquals(2000, reg.t)
         assertEquals(4000, reg.b)
     }
+
+    @Test
+    fun pinch_shrink_progress_tracks_pinch_below_fill_smoothly() {
+        assertEquals(0f, pinchShrinkProgress(desiredTotal = 1.5f, startFill = 1f), 0.001f)
+        assertEquals(0f, pinchShrinkProgress(desiredTotal = 1.0f, startFill = 1f), 0.001f)
+        assertEquals(0.5f, pinchShrinkProgress(desiredTotal = 0.775f, startFill = 1f), 0.001f)
+        assertEquals(1f, pinchShrinkProgress(desiredTotal = 0.55f, startFill = 1f), 0.001f)
+        assertEquals(1f, pinchShrinkProgress(desiredTotal = 0.2f, startFill = 1f), 0.001f)
+    }
 }

@@ -417,19 +417,22 @@ fun PhotoViewer(
         }
 
         // 缩放与抽屉联动：
-        // - 抽屉在中档默认位置时放大照片 → 自动收起抽屉吸附到底部；
-        // - 抽屉在底部或因全屏隐藏时缩小照片 → 自动将抽屉恢复到中部默认位置。
+        // - 抽屉在默认中部（或略低于中部）时放大照片 → 自动收起抽屉吸附到底部；
+        // - 抽屉在底部（含最低档与过渡态）或全屏隐藏时缩小照片 → 恢复到中部默认档位；
+        // - 双指捏合跨过 1x 继续缩小时实时平滑跟手抬升抽屉至中部，松手后再吸附。
         var wasZoomed by remember { mutableStateOf(false) }
+        var pinchDrivingSheet by remember { mutableStateOf(false) }
+        var pinchStartSheetPx by remember { mutableFloatStateOf(defaultPx) }
         LaunchedEffect(zoomed) {
             if (zoomed == wasZoomed) return@LaunchedEffect
             wasZoomed = zoomed
             if (zoomed) {
-                if (!fullscreen && kotlin.math.abs(sheetPx - defaultPx) <= 36f) {
+                pinchDrivingSheet = false
+                if (!fullscreen && sheetPx > minPx + 2f && sheetPx <= defaultPx + 36f) {
                     snapSheetTo(minPx)
                 }
-            } else {
-                val atBottom = kotlin.math.abs(sheetPx - minPx) <= 36f
-                if (fullscreen || atBottom) {
+            } else if (!pinchDrivingSheet) {
+                if (fullscreen || sheetPx < defaultPx - 2f) {
                     if (fullscreen) fullscreen = false
                     snapSheetTo(defaultPx)
                 }
@@ -543,6 +546,17 @@ fun PhotoViewer(
         val showVideoControls = fullscreen || sheetPx <= minPx + 12f
         val videoControlsBottomPad = navBottom * fsProgress
 
+        // 预取当前页前后各 2 张的 2560px 预览图，确保首次左右滑动切换时已在内存命中，彻底消除首次切换闪屏
+        LaunchedEffect(pagerState.currentPage, items) {
+            if (items.isEmpty()) return@LaunchedEffect
+            val cur = pagerState.currentPage
+            val targets = ((cur - 2).coerceAtLeast(0)..(cur + 2).coerceAtMost(items.lastIndex))
+                .mapNotNull { idx -> items[idx].takeUnless { it.isVideo }?.path }
+            if (targets.isNotEmpty()) {
+                ImageLoader.prefetch(targets, ImageLoader.PREVIEW_PX)
+            }
+        }
+
         Box(Modifier.fillMaxSize().background(stageBg)) {
             // ---- 图 / 视频（全屏时随 fsProgress 平滑铺满上下空间，抽屉向上超中档时不压缩画布避免缩放倍率剧变闪动）----
             Box(
@@ -558,6 +572,7 @@ fun PhotoViewer(
             ) {
                 HorizontalPager(
                     state = pagerState,
+                    beyondViewportPageCount = 1,
                     userScrollEnabled = !zoomed && !scrubbing,
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
@@ -588,6 +603,39 @@ fun PhotoViewer(
                             initialRotation = pendingRotation[pageItem.path]
                                 ?: PhotoRotation.of(ctx, pageItem.path),
                             floorHeightPx = floorPx,
+                            canShrinkToMiddle = fullscreen || sheetPx < defaultPx - 2f,
+                            onPinchShrinkProgress = { prog ->
+                                if (pagerState.currentPage != page) return@MotionPhotoStage
+                                if (prog > 0f) {
+                                    if (!pinchDrivingSheet) {
+                                        pinchDrivingSheet = true
+                                        pinchStartSheetPx = if (fullscreen) minPx else sheetPx.coerceAtMost(defaultPx)
+                                    }
+                                    if (fullscreen) fullscreen = false
+                                    sheetJob?.cancel()
+                                    sheetPx = (pinchStartSheetPx + (defaultPx - pinchStartSheetPx) * prog)
+                                        .coerceIn(minPx, defaultPx)
+                                } else if (pinchDrivingSheet) {
+                                    sheetJob?.cancel()
+                                    sheetPx = pinchStartSheetPx
+                                }
+                            },
+                            onPinchShrinkEnd = { liftToMiddle ->
+                                if (pagerState.currentPage != page) return@MotionPhotoStage
+                                val wasDriving = pinchDrivingSheet
+                                pinchDrivingSheet = false
+                                if (wasDriving) {
+                                    if (liftToMiddle) {
+                                        if (fullscreen) fullscreen = false
+                                        snapSheetTo(defaultPx)
+                                    } else {
+                                        snapSheetTo(pinchStartSheetPx)
+                                    }
+                                } else if (!zoomed && (fullscreen || sheetPx < defaultPx - 2f)) {
+                                    if (fullscreen) fullscreen = false
+                                    snapSheetTo(defaultPx)
+                                }
+                            },
                             onRotationSettled = { deg -> pendingRotation[pageItem.path] = deg },
                             onZoomChanged = { z ->
                                 if (pagerState.currentPage == page) zoomed = z

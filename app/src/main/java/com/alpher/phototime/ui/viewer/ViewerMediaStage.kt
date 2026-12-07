@@ -216,6 +216,12 @@ internal fun PhotoPage(
     floorHeightPx: Int,
     /** 是否当前正在展示的页：仅当前页后台升级超高清大图与按区域原生解码 */
     isCurrentPage: Boolean = true,
+    /** 是否允许在 1x 基础上继续双指捏合缩小（抽屉低于中部默认档或全屏态时为 true） */
+    canShrinkToMiddle: Boolean = false,
+    /** 双指捏合越过 1x 继续缩小时的实时进度 `0f..1f`（驱动抽屉从底部平滑抬至中部） */
+    onPinchShrinkProgress: (Float) -> Unit = {},
+    /** 双指手势松手回调：`true` 表示应将抽屉吸附回中部默认档 */
+    onPinchShrinkEnd: (Boolean) -> Unit = {},
     /** 手势结束后把角度交给上层暂存 —— 是否落盘由「保存方向」决定 */
     onRotationSettled: (Int) -> Unit,
     onZoomChanged: (Boolean) -> Unit,
@@ -224,7 +230,9 @@ internal fun PhotoPage(
     val previewBmp = rememberImage(path, ImageLoader.PREVIEW_PX)
     val ver = ImageLoader.versionOf(path)
     var imageMeta by remember(path, ver) { mutableStateOf<ImageLoader.ImageMeta?>(null) }
-    var detailBmp by remember(path, ver) { mutableStateOf<ImageBitmap?>(null) }
+    var detailBmp by remember(path, ver) {
+        mutableStateOf(if (isCurrentPage) ImageLoader.peek(path, ImageLoader.DETAIL_PX) else null)
+    }
     var regionTile by remember(path, ver) { mutableStateOf<ImageLoader.RegionTile?>(null) }
 
     LaunchedEffect(path, ver, isCurrentPage, previewBmp) {
@@ -242,7 +250,8 @@ internal fun PhotoPage(
         }
     }
 
-    val bmp = detailBmp ?: previewBmp
+    // 底层始终用 previewBmp 稳住几何尺寸与首帧显示，detailBmp 就绪后直接叠绘其上，避免切换位图瞬间闪烁
+    val bmp = previewBmp ?: detailBmp
     val bw = bmp?.width ?: 0
     val bh = bmp?.height ?: 0
     var box by remember { mutableStateOf(IntSize.Zero) }
@@ -250,6 +259,9 @@ internal fun PhotoPage(
     val latestFloorPx by rememberUpdatedState(floorHeightPx)
     val latestBw by rememberUpdatedState(bw)
     val latestBh by rememberUpdatedState(bh)
+    val latestCanShrinkToMiddle by rememberUpdatedState(canShrinkToMiddle)
+    val latestOnPinchShrinkProgress by rememberUpdatedState(onPinchShrinkProgress)
+    val latestOnPinchShrinkEnd by rememberUpdatedState(onPinchShrinkEnd)
     val latestOnRotationSettled by rememberUpdatedState(onRotationSettled)
     val latestOnZoomChanged by rememberUpdatedState(onZoomChanged)
     val latestOnToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
@@ -461,6 +473,8 @@ internal fun PhotoPage(
                             awaitFirstDown(requireUnconsumed = false)
                             var panSlopReached = false
                             var downAccum = Offset.Zero
+                            var maxShrinkProgress = 0f
+                            var startWasZoomed = false
                             do {
                                 val event = awaitPointerEvent()
                                 val pressed = event.changes.count { it.pressed }
@@ -476,6 +490,8 @@ internal fun PhotoPage(
                                         startTotal = total
                                         startFill = fillFor(settleAngle)
                                         startLevel = zoomLevel
+                                        startWasZoomed = zoomLevel > 1f + FILL_EPS
+                                        maxShrinkProgress = 0f
                                         rotRaw = 0f
                                         zoomRaw = 1f
                                     }
@@ -496,8 +512,23 @@ internal fun PhotoPage(
                                     }
                                     if (rotDelta != 0f) rotation = startRot + rotDelta
                                     if (eff != 1f) {
-                                        total = (startTotal * eff).coerceIn(startFill, startFill * MAX_ZOOM)
-                                        zoomLevel = levelOf(total, settleAngle)
+                                        val desiredTotal = startTotal * eff
+                                        if (desiredTotal >= startFill) {
+                                            total = desiredTotal.coerceIn(startFill, startFill * MAX_ZOOM)
+                                            zoomLevel = levelOf(total, settleAngle)
+                                            if (maxShrinkProgress > 0f) {
+                                                maxShrinkProgress = 0f
+                                                latestOnPinchShrinkProgress(0f)
+                                            }
+                                        } else {
+                                            total = startFill
+                                            zoomLevel = 1f
+                                            if (latestCanShrinkToMiddle) {
+                                                val prog = pinchShrinkProgress(desiredTotal, startFill)
+                                                maxShrinkProgress = prog
+                                                latestOnPinchShrinkProgress(prog)
+                                            }
+                                        }
                                     }
                                     if (total > startFill + 0.01f) offset += event.calculatePan()
                                     event.changes.forEach { it.consume() }
@@ -577,6 +608,7 @@ internal fun PhotoPage(
                                 }
                             }
                             latestOnZoomChanged(zoomed)
+                            latestOnPinchShrinkEnd(!zoomed && (maxShrinkProgress >= PINCH_SHRINK_LIFT_THRESHOLD || startWasZoomed))
                         }
                     }
                     // 缩放 + 平移（屏幕坐标系，必须在旋转之外）
@@ -627,6 +659,17 @@ internal fun PhotoPage(
                     filterQuality = FilterQuality.High,
                     modifier = Modifier.fillMaxSize()
                 )
+                val hdBmp = detailBmp
+                if (hdBmp != null && hdBmp !== bmp) {
+                    Image(
+                        bitmap = hdBmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.Center,
+                        filterQuality = FilterQuality.High,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 val activeTile = regionTile
                 val activeMeta = imageMeta
                 if (activeTile != null && activeMeta != null && bw > 0 && bh > 0) {
@@ -789,6 +832,18 @@ internal const val DOUBLE_TAP_ZOOM = 2.5f
 
 /** 放大倍数上限（相对贴合值）。再大只是看糊了的像素，还会让拖动变得没法控制 */
 internal const val MAX_ZOOM = 6f
+
+/** 从 1x 贴合态继续捏合缩小以抬升抽屉的映射下限比例 */
+internal const val PINCH_SHRINK_MIN_RATIO = 0.55f
+
+/** 双指从底部抽屉捏合缩小时，抬升超过该进度即松手吸附到中部 */
+internal const val PINCH_SHRINK_LIFT_THRESHOLD = 0.18f
+
+internal fun pinchShrinkProgress(desiredTotal: Float, startFill: Float): Float {
+    if (startFill <= 0f || desiredTotal >= startFill) return 0f
+    val under = (desiredTotal / startFill).coerceIn(PINCH_SHRINK_MIN_RATIO, 1f)
+    return ((1f - under) / (1f - PINCH_SHRINK_MIN_RATIO)).coerceIn(0f, 1f)
+}
 
 /**
  * 判定"已经贴住灯箱"的相对容差。
@@ -968,6 +1023,9 @@ internal fun MotionPhotoStage(
     initialRotation: Int,
     floorHeightPx: Int,
     isCurrentPage: Boolean = true,
+    canShrinkToMiddle: Boolean = false,
+    onPinchShrinkProgress: (Float) -> Unit = {},
+    onPinchShrinkEnd: (Boolean) -> Unit = {},
     onRotationSettled: (Int) -> Unit,
     onZoomChanged: (Boolean) -> Unit,
     onToggleFullscreen: () -> Unit
@@ -978,6 +1036,9 @@ internal fun MotionPhotoStage(
             initialRotation = initialRotation,
             floorHeightPx = floorHeightPx,
             isCurrentPage = isCurrentPage,
+            canShrinkToMiddle = canShrinkToMiddle,
+            onPinchShrinkProgress = onPinchShrinkProgress,
+            onPinchShrinkEnd = onPinchShrinkEnd,
             onRotationSettled = onRotationSettled,
             onZoomChanged = onZoomChanged,
             onToggleFullscreen = onToggleFullscreen

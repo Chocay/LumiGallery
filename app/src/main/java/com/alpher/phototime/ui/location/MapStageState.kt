@@ -263,6 +263,7 @@ internal class MapStageState(
     val latestMap = arrayOfNulls<AMap>(1)
     val latestMapView = arrayOfNulls<TextureMapView>(1)
     val nativePulseTrack = NativePulseTrackController()
+    val stopIconCache = HashMap<Long, com.amap.api.maps.model.BitmapDescriptor>()
     val trailStopStates = ArrayList<TrailStopState>()
     val trailLineStates = ArrayList<TrailLineState>()
     val currentTrailStopDp = IntArray(1) { 14 }
@@ -413,6 +414,7 @@ internal class MapStageState(
     }
 
     fun syncOverlayProjection(map: AMap) {
+        if (!trail.none() || !dots.isNullOrEmpty()) return
         val camZoom = runCatching { map.cameraPosition?.zoom }.getOrNull()
         if (camZoom != null && camZoom.isFinite()) {
             overlayMapZoom = camZoom

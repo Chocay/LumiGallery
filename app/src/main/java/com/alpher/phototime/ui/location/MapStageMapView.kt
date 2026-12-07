@@ -752,9 +752,13 @@ internal fun MapStageState.MapStageAndroidView() {
                                         val nextPx = with(density) { nextDp.dp.roundToPx() }
                                         val showCount = nextDp >= 18
                                         trailStopStates.forEach { st ->
-                                            stopMarkerIcon(st.color, st.count, nextPx, showCount)?.let { desc ->
-                                                runCatching { st.marker.setIcon(desc) }
-                                            }
+                                            val badgeCount = if (showCount && st.count > 1) st.count else 0
+                                            val cacheKey = (st.color.toLong() shl 32) or ((nextPx.toLong() and 0xFFFFL) shl 16) or (badgeCount.toLong() and 0xFFFFL)
+                                            val desc = stopIconCache[cacheKey]
+                                                ?: stopMarkerIcon(st.color, st.count, nextPx, showCount)?.also {
+                                                    stopIconCache[cacheKey] = it
+                                                }
+                                            desc?.let { runCatching { st.marker.setIcon(it) } }
                                             markerInfos[st.marker]?.let { info ->
                                                 markerInfos[st.marker] = info.copy(
                                                     widthPx = nextPx.toFloat(),
@@ -953,37 +957,23 @@ internal fun MapStageState.MapStageAndroidView() {
                                                 }
                                             }
 
-                                            // 将足迹连续/断开段按规模自适应平滑与抽稀，大图跳过高倍细分以保持流畅
+                                            // 始终保留弯曲平滑曲线以减少折线重合，大图适度降低细分步数兼顾性能
                                             val subSteps = when {
                                                 legs.size <= 30 -> 10
                                                 legs.size <= 90 -> 6
-                                                legs.size <= 240 -> 3
-                                                else -> 1
+                                                else -> 4
                                             }
                                             runSpecs.forEach { spec ->
-                                                if (spec.pts.size > 300) {
-                                                    val (decPts, decWeights) = decimateTrailPoints(
-                                                        pts = spec.pts,
-                                                        weights = spec.segWeights,
-                                                        minMeters = 25.0
-                                                    )
+                                                val (smoothPts, smoothWeights) = smoothTrailRun(
+                                                    rawPts = ArrayList(spec.pts),
+                                                    rawWeights = ArrayList(spec.segWeights),
+                                                    subdivisionsPerLeg = subSteps
+                                                )
+                                                if (smoothPts.size >= 2 && smoothWeights.size == smoothPts.size - 1) {
                                                     spec.pts.clear()
-                                                    spec.pts.addAll(decPts)
+                                                    spec.pts.addAll(smoothPts)
                                                     spec.segWeights.clear()
-                                                    spec.segWeights.addAll(decWeights)
-                                                }
-                                                if (subSteps > 1) {
-                                                    val (smoothPts, smoothWeights) = smoothTrailRun(
-                                                        rawPts = ArrayList(spec.pts),
-                                                        rawWeights = ArrayList(spec.segWeights),
-                                                        subdivisionsPerLeg = subSteps
-                                                    )
-                                                    if (smoothPts.size >= 2 && smoothWeights.size == smoothPts.size - 1) {
-                                                        spec.pts.clear()
-                                                        spec.pts.addAll(smoothPts)
-                                                        spec.segWeights.clear()
-                                                        spec.segWeights.addAll(smoothWeights)
-                                                    }
+                                                    spec.segWeights.addAll(smoothWeights)
                                                 }
                                             }
 
@@ -1024,9 +1014,7 @@ internal fun MapStageState.MapStageAndroidView() {
                                                 )
                                             } else 0.0
                                             val clusteredStops = clusterTrailStops(stops, trailCellMeters)
-                                            val totalVerts = runSpecs.sumOf { it.pts.size }
-                                            val grow = !grewOnce && clusteredStops.size <= 50 && totalVerts <= 350
-                                            if (!grow) grewOnce = true
+                                            val grow = !grewOnce
                                             val initZoom = map.cameraPosition?.zoom ?: 10f
                                             val initStopDp = trailStopDpForZoom(initZoom)
                                             currentTrailStopDp[0] = initStopDp
@@ -1057,12 +1045,14 @@ internal fun MapStageState.MapStageAndroidView() {
                                                     .zIndex(z)
                                                     .alpha(alpha)
                                                     .anchor(0.5f, 0.5f)
-                                                stopMarkerIcon(
-                                                    color,
-                                                    cs.totalPhotos,
-                                                    curPx,
-                                                    showCount = curDp >= 18
-                                                )?.let { opts.icon(it) }
+                                                val showCount = curDp >= 18
+                                                val badgeCount = if (showCount && cs.totalPhotos > 1) cs.totalPhotos else 0
+                                                val cacheKey = (color.toLong() shl 32) or ((curPx.toLong() and 0xFFFFL) shl 16) or (badgeCount.toLong() and 0xFFFFL)
+                                                val iconDesc = stopIconCache[cacheKey]
+                                                    ?: stopMarkerIcon(color, cs.totalPhotos, curPx, showCount)?.also {
+                                                        stopIconCache[cacheKey] = it
+                                                    }
+                                                iconDesc?.let { opts.icon(it) }
                                                 val m = map.addMarker(opts)
                                                 if (m != null) {
                                                     runCatching { m.isInfoWindowEnable = false }

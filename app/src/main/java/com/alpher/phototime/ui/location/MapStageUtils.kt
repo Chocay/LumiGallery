@@ -1296,3 +1296,111 @@ internal fun centerSquare(src: Bitmap): Bitmap {
     val y = (src.height - side) / 2
     return runCatching { Bitmap.createBitmap(src, x, y, side, side) }.getOrDefault(src)
 }
+
+internal data class TrailStopCluster(
+    val stopIndex: Int,
+    val wgs: GeoPoint,
+    val totalPhotos: Int,
+    val isStart: Boolean,
+    val isEnd: Boolean,
+    val firstPhotoKey: String,
+    val title: String,
+    val snippet: String
+)
+
+/**
+ * 按当前比例尺网格合并相近足迹停留点，避免大图相册跨 JNI 一次性创建数百上千个 Marker 导致卡顿。
+ * 停留点数 <= 40 或 cellMeters <= 0 时保持 1:1 原样展示。
+ */
+internal fun clusterTrailStops(
+    stops: List<TrailTrack.Stop>,
+    cellMeters: Double
+): List<TrailStopCluster> {
+    if (stops.isEmpty()) return emptyList()
+    if (cellMeters <= 0.0 || stops.size <= 40) {
+        return stops.mapIndexed { i, st ->
+            val first = st.photos.first()
+            TrailStopCluster(
+                stopIndex = i,
+                wgs = st.wgs,
+                totalPhotos = st.photos.size,
+                isStart = i == 0,
+                isEnd = stops.size > 1 && i == stops.lastIndex,
+                firstPhotoKey = first.key,
+                title = "${i + 1}. ${TrailTrack.caption(st)}",
+                snippet = first.name
+            )
+        }
+    }
+    val cellLat = cellMeters / 111_320.0
+    val byCell = LinkedHashMap<Long, MutableList<Pair<Int, TrailTrack.Stop>>>(stops.size)
+    stops.forEachIndexed { i, st ->
+        val cosLat = kotlin.math.cos(Math.toRadians(st.wgs.lat)).coerceAtLeast(0.2)
+        val cellLon = cellMeters / (111_320.0 * cosLat)
+        val row = kotlin.math.floor(st.wgs.lat / cellLat).toLong()
+        val col = kotlin.math.floor(st.wgs.lon / cellLon).toLong()
+        val key = (row shl 32) xor (col and 0xFFFF_FFFFL)
+        byCell.getOrPut(key) { ArrayList(2) }.add(i to st)
+    }
+    val out = ArrayList<TrailStopCluster>(byCell.size)
+    for (bucket in byCell.values) {
+        val (firstIdx, firstStop) = bucket.first()
+        val firstPhoto = firstStop.photos.first()
+        var sumPhotos = 0
+        var hasStart = false
+        var hasEnd = false
+        for ((idx, st) in bucket) {
+            sumPhotos += st.photos.size
+            if (idx == 0) hasStart = true
+            if (stops.size > 1 && idx == stops.lastIndex) hasEnd = true
+        }
+        out.add(
+            TrailStopCluster(
+                stopIndex = firstIdx,
+                wgs = firstStop.wgs,
+                totalPhotos = sumPhotos,
+                isStart = hasStart,
+                isEnd = hasEnd,
+                firstPhotoKey = firstPhoto.key,
+                title = if (bucket.size == 1) "${firstIdx + 1}. ${TrailTrack.caption(firstStop)}"
+                else "${bucket.size} 处停留 · $sumPhotos 张",
+                snippet = firstPhoto.name
+            )
+        )
+    }
+    return out
+}
+
+/**
+ * 对超长折线按最小间距抽稀顶点，保留首尾并累计权重，降低 GL/JNI 顶点上传开销。
+ */
+internal fun decimateTrailPoints(
+    pts: List<LatLng>,
+    weights: List<Double>,
+    minMeters: Double = 20.0
+): Pair<List<LatLng>, List<Double>> {
+    if (pts.size <= 3 || weights.size != pts.size - 1 || minMeters <= 0.0) {
+        return pts to weights
+    }
+    val minDegSq = (minMeters / 111_320.0).let { it * it }
+    val outPts = ArrayList<LatLng>(pts.size)
+    val outWeights = ArrayList<Double>(weights.size)
+    outPts.add(pts[0])
+    var accW = 0.0
+    for (i in 1 until pts.lastIndex) {
+        accW += weights[i - 1]
+        val prev = outPts.last()
+        val cur = pts[i]
+        val dLat = cur.latitude - prev.latitude
+        val dLon = cur.longitude - prev.longitude
+        if (dLat * dLat + dLon * dLon >= minDegSq) {
+            outPts.add(cur)
+            outWeights.add(accW)
+            accW = 0.0
+        }
+    }
+    accW += weights.last()
+    outPts.add(pts.last())
+    outWeights.add(accW)
+    return outPts to outWeights
+}

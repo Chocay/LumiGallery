@@ -737,28 +737,38 @@ internal class AppScreenState(
      * 足迹页底部还有一个「导出 GPX」，用同一套数据生成，不用来回切。
      */
     fun openTrail(items: List<PhotoItem>, title: String) {
-        val photos = items.mapNotNull { p ->
-            val lat = p.params.lat ?: return@mapNotNull null
-            val lon = p.params.lon ?: return@mapNotNull null
-            val g = GeoPoint(lat, lon)
-            if (!g.isValid) return@mapNotNull null
-            TrailTrack.Photo(
-                key = p.path,
-                name = p.name,
-                wgs = g,
-                // 只信 EXIF 时间，没有才退到文件时间：足迹是时间轴，不能乱
-                time = p.exifTime ?: p.mediaModify
-            )
-        }
-        val track = TrailTrack.of(photos, title)
-        if (track.isEmpty) {
+        val snapshot = items.toList()
+        if (snapshot.none { it.params.lat != null && it.params.lon != null }) {
             toast("相册里没有带位置的照片")
             return
         }
-        trailTrack = track
-        // 每次从列表进来都重新 fit：足迹是一条新线，不该继承上次的镜头
+        trailTrack = null
         MapCameraMemo.clear()
         go(AppRoute.TRAIL)
+        scope.launch {
+            val track = withContext(Dispatchers.Default) {
+                val photos = snapshot.mapNotNull { p ->
+                    val lat = p.params.lat ?: return@mapNotNull null
+                    val lon = p.params.lon ?: return@mapNotNull null
+                    val g = GeoPoint(lat, lon)
+                    if (!g.isValid) return@mapNotNull null
+                    TrailTrack.Photo(
+                        key = p.path,
+                        name = p.name,
+                        wgs = g,
+                        // 只信 EXIF 时间，没有才退到文件时间：足迹是时间轴，不能乱
+                        time = p.exifTime ?: p.mediaModify
+                    )
+                }
+                TrailTrack.of(photos, title)
+            }
+            if (track.isEmpty) {
+                toast("相册里没有带位置的照片")
+                if (currentRoute == AppRoute.TRAIL) back()
+                return@launch
+            }
+            trailTrack = track
+        }
     }
 
     /**

@@ -765,7 +765,7 @@ internal fun MapStageState.MapStageAndroidView() {
                                         object : AMap.OnCameraChangeListener {
                                             override fun onCameraChange(p: CameraPosition?) {
                                                 val z = p?.zoom ?: return
-                                                syncTrailScaleForZoom(z, updateStopIcons = trailStopStates.size <= 60)
+                                                syncTrailScaleForZoom(z, updateStopIcons = false)
                                                 syncOverlayProjection(map)
                                                 syncClusterCellForMap()
                                             }
@@ -950,23 +950,37 @@ internal fun MapStageState.MapStageAndroidView() {
                                                 }
                                             }
 
-                                            // 将足迹连续/断开段使用与选点页同源的二次/Catmull-Rom 防甩尾平滑曲线采样细分
+                                            // 将足迹连续/断开段按规模自适应平滑与抽稀，大图跳过高倍细分以保持流畅
                                             val subSteps = when {
-                                                legs.size <= 30 -> 14
-                                                legs.size <= 90 -> 10
-                                                else -> 6
+                                                legs.size <= 30 -> 10
+                                                legs.size <= 90 -> 6
+                                                legs.size <= 240 -> 3
+                                                else -> 1
                                             }
                                             runSpecs.forEach { spec ->
-                                                val (smoothPts, smoothWeights) = smoothTrailRun(
-                                                    rawPts = ArrayList(spec.pts),
-                                                    rawWeights = ArrayList(spec.segWeights),
-                                                    subdivisionsPerLeg = subSteps
-                                                )
-                                                if (smoothPts.size >= 2 && smoothWeights.size == smoothPts.size - 1) {
+                                                if (spec.pts.size > 300) {
+                                                    val (decPts, decWeights) = decimateTrailPoints(
+                                                        pts = spec.pts,
+                                                        weights = spec.segWeights,
+                                                        minMeters = 25.0
+                                                    )
                                                     spec.pts.clear()
-                                                    spec.pts.addAll(smoothPts)
+                                                    spec.pts.addAll(decPts)
                                                     spec.segWeights.clear()
-                                                    spec.segWeights.addAll(smoothWeights)
+                                                    spec.segWeights.addAll(decWeights)
+                                                }
+                                                if (subSteps > 1) {
+                                                    val (smoothPts, smoothWeights) = smoothTrailRun(
+                                                        rawPts = ArrayList(spec.pts),
+                                                        rawWeights = ArrayList(spec.segWeights),
+                                                        subdivisionsPerLeg = subSteps
+                                                    )
+                                                    if (smoothPts.size >= 2 && smoothWeights.size == smoothPts.size - 1) {
+                                                        spec.pts.clear()
+                                                        spec.pts.addAll(smoothPts)
+                                                        spec.segWeights.clear()
+                                                        spec.segWeights.addAll(smoothWeights)
+                                                    }
                                                 }
                                             }
 
@@ -999,7 +1013,17 @@ internal fun MapStageState.MapStageAndroidView() {
                                                 photoTriggerT.putIfAbsent(leg.to.key, t1)
                                             }
 
-                                            val grow = !grewOnce
+                                            val trailCellMeters = if (stops.size > 40) {
+                                                clusterCellMetersForScale(
+                                                    runCatching { map.scalePerPixel }.getOrNull(),
+                                                    stopMarkerPx,
+                                                    defaultMeters = 500.0
+                                                )
+                                            } else 0.0
+                                            val clusteredStops = clusterTrailStops(stops, trailCellMeters)
+                                            val totalVerts = runSpecs.sumOf { it.pts.size }
+                                            val grow = !grewOnce && clusteredStops.size <= 50 && totalVerts <= 350
+                                            if (!grow) grewOnce = true
                                             val initZoom = map.cameraPosition?.zoom ?: 10f
                                             val initStopDp = trailStopDpForZoom(initZoom)
                                             currentTrailStopDp[0] = initStopDp
@@ -1012,38 +1036,37 @@ internal fun MapStageState.MapStageAndroidView() {
                                             val initSolidPx = with(density) { initSolidDp.dp.toPx() }
                                             val initHaloPx = with(density) { (initSolidDp + 2.5f).dp.toPx() }
 
-                                            fun addStopMarker(i: Int, st: TrailTrack.Stop, alpha: Float): Marker? {
-                                                val pos = ll(st.wgs)
+                                            fun addStopMarker(cs: TrailStopCluster, alpha: Float): Marker? {
+                                                val pos = ll(cs.wgs)
                                                 val color = when {
-                                                    stops.size == 1 -> STOP_MID
-                                                    i == 0 -> STOP_START
-                                                    i == stops.lastIndex -> STOP_END
+                                                    clusteredStops.size == 1 -> STOP_MID
+                                                    cs.isStart -> STOP_START
+                                                    cs.isEnd -> STOP_END
                                                     else -> STOP_MID
                                                 }
                                                 val curDp = currentTrailStopDp[0]
                                                 val curPx = with(density) { curDp.dp.roundToPx() }
-                                                val first = st.photos.first()
-                                                val z = (if (i == 0 || i == stops.lastIndex) 4f else 3f) + i * 0.001f
+                                                val z = (if (cs.isStart || cs.isEnd) 4f else 3f) + cs.stopIndex * 0.001f
                                                 val opts = MarkerOptions()
                                                     .position(pos)
-                                                    .title("${i + 1}. ${TrailTrack.caption(st)}")
-                                                    .snippet(first.name)
+                                                    .title(cs.title)
+                                                    .snippet(cs.snippet)
                                                     .zIndex(z)
                                                     .alpha(alpha)
                                                     .anchor(0.5f, 0.5f)
                                                 stopMarkerIcon(
                                                     color,
-                                                    st.photos.size,
+                                                    cs.totalPhotos,
                                                     curPx,
                                                     showCount = curDp >= 18
                                                 )?.let { opts.icon(it) }
                                                 val m = map.addMarker(opts)
                                                 if (m != null) {
                                                     runCatching { m.isInfoWindowEnable = false }
-                                                    markerKeys[m] = first.key
+                                                    markerKeys[m] = cs.firstPhotoKey
                                                     markerInfos[m] = MarkerHitEntry(
                                                         marker = m,
-                                                        key = first.key,
+                                                        key = cs.firstPhotoKey,
                                                         position = pos,
                                                         zIndex = z,
                                                         order = markerOrderRef[0]++,
@@ -1051,7 +1074,7 @@ internal fun MapStageState.MapStageAndroidView() {
                                                         heightPx = curPx.toFloat(),
                                                         anchorY = 0.5f
                                                     )
-                                                    trailStopStates.add(TrailStopState(m, color, st.photos.size))
+                                                    trailStopStates.add(TrailStopState(m, color, cs.totalPhotos))
                                                 }
                                                 return m
                                             }
@@ -1105,18 +1128,19 @@ internal fun MapStageState.MapStageAndroidView() {
                                                 }
                                             }
 
-                                            if (grow && (animatedRuns.isNotEmpty() || stops.isNotEmpty())) {
-                                                val stopTriggers = FloatArray(stops.size) { i ->
-                                                    if (i == 0) 0f
-                                                    else stops[i].photos.mapNotNull { photoTriggerT[it.key] }.minOrNull()
-                                                        ?: (i.toFloat() / stops.lastIndex.coerceAtLeast(1))
+                                            if (grow && (animatedRuns.isNotEmpty() || clusteredStops.isNotEmpty())) {
+                                                val stopTriggers = FloatArray(clusteredStops.size) { i ->
+                                                    val cs = clusteredStops[i]
+                                                    if (cs.stopIndex == 0) 0f
+                                                    else stops[cs.stopIndex].photos.mapNotNull { photoTriggerT[it.key] }.minOrNull()
+                                                        ?: (i.toFloat() / clusteredStops.lastIndex.coerceAtLeast(1))
                                                 }
-                                                val stopOrder = stops.indices.sortedBy { stopTriggers[it] }
-                                                val fadeStops = ArrayList<Pair<Marker, Float>>(stops.size)
+                                                val stopOrder = clusteredStops.indices.sortedBy { stopTriggers[it] }
+                                                val fadeStops = ArrayList<Pair<Marker, Float>>(clusteredStops.size)
                                                 var nextStopPtr = 0
                                                 while (nextStopPtr < stopOrder.size && stopTriggers[stopOrder[nextStopPtr]] <= 0.001f) {
                                                     val idx = stopOrder[nextStopPtr++]
-                                                    addStopMarker(idx, stops[idx], alpha = 0f)?.let { m ->
+                                                    addStopMarker(clusteredStops[idx], alpha = 0f)?.let { m ->
                                                         fadeStops.add(m to 0f)
                                                     }
                                                 }
@@ -1181,7 +1205,7 @@ internal fun MapStageState.MapStageAndroidView() {
                                                             }
                                                             while (nextStopPtr < stopOrder.size && stopTriggers[stopOrder[nextStopPtr]] <= p) {
                                                                 val idx = stopOrder[nextStopPtr++]
-                                                                addStopMarker(idx, stops[idx], alpha = 0f)?.let { m ->
+                                                                addStopMarker(clusteredStops[idx], alpha = 0f)?.let { m ->
                                                                     fadeStops.add(m to elapsed)
                                                                 }
                                                             }
@@ -1198,9 +1222,9 @@ internal fun MapStageState.MapStageAndroidView() {
                                                     }
                                                 }
                                             } else {
-                                                // 重画时直接补齐所有停留点
+                                                // 重画或大图跳过生长动画时直接一次性补齐停留点
                                                 if (initStopPx > 0 && initShowCount == (initStopDp >= 18)) {
-                                                    stops.forEachIndexed { i, st -> addStopMarker(i, st, alpha = 1f) }
+                                                    clusteredStops.forEach { cs -> addStopMarker(cs, alpha = 1f) }
                                                 }
                                             }
                                             if (grow) grewOnce = true

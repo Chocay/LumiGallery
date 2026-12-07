@@ -283,26 +283,30 @@ internal fun AppScreenState.AppRouteViews(
                         // 地图足迹：线按拍摄时间连，点停留点进那一处第一张照片的详情。
                         // 详情页压在这一页上面，返回时线还在（栈自己记得），不用手工恢复。
                         val t = trailTrack
-                        if (t != null) MapStage(
-                            // 基础地图跟着转场一起加载，线点等停稳后再画（见 overlayMs）
-                            overlayMs = NAV_MS.toLong(),
-                            pin = null,
-                            onClose = {
-                                // trailTrack 先留着：清了之后退出动画里这一页就只剩背景。
-                                // 下次 openTrail() 会用新的一批点重建，不会串。
-                                MapCameraMemo.clear()
-                                back()
-                            },
-                            trail = t,
-                            onOpenPhoto = { key -> openPhotoFromEvidence(key) },
-                            // 真要带走时再导出；和地图上这条线用同一批照片，不另挑一遍
-                            onExportGpx = {
-                                exportTrail(
-                                    if (ordered.any { it.params.hasGps }) ordered else albumPhotos,
-                                    "${t.title} 足迹"
-                                )
-                            }
-                        )
+                        if (t != null) {
+                            MapStage(
+                                // 基础地图跟着转场一起加载，线点等停稳后再画（见 overlayMs）
+                                overlayMs = NAV_MS.toLong(),
+                                pin = null,
+                                onClose = {
+                                    // trailTrack 先留着：清了之后退出动画里这一页就只剩背景。
+                                    // 下次 openTrail() 会用新的一批点重建，不会串。
+                                    MapCameraMemo.clear()
+                                    back()
+                                },
+                                trail = t,
+                                onOpenPhoto = { key -> openPhotoFromEvidence(key) },
+                                // 真要带走时再导出；和地图上这条线用同一批照片，不另挑一遍
+                                onExportGpx = {
+                                    exportTrail(
+                                        if (ordered.any { it.params.hasGps }) ordered else albumPhotos,
+                                        "${t.title} 足迹"
+                                    )
+                                }
+                            )
+                        } else {
+                            LoadingPane()
+                        }
                     }
 
                     AppRoute.PICK -> {

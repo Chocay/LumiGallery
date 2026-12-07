@@ -164,7 +164,8 @@ internal class MapStageState(
     var onOpenPhoto: ((String) -> Unit)? = null
     var onInferredMoved: ((GeoPoint) -> Unit)? = null
     var trail: TrailTrack.Track? by mutableStateOf(null)
-    var onExportGpx: (() -> Unit)? = null
+    var trailDateRangeText: String? by mutableStateOf(null)
+    var onTimeRange: (() -> Unit)? = null
     var picking: PickState? by mutableStateOf(null)
     var nearbyMaxTotal: Int? by mutableStateOf(null)
     var onNearbyMaxChange: ((Int) -> Unit)? = null

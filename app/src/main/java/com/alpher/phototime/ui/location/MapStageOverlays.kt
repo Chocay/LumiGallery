@@ -375,7 +375,8 @@ internal fun MapStageState.MapStageBottomBar() {
     val picking = this.picking
     val nearbyMaxTotal = this.nearbyMaxTotal
     val onNearbyMaxChange = this.onNearbyMaxChange
-    val onExportGpx = this.onExportGpx
+    val trailDateRangeText = this.trailDateRangeText
+    val onTimeRange = this.onTimeRange
     val pickPoint = this.picked
         // 底部控制栏：与顶栏/抽屉保持一致的 Chrome 底色（#F4F5F7 / #0F1115）+ 0.5dp 顶部分割线
         if (!trail.none()) {
@@ -393,7 +394,7 @@ internal fun MapStageState.MapStageBottomBar() {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    trail?.let { "${it.photos.size} 张照片 · ${it.stops.size} 处位置" } ?: "",
+                                    trail?.let { "${it.photos.size} 张照片，其中 ${it.stops.size} 处位置" } ?: "",
                                     style = AppTnum.primary,
                                     fontWeight = FontWeight.SemiBold,
                                     color = appColors.text1,
@@ -402,26 +403,26 @@ internal fun MapStageState.MapStageBottomBar() {
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    trail?.spanText ?: "",
+                                    trailDateRangeText ?: trail?.dateRangeText ?: "",
                                     style = AppTnum.micro,
                                     color = appColors.text3,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                             }
-                            if (onExportGpx != null) {
+                            if (onTimeRange != null) {
                                 Spacer(Modifier.width(10.dp))
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(AppRadius.icon))
                                         .background(appColors.surfaceCard)
                                         .border(0.5.dp, appColors.line, RoundedCornerShape(AppRadius.icon))
-                                        .clickable(onClick = onExportGpx)
+                                        .clickable(onClick = onTimeRange)
                                         .padding(horizontal = 12.dp, vertical = 7.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        "导出 GPX",
+                                        "时间范围",
                                         fontSize = AppText.Secondary,
                                         lineHeight = AppText.SecondaryLine,
                                         fontWeight = FontWeight.Medium,
@@ -429,15 +430,6 @@ internal fun MapStageState.MapStageBottomBar() {
                                     )
                                 }
                             }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TrailLegendDot(androidx.compose.ui.graphics.Color(STOP_START), "起点")
-                            TrailLegendDot(androidx.compose.ui.graphics.Color(STOP_MID), "途经")
-                            TrailLegendDot(androidx.compose.ui.graphics.Color(STOP_END), "终点")
                         }
                     }
                 }

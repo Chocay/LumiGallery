@@ -239,7 +239,8 @@ fun MapStage(
      */
     trail: TrailTrack.Track? = null,
     /** 足迹页底部的「导出 GPX」；null 就不显示（地图本身不关心文件怎么写） */
-    onExportGpx: (() -> Unit)? = null,
+    trailDateRangeText: String? = null,
+    onTimeRange: (() -> Unit)? = null,
     /**
      * 非 null 即进入「选择位置」模式：点地图 / 拖针都能改位置，
      * 底部给「重置 / 确认」。这一页同时显示推断依据，看完直接定位置。
@@ -292,7 +293,8 @@ fun MapStage(
     state.onOpenPhoto = onOpenPhoto
     state.onInferredMoved = onInferredMoved
     state.trail = trail
-    state.onExportGpx = onExportGpx
+    state.trailDateRangeText = trailDateRangeText
+    state.onTimeRange = onTimeRange
     state.picking = picking
     state.nearbyMaxTotal = nearbyMaxTotal
     state.onNearbyMaxChange = onNearbyMaxChange

@@ -602,6 +602,50 @@ internal fun SettingsOutlineIcon(tint: Color, modifier: Modifier = Modifier.size
     }
 }
 
+/** 极简线性地图足迹图标：三折地图轮廓 + 折痕线 */
+@Composable
+internal fun TrailMapOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = (size.minDimension * 0.082f).coerceAtLeast(1.6f)
+        val x0 = w * 0.14f
+        val x1 = w * 0.38f
+        val x2 = w * 0.62f
+        val x3 = w * 0.86f
+        val topL = h * 0.23f
+        val topH = h * 0.16f
+        val botH = h * 0.84f
+        val botL = h * 0.77f
+        val outline = Path().apply {
+            moveTo(x0, topL)
+            lineTo(x1, topH)
+            lineTo(x2, topL)
+            lineTo(x3, topH)
+            lineTo(x3, botL)
+            lineTo(x2, botH)
+            lineTo(x1, botL)
+            lineTo(x0, botH)
+            close()
+        }
+        drawPath(outline, color = tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(
+            color = tint,
+            start = Offset(x1, topH),
+            end = Offset(x1, botL),
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(x2, topL),
+            end = Offset(x2, botH),
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
 /** 浮层底栏的内容高度：常态和多选态用同一个值，进多选时不会突然长高 */
 internal val BAR_HEIGHT = 66.dp
 

@@ -232,8 +232,10 @@ import com.alpher.phototime.ui.theme.AppTnum
 import com.alpher.phototime.ui.viewer.PhotoViewer
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -550,6 +552,13 @@ internal class AppScreenState(
      * 状态留在页面里会被销毁，回来就是一片空白地图。
      */
     var trailTrack by mutableStateOf<TrailTrack.Track?>(null)
+    var trailSourcePhotos by mutableStateOf<List<PhotoItem>>(emptyList())
+    var trailSourceTitle by mutableStateOf("")
+    var trailMinDate by mutableStateOf<LocalDate?>(null)
+    var trailMaxDate by mutableStateOf<LocalDate?>(null)
+    var trailRangeStart by mutableStateOf<LocalDate?>(null)
+    var trailRangeEnd by mutableStateOf<LocalDate?>(null)
+    var trailTimeRangeOpen by mutableStateOf(false)
     /** 位置选点的依据图；非 null = 该页有数据 */
     var gpsEvidence by mutableStateOf<GpsEvidence.Evidence?>(null)
 
@@ -742,6 +751,21 @@ internal class AppScreenState(
             toast("相册里没有带位置的照片")
             return
         }
+        trailSourcePhotos = snapshot
+        trailSourceTitle = title
+        val dates = snapshot.mapNotNull { p ->
+            val lat = p.params.lat ?: return@mapNotNull null
+            val lon = p.params.lon ?: return@mapNotNull null
+            if (!GeoPoint(lat, lon).isValid) return@mapNotNull null
+            (p.exifTime ?: p.mediaModify)?.toLocalDate()
+        }
+        val minD = dates.minOrNull()
+        val maxD = dates.maxOrNull()
+        trailMinDate = minD
+        trailMaxDate = maxD
+        trailRangeStart = minD
+        trailRangeEnd = maxD
+        trailTimeRangeOpen = false
         trailTrack = null
         MapCameraMemo.clear()
         go(AppRoute.TRAIL)
@@ -769,6 +793,65 @@ internal class AppScreenState(
             }
             trailTrack = track
         }
+    }
+
+    fun countTrailPhotosInRange(start: LocalDate, end: LocalDate): Int {
+        val s = minOf(start, end)
+        val e = maxOf(start, end)
+        val fullRange = trailMinDate != null && trailMaxDate != null && s == trailMinDate && e == trailMaxDate
+        return trailSourcePhotos.count { p ->
+            val lat = p.params.lat ?: return@count false
+            val lon = p.params.lon ?: return@count false
+            if (!GeoPoint(lat, lon).isValid) return@count false
+            if (fullRange) return@count true
+            val d = (p.exifTime ?: p.mediaModify)?.toLocalDate() ?: return@count false
+            !d.isBefore(s) && !d.isAfter(e)
+        }
+    }
+
+    fun applyTrailDateRange(start: LocalDate, end: LocalDate) {
+        val s = minOf(start, end)
+        val e = maxOf(start, end)
+        val fullRange = trailMinDate != null && trailMaxDate != null && s == trailMinDate && e == trailMaxDate
+        val snapshot = trailSourcePhotos
+        val title = trailSourceTitle.ifBlank { "照片" }
+        scope.launch {
+            val track = withContext(Dispatchers.Default) {
+                val photos = snapshot.mapNotNull { p ->
+                    val lat = p.params.lat ?: return@mapNotNull null
+                    val lon = p.params.lon ?: return@mapNotNull null
+                    val g = GeoPoint(lat, lon)
+                    if (!g.isValid) return@mapNotNull null
+                    val t = p.exifTime ?: p.mediaModify
+                    if (!fullRange) {
+                        val d = t?.toLocalDate() ?: return@mapNotNull null
+                        if (d.isBefore(s) || d.isAfter(e)) return@mapNotNull null
+                    }
+                    TrailTrack.Photo(
+                        key = p.path,
+                        name = p.name,
+                        wgs = g,
+                        time = t
+                    )
+                }
+                TrailTrack.of(photos, title)
+            }
+            if (track.isEmpty) {
+                toast("该时间范围内没有带位置的照片")
+                return@launch
+            }
+            trailRangeStart = s
+            trailRangeEnd = e
+            MapCameraMemo.clear()
+            trailTrack = track
+        }
+    }
+
+    fun trailDateRangeDisplay(): String? {
+        val s = trailRangeStart ?: return null
+        val e = trailRangeEnd ?: return null
+        val fmt = DateTimeFormatter.ofPattern("yyyy年MM月dd日")
+        return "${s.format(fmt)} ~ ${e.format(fmt)}"
     }
 
     /**

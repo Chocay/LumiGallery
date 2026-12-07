@@ -295,13 +295,14 @@ internal fun AppScreenState.AppRouteViews(
                                     back()
                                 },
                                 trail = t,
+                                trailDateRangeText = trailDateRangeDisplay(),
                                 onOpenPhoto = { key -> openPhotoFromEvidence(key) },
-                                // 真要带走时再导出；和地图上这条线用同一批照片，不另挑一遍
-                                onExportGpx = {
-                                    exportTrail(
-                                        if (ordered.any { it.params.hasGps }) ordered else albumPhotos,
-                                        "${t.title} 足迹"
-                                    )
+                                onTimeRange = {
+                                    if (trailMinDate != null && trailMaxDate != null) {
+                                        trailTimeRangeOpen = true
+                                    } else {
+                                        toast("当前足迹没有拍摄时间")
+                                    }
                                 }
                             )
                         } else {

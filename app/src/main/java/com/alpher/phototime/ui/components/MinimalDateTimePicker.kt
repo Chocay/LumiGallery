@@ -1381,3 +1381,344 @@ private fun TriangleIndicator(down: Boolean, tint: Color, modifier: Modifier = M
         drawPath(path = path, color = tint)
     }
 }
+
+/**
+ * 日期范围选择抽屉：用于地图足迹等场景筛选起止日期。
+ * 支持点击「开始日期 / 结束日期」标签切换当前编辑端、日历点选区间高亮、年月快速跳转及一键重置全部。
+ */
+@Composable
+fun MinimalDateRangeSheet(
+    visible: Boolean,
+    minDate: LocalDate,
+    maxDate: LocalDate,
+    initialStart: LocalDate,
+    initialEnd: LocalDate,
+    countPhotosInRange: (LocalDate, LocalDate) -> Int,
+    onDismiss: () -> Unit,
+    onConfirm: (LocalDate, LocalDate) -> Unit
+) {
+    if (!visible) return
+    val colors = AppColor.colors
+    val dateFmt = remember { DateTimeFormatter.ofPattern("yyyy年MM月dd日") }
+    var startDate by remember(initialStart, minDate, maxDate) {
+        mutableStateOf(initialStart.coerceIn(minDate, maxDate))
+    }
+    var endDate by remember(initialEnd, minDate, maxDate) {
+        mutableStateOf(initialEnd.coerceIn(minDate, maxDate))
+    }
+    var editingStart by remember { mutableStateOf(true) }
+    var showYearMonthGrid by remember { mutableStateOf(false) }
+    var displayedMonth by remember(initialStart) {
+        mutableStateOf(YearMonth.from(initialStart.coerceIn(minDate, maxDate)))
+    }
+
+    val rangeStart = minOf(startDate, endDate)
+    val rangeEnd = maxOf(startDate, endDate)
+    val matchedCount = remember(rangeStart, rangeEnd) {
+        countPhotosInRange(rangeStart, rangeEnd)
+    }
+    val isFullRange = rangeStart == minDate && rangeEnd == maxDate
+
+    AppBottomSheet(
+        onDismissRequest = onDismiss,
+        title = "时间范围"
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DateRangeBoundPill(
+                    label = "开始日期",
+                    dateText = rangeStart.format(dateFmt),
+                    active = editingStart,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        editingStart = true
+                        displayedMonth = YearMonth.from(rangeStart)
+                        showYearMonthGrid = false
+                    }
+                )
+                DateRangeBoundPill(
+                    label = "结束日期",
+                    dateText = rangeEnd.format(dateFmt),
+                    active = !editingStart,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        editingStart = false
+                        displayedMonth = YearMonth.from(rangeEnd)
+                        showYearMonthGrid = false
+                    }
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(292.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.surfaceCard)
+                    .border(0.5.dp, colors.line, RoundedCornerShape(12.dp))
+                    .padding(10.dp)
+            ) {
+                if (showYearMonthGrid) {
+                    YearMonthGridView(
+                        displayedMonth = displayedMonth,
+                        onDismissGrid = { showYearMonthGrid = false },
+                        onSelectYearMonth = { ym ->
+                            displayedMonth = ym
+                            showYearMonthGrid = false
+                        }
+                    )
+                } else {
+                    RangeCalendarMonthView(
+                        displayedMonth = displayedMonth,
+                        rangeStart = rangeStart,
+                        rangeEnd = rangeEnd,
+                        minDate = minDate,
+                        maxDate = maxDate,
+                        onToggleYearMonthGrid = { showYearMonthGrid = true },
+                        onChangeMonth = { delta -> displayedMonth = displayedMonth.plusMonths(delta.toLong()) },
+                        onSelectDate = { picked ->
+                            val clamped = picked.coerceIn(minDate, maxDate)
+                            if (editingStart) {
+                                startDate = clamped
+                                if (clamped.isAfter(endDate)) endDate = clamped
+                                editingStart = false
+                            } else {
+                                if (clamped.isBefore(startDate)) {
+                                    endDate = startDate
+                                    startDate = clamped
+                                } else {
+                                    endDate = clamped
+                                }
+                            }
+                            displayedMonth = YearMonth.from(clamped)
+                        }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (matchedCount > 0) "该范围内共 $matchedCount 张带位置照片"
+                    else "该范围内暂无带位置的照片",
+                    style = AppTnum.micro,
+                    color = if (matchedCount > 0) colors.text3 else colors.danger,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!isFullRange) {
+                    AppTextLink(
+                        text = "恢复全部",
+                        fontSize = AppText.Micro,
+                        lineHeight = AppText.MicroLine,
+                        onClick = {
+                            startDate = minDate
+                            endDate = maxDate
+                            editingStart = true
+                            displayedMonth = YearMonth.from(minDate)
+                            showYearMonthGrid = false
+                        }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AppButton(
+                    text = "取消",
+                    onClick = onDismiss,
+                    style = AppButtonStyle.Secondary,
+                    modifier = Modifier.weight(1f)
+                )
+                AppButton(
+                    text = "确定",
+                    onClick = { onConfirm(rangeStart, rangeEnd) },
+                    enabled = matchedCount > 0,
+                    style = AppButtonStyle.Primary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DateRangeBoundPill(
+    label: String,
+    dateText: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val colors = AppColor.colors
+    val shape = RoundedCornerShape(10.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(if (active) colors.primarySoftBg else colors.surfaceCard)
+            .border(
+                width = if (active) 1.dp else 0.5.dp,
+                color = if (active) colors.primary else colors.line,
+                shape = shape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = AppText.Micro,
+            lineHeight = AppText.MicroLine,
+            color = if (active) colors.primary else colors.text3
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = dateText,
+            style = AppTnum.secondary.copy(
+                fontWeight = FontWeight.Medium,
+                color = if (active) colors.primary else colors.text1
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun RangeCalendarMonthView(
+    displayedMonth: YearMonth,
+    rangeStart: LocalDate,
+    rangeEnd: LocalDate,
+    minDate: LocalDate,
+    maxDate: LocalDate,
+    onToggleYearMonthGrid: () -> Unit,
+    onChangeMonth: (Int) -> Unit,
+    onSelectDate: (LocalDate) -> Unit
+) {
+    val colors = AppColor.colors
+    val days = remember(displayedMonth) { calendarGridDays(displayedMonth) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(AppRadius.icon))
+                    .clickable(onClick = onToggleYearMonthGrid)
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${displayedMonth.year}年 ${displayedMonth.monthValue}月",
+                    style = AppTnum.primary.copy(
+                        fontWeight = FontWeight.Medium,
+                        color = colors.text1
+                    ),
+                    maxLines = 1
+                )
+                Spacer(Modifier.width(4.dp))
+                TriangleIndicator(down = true, tint = colors.text2, modifier = Modifier.size(10.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            SmallNavSquareButton(onClick = { onChangeMonth(-1) }, contentDesc = "上一月") {
+                ChevronArrow(left = true, tint = colors.text2, modifier = Modifier.size(13.dp))
+            }
+            Spacer(Modifier.width(6.dp))
+            SmallNavSquareButton(onClick = { onChangeMonth(1) }, contentDesc = "下一月") {
+                ChevronArrow(left = false, tint = colors.text2, modifier = Modifier.size(13.dp))
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(22.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("日", "一", "二", "三", "四", "五", "六").forEach { w ->
+                Text(
+                    text = w,
+                    fontSize = AppText.Micro,
+                    lineHeight = AppText.MicroLine,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.text3,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            for (row in 0 until 6) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    for (col in 0 until 7) {
+                        val day = days[row * 7 + col]
+                        val inMonth = day.year == displayedMonth.year && day.monthValue == displayedMonth.monthValue
+                        val inBounds = !day.isBefore(minDate) && !day.isAfter(maxDate)
+                        val isEndpoint = day == rangeStart || day == rangeEnd
+                        val inRange = !day.isBefore(rangeStart) && !day.isAfter(rangeEnd)
+                        val cellShape = RoundedCornerShape(9.dp)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .padding(horizontal = 1.dp)
+                                .clip(cellShape)
+                                .background(
+                                    when {
+                                        isEndpoint -> colors.primary
+                                        inRange -> colors.primarySoftBg
+                                        else -> Color.Transparent
+                                    }
+                                )
+                                .clickable(enabled = inBounds) { onSelectDate(day) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = day.dayOfMonth.toString(),
+                                style = AppTnum.secondary.copy(
+                                    fontWeight = if (isEndpoint) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = when {
+                                        isEndpoint -> Color.White
+                                        !inBounds -> colors.text4.copy(alpha = 0.5f)
+                                        inRange -> colors.primary
+                                        inMonth -> colors.text1
+                                        else -> colors.text4
+                                    }
+                                ),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

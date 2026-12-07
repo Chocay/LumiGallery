@@ -728,6 +728,17 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                             tint = appColors.text1
                                                         )
                                                     }
+                                                    AppTopBarIconButton(onClick = {
+                                                        val allVisible = if (hiddenAlbums.isEmpty()) photos.toList()
+                                                        else photos.filter { it.dirPath !in hiddenAlbums }
+                                                        if (indexing && allVisible.isEmpty()) {
+                                                            toast("正在加载照片，请稍候")
+                                                        } else {
+                                                            openTrail(allVisible, "全部照片")
+                                                        }
+                                                    }) {
+                                                        TrailMapOutlineIcon(tint = appColors.text1)
+                                                    }
                                                 }
                                                 AppTopBarIconButton(onClick = { go(AppRoute.SETTINGS) }) {
                                                     SettingsOutlineIcon(tint = appColors.text1)

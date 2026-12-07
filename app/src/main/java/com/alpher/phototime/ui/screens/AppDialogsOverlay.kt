@@ -204,6 +204,7 @@ import com.alpher.phototime.ui.components.SectionCard
 import com.alpher.phototime.ui.components.SelectionBadge
 import com.alpher.phototime.ui.components.SortDirectionIcon
 import com.alpher.phototime.ui.components.TOP_BAR_HEIGHT
+import com.alpher.phototime.ui.components.MinimalDateRangeSheet
 import com.alpher.phototime.ui.components.TimeEditorDialog
 import com.alpher.phototime.ui.components.TimePart
 import com.alpher.phototime.ui.components.buildFastScrollYearAnchors
@@ -864,6 +865,25 @@ internal fun AppScreenState.AppDialogsOverlay() {
                     style = AppButtonStyle.Secondary,
                     fillWidth = true
                 )
+            }
+        )
+    }
+
+    // ---- 地图足迹时间范围 ----
+    val tMin = trailMinDate
+    val tMax = trailMaxDate
+    if (trailTimeRangeOpen && tMin != null && tMax != null) {
+        MinimalDateRangeSheet(
+            visible = true,
+            minDate = tMin,
+            maxDate = tMax,
+            initialStart = trailRangeStart ?: tMin,
+            initialEnd = trailRangeEnd ?: tMax,
+            countPhotosInRange = { s, e -> countTrailPhotosInRange(s, e) },
+            onDismiss = { trailTimeRangeOpen = false },
+            onConfirm = { s, e ->
+                trailTimeRangeOpen = false
+                applyTrailDateRange(s, e)
             }
         )
     }

@@ -75,6 +75,14 @@ object TrailTrack {
                 return if (first == last) first.format(STAMP) else
                     first.format(STAMP) + " → " + last.format(STAMP)
             }
+
+        /** 日期范围：`2024年05月01日 ~ 2024年05月03日` */
+        val dateRangeText: String
+            get() {
+                val first = photos.firstOrNull { it.time != null }?.time?.toLocalDate() ?: return "没有拍摄时间"
+                val last = photos.lastOrNull { it.time != null }?.time?.toLocalDate() ?: first
+                return "${first.format(DATE_CN)} ~ ${last.format(DATE_CN)}"
+            }
     }
 
     /** 超过这个距离就当「不是一路走过去的」：3 公里已经超出一次步行的范围 */
@@ -87,6 +95,7 @@ object TrailTrack {
     const val STOP_CELL_METERS = 30.0
 
     private val STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    private val DATE_CN = DateTimeFormatter.ofPattern("yyyy年MM月dd日")
     private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
 
     /**

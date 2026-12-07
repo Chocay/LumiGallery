@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1037,6 +1038,7 @@ private fun TimeWheelView(
     var latestDtState by remember { mutableStateOf(dateTime) }
     latestDtState = dateTime
     val latestOnUpdate by rememberUpdatedState(onUpdateTime)
+    var externalSyncSeq by remember { mutableIntStateOf(0) }
     val presets = PRESETS_TIME
 
     Column(
@@ -1102,6 +1104,7 @@ private fun TimeWheelView(
                 WheelColumn(
                     count = 24,
                     value = dateTime.hour,
+                    externalSyncSeq = externalSyncSeq,
                     onValueChange = { h ->
                         val cur = latestDtState
                         if (h != cur.hour) {
@@ -1115,6 +1118,7 @@ private fun TimeWheelView(
                 WheelColumn(
                     count = 60,
                     value = dateTime.minute,
+                    externalSyncSeq = externalSyncSeq,
                     onValueChange = { m ->
                         val cur = latestDtState
                         if (m != cur.minute) {
@@ -1129,6 +1133,7 @@ private fun TimeWheelView(
                     WheelColumn(
                         count = 60,
                         value = dateTime.second,
+                        externalSyncSeq = externalSyncSeq,
                         onValueChange = { s ->
                             val cur = latestDtState
                             if (s != cur.second) {
@@ -1189,6 +1194,7 @@ private fun TimeWheelView(
                             shape = pillShape
                         )
                         .clickable {
+                            externalSyncSeq++
                             latestDtState = latestDtState
                                 .withHour(preset.hour)
                                 .withMinute(preset.minute)
@@ -1249,6 +1255,7 @@ internal fun nearestCircularWheelIndex(
 private fun WheelColumn(
     count: Int,
     value: Int,
+    externalSyncSeq: Int = 0,
     onValueChange: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1261,8 +1268,18 @@ private fun WheelColumn(
     val scope = rememberCoroutineScope()
     val latestValue by rememberUpdatedState(clamped)
     val latestOnChange by rememberUpdatedState(onValueChange)
+    val isDragged by listState.interactionSource.collectIsDraggedAsState()
     var isProgrammaticScroll by remember { mutableStateOf(false) }
     var lastReportedValue by remember { mutableIntStateOf(clamped) }
+    var handledExternalSeq by remember { mutableIntStateOf(externalSyncSeq) }
+    var lastAppliedSeq by remember { mutableIntStateOf(externalSyncSeq) }
+
+    // 快捷时间标签被点击时，立即同步屏蔽正在惯性滑行的滚轮回写，防止下一帧覆盖预设时间
+    if (externalSyncSeq != handledExternalSeq) {
+        handledExternalSeq = externalSyncSeq
+        lastReportedValue = clamped
+        isProgrammaticScroll = true
+    }
 
     val centeredRawIndex by remember {
         derivedStateOf {
@@ -1274,16 +1291,22 @@ private fun WheelColumn(
         }
     }
 
-    // 仅响应外部修改（文本编辑/快捷胶囊/快捷操作）：用户拨动回写的值与 lastReportedValue 一致，不再反向抢占滚动控制权
-    LaunchedEffect(clamped) {
-        if (clamped == lastReportedValue) return@LaunchedEffect
-        if (listState.isScrollInProgress) return@LaunchedEffect
+    // 响应外部修改（快捷标签/文本编辑/快捷操作）：即便滚轮仍在惯性滑行，也立即打断惯性并滚动到目标值
+    LaunchedEffect(clamped, externalSyncSeq) {
+        val forcedExternal = externalSyncSeq != lastAppliedSeq
+        lastAppliedSeq = externalSyncSeq
+        if (!forcedExternal && clamped == lastReportedValue) return@LaunchedEffect
+        if (!forcedExternal && isDragged) return@LaunchedEffect
         lastReportedValue = clamped
         val targetRaw = nearestCircularWheelIndex(centeredRawIndex, clamped, count, virtualCount)
-        if (centeredRawIndex == targetRaw) return@LaunchedEffect
+        if (!forcedExternal && centeredRawIndex == targetRaw && !listState.isScrollInProgress) return@LaunchedEffect
         isProgrammaticScroll = true
         try {
-            listState.animateScrollToItem(targetRaw)
+            if (centeredRawIndex == targetRaw) {
+                listState.scrollToItem(targetRaw)
+            } else {
+                listState.animateScrollToItem(targetRaw)
+            }
         } finally {
             isProgrammaticScroll = false
         }

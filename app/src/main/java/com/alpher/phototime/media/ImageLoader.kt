@@ -2,8 +2,11 @@ package com.alpher.phototime.media
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.media.MediaMetadataRetriever
 import android.util.LruCache
 import androidx.exifinterface.media.ExifInterface
@@ -94,7 +97,10 @@ object ImageLoader {
      * 1600 长边一张约 7.7MB，这一池大约能放五六张 —— 正好是"当前 + 前后各一张"，
      * 左右翻页时相邻那张已经在内存里。
      */
-    private val previewCacheKb: Int = poolKb(divisor = 12, minMb = 24, maxMb = 48)
+    private val previewCacheKb: Int = poolKb(divisor = 6, minMb = 48, maxMb = 96)
+
+    /** 详情页高清全图缓存（4096 档）：仅缓存当前/刚看过的 1~2 张原尺寸高清图 */
+    private val detailCacheKb: Int = poolKb(divisor = 10, minMb = 32, maxMb = 80)
 
     private fun poolKb(divisor: Int, minMb: Int, maxMb: Int): Int {
         val heapMb = Runtime.getRuntime().maxMemory() / 1024 / 1024
@@ -121,11 +127,15 @@ object ImageLoader {
     /** 详情页大图池 */
     private val previewCache = newCache(previewCacheKb)
 
-    /** 按目标尺寸选池子：小的给网格，中的给封面，大的给详情页 */
+    /** 详情页超高清全图池 */
+    private val detailCache = newCache(detailCacheKb)
+
+    /** 按目标尺寸选池子：小的给网格，中的给封面，大的给详情页预览 / 超高清 */
     private fun poolFor(targetPx: Int): LruCache<String, ImageBitmap> = when {
         targetPx <= THUMB_PX -> cache
         targetPx <= COVER_PX -> coverCache
-        else -> previewCache
+        targetPx <= PREVIEW_PX -> previewCache
+        else -> detailCache
     }
 
     /**
@@ -148,8 +158,14 @@ object ImageLoader {
      */
     const val COVER_PX = 640
 
-    /** 详情页预览的目标像素（长边） */
-    const val PREVIEW_PX = 1600
+    /** 详情页首屏预览的目标像素（长边）：匹配高分屏 1x 原生清晰度 */
+    const val PREVIEW_PX = 2560
+
+    /** 详情页当前页高清大图的目标像素（长边，覆盖 12MP 级别原图 1:1 像素） */
+    const val DETAIL_PX = 4096
+
+    /** 区域放大局部解码单边上限（超过 4096px 的高像素照片按可视区域原生解码） */
+    const val REGION_TILE_MAX_PX = 2048
 
     /**
      * 磁盘上可能出现的所有档位（从大到小）。
@@ -466,13 +482,18 @@ object ImageLoader {
             val shortest = minOf(w, h)
             if (w <= 0 || h <= 0) return@decodeBitmap
 
+            val effectiveTarget = if (!byShort && shortest > 1080 && longest > targetPx * 2) {
+                minOf(longest, DETAIL_PX)
+            } else {
+                targetPx
+            }
             var scale = when {
-                byShort -> targetPx.toFloat() / shortest
-                else -> targetPx.toFloat() / longest
+                byShort -> effectiveTarget.toFloat() / shortest
+                else -> effectiveTarget.toFloat() / longest
             }
             // 短边对齐时长边会跟着变长，给它一个上限（全景图专用）
-            if (byShort && longest * scale > targetPx * 2.5f) {
-                scale = targetPx * 2.5f / longest
+            if (byShort && longest * scale > effectiveTarget * 2.5f) {
+                scale = effectiveTarget * 2.5f / longest
             }
             if (scale >= 1f) return@decodeBitmap      // 原图本来就小，不放大
             decoder.setTargetSize(
@@ -584,6 +605,7 @@ object ImageLoader {
         cache.evictAll()
         coverCache.evictAll()
         previewCache.evictAll()
+        detailCache.evictAll()
         latestThumbPxByPath.clear()
         runCatching { diskDir?.listFiles()?.forEach { it.delete() } }
     }
@@ -643,10 +665,136 @@ object ImageLoader {
         if (paths.isEmpty()) return
         val targets = paths.toHashSet()
         for (p in targets) latestThumbPxByPath.remove(p)
-        for (pool in arrayOf(cache, coverCache, previewCache)) {
+        for (pool in arrayOf(cache, coverCache, previewCache, detailCache)) {
             for (key in pool.snapshot().keys) {
                 if (key.substringBeforeLast('@') in targets) pool.remove(key)
             }
+        }
+    }
+
+    data class ImageMeta(
+        val rawWidth: Int,
+        val rawHeight: Int,
+        val orientation: Int,
+        val uprightWidth: Int,
+        val uprightHeight: Int
+    )
+
+    data class RegionTile(
+        val l: Int,
+        val t: Int,
+        val r: Int,
+        val b: Int,
+        val bitmap: ImageBitmap
+    )
+
+    internal fun uprightSizeForOrientation(rawW: Int, rawH: Int, orientation: Int): Pair<Int, Int> =
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90,
+            ExifInterface.ORIENTATION_ROTATE_270,
+            ExifInterface.ORIENTATION_TRANSPOSE,
+            ExifInterface.ORIENTATION_TRANSVERSE -> rawH to rawW
+            else -> rawW to rawH
+        }
+
+    /** 将 EXIF 转正后坐标系中的矩形 `[l, t, r, b)` 逆变换回原始未旋转传感器坐标 `[rl, rt, rr, rb)` */
+    internal fun uprightRectToRawRect(
+        l: Int,
+        t: Int,
+        r: Int,
+        b: Int,
+        rawW: Int,
+        rawH: Int,
+        orientation: Int
+    ): IntArray {
+        val (upW, upH) = uprightSizeForOrientation(rawW, rawH, orientation)
+        val cl = l.coerceIn(0, upW)
+        val ct = t.coerceIn(0, upH)
+        val cr = r.coerceIn(cl, upW)
+        val cb = b.coerceIn(ct, upH)
+        return when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> intArrayOf(rawW - cr, ct, rawW - cl, cb)
+            ExifInterface.ORIENTATION_ROTATE_180 -> intArrayOf(rawW - cr, rawH - cb, rawW - cl, rawH - ct)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> intArrayOf(cl, rawH - cb, cr, rawH - ct)
+            ExifInterface.ORIENTATION_ROTATE_90 -> intArrayOf(ct, rawH - cr, cb, rawH - cl)
+            ExifInterface.ORIENTATION_ROTATE_270 -> intArrayOf(rawW - cb, cl, rawW - ct, cr)
+            ExifInterface.ORIENTATION_TRANSPOSE -> intArrayOf(ct, cl, cb, cr)
+            ExifInterface.ORIENTATION_TRANSVERSE -> intArrayOf(rawW - cb, rawH - cr, rawW - ct, rawH - cl)
+            else -> intArrayOf(cl, ct, cr, cb)
+        }
+    }
+
+    suspend fun probeUprightMeta(path: String): ImageMeta? = withContext(Dispatchers.IO) {
+        val f = File(path)
+        if (!f.exists() || !f.canRead()) return@withContext null
+        if (MediaExt.isVideo(f.extension.lowercase()) || MediaExt.isRaw(f.extension.lowercase())) {
+            return@withContext null
+        }
+        runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            val rawW = bounds.outWidth
+            val rawH = bounds.outHeight
+            if (rawW <= 0 || rawH <= 0) return@runCatching null
+            val ori = runCatching {
+                ExifInterface(path).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_UNDEFINED
+                )
+            }.getOrDefault(ExifInterface.ORIENTATION_UNDEFINED)
+            val (upW, upH) = uprightSizeForOrientation(rawW, rawH, ori)
+            ImageMeta(rawW, rawH, ori, upW, upH)
+        }.getOrNull()
+    }
+
+    suspend fun loadRegionTile(
+        path: String,
+        meta: ImageMeta,
+        l: Int,
+        t: Int,
+        r: Int,
+        b: Int,
+        maxTilePx: Int = REGION_TILE_MAX_PX
+    ): RegionTile? = withContext(Dispatchers.IO) {
+        val f = File(path)
+        if (!f.exists() || !f.canRead()) return@withContext null
+        val cl = l.coerceIn(0, meta.uprightWidth)
+        val ct = t.coerceIn(0, meta.uprightHeight)
+        val cr = r.coerceIn(cl, meta.uprightWidth)
+        val cb = b.coerceIn(ct, meta.uprightHeight)
+        if (cr - cl < 32 || cb - ct < 32) return@withContext null
+        val rawCoords = uprightRectToRawRect(cl, ct, cr, cb, meta.rawWidth, meta.rawHeight, meta.orientation)
+        val rl = rawCoords[0].coerceIn(0, meta.rawWidth)
+        val rt = rawCoords[1].coerceIn(0, meta.rawHeight)
+        val rr = rawCoords[2].coerceIn(rl, meta.rawWidth)
+        val rb = rawCoords[3].coerceIn(rt, meta.rawHeight)
+        if (rr - rl < 32 || rb - rt < 32) return@withContext null
+
+        decodeSlots.withPermit {
+            runCatching {
+                var sample = 1
+                val longest = maxOf(rr - rl, rb - rt)
+                while (longest / (sample * 2) >= maxTilePx) {
+                    sample *= 2
+                }
+                if (longest / sample > maxTilePx) sample *= 2
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample.coerceAtLeast(1)
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                val decoder = f.inputStream().use { ins ->
+                    @Suppress("DEPRECATION")
+                    BitmapRegionDecoder.newInstance(ins, false)
+                } ?: return@runCatching null
+                val rawTile = try {
+                    decoder.decodeRegion(Rect(rl, rt, rr, rb), opts)
+                } finally {
+                    decoder.recycle()
+                } ?: return@runCatching null
+                val uprightTile = applyExifOrientation(rawTile, meta.orientation)
+                if (uprightTile !== rawTile) rawTile.recycle()
+                RegionTile(cl, ct, cr, cb, uprightTile.asImageBitmap())
+            }.getOrNull()
         }
     }
 

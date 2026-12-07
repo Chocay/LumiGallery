@@ -243,4 +243,52 @@ class PhotoStageGeometryTest {
         // 慢松手 → 吸到最近档位
         assertEquals(max, resolveSheetSnapTarget(820f, velocityY = 0f, min, def, max), 0.01f)
     }
+
+    @Test
+    fun upright_rect_inverse_maps_all_exif_orientations_and_visible_region_tracks_zoom() {
+        val rawW = 800
+        val rawH = 600
+        // 枚举所有 8 种 EXIF Orientation，抽样原图上的一点并正向映射后再逆映射，必须精确落回原矩形内部
+        val px = 123
+        val py = 456
+        val orientations = intArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
+        for (ori in orientations) {
+            val (upW, upH) = com.alpher.phototime.media.ImageLoader.uprightSizeForOrientation(rawW, rawH, ori)
+            val (ux, uy) = when (ori) {
+                2 -> (rawW - 1 - px) to py
+                3 -> (rawW - 1 - px) to (rawH - 1 - py)
+                4 -> px to (rawH - 1 - py)
+                5 -> py to px
+                6 -> (rawH - 1 - py) to px
+                7 -> (rawH - 1 - py) to (rawW - 1 - px)
+                8 -> py to (rawW - 1 - px)
+                else -> px to py
+            }
+            val l = (ux - 20).coerceIn(0, upW)
+            val t = (uy - 15).coerceIn(0, upH)
+            val r = (ux + 21).coerceIn(l + 1, upW)
+            val b = (uy + 16).coerceIn(t + 1, upH)
+            val raw = com.alpher.phototime.media.ImageLoader.uprightRectToRawRect(l, t, r, b, rawW, rawH, ori)
+            assertTrue("ori=$ori rawLeft=${raw[0]} <= $px", px in raw[0] until raw[2])
+            assertTrue("ori=$ori rawTop=${raw[1]} <= $py", py in raw[1] until raw[3])
+        }
+
+        // 4 倍放大且居中时，可视原图区域应明显缩窄在中心附近而非整张图
+        val reg = computeVisibleUprightRegion(
+            box = IntSize(1000, 1000),
+            floorHeightPx = 1000,
+            bw = 2000,
+            bh = 1500,
+            total = 4f,
+            offset = Offset.Zero,
+            rotationDeg = 0f,
+            uprightW = 8000,
+            uprightH = 6000,
+            overscanRatio = 0f
+        )!!
+        assertEquals(3000, reg.l)
+        assertEquals(5000, reg.r)
+        assertEquals(2000, reg.t)
+        assertEquals(4000, reg.b)
+    }
 }

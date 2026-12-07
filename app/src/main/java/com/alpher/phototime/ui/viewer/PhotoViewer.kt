@@ -583,6 +583,7 @@ fun PhotoViewer(
                             path = pageItem.path,
                             motionRange = if (isCurrent) motionRange else null,
                             motionPlaying = isCurrent && motionPlaying,
+                            isCurrentPage = isCurrent,
                             onStopMotion = { motionPlaying = false },
                             initialRotation = pendingRotation[pageItem.path]
                                 ?: PhotoRotation.of(ctx, pageItem.path),

@@ -97,6 +97,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -212,12 +214,35 @@ internal fun PhotoPage(
      * 所以算倍率时把高度抬到中档时的灯箱高度，多出来的部分交给 `clipToBounds` 裁掉。
      */
     floorHeightPx: Int,
+    /** 是否当前正在展示的页：仅当前页后台升级超高清大图与按区域原生解码 */
+    isCurrentPage: Boolean = true,
     /** 手势结束后把角度交给上层暂存 —— 是否落盘由「保存方向」决定 */
     onRotationSettled: (Int) -> Unit,
     onZoomChanged: (Boolean) -> Unit,
     onToggleFullscreen: () -> Unit
 ) {
-    val bmp = rememberImage(path, ImageLoader.PREVIEW_PX)
+    val previewBmp = rememberImage(path, ImageLoader.PREVIEW_PX)
+    val ver = ImageLoader.versionOf(path)
+    var imageMeta by remember(path, ver) { mutableStateOf<ImageLoader.ImageMeta?>(null) }
+    var detailBmp by remember(path, ver) { mutableStateOf<ImageBitmap?>(null) }
+    var regionTile by remember(path, ver) { mutableStateOf<ImageLoader.RegionTile?>(null) }
+
+    LaunchedEffect(path, ver, isCurrentPage, previewBmp) {
+        if (!isCurrentPage) {
+            detailBmp = null
+            regionTile = null
+            return@LaunchedEffect
+        }
+        val meta = imageMeta ?: ImageLoader.probeUprightMeta(path)?.also { imageMeta = it }
+        val base = previewBmp ?: return@LaunchedEffect
+        val needDetail = meta == null ||
+            maxOf(meta.uprightWidth, meta.uprightHeight) > maxOf(base.width, base.height)
+        if (needDetail && detailBmp == null) {
+            detailBmp = ImageLoader.load(path, ImageLoader.DETAIL_PX)
+        }
+    }
+
+    val bmp = detailBmp ?: previewBmp
     val bw = bmp?.width ?: 0
     val bh = bmp?.height ?: 0
     var box by remember { mutableStateOf(IntSize.Zero) }
@@ -349,6 +374,51 @@ internal fun PhotoPage(
         }
     }
 
+    LaunchedEffect(
+        path,
+        ver,
+        isCurrentPage,
+        imageMeta,
+        box,
+        bw,
+        bh,
+        floorHeightPx,
+        total,
+        zoomLevel,
+        offset,
+        rotation,
+        settleAngle,
+        gesturing,
+        animating
+    ) {
+        val meta = imageMeta
+        if (!isCurrentPage || meta == null || maxOf(meta.uprightWidth, meta.uprightHeight) <= ImageLoader.DETAIL_PX) {
+            regionTile = null
+            return@LaunchedEffect
+        }
+        if (zoomLevel <= 1.25f) {
+            regionTile = null
+            return@LaunchedEffect
+        }
+        if (gesturing || animating || kotlin.math.abs(rotation - settleAngle) > 0.1f) {
+            return@LaunchedEffect
+        }
+        val spec = computeVisibleUprightRegion(
+            box = box,
+            floorHeightPx = floorHeightPx,
+            bw = bw,
+            bh = bh,
+            total = total,
+            offset = offset,
+            rotationDeg = rotation,
+            uprightW = meta.uprightWidth,
+            uprightH = meta.uprightHeight
+        ) ?: return@LaunchedEffect
+        delay(80L)
+        val tile = ImageLoader.loadRegionTile(path, meta, spec.l, spec.t, spec.r, spec.b)
+        if (tile != null) regionTile = tile
+    }
+
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (bmp == null) {
             CircularProgressIndicator(
@@ -357,11 +427,7 @@ internal fun PhotoPage(
                 modifier = Modifier.size(22.dp)
             )
         } else {
-            Image(
-                bitmap = bmp,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                alignment = Alignment.Center,
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .onSizeChanged { box = it }
@@ -552,9 +618,116 @@ internal fun PhotoPage(
                     }
                     // 只负责旋转
                     .graphicsLayer { rotationZ = rotation }
-            )
+            ) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.Center,
+                    filterQuality = FilterQuality.High,
+                    modifier = Modifier.fillMaxSize()
+                )
+                val activeTile = regionTile
+                val activeMeta = imageMeta
+                if (activeTile != null && activeMeta != null && bw > 0 && bh > 0) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        val cNode = containRotated(bw, bh, 0f, w.toInt(), h.toInt())
+                        val dispW = bw * cNode
+                        val dispH = bh * cNode
+                        val imgLeft = (w - dispW) / 2f
+                        val imgTop = (h - dispH) / 2f
+                        val uw = activeMeta.uprightWidth.toFloat().coerceAtLeast(1f)
+                        val uh = activeMeta.uprightHeight.toFloat().coerceAtLeast(1f)
+                        val dstLeft = imgLeft + (activeTile.l / uw) * dispW
+                        val dstTop = imgTop + (activeTile.t / uh) * dispH
+                        val dstW = ((activeTile.r - activeTile.l) / uw) * dispW
+                        val dstH = ((activeTile.b - activeTile.t) / uh) * dispH
+                        drawImage(
+                            image = activeTile.bitmap,
+                            dstOffset = IntOffset(
+                                kotlin.math.round(dstLeft).toInt(),
+                                kotlin.math.round(dstTop).toInt()
+                            ),
+                            dstSize = IntSize(
+                                kotlin.math.round(dstW).toInt().coerceAtLeast(1),
+                                kotlin.math.round(dstH).toInt().coerceAtLeast(1)
+                            ),
+                            filterQuality = FilterQuality.High
+                        )
+                    }
+                }
+            }
         }
     }
+}
+
+internal data class UprightRegionRect(val l: Int, val t: Int, val r: Int, val b: Int)
+
+internal fun computeVisibleUprightRegion(
+    box: IntSize,
+    floorHeightPx: Int,
+    bw: Int,
+    bh: Int,
+    total: Float,
+    offset: Offset,
+    rotationDeg: Float,
+    uprightW: Int,
+    uprightH: Int,
+    overscanRatio: Float = 0.15f
+): UprightRegionRect? {
+    val w = box.width
+    val h = box.height
+    if (w <= 0 || h <= 0 || bw <= 0 || bh <= 0 || uprightW <= 0 || uprightH <= 0) return null
+    val effH = maxOf(h, floorHeightPx)
+    val cNode = containRotated(bw, bh, 0f, w, h)
+    val cEff = containRotated(bw, bh, 0f, w, effH)
+    if (cNode <= 0f || cEff <= 0f) return null
+    val fillNow = containRotated(bw, bh, rotationDeg, w, effH) / cEff
+    val s = maxOf(total, fillNow) * FILL_OVERDRAW * (cEff / cNode)
+    if (s <= 0f) return null
+    val dispW = bw * cNode
+    val dispH = bh * cNode
+    if (dispW <= 0f || dispH <= 0f) return null
+    val tx = offset.x
+    val ty = offset.y + (floorHeightPx - h).coerceAtLeast(0) / 2f
+    val rad = Math.toRadians((((rotationDeg % 360f) + 360f) % 360f).toDouble())
+    val cos = kotlin.math.cos(rad).toFloat()
+    val sin = kotlin.math.sin(rad).toFloat()
+
+    var minIx = Float.POSITIVE_INFINITY
+    var maxIx = Float.NEGATIVE_INFINITY
+    var minIy = Float.POSITIVE_INFINITY
+    var maxIy = Float.NEGATIVE_INFINITY
+    val corners = arrayOf(
+        0f to 0f,
+        w.toFloat() to 0f,
+        0f to h.toFloat(),
+        w.toFloat() to h.toFloat()
+    )
+    for ((sx, sy) in corners) {
+        val px = (sx - w / 2f - tx) / s
+        val py = (sy - h / 2f - ty) / s
+        val lx = px * cos + py * sin
+        val ly = -px * sin + py * cos
+        val ix = (lx / dispW + 0.5f) * uprightW
+        val iy = (ly / dispH + 0.5f) * uprightH
+        if (ix < minIx) minIx = ix
+        if (ix > maxIx) maxIx = ix
+        if (iy < minIy) minIy = iy
+        if (iy > maxIy) maxIy = iy
+    }
+    val spanX = (maxIx - minIx).coerceAtLeast(1f)
+    val spanY = (maxIy - minIy).coerceAtLeast(1f)
+    val padX = spanX * overscanRatio
+    val padY = spanY * overscanRatio
+    val l = kotlin.math.floor((minIx - padX).toDouble()).toInt().coerceIn(0, uprightW)
+    val t = kotlin.math.floor((minIy - padY).toDouble()).toInt().coerceIn(0, uprightH)
+    val r = kotlin.math.ceil((maxIx + padX).toDouble()).toInt().coerceIn(l, uprightW)
+    val b = kotlin.math.ceil((maxIy + padY).toDouble()).toInt().coerceIn(t, uprightH)
+    if (r - l < 32 || b - t < 32) return null
+    return UprightRegionRect(l, t, r, b)
 }
 
 // ---------------------------------------------------------------------------
@@ -794,6 +967,7 @@ internal fun MotionPhotoStage(
     onStopMotion: () -> Unit,
     initialRotation: Int,
     floorHeightPx: Int,
+    isCurrentPage: Boolean = true,
     onRotationSettled: (Int) -> Unit,
     onZoomChanged: (Boolean) -> Unit,
     onToggleFullscreen: () -> Unit
@@ -803,6 +977,7 @@ internal fun MotionPhotoStage(
             path = path,
             initialRotation = initialRotation,
             floorHeightPx = floorHeightPx,
+            isCurrentPage = isCurrentPage,
             onRotationSettled = onRotationSettled,
             onZoomChanged = onZoomChanged,
             onToggleFullscreen = onToggleFullscreen

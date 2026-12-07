@@ -231,22 +231,31 @@ internal fun PhotoPage(
     onZoomChanged: (Boolean) -> Unit,
     onToggleFullscreen: () -> Unit
 ) {
-    val previewBmp = rememberImage(path, ImageLoader.PREVIEW_PX)
     val ver = ImageLoader.versionOf(path)
+    var fastBmp by remember(path, ver) { mutableStateOf(ImageLoader.peekAnyViewerBitmap(path)) }
+    val previewBmp = rememberImage(path, ImageLoader.PREVIEW_PX)
     var imageMeta by remember(path, ver) { mutableStateOf<ImageLoader.ImageMeta?>(null) }
     var detailBmp by remember(path, ver) {
         mutableStateOf(if (isCurrentPage) ImageLoader.peek(path, ImageLoader.DETAIL_PX) else null)
     }
     var regionTile by remember(path, ver) { mutableStateOf<ImageLoader.RegionTile?>(null) }
 
-    LaunchedEffect(path, ver, isCurrentPage, previewBmp) {
+    LaunchedEffect(path, ver, fastBmp, previewBmp) {
+        if (fastBmp == null && previewBmp == null) {
+            ImageLoader.load(path, ImageLoader.FAST_PREVIEW_PX)?.let { loaded ->
+                fastBmp = loaded
+            }
+        }
+    }
+
+    LaunchedEffect(path, ver, isCurrentPage, fastBmp, previewBmp) {
         if (!isCurrentPage) {
             detailBmp = null
             regionTile = null
             return@LaunchedEffect
         }
         val meta = imageMeta ?: ImageLoader.probeUprightMeta(path)?.also { imageMeta = it }
-        val base = previewBmp ?: return@LaunchedEffect
+        val base = previewBmp ?: fastBmp ?: return@LaunchedEffect
         val needDetail = meta == null ||
             maxOf(meta.uprightWidth, meta.uprightHeight) > maxOf(base.width, base.height)
         if (needDetail && detailBmp == null) {
@@ -254,8 +263,18 @@ internal fun PhotoPage(
         }
     }
 
-    // 底层始终用 previewBmp 稳住几何尺寸与首帧显示，detailBmp 就绪后直接叠绘其上，避免切换位图瞬间闪烁
-    val bmp = previewBmp ?: detailBmp
+    // 底层优先用已就绪的快速/预览图稳住几何尺寸与首帧零圈圈秒开；2560/4096 就绪后依次叠绘其上，零闪烁升级清晰度
+    val bmp = fastBmp ?: previewBmp ?: detailBmp
+    var showLoadingSpinner by remember(path, ver) { mutableStateOf(false) }
+    LaunchedEffect(path, ver, bmp) {
+        if (bmp != null) {
+            showLoadingSpinner = false
+        } else {
+            showLoadingSpinner = false
+            delay(150L)
+            showLoadingSpinner = true
+        }
+    }
     val bw = bmp?.width ?: 0
     val bh = bmp?.height ?: 0
     var box by remember { mutableStateOf(IntSize.Zero) }
@@ -445,11 +464,13 @@ internal fun PhotoPage(
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (bmp == null) {
-            CircularProgressIndicator(
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(22.dp)
-            )
+            if (showLoadingSpinner) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         } else {
             Box(
                 modifier = Modifier
@@ -699,8 +720,18 @@ internal fun PhotoPage(
                     filterQuality = FilterQuality.High,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (previewBmp != null && previewBmp !== bmp) {
+                    Image(
+                        bitmap = previewBmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.Center,
+                        filterQuality = FilterQuality.High,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 val hdBmp = detailBmp
-                if (hdBmp != null && hdBmp !== bmp) {
+                if (hdBmp != null && hdBmp !== bmp && hdBmp !== previewBmp) {
                     Image(
                         bitmap = hdBmp,
                         contentDescription = null,

@@ -713,6 +713,17 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                 }
                                                             }
                                                         )
+
+                                                        AppDropdownDivider()
+
+                                                        AppDropdownMenuItem(
+                                                            text = "通知系统相册刷新",
+                                                            enabled = !applying && !renaming && !gpsWorking && !transferring && !deleting && !notifyingMedia,
+                                                            onClick = {
+                                                                albumMoreMenuOpen = false
+                                                                notifySystemAlbumRefresh()
+                                                            }
+                                                        )
                                                     }
                                                 }
                                             } else {
@@ -963,6 +974,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                 gridActions.onOpen = { item ->
                                                                     val idx = ordered.indexOfFirst { it.path == item.path }
                                                                     if (idx >= 0) {
+                                                                        if (!item.isVideo) {
+                                                                            // 点击即抢先触发 1440px/2560px 解码，抵消进详情页动画帧时间
+                                                                            scope.launch(Dispatchers.IO) {
+                                                                                ImageLoader.prefetchViewerEntry(item.path)
+                                                                            }
+                                                                        }
                                                                         // 浏览集合在这一刻**定死**：拍下当前这一批的路径。
                                                                         // 之前传 null 表示"跟着 ordered 实时走"，可是相册还在流式加载时
                                                                         // ordered 会不断变长、顺序也会重排 —— 于是详情页里的"当前张"

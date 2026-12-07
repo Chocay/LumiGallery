@@ -483,6 +483,7 @@ internal class AppScreenState(
     // 模板放在这里而不是对话框里：关掉再打开还是上次那个写法
     var renameTemplate by mutableStateOf(RenameTemplate.DEFAULT)
     var renaming by mutableStateOf(false)
+    var notifyingMedia by mutableStateOf(false)
 
     // ---- 位置补全 ----
     // 参数留在外层：调过一次速度阈值，下次打开还是那一档

@@ -1036,6 +1036,38 @@ internal fun AppScreenState.runLoadAllForGps() {
     }
 }
 
+/**
+ * 通知系统相册刷新当前相册：重扫目录内全部媒体文件与已失效的旧路径记录，并在完成后同步刷新列表。
+ */
+internal fun AppScreenState.notifySystemAlbumRefresh() {
+    val album = currentAlbum ?: return
+    if (notifyingMedia || applying || renaming || transferring || deleting) return
+    val targetDir = if (album.isAll) null else album.path
+    val snapshotItems = photos.filter { album.isAll || it.dirPath == album.path }
+    notifyingMedia = true
+    progressDone = 0
+    progressTotal = snapshotItems.size
+    scope.launch {
+        val report = withContext(Dispatchers.IO) {
+            MediaRefresh.notifyAlbumMediaStore(ctx, targetDir, snapshotItems) { done, total ->
+                mainHandler.post {
+                    progressTotal = total
+                    progressDone = done
+                }
+            }
+        }
+        notifyingMedia = false
+        refreshAlbum()
+        val msg = when {
+            report.scannedFiles == 0 && report.cleanedStale == 0 -> "当前相册没有需要刷新的媒体"
+            report.cleanedStale > 0 ->
+                "已通知系统相册刷新（扫描 ${report.scannedFiles} 项，清理 ${report.cleanedStale} 条失效记录）"
+            else -> "已通知系统相册刷新（扫描 ${report.scannedFiles} 项）"
+        }
+        toast(msg)
+    }
+}
+
 // ---------------------------------------------------------------- 写入
 
 /**

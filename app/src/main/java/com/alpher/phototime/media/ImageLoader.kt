@@ -91,11 +91,13 @@ object ImageLoader {
      */
     private val coverCacheKb: Int = poolKb(divisor = 20, minMb = 16, maxMb = 32)
 
+    /** 详情页首屏快速预览内存池（1440 档）：秒开进详情页与快速翻页兜底 */
+    private val fastPreviewCacheKb: Int = poolKb(divisor = 12, minMb = 16, maxMb = 40)
+
     /**
-     * **详情页大图**的内存额度：堆的 1/12，24–48MB。
+     * **详情页大图**的内存额度：堆的 1/6，48–96MB。
      *
-     * 1600 长边一张约 7.7MB，这一池大约能放五六张 —— 正好是"当前 + 前后各一张"，
-     * 左右翻页时相邻那张已经在内存里。
+     * 2560 长边一张约 19MB，这一池大约能放三四张 —— "当前 + 相邻页"。
      */
     private val previewCacheKb: Int = poolKb(divisor = 6, minMb = 48, maxMb = 96)
 
@@ -124,16 +126,20 @@ object ImageLoader {
     /** 相册封面池 */
     private val coverCache = newCache(coverCacheKb)
 
+    /** 详情页首屏快速预览池 */
+    private val fastPreviewCache = newCache(fastPreviewCacheKb)
+
     /** 详情页大图池 */
     private val previewCache = newCache(previewCacheKb)
 
     /** 详情页超高清全图池 */
     private val detailCache = newCache(detailCacheKb)
 
-    /** 按目标尺寸选池子：小的给网格，中的给封面，大的给详情页预览 / 超高清 */
+    /** 按目标尺寸选池子：小的给网格，中的给封面，大的给详情页快速预览 / 高清预览 / 超高清 */
     private fun poolFor(targetPx: Int): LruCache<String, ImageBitmap> = when {
         targetPx <= THUMB_PX -> cache
         targetPx <= COVER_PX -> coverCache
+        targetPx <= FAST_PREVIEW_PX -> fastPreviewCache
         targetPx <= PREVIEW_PX -> previewCache
         else -> detailCache
     }
@@ -158,7 +164,10 @@ object ImageLoader {
      */
     const val COVER_PX = 640
 
-    /** 详情页首屏预览的目标像素（长边）：匹配高分屏 1x 原生清晰度 */
+    /** 详情页首屏秒开预览的目标像素（长边）：兼顾全画幅清晰度与 20~40ms 极速解码 */
+    const val FAST_PREVIEW_PX = 1440
+
+    /** 详情页高分屏预览的目标像素（长边）：匹配高分屏 1x 原生清晰度 */
     const val PREVIEW_PX = 2560
 
     /** 详情页当前页高清大图的目标像素（长边，覆盖 12MP 级别原图 1:1 像素） */
@@ -249,6 +258,22 @@ object ImageLoader {
                     }
                 }
             }
+        }
+    }
+
+    /** 同步取内存里可用的最高清详情页未裁剪图（4096 → 2560 → 1440），保证首帧命中零等待且比例不跳变 */
+    fun peekAnyViewerBitmap(path: String): ImageBitmap? =
+        detailCache.get(keyOf(path, DETAIL_PX))
+            ?: previewCache.get(keyOf(path, PREVIEW_PX))
+            ?: fastPreviewCache.get(keyOf(path, FAST_PREVIEW_PX))
+
+    /** 从列表点击进详情页时立刻抢先解码首屏预览与高清预览，抵消页面切换动画耗时 */
+    suspend fun prefetchViewerEntry(path: String) {
+        if (peekAnyViewerBitmap(path) == null) {
+            runCatching { load(path, FAST_PREVIEW_PX) }
+        }
+        if (previewCache.get(keyOf(path, PREVIEW_PX)) == null) {
+            runCatching { load(path, PREVIEW_PX) }
         }
     }
 
@@ -467,6 +492,21 @@ object ImageLoader {
         return if (byShort) squareCenter(bmp) else bmp
     }
 
+    internal fun computeDecodeScale(w: Int, h: Int, targetPx: Int, byShort: Boolean): Float {
+        if (w <= 0 || h <= 0) return 1f
+        val longest = maxOf(w, h)
+        val shortest = minOf(w, h)
+        var scale = when {
+            byShort -> targetPx.toFloat() / shortest
+            else -> targetPx.toFloat() / longest
+        }
+        // 短边对齐时长边会跟着变长，给它一个上限（全景图专用）
+        if (byShort && longest * scale > targetPx * 2.5f) {
+            scale = targetPx * 2.5f / longest
+        }
+        return scale.coerceAtMost(1f)
+    }
+
     private fun decodeFromImageDecoderSource(
         source: ImageDecoder.Source,
         targetPx: Int,
@@ -478,23 +518,9 @@ object ImageLoader {
             decoder.isMutableRequired = false
             val w = info.size.width
             val h = info.size.height
-            val longest = maxOf(w, h)
-            val shortest = minOf(w, h)
             if (w <= 0 || h <= 0) return@decodeBitmap
 
-            val effectiveTarget = if (!byShort && shortest > 1080 && longest > targetPx * 2) {
-                minOf(longest, DETAIL_PX)
-            } else {
-                targetPx
-            }
-            var scale = when {
-                byShort -> effectiveTarget.toFloat() / shortest
-                else -> effectiveTarget.toFloat() / longest
-            }
-            // 短边对齐时长边会跟着变长，给它一个上限（全景图专用）
-            if (byShort && longest * scale > effectiveTarget * 2.5f) {
-                scale = effectiveTarget * 2.5f / longest
-            }
+            val scale = computeDecodeScale(w, h, targetPx, byShort)
             if (scale >= 1f) return@decodeBitmap      // 原图本来就小，不放大
             decoder.setTargetSize(
                 (w * scale).toInt().coerceAtLeast(1),
@@ -604,6 +630,7 @@ object ImageLoader {
     fun clear() {
         cache.evictAll()
         coverCache.evictAll()
+        fastPreviewCache.evictAll()
         previewCache.evictAll()
         detailCache.evictAll()
         latestThumbPxByPath.clear()
@@ -665,7 +692,7 @@ object ImageLoader {
         if (paths.isEmpty()) return
         val targets = paths.toHashSet()
         for (p in targets) latestThumbPxByPath.remove(p)
-        for (pool in arrayOf(cache, coverCache, previewCache, detailCache)) {
+        for (pool in arrayOf(cache, coverCache, fastPreviewCache, previewCache, detailCache)) {
             for (key in pool.snapshot().keys) {
                 if (key.substringBeforeLast('@') in targets) pool.remove(key)
             }

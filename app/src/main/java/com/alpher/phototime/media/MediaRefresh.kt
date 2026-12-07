@@ -7,8 +7,10 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.provider.MediaStore
 import android.util.Log
+import com.alpher.phototime.file.MediaExt
 import com.alpher.phototime.model.Geo
 import com.alpher.phototime.model.GeoPoint
+import com.alpher.phototime.model.PhotoItem
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -305,6 +307,138 @@ object MediaRefresh {
                 MediaScannerConnection.scanFile(appCtx, chunk.toTypedArray(), null, null)
             }.onFailure { Log.w(TAG, "batch stale path cleanup failed", it) }
         }
+    }
+
+    /** 相册通知系统媒体库刷新计划 */
+    data class AlbumRefreshPlan(
+        val existingPaths: List<String>,
+        val stalePaths: List<String>
+    ) {
+        val totalCount: Int get() = existingPaths.size + stalePaths.size
+    }
+
+    /** 相册媒体通知结果汇总 */
+    data class AlbumSyncReport(
+        val scannedFiles: Int,
+        val cleanedStale: Int
+    )
+
+    /**
+     * 汇总一个相册内需要通知系统媒体库重新扫描的条目（纯函数，可直接单测）：
+     * - [existingPaths]：目录现存媒体文件与当前已加载条目的去重并集；
+     * - [stalePaths]：媒体库里仍登记在该目录下、但磁盘已不存在的残留旧路径。
+     */
+    internal fun collectAlbumRefreshTargets(
+        diskMediaFiles: List<File>,
+        items: List<PhotoItem>,
+        mediaStorePaths: List<String>,
+        albumDirPath: String?,
+        fileExists: (String) -> Boolean = { File(it).exists() }
+    ): AlbumRefreshPlan {
+        val existing = LinkedHashSet<String>(diskMediaFiles.size + items.size)
+        for (f in diskMediaFiles) {
+            if (fileExists(f.absolutePath)) existing.add(f.absolutePath)
+        }
+        for (item in items) {
+            if (fileExists(item.path)) existing.add(item.path)
+        }
+
+        val stale = LinkedHashSet<String>()
+        val targetDirs = if (albumDirPath != null) setOf(albumDirPath)
+        else items.mapNotNullTo(HashSet()) { it.dirPath.takeIf(String::isNotBlank) }
+        for (msPath in mediaStorePaths) {
+            if (msPath.isBlank()) continue
+            val parent = File(msPath).parent.orEmpty()
+            if (targetDirs.isNotEmpty() && parent !in targetDirs) continue
+            if (!fileExists(msPath)) stale.add(msPath)
+        }
+        return AlbumRefreshPlan(
+            existingPaths = existing.toList(),
+            stalePaths = stale.toList()
+        )
+    }
+
+    /**
+     * 通知系统媒体库重新扫描当前相册：
+     * 1. 重扫相册内全部现存图片/视频，把改名、修改时间、旋转、位置等变更同步到系统相册；
+     * 2. 扫描已失效的媒体库幽灵路径触发对账清理（不调用 delete）；
+     * 3. 主动发出 Images / Video 集合变更通知，推动系统相册刷新界面与缩略图缓存。
+     */
+    fun notifyAlbumMediaStore(
+        ctx: Context,
+        albumDirPath: String?,
+        items: List<PhotoItem>,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): AlbumSyncReport {
+        val appCtx = ctx.applicationContext ?: ctx
+        val diskFiles = if (albumDirPath != null) {
+            runCatching {
+                File(albumDirPath).listFiles()?.filter { f ->
+                    f.isFile && MediaExt.isMedia(f.extension.lowercase())
+                }.orEmpty()
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val msPaths = queryAlbumMediaStorePaths(appCtx, albumDirPath)
+        val plan = collectAlbumRefreshTargets(
+            diskMediaFiles = diskFiles,
+            items = items,
+            mediaStorePaths = msPaths,
+            albumDirPath = albumDirPath
+        )
+
+        val allTargets = plan.existingPaths + plan.stalePaths
+        val total = allTargets.size
+        onProgress(0, total)
+        var done = 0
+        allTargets.chunked(50).forEach { chunk ->
+            val latch = CountDownLatch(chunk.size)
+            val queued = runCatching {
+                MediaScannerConnection.scanFile(appCtx, chunk.toTypedArray(), null) { _, _ ->
+                    latch.countDown()
+                }
+                true
+            }.onFailure {
+                Log.w(TAG, "notifyAlbumMediaStore scanFile chunk failed", it)
+            }.getOrDefault(false)
+            if (queued) {
+                val waitMs = (chunk.size * 120L).coerceIn(SCAN_WAIT_MS, 12_000L)
+                runCatching { latch.await(waitMs, TimeUnit.MILLISECONDS) }
+            }
+            done += chunk.size
+            onProgress(done.coerceAtMost(total), total)
+        }
+
+        // 双表显式补发一次变更通知，催促第三方/系统相册刷新目录缓存
+        runCatching { appCtx.contentResolver.notifyChange(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, null) }
+        runCatching { appCtx.contentResolver.notifyChange(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, null) }
+
+        return AlbumSyncReport(
+            scannedFiles = plan.existingPaths.size,
+            cleanedStale = plan.stalePaths.size
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryAlbumMediaStorePaths(ctx: Context, albumDirPath: String?): List<String> {
+        if (albumDirPath.isNullOrBlank()) return emptyList()
+        val prefix = albumDirPath.trimEnd(File.separatorChar) + File.separator
+        val out = ArrayList<String>()
+        val proj = arrayOf(MediaStore.MediaColumns.DATA)
+        val sel = "${MediaStore.MediaColumns.DATA} LIKE ?"
+        val args = arrayOf("$prefix%")
+        for (col in arrayOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) {
+            runCatching {
+                ctx.contentResolver.query(col, proj, sel, args, null)?.use { c ->
+                    while (c.moveToNext()) {
+                        val p = c.getString(0) ?: continue
+                        if (File(p).parent == albumDirPath) out.add(p)
+                    }
+                }
+            }.onFailure { Log.w(TAG, "queryAlbumMediaStorePaths failed for $albumDirPath", it) }
+        }
+        return out
     }
 
     @Suppress("DEPRECATION")

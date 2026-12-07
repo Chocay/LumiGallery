@@ -994,6 +994,8 @@ internal fun AppScreenState.AppDialogsOverlay() {
 
     if (renaming) ProgressDialog("正在重命名", progressDone, progressTotal)
 
+    if (notifyingMedia) ProgressDialog("正在通知系统相册刷新", progressDone, progressTotal)
+
     if (applying && progressTotal > 0) ProgressDialog("正在写入", progressDone, progressTotal)
 
     if (simAnalyzing && simTotal > 0) {

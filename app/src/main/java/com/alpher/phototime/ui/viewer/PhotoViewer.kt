@@ -594,10 +594,15 @@ fun PhotoViewer(
             (fullPx - refStagePadTopPx - refStagePadBotPx).toInt().coerceAtLeast(1)
         } else 0
 
-        // 预取当前页前后各 2 张的 2560px 预览图，确保首次左右滑动切换时已在内存命中，彻底消除首次切换闪屏
+        // 预取当前页前后相邻照片：先确保极速首屏图，再预解 2560px 高清预览，兼顾秒开与零闪屏滑动
         LaunchedEffect(pagerState.currentPage, items) {
             if (items.isEmpty()) return@LaunchedEffect
             val cur = pagerState.currentPage
+            val near = ((cur - 1).coerceAtLeast(0)..(cur + 1).coerceAtMost(items.lastIndex))
+                .mapNotNull { idx -> items[idx].takeUnless { it.isVideo }?.path }
+            if (near.isNotEmpty()) {
+                ImageLoader.prefetch(near, ImageLoader.FAST_PREVIEW_PX)
+            }
             val targets = ((cur - 2).coerceAtLeast(0)..(cur + 2).coerceAtMost(items.lastIndex))
                 .mapNotNull { idx -> items[idx].takeUnless { it.isVideo }?.path }
             if (targets.isNotEmpty()) {

@@ -187,14 +187,14 @@ internal class MapStageState(
     var lastRenderedClusterCell: DoubleArray = DoubleArray(1) { 30.0 }
     var refClusters: List<RefCluster> by mutableStateOf(emptyList())
     var contextRefClusters: List<RefCluster> by mutableStateOf(emptyList())
-    var nearbyRefs: List<GpsEvidence.RefPoint> = emptyList()
+    var nearbyRefs: List<GpsEvidence.RefPoint> by mutableStateOf(emptyList())
     var pinNearbyClusters: List<RefCluster> by mutableStateOf(emptyList())
     var pinDragCbLatest: ((GeoPoint) -> Unit)? = null
     var pinScreenPtLatest: PointF? = null
     var sat: Boolean = false
     var isDarkMap: Boolean = false
     var pickPoint: GeoPoint? = null
-    var evidenceGeoKey: Any? = null
+    var evidenceGeoKey: Any? by mutableStateOf(null)
     var markerPx: Int = 0
     var contextMarkerPx: Int = 0
     var stopMarkerPx: Int = 0

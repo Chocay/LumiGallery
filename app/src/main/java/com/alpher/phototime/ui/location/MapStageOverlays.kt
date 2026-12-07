@@ -376,7 +376,7 @@ internal fun MapStageState.MapStageBottomBar() {
     val nearbyMaxTotal = this.nearbyMaxTotal
     val onNearbyMaxChange = this.onNearbyMaxChange
     val onExportGpx = this.onExportGpx
-    val pickPoint = this.pickPoint
+    val pickPoint = this.picked
         // 底部控制栏：与顶栏/抽屉保持一致的 Chrome 底色（#F4F5F7 / #0F1115）+ 0.5dp 顶部分割线
         if (!trail.none()) {
             Surface(

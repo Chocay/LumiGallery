@@ -214,6 +214,10 @@ internal fun PhotoPage(
      * 所以算倍率时把高度抬到中档时的灯箱高度，多出来的部分交给 `clipToBounds` 裁掉。
      */
     floorHeightPx: Int,
+    /** 放大态下锁定的参考灯箱高度（px）；>0 时避免全屏切换引起贴合比例跳变 */
+    zoomStageHeightPx: Int = 0,
+    /** 放大态全屏切换时的垂直中心补偿（px），抵消容器 padding 变化引起的上下偏移 */
+    fullscreenCompY: Float = 0f,
     /** 是否当前正在展示的页：仅当前页后台升级超高清大图与按区域原生解码 */
     isCurrentPage: Boolean = true,
     /** 是否允许在 1x 基础上继续双指捏合缩小（抽屉低于中部默认档或全屏态时为 true） */
@@ -257,6 +261,8 @@ internal fun PhotoPage(
     var box by remember { mutableStateOf(IntSize.Zero) }
 
     val latestFloorPx by rememberUpdatedState(floorHeightPx)
+    val latestZoomStageH by rememberUpdatedState(zoomStageHeightPx)
+    val latestFullscreenCompY by rememberUpdatedState(fullscreenCompY)
     val latestBw by rememberUpdatedState(bw)
     val latestBh by rememberUpdatedState(bh)
     val latestCanShrinkToMiddle by rememberUpdatedState(canShrinkToMiddle)
@@ -268,7 +274,12 @@ internal fun PhotoPage(
 
     // pointerInput(path) 的手势协程不会随外层重组重跑；每次从 State 读取最新几何与尺寸，
     // 彻底避免放大/全屏/拖拽抽屉后捕获首帧的 `box=0` 或旧尺寸导致拖动卡死。
-    fun currentGeoBox(): IntSize = IntSize(box.width, maxOf(box.height, latestFloorPx))
+    fun currentRefBox(): IntSize =
+        if (latestZoomStageH > 0) IntSize(box.width, latestZoomStageH) else box
+    fun currentGeoBox(): IntSize {
+        val ref = currentRefBox()
+        return IntSize(ref.width, maxOf(ref.height, latestFloorPx))
+    }
     fun currentBaseSize(gb: IntSize): Pair<Float, Float> {
         val c0 = containRotated(latestBw, latestBh, 0f, gb.width, gb.height)
         return (latestBw * c0) to (latestBh * c0)
@@ -303,21 +314,22 @@ internal fun PhotoPage(
         return containRotated(curW, curH, deg, b.width, h) / c
     }
 
-    fun fillFor(deg: Float): Float = fillIn(box, deg)
+    fun fillFor(deg: Float): Float = fillIn(currentRefBox(), deg)
 
     fun fillAt(deg: Float, _p: Float): Float = fillFor(deg)
 
     fun clampOff(o: Offset, deg: Float, t: Float = total): Offset {
+        val ref = currentRefBox()
         val gb = currentGeoBox()
         val (baseW, baseH) = currentBaseSize(gb)
-        return clampPanWithFloor(o, baseW * t, baseH * t, deg, box, latestFloorPx)
+        return clampPanWithFloor(o, baseW * t, baseH * t, deg, ref, latestFloorPx)
     }
 
     fun isAtFill(): Boolean = zoomLevel <= 1f + FILL_EPS
 
     fun levelOf(t: Float, deg: Float): Float = zoomLevelOf(t, fillFor(deg))
 
-    LaunchedEffect(box, bw, bh, floorHeightPx, settleAngle) {
+    LaunchedEffect(box, bw, bh, floorHeightPx, zoomStageHeightPx, settleAngle) {
         if (gesturing || animating) return@LaunchedEffect
         val fill = fillFor(settleAngle)
         total = followBox(total, fill, zoomLevel)
@@ -618,8 +630,9 @@ internal fun PhotoPage(
                         val w = size.width.toInt()
                         val h = size.height.toInt()
                         if (w > 0 && h > 0 && bw > 0 && bh > 0) {
-                            // 有效画布：高度有下限 —— 抽屉往上收时照片不跟着缩小
-                            val effH = maxOf(h, floorHeightPx)
+                            // 有效画布：放大全屏切换时优先保持放大基准高度，否则兜底中档灯箱高度
+                            val baseH = if (latestZoomStageH > 0) latestZoomStageH else h
+                            val effH = maxOf(baseH, floorHeightPx)
                             // ContentScale.Fit 这一帧实际用的比例（照片的布局尺寸由它决定）
                             val cNode = containRotated(bw, bh, 0f, w, h)
                             // 有效画布下的贴合比例，倍率都是相对它算的
@@ -643,9 +656,8 @@ internal fun PhotoPage(
                             scaleX = s
                             scaleY = s
                             translationX = offset.x
-                            // 灯箱被抽屉压矮时把照片"留在原地"：不清这一项，照片会跟着画布中心
-                            // 一起上移，看着像被抽屉顶着走。
-                            translationY = offset.y + (floorHeightPx - h).coerceAtLeast(0) / 2f
+                            // 灯箱被抽屉压矮时把照片"留在原地"；全屏切换期间再叠加上下 padding 变化补偿，保持视觉位置零跳动
+                            translationY = offset.y + (floorHeightPx - baseH).coerceAtLeast(0) / 2f + latestFullscreenCompY
                         }
                     }
                     // 只负责旋转
@@ -839,6 +851,13 @@ internal const val PINCH_SHRINK_MIN_RATIO = 0.55f
 /** 双指从底部抽屉捏合缩小时，抬升超过该进度即松手吸附到中部 */
 internal const val PINCH_SHRINK_LIFT_THRESHOLD = 0.18f
 
+internal fun fullscreenCompensationY(
+    refTop: Float,
+    refBot: Float,
+    curTop: Float,
+    curBot: Float
+): Float = ((refTop - refBot) - (curTop - curBot)) / 2f
+
 internal fun pinchShrinkProgress(desiredTotal: Float, startFill: Float): Float {
     if (startFill <= 0f || desiredTotal >= startFill) return 0f
     val under = (desiredTotal / startFill).coerceIn(PINCH_SHRINK_MIN_RATIO, 1f)
@@ -1022,6 +1041,8 @@ internal fun MotionPhotoStage(
     onStopMotion: () -> Unit,
     initialRotation: Int,
     floorHeightPx: Int,
+    zoomStageHeightPx: Int = 0,
+    fullscreenCompY: Float = 0f,
     isCurrentPage: Boolean = true,
     canShrinkToMiddle: Boolean = false,
     onPinchShrinkProgress: (Float) -> Unit = {},
@@ -1035,6 +1056,8 @@ internal fun MotionPhotoStage(
             path = path,
             initialRotation = initialRotation,
             floorHeightPx = floorHeightPx,
+            zoomStageHeightPx = zoomStageHeightPx,
+            fullscreenCompY = fullscreenCompY,
             isCurrentPage = isCurrentPage,
             canShrinkToMiddle = canShrinkToMiddle,
             onPinchShrinkProgress = onPinchShrinkProgress,

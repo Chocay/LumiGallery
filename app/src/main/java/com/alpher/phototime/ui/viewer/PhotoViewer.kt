@@ -546,6 +546,23 @@ fun PhotoViewer(
         val showVideoControls = fullscreen || sheetPx <= minPx + 12f
         val videoControlsBottomPad = navBottom * fsProgress
 
+        // 放大态切换全屏（隐藏/恢复顶栏和底部抽屉）时锁定放大基准画布高度与垂直中心补偿，
+        // 避免 padding 随 fsProgress 增减导致已放大的照片在屏幕上出现上下跳动。
+        var zoomRefFsProgress by remember { mutableFloatStateOf(fsProgress) }
+        if (!zoomed) {
+            zoomRefFsProgress = fsProgress
+        }
+        val curStagePadTopPx = topBarPx * (1f - fsProgress)
+        val curStagePadBotPx = minOf(sheetPx, defaultPx) * (1f - fsProgress)
+        val refStagePadTopPx = topBarPx * (1f - zoomRefFsProgress)
+        val refStagePadBotPx = minOf(sheetPx, defaultPx) * (1f - zoomRefFsProgress)
+        val zoomTranslationCompY = if (zoomed) {
+            fullscreenCompensationY(refStagePadTopPx, refStagePadBotPx, curStagePadTopPx, curStagePadBotPx)
+        } else 0f
+        val zoomStageHeightPx = if (zoomed) {
+            (fullPx - refStagePadTopPx - refStagePadBotPx).toInt().coerceAtLeast(1)
+        } else 0
+
         // 预取当前页前后各 2 张的 2560px 预览图，确保首次左右滑动切换时已在内存命中，彻底消除首次切换闪屏
         LaunchedEffect(pagerState.currentPage, items) {
             if (items.isEmpty()) return@LaunchedEffect
@@ -603,6 +620,8 @@ fun PhotoViewer(
                             initialRotation = pendingRotation[pageItem.path]
                                 ?: PhotoRotation.of(ctx, pageItem.path),
                             floorHeightPx = floorPx,
+                            zoomStageHeightPx = if (isCurrent) zoomStageHeightPx else 0,
+                            fullscreenCompY = if (isCurrent) zoomTranslationCompY else 0f,
                             canShrinkToMiddle = fullscreen || sheetPx < defaultPx - 2f,
                             onPinchShrinkProgress = { prog ->
                                 if (pagerState.currentPage != page) return@MotionPhotoStage

@@ -300,4 +300,19 @@ class PhotoStageGeometryTest {
         assertEquals(1f, pinchShrinkProgress(desiredTotal = 0.55f, startFill = 1f), 0.001f)
         assertEquals(1f, pinchShrinkProgress(desiredTotal = 0.2f, startFill = 1f), 0.001f)
     }
+
+    @Test
+    fun fullscreen_compensation_keeps_zoomed_screen_center_constant() {
+        val fullH = 2400f
+        val refTop = 260f
+        val refBot = 380f
+        val refCenterY = refTop + (fullH - refTop - refBot) / 2f
+        for (p in floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)) {
+            val curTop = refTop * (1f - p)
+            val curBot = refBot * (1f - p)
+            val curCenterY = curTop + (fullH - curTop - curBot) / 2f
+            val compY = fullscreenCompensationY(refTop, refBot, curTop, curBot)
+            assertEquals(refCenterY, curCenterY + compY, 0.001f)
+        }
+    }
 }

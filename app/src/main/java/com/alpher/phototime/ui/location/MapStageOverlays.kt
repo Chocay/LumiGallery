@@ -438,11 +438,6 @@ internal fun MapStageState.MapStageBottomBar() {
                             TrailLegendDot(androidx.compose.ui.graphics.Color(STOP_START), "起点")
                             TrailLegendDot(androidx.compose.ui.graphics.Color(STOP_MID), "途经")
                             TrailLegendDot(androidx.compose.ui.graphics.Color(STOP_END), "终点")
-                            Spacer(Modifier.weight(1f))
-                            TrailLegendLine(dashed = false, label = "连续")
-                            if ((trail?.gapCount ?: 0) > 0) {
-                                TrailLegendLine(dashed = true, label = "断开")
-                            }
                         }
                     }
                 }

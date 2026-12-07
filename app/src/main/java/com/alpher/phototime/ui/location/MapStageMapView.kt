@@ -931,7 +931,7 @@ internal fun MapStageState.MapStageAndroidView() {
                                             growJob?.cancel()
                                             growJob = null
 
-                                            // 按时间先后合并连续/断开段，不画方向箭头以保障地图滑动与缩放流畅
+                                            // 统一使用有向虚线连接相邻点，不再区分连续实线与断开虚线
                                             val legs = trail?.legs.orEmpty()
                                             val runSpecs = ArrayList<TrailRunBuilder>()
                                             legs.forEach { leg ->
@@ -940,7 +940,6 @@ internal fun MapStageState.MapStageAndroidView() {
                                                 val segW = kotlin.math.sqrt(leg.meters.coerceAtLeast(20.0))
                                                 val cur = runSpecs.lastOrNull()
                                                 if (cur != null &&
-                                                    cur.continuous == leg.continuous &&
                                                     cur.pts.last().latitude == a.latitude &&
                                                     cur.pts.last().longitude == a.longitude
                                                 ) {
@@ -949,7 +948,7 @@ internal fun MapStageState.MapStageAndroidView() {
                                                 } else {
                                                     runSpecs.add(
                                                         TrailRunBuilder(
-                                                            continuous = leg.continuous,
+                                                            continuous = false,
                                                             pts = mutableListOf(a, z),
                                                             segWeights = mutableListOf(segW)
                                                         )

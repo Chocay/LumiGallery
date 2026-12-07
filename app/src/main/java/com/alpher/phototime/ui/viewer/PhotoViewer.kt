@@ -549,20 +549,21 @@ fun PhotoViewer(
         val showVideoControls = fullscreen || sheetPx <= minPx + 12f
         val videoControlsBottomPad = navBottom * fsProgress
 
-        // 放大态切换全屏（隐藏/恢复顶栏和底部抽屉）时锁定放大基准画布高度与垂直中心补偿，
-        // 避免 padding 随 fsProgress 增减导致已放大的照片在屏幕上出现上下跳动。
+        // 正常档与放大档切换全屏（隐藏/恢复顶栏和底部抽屉）时均锁定基准画布高度与垂直中心补偿，
+        // 避免 padding 随 fsProgress 增减导致照片在黑底与常规底色间来回切换时轻微上下移动。
+        val lockNormalOrZoomedFrame = currentZoomTier != ViewerZoomTier.MIN
         var zoomRefFsProgress by remember { mutableFloatStateOf(fsProgress) }
-        if (!zoomed) {
+        if (!lockNormalOrZoomedFrame) {
             zoomRefFsProgress = fsProgress
         }
         val curStagePadTopPx = topBarPx * (1f - fsProgress)
         val curStagePadBotPx = minOf(sheetPx, defaultPx) * (1f - fsProgress)
         val refStagePadTopPx = topBarPx * (1f - zoomRefFsProgress)
         val refStagePadBotPx = minOf(sheetPx, defaultPx) * (1f - zoomRefFsProgress)
-        val zoomTranslationCompY = if (zoomed) {
+        val zoomTranslationCompY = if (lockNormalOrZoomedFrame) {
             fullscreenCompensationY(refStagePadTopPx, refStagePadBotPx, curStagePadTopPx, curStagePadBotPx)
         } else 0f
-        val zoomStageHeightPx = if (zoomed) {
+        val zoomStageHeightPx = if (lockNormalOrZoomedFrame) {
             (fullPx - refStagePadTopPx - refStagePadBotPx).toInt().coerceAtLeast(1)
         } else 0
 
@@ -609,7 +610,13 @@ fun PhotoViewer(
                                 if (pagerState.currentPage == page) scrubbing = s
                             },
                             onToggleFullscreen = {
-                                fullscreen = !fullscreen
+                                if (!fullscreen && currentZoomTier == ViewerZoomTier.MIN) {
+                                    // 最小档单击：收拢抽屉至底部进入正常档，同时黑底全屏；再次单击保持正常档仅恢复底色与栏位
+                                    snapSheetTo(minPx)
+                                    fullscreen = true
+                                } else {
+                                    fullscreen = !fullscreen
+                                }
                                 menuOpen = false
                             }
                         )
@@ -686,7 +693,13 @@ fun PhotoViewer(
                                 if (pagerState.currentPage == page) zoomed = z
                             },
                             onToggleFullscreen = {
-                                fullscreen = !fullscreen
+                                if (!fullscreen && currentZoomTier == ViewerZoomTier.MIN) {
+                                    // 最小档单击：收拢抽屉至底部进入正常档，同时黑底全屏；再次单击保持正常档仅恢复底色与栏位
+                                    snapSheetTo(minPx)
+                                    fullscreen = true
+                                } else {
+                                    fullscreen = !fullscreen
+                                }
                                 menuOpen = false
                             }
                         )

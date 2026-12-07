@@ -484,8 +484,8 @@ internal fun <T> SlideStack(
 
     var shown by remember { mutableStateOf(state) }
     var leaving by remember { mutableStateOf<T?>(null) }
-    /** 被压在下面但**保留着**的那一页（见类注释里的「保活」） */
-    var kept by remember { mutableStateOf<T?>(null) }
+    /** 被压在下面但**保留着**的页面列表（见类注释里的「保活」） */
+    var kept by remember { mutableStateOf<List<T>>(emptyList()) }
     var goingForward by remember { mutableStateOf(true) }
     val p = remember { Animatable(1f) }
 
@@ -494,32 +494,41 @@ internal fun <T> SlideStack(
         // 上一次还没播完就又切了：直接定格结束，避免同时存在三层
         if (p.value < 1f) p.snapTo(1f)
         goingForward = forward
-        // 目标页正好是保活的那一页（这次是返回）：它已经在组合里、也画好了，
+        // 目标页正好是保活的页面（这次是返回）：它已经在组合里、也画好了，
         // 直接把它"提"成当前页，不需要任何重新组合。
-        val reviving = kept != null && kept == state
+        val reviving = state in kept
         val old = shown
         leaving = old
         shown = state
-        if (reviving) kept = null
+        if (reviving) kept = kept.filterNot { it == state }
         p.snapTo(0f)
         p.animateTo(1f, tween(NAV_MS, easing = LinearEasing))
         leaving = null
-        // 动画收尾时才决定留谁：刚被压下去的这页允许保活就留它；
-        // 否则（比如从详情页又进了地图）保留原来那张仍然有效的
-        kept = old.takeIf { it != shown && keepAlive(it) }
-            ?: kept?.takeIf { it != shown && keepAlive(it) }
+        // 动画收尾时才决定留谁：旧页允许保活就留它，原有保活页仍有效则继续保留
+        val nextKept = ArrayList<T>(kept.size + 1)
+        for (item in kept) {
+            if (item != shown && keepAlive(item) && item !in nextKept) {
+                nextKept.add(item)
+            }
+        }
+        if (old != shown && keepAlive(old) && old !in nextKept) {
+            nextKept.add(old)
+        }
+        kept = nextKept
     }
 
     Box(modifier.fillMaxSize()) {
         // 谁画在上面完全由下面的 zIndex 决定，不靠顺序
         val layers: List<T> = buildList {
-            kept?.takeIf { it != shown && it != leaving }?.let { add(it) }
+            for (item in kept) {
+                if (item != shown && item != leaving) add(item)
+            }
             leaving?.let { add(it) }
             add(shown)
         }
         layers.forEach { layerState ->
             val isLeaving = leaving != null && layerState == leaving
-            val isKept = layerState == kept && !isLeaving && layerState != shown
+            val isKept = layerState in kept && !isLeaving && layerState != shown
             // 返回时离场页在上层（它本来就是盖在另一页上的那张）；前进时反过来。
             // 保活的那页永远在最底下。
             val z = when {

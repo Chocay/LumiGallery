@@ -421,7 +421,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
             SlideStack(
                 state = currentRoute,
                 forward = navForward,
-                keepAlive = { it == AppRoute.GALLERY }
+                keepAlive = {
+                    it == AppRoute.GALLERY ||
+                        (it == AppRoute.TRAIL && AppRoute.TRAIL in backStack && currentRoute == AppRoute.VIEWER)
+                }
             ) { route ->
                 if (route != AppRoute.GALLERY) {
                     AppRouteViews(route, hasAccess, onRequestAccess)

@@ -43,6 +43,21 @@ object TimeResolver {
         )
     }
 
+    /**
+     * 按拍摄时间重命名时取该项的时间：
+     * 1. 用户手动指定的拍摄时间（`plan.manual` 下填写的 `shot` 或勾选「跟随推断」）；
+     * 2. 文件里现存的真实拍摄时间（EXIF / 视频容器创建时间 `item.exifTime`）；
+     * 3. 缺少真实拍摄时间时才退回推断时间（文件名 / mtime 的 `item.guessTime`）。
+     *
+     * 不能直接用 `resolve(item, 0L, false).shot`：在自动模式（`!plan.manual`）下它返回的是
+     * 推断时间（来自旧文件名或 mtime），会盖掉真实的 `exifTime`，导致文件名与拍摄时间不一致的照片
+     * 按错误时间命名。
+     */
+    fun resolveForRename(item: PhotoItem): LocalDateTime? {
+        val manualShot = if (item.plan.manual) resolve(item, 0L, followShot = false).shot else null
+        return manualShot ?: item.exifTime ?: item.guessTime
+    }
+
     /** 把对话框两个输入框的结果打包成方案；全空表示清掉手动设置 */
     fun planOf(
         shot: LocalDateTime? = null,

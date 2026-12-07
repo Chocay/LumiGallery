@@ -1,9 +1,11 @@
 package com.alpher.phototime.file
 
 import com.alpher.phototime.model.PhotoItem
+import com.alpher.phototime.model.RenameTemplate
 import com.alpher.phototime.model.TimeSource
 import java.io.File
 import java.nio.file.Files
+import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -139,5 +141,68 @@ class MediaRenamerBatchTest {
         assertEquals("A", a.readText())
         assertEquals("B", b.readText())
         assertTrue("不应遗留临时文件", dir.listFiles()?.none { it.name.startsWith("__ptmp_") } == true)
+    }
+
+    @Test
+    fun `mixed filenames inconsistent with shooting time template use shot time first then check order`() {
+        val dir = tempDir()
+        val shotSame = LocalDateTime.of(2024, 3, 5, 9, 7, 8)
+        val shotOther = LocalDateTime.of(2024, 3, 5, 9, 7, 15)
+
+        // p1 原名与模板一致；p2/p3/v1 原名均与拍摄时间模板不一致（非模板名 / 错时间名），但共享/拥有真实拍摄时间
+        val p1File = File(dir, "IMG_20240305_090708.jpg").apply { writeText("p1") }
+        val p2File = File(dir, "DSC_0001.jpg").apply { writeText("p2") }
+        val p3File = File(dir, "IMG_20240305_090715.jpg").apply { writeText("p3") }
+        val p4File = File(dir, "Screenshot_20261207.jpg").apply { writeText("p4") }
+        val v1File = File(dir, "Clip_999.mp4").apply { writeText("v1") }
+
+        val p1 = PhotoItem(
+            file = p1File, exifTime = shotSame, mediaModify = null, hasGps = false,
+            guessTime = shotSame, guessSource = TimeSource.FILENAME, guessNote = null, writable = true
+        )
+        val p2 = PhotoItem(
+            file = p2File, exifTime = shotSame, mediaModify = null, hasGps = false,
+            guessTime = LocalDateTime.of(2026, 12, 7, 22, 0, 0), guessSource = TimeSource.MTIME,
+            guessNote = null, writable = true
+        )
+        // p3 的旧文件名恰巧叫 090715（与 p4 的拍摄时间撞名），而它的真实拍摄时间其实是 090708
+        val p3 = PhotoItem(
+            file = p3File, exifTime = shotSame, mediaModify = null, hasGps = false,
+            guessTime = shotOther, guessSource = TimeSource.FILENAME, guessNote = null, writable = true
+        )
+        val p4 = PhotoItem(
+            file = p4File, exifTime = shotOther, mediaModify = null, hasGps = false,
+            guessTime = LocalDateTime.of(2026, 12, 7, 10, 0, 0), guessSource = TimeSource.FILENAME,
+            guessNote = null, writable = true
+        )
+        val v1 = PhotoItem(
+            file = v1File, exifTime = shotSame, mediaModify = null, hasGps = false,
+            guessTime = LocalDateTime.of(2026, 12, 7, 23, 0, 0), guessSource = TimeSource.MTIME,
+            guessNote = null, writable = false, isVideo = true
+        )
+
+        // 用户按 [p2, p4, p3, p1, v1] 顺序勾选：
+        // 1) 先按各自拍摄时间套模板拟定主干名（p2/p3/p1 -> IMG_20240305_090708, p4 -> IMG_20240305_090715, v1 -> VID_20240305_090708）
+        // 2) 同时间同拟定名内严格按勾选先后排序号：p2 -> base, p3 -> _001, p1 -> _002
+        val checkedOrder = listOf(p2, p4, p3, p1, v1)
+        val tasks = MediaRenamer.planTasks(checkedOrder, RenameTemplate.DEFAULT)!!
+        assertEquals(
+            listOf(
+                "IMG_20240305_090708",
+                "IMG_20240305_090715",
+                "IMG_20240305_090708",
+                "IMG_20240305_090708",
+                "VID_20240305_090708"
+            ),
+            tasks.map { it.second }
+        )
+
+        val res = MediaRenamer.executeBatch(tasks) { from, to, _ -> diskMover(from, to) }
+        assertTrue(res.all { it.ok })
+        assertEquals("p2", File(dir, "IMG_20240305_090708.jpg").readText())
+        assertEquals("p4", File(dir, "IMG_20240305_090715.jpg").readText())
+        assertEquals("p3", File(dir, "IMG_20240305_090708_001.jpg").readText())
+        assertEquals("p1", File(dir, "IMG_20240305_090708_002.jpg").readText())
+        assertEquals("v1", File(dir, "VID_20240305_090708.mp4").readText())
     }
 }

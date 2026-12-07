@@ -7,7 +7,9 @@ import android.util.Log
 import com.alpher.phototime.media.MediaRefresh
 import com.alpher.phototime.model.PhotoItem
 import com.alpher.phototime.model.RenameTemplate
+import com.alpher.phototime.time.TimeResolver
 import java.io.File
+import java.time.LocalDateTime
 
 /**
  * 按拍摄时间批量重命名。
@@ -78,6 +80,25 @@ object MediaRenamer {
     ) {
         val currentKey: Pair<String, String> get() = dirKey to currentFile.name.lowercase()
         val targetKey: Pair<String, String> get() = dirKey to target.name.lowercase()
+    }
+
+    internal fun planTasks(
+        orderedItems: List<PhotoItem>,
+        template: String,
+        timeOf: (PhotoItem) -> LocalDateTime? = TimeResolver::resolveForRename
+    ): List<Pair<PhotoItem, String>>? {
+        val parsed = RenameTemplate.parse(template).getOrNull() ?: return null
+        // 视频用换过前缀的模板：IMG_yyyyMMdd_HHmmss → VID_yyyyMMdd_HHmmss。
+        // 换不动（模板里没有可识别前缀）时两者同一套，靠扩展名区分。
+        val videoTemplate = RenameTemplate.videoVariant(template)
+        val videoParsed = if (videoTemplate == template) parsed
+        else RenameTemplate.parse(videoTemplate).getOrNull() ?: parsed
+
+        return orderedItems.mapNotNull { item ->
+            val time = timeOf(item) ?: return@mapNotNull null
+            val base = RenameTemplate.format(if (item.isVideo) videoParsed else parsed, time)
+            item to base
+        }
     }
 
     internal fun executeBatch(

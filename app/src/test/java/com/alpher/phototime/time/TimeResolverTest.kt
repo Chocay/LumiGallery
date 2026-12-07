@@ -293,4 +293,41 @@ class TimeResolverTest {
         assertEquals(fixedModify, d3.targetMtime)
         assertFalse(d3.restoreMtime)
     }
+
+    @Test
+    fun resolveForRename_prefers_real_exif_over_filename_guess_when_auto() {
+        val exifShot = LocalDateTime.of(2024, 3, 5, 9, 7, 8)
+        val wrongNameGuess = LocalDateTime.of(2026, 12, 7, 20, 0, 0)
+        // 默认 AUTO 模式下，即使旧文件名/mtime 推断出别的时间，重命名也必须以 EXIF 拍摄时间为准
+        assertEquals(
+            exifShot,
+            TimeResolver.resolveForRename(item(guess = wrongNameGuess, exif = exifShot, plan = TimePlan.AUTO))
+        )
+        // 仅手动修改了文件修改时间（shot=null），仍优先用 EXIF 拍摄时间
+        val onlyMod = TimeResolver.planOf(shot = null, modify = LocalDateTime.of(2025, 1, 1, 0, 0, 0))
+        assertEquals(
+            exifShot,
+            TimeResolver.resolveForRename(item(guess = wrongNameGuess, exif = exifShot, plan = onlyMod))
+        )
+        // 手动指定了新拍摄时间时，优先用手动值
+        val manualShot = LocalDateTime.of(2024, 6, 1, 12, 30, 0)
+        assertEquals(
+            manualShot,
+            TimeResolver.resolveForRename(
+                item(guess = wrongNameGuess, exif = exifShot, plan = TimeResolver.planOf(shot = manualShot))
+            )
+        )
+        // 手动勾选「拍摄时间用推断时间」时尊重用户选择
+        assertEquals(
+            wrongNameGuess,
+            TimeResolver.resolveForRename(
+                item(guess = wrongNameGuess, exif = exifShot, plan = TimeResolver.planOf(shotFollowsGuess = true))
+            )
+        )
+        // 缺少 EXIF 时兜底使用推断时间
+        assertEquals(
+            wrongNameGuess,
+            TimeResolver.resolveForRename(item(guess = wrongNameGuess, exif = null, plan = TimePlan.AUTO))
+        )
+    }
 }

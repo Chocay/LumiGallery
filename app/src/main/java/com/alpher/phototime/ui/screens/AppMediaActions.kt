@@ -1187,30 +1187,24 @@ internal fun AppScreenState.runApply(items: List<PhotoItem>) {
 // ---------------------------------------------------------------- 重命名
 
 /**
- * 重命名用的时间：优先用户设定的拍摄时间，其次文件里现存的 EXIF / 视频头，最后才是推断值。
- * 和「应用」用的是同一套解析，所以「先改时间再改名」和「先改名再改时间」结果一致。
+ * 重命名用的时间：优先用户手动设定的拍摄时间，其次文件里现存的 EXIF / 视频头，最后才是推断值。
+ * （自动模式下不能直接读 `targetOf(p).shot`，因为自动模式返回的是推断值而非 `exifTime`。）
  */
 internal fun AppScreenState.nameTimeOf(p: PhotoItem): LocalDateTime? =
-    targetOf(p).shot ?: p.exifTime ?: p.guessTime
+    TimeResolver.resolveForRename(p)
 
 /**
- * 按模板批量改名（遵循勾选顺序或当前列表顺序，并支持 `{nnn}` 补零序号）。
+ * 按模板批量改名（先按各自拍摄时间套用模板拟定主干名，再严格按勾选顺序为同名/同时间项分配序号）。
  *
  * 只动文件名：扩展名、时间、GPS、媒体库里的两列全都不碰。
  * 改完必须把内存里的 `file` 一起换掉，否则网格用旧路径取缩略图会全部变成灰块。
  */
 internal fun AppScreenState.runRename(template: String, orderedPaths: List<String>? = null) {
     renameOpen = false
-    val parsed = RenameTemplate.parse(template).getOrNull()
-    if (parsed == null) {
+    if (RenameTemplate.parse(template).isFailure) {
         message = "重命名模板不可用"
         return
     }
-    // 视频用换过前缀的模板：IMG_yyyyMMdd_HHmmss → VID_yyyyMMdd_HHmmss。
-    // 换不动（模板里没有可识别前缀）时两者同一套，靠扩展名区分。
-    val videoTemplate = RenameTemplate.videoVariant(template)
-    val videoParsed = if (videoTemplate == template) parsed
-    else RenameTemplate.parse(videoTemplate).getOrNull() ?: parsed
 
     val currentScope = scopeItems()
     val orderedScope = if (orderedPaths != null) {
@@ -1222,10 +1216,8 @@ internal fun AppScreenState.runRename(template: String, orderedPaths: List<Strin
         currentScope
     }
 
-    val pairs = orderedScope.mapNotNull { p ->
-        nameTimeOf(p)?.let { p to it }
-    }
-    if (pairs.isEmpty()) {
+    val tasks = MediaRenamer.planTasks(orderedScope, template, ::nameTimeOf)
+    if (tasks.isNullOrEmpty()) {
         message = "这些项没有拍摄时间"
         return
     }
@@ -1236,10 +1228,6 @@ internal fun AppScreenState.runRename(template: String, orderedPaths: List<Strin
         selectionState = selectionState.withOrderedPaths(hidden + orderedScope.map { it.path }, bySelectAll = false)
     }
 
-    val tasks = pairs.map { (p, time) ->
-        val base = RenameTemplate.format(if (p.isVideo) videoParsed else parsed, time)
-        p to base
-    }
     renaming = true
     progressDone = 0
     progressTotal = tasks.size

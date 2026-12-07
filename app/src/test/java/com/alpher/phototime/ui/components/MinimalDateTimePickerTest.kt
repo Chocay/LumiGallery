@@ -102,6 +102,12 @@ class MinimalDateTimePickerTest {
         assertTrue(guard.isLocked(2050L))
         guard.clearCooldownIfIdle()
         assertFalse(guard.isLocked(2050L))
+
+        assertFalse(guard.isWheelTouchActive)
+        guard.onWheelPointerDown()
+        assertTrue(guard.isWheelTouchActive)
+        guard.onWheelPointerEnd()
+        assertFalse(guard.isWheelTouchActive)
     }
 
     @Test

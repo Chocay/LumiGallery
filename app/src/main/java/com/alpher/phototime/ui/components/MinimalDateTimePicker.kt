@@ -63,6 +63,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -1055,10 +1058,37 @@ private fun TimeWheelView(
         }
 
         // 2. 210.dp 滚轮舞台（5 行 × 42.dp）
+        val dragGuard = LocalBottomSheetDragGuard.current
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .requiredHeight(WHEEL_STAGE_HEIGHT)
+                .pointerInput(dragGuard) {
+                    val activeIds = HashSet<PointerId>()
+                    try {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                var downCount = 0
+                                var upCount = 0
+                                for (change in event.changes) {
+                                    if (change.pressed && activeIds.add(change.id)) {
+                                        downCount++
+                                    } else if (!change.pressed && activeIds.remove(change.id)) {
+                                        upCount++
+                                    }
+                                }
+                                repeat(downCount) { dragGuard?.onWheelPointerDown() }
+                                repeat(upCount) { dragGuard?.onWheelPointerEnd() }
+                            }
+                        }
+                    } finally {
+                        if (activeIds.isNotEmpty()) {
+                            repeat(activeIds.size) { dragGuard?.onWheelPointerEnd() }
+                            activeIds.clear()
+                        }
+                    }
+                }
         ) {
             Box(
                 modifier = Modifier

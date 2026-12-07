@@ -306,6 +306,9 @@ internal class BottomSheetDragGuard {
         private set
     var suppressDismissUntilUptimeMs by mutableLongStateOf(0L)
         private set
+    @Volatile
+    var activeWheelTouches: Int = 0
+        private set
 
     fun onProtectedPointerDown() {
         activeProtectedTouches++
@@ -317,6 +320,16 @@ internal class BottomSheetDragGuard {
             suppressDismissUntilUptimeMs = nowUptimeMs + 300L
         }
     }
+
+    fun onWheelPointerDown() {
+        activeWheelTouches++
+    }
+
+    fun onWheelPointerEnd() {
+        activeWheelTouches = (activeWheelTouches - 1).coerceAtLeast(0)
+    }
+
+    val isWheelTouchActive: Boolean get() = activeWheelTouches > 0
 
     fun clearCooldownIfIdle() {
         if (activeProtectedTouches == 0) {
@@ -366,12 +379,14 @@ internal fun Modifier.blockSheetDragInsideCard(): Modifier {
                 }
             }
         }
-        // Main pass 由子到父执行：子滚轮/日历点击先处理，剩余未消费的任意位移（哪怕 1px 或 startDragImmediately）
-        // 在此处全部消费掉，确保外层 verticalScroll 与 ModalBottomSheet 的 anchoredDraggable 零感知。
-        .pointerInput(Unit) {
+        // Main pass 由子到父执行：日历网格/标签等非滚轮区域消费剩余未消费位移，阻止外层抽屉/滚动误拖；
+        // 若当前触点在时间滚轮舞台内（isWheelTouchActive），绝不抢先消费未超 touchSlop 的位移，
+        // 避免子 LazyColumn 在 Final pass 看到 isConsumed==true 而直接中止滚轮拖拽识别。
+        .pointerInput(guard) {
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Main)
+                    if (guard == null || guard.isWheelTouchActive) continue
                     for (change in event.changes) {
                         if (!change.isConsumed && change.pressed && change.positionChanged()) {
                             change.consume()

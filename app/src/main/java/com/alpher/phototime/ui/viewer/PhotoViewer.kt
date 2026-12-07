@@ -1,6 +1,7 @@
 package com.alpher.phototime.ui.viewer
 
 import android.app.Activity
+import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
@@ -385,6 +386,8 @@ fun PhotoViewer(
 
         // 最低档（peek）：把手 + 仪表卡 + 底部安全区 —— 只露出光圈/快门那一栏，
         // 下面那张卡片正好整张退出可见区。
+        // 初始档位在所有相册与详情页间共享并持久化：首次默认中部；若上次停在顶部则恢复默认中部。
+        val initialDrawerTier = remember { ViewerDrawerPrefs.loadInitialTier(ctx) }
         var gaugePx by remember { mutableStateOf(0) }
         val handlePx = with(density) { SHEET_HANDLE_HEIGHT.toPx() }
         val gaugeGapPx = with(density) { SHEET_GAP_TIGHT.toPx() }
@@ -394,13 +397,27 @@ fun PhotoViewer(
         // 中档（默认）：照片区留成 3:2 满宽那么高
         val photoBoxH = widthPx * 2f / 3f
         val defaultPx = (fullPx - topBarPx - photoBoxH).coerceIn(minPx, maxPx)
-        var sheetPx by remember(defaultPx) { mutableFloatStateOf(defaultPx) }
+        var prevMinPx by remember { mutableFloatStateOf(minPx) }
+        var sheetPx by remember {
+            mutableFloatStateOf(
+                if (initialDrawerTier == ViewerDrawerTier.BOTTOM) minPx else defaultPx
+            )
+        }
         var sheetJob by remember { mutableStateOf<Job?>(null) }
+        // 首帧 gaugePx 尚未测完时，保持贴底的抽屉跟随 minPx 同步更新到真实仪表卡高度
+        if (minPx != prevMinPx) {
+            if (sheetPx <= prevMinPx + 2f) {
+                sheetPx = minPx
+            }
+            prevMinPx = minPx
+        }
         LaunchedEffect(minPx, maxPx) {
             sheetPx = sheetPx.coerceIn(minPx, maxPx)
         }
 
         fun snapSheetTo(goal: Float) {
+            val targetTier = ViewerDrawerPrefs.resolveTierForPx(goal, minPx, defaultPx, maxPx)
+            ViewerDrawerPrefs.saveTier(ctx, targetTier)
             sheetJob?.cancel()
             sheetJob = scope.launch {
                 try {
@@ -409,6 +426,16 @@ fun PhotoViewer(
                     sheetJob = null
                 }
             }
+        }
+
+        val latestSaveDrawerOnDispose by rememberUpdatedState {
+            if (sheetJob == null) {
+                val curTier = ViewerDrawerPrefs.resolveTierForPx(sheetPx, minPx, defaultPx, maxPx)
+                ViewerDrawerPrefs.saveTier(ctx, curTier)
+            }
+        }
+        DisposableEffect(Unit) {
+            onDispose { latestSaveDrawerOnDispose() }
         }
 
         /** 松手或快速轻扫后吸到目标档位（最低 / 中 / 最高） */
@@ -1218,6 +1245,67 @@ fun PhotoViewer(
                 )
             }
         )
+    }
+}
+
+internal enum class ViewerDrawerTier {
+    BOTTOM,
+    MIDDLE,
+    TOP
+}
+
+/**
+ * 所有相册详情页共享的抽屉档位记忆：
+ * - 首次使用默认位于中部（[ViewerDrawerTier.MIDDLE]）；
+ * - 若上次停在底部或中部，下次从任意相册打开详情页都会延续该位置；
+ * - 若上次停在顶部展开态（[ViewerDrawerTier.TOP]），下次进入自动回到默认中部。
+ */
+internal object ViewerDrawerPrefs {
+    private const val PREFS = "viewer_drawer_prefs"
+    private const val KEY_TIER = "drawer_tier"
+
+    @Volatile
+    private var cachedTier: ViewerDrawerTier? = null
+
+    fun resolveTierForPx(
+        sheetPx: Float,
+        minPx: Float,
+        defaultPx: Float,
+        maxPx: Float
+    ): ViewerDrawerTier {
+        val distMin = kotlin.math.abs(sheetPx - minPx)
+        val distDef = kotlin.math.abs(sheetPx - defaultPx)
+        val distMax = kotlin.math.abs(sheetPx - maxPx)
+        return when {
+            distMax < distDef && distMax < distMin && maxPx > defaultPx + 12f -> ViewerDrawerTier.TOP
+            distMin <= distDef && defaultPx > minPx + 2f -> ViewerDrawerTier.BOTTOM
+            else -> ViewerDrawerTier.MIDDLE
+        }
+    }
+
+    fun normalizeInitialTier(lastTier: ViewerDrawerTier?): ViewerDrawerTier = when (lastTier) {
+        ViewerDrawerTier.BOTTOM -> ViewerDrawerTier.BOTTOM
+        ViewerDrawerTier.MIDDLE, ViewerDrawerTier.TOP, null -> ViewerDrawerTier.MIDDLE
+    }
+
+    fun loadInitialTier(ctx: Context): ViewerDrawerTier {
+        cachedTier?.let { return normalizeInitialTier(it) }
+        val raw = ctx.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_TIER, null)
+        val parsed = raw?.let { name -> ViewerDrawerTier.entries.firstOrNull { it.name == name } }
+        cachedTier = normalizeInitialTier(parsed)
+        return normalizeInitialTier(parsed)
+    }
+
+    fun saveTier(ctx: Context, tier: ViewerDrawerTier) {
+        val normalized = normalizeInitialTier(tier)
+        cachedTier = normalized
+        ctx.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_TIER, normalized.name)
+            .apply()
     }
 }
 

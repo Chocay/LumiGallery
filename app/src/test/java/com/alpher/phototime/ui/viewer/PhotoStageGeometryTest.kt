@@ -328,4 +328,19 @@ class PhotoStageGeometryTest {
         assertEquals(0.5f, pinchExpandToNormalProgress(1.225f), 0.001f)
         assertEquals(1f, pinchExpandToNormalProgress(2.5f), 0.001f)
     }
+
+    @Test
+    fun shared_viewer_drawer_tier_persists_bottom_and_resets_top_or_first_run_to_middle() {
+        assertEquals(ViewerDrawerTier.MIDDLE, ViewerDrawerPrefs.normalizeInitialTier(null))
+        assertEquals(ViewerDrawerTier.MIDDLE, ViewerDrawerPrefs.normalizeInitialTier(ViewerDrawerTier.TOP))
+        assertEquals(ViewerDrawerTier.MIDDLE, ViewerDrawerPrefs.normalizeInitialTier(ViewerDrawerTier.MIDDLE))
+        assertEquals(ViewerDrawerTier.BOTTOM, ViewerDrawerPrefs.normalizeInitialTier(ViewerDrawerTier.BOTTOM))
+
+        val min = 280f
+        val def = 1400f
+        val max = 2200f
+        assertEquals(ViewerDrawerTier.BOTTOM, ViewerDrawerPrefs.resolveTierForPx(300f, min, def, max))
+        assertEquals(ViewerDrawerTier.MIDDLE, ViewerDrawerPrefs.resolveTierForPx(1380f, min, def, max))
+        assertEquals(ViewerDrawerTier.TOP, ViewerDrawerPrefs.resolveTierForPx(2180f, min, def, max))
+    }
 }

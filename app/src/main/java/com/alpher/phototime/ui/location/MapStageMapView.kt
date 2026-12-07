@@ -693,7 +693,7 @@ internal fun MapStageState.MapStageAndroidView() {
                                         syncClusterCellForMap()
                                         syncOverlayProjection(map)
                                     }
-                                    map.uiSettings.isZoomControlsEnabled = true
+                                    map.uiSettings.isZoomControlsEnabled = false
                                     map.uiSettings.isScaleControlsEnabled = true
                                     map.uiSettings.isCompassEnabled = true
                                     // 从这一页出去再回来（点参考图看详情的典型路径）时，

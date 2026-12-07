@@ -150,6 +150,9 @@ internal fun MapStageState.MapStageAndroidView() {
     val evidence = this.evidence
     val picking = this.picking
     val onOpenPhoto = this.onOpenPhoto
+    val sat = this.satellite
+    val isDarkMap = AppColor.colors.isDark
+    val pickPoint = this.picked
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { c: Context ->

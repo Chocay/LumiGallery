@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,6 +52,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -61,6 +63,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -423,6 +426,7 @@ internal fun DateTimePickerField(
     onPickedDateTime: (LocalDateTime) -> Unit
 ) {
     val colors = AppColor.colors
+    val focusManager = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
     var wasFocused by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(PickerTab.CALENDAR) }
@@ -541,7 +545,10 @@ internal fun DateTimePickerField(
                         .size(32.dp)
                         .clip(iconShape)
                         .background(iconBg)
-                        .clickable(enabled = enabled, onClick = onToggleExpanded)
+                        .clickable(enabled = enabled) {
+                            focusManager.clearFocus()
+                            onToggleExpanded()
+                        }
                         .semantics { contentDescription = if (pickerExpanded) "收起日期时间选择器" else "展开日期时间选择器" },
                     contentAlignment = Alignment.Center
                 ) {
@@ -613,6 +620,7 @@ internal fun DateTimePickerField(
                     dateLabel = displayDt.toLocalDate().format(DATE_TAB_FMT),
                     timeLabel = displayDt.toLocalTime().format(if (enableSeconds) TIME_HMS_FMT else TIME_HM_FMT),
                     onSelectTab = { nextTab ->
+                        focusManager.clearFocus()
                         activeTab = nextTab
                         if (nextTab == PickerTab.TIME) showYearMonthGrid = false
                     }
@@ -622,52 +630,59 @@ internal fun DateTimePickerField(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(PICKER_PANEL_HEIGHT)
+                        .clipToBounds()
                 ) {
-                    when (activeTab) {
-                        PickerTab.CALENDAR -> {
-                            if (showYearMonthGrid) {
-                                YearMonthGridView(
-                                    displayedMonth = displayedMonth,
-                                    onDismissGrid = { showYearMonthGrid = false },
-                                    onSelectYearMonth = { ym ->
-                                        displayedMonth = ym
-                                        showYearMonthGrid = false
-                                    }
-                                )
-                            } else {
-                                CalendarMonthView(
-                                    displayedMonth = displayedMonth,
-                                    selectedDate = displayDt.toLocalDate(),
-                                    onToggleYearMonthGrid = { showYearMonthGrid = true },
-                                    onChangeMonth = { delta -> displayedMonth = displayedMonth.plusMonths(delta.toLong()) },
-                                    onSelectDate = { date ->
-                                        displayedMonth = YearMonth.from(date)
-                                        val cleanTime = if (enableSeconds) {
-                                            displayDt.toLocalTime().withNano(0)
-                                        } else {
-                                            displayDt.toLocalTime().withSecond(0).withNano(0)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .requiredHeight(PICKER_PANEL_HEIGHT)
+                    ) {
+                        when (activeTab) {
+                            PickerTab.CALENDAR -> {
+                                if (showYearMonthGrid) {
+                                    YearMonthGridView(
+                                        displayedMonth = displayedMonth,
+                                        onDismissGrid = { showYearMonthGrid = false },
+                                        onSelectYearMonth = { ym ->
+                                            displayedMonth = ym
+                                            showYearMonthGrid = false
                                         }
-                                        onPickedDateTime(LocalDateTime.of(date, cleanTime))
+                                    )
+                                } else {
+                                    CalendarMonthView(
+                                        displayedMonth = displayedMonth,
+                                        selectedDate = displayDt.toLocalDate(),
+                                        onToggleYearMonthGrid = { showYearMonthGrid = true },
+                                        onChangeMonth = { delta -> displayedMonth = displayedMonth.plusMonths(delta.toLong()) },
+                                        onSelectDate = { date ->
+                                            displayedMonth = YearMonth.from(date)
+                                            val cleanTime = if (enableSeconds) {
+                                                displayDt.toLocalTime().withNano(0)
+                                            } else {
+                                                displayDt.toLocalTime().withSecond(0).withNano(0)
+                                            }
+                                            onPickedDateTime(LocalDateTime.of(date, cleanTime))
+                                        }
+                                    )
+                                }
+                            }
+
+                            PickerTab.TIME -> {
+                                TimeWheelView(
+                                    dateTime = displayDt,
+                                    enableSeconds = enableSeconds,
+                                    onUpdateTime = { h, m, s ->
+                                        val sec = if (enableSeconds) s else 0
+                                        onPickedDateTime(
+                                            displayDt
+                                                .withHour(h)
+                                                .withMinute(m)
+                                                .withSecond(sec)
+                                                .withNano(0)
+                                        )
                                     }
                                 )
                             }
-                        }
-
-                        PickerTab.TIME -> {
-                            TimeWheelView(
-                                dateTime = displayDt,
-                                enableSeconds = enableSeconds,
-                                onUpdateTime = { h, m, s ->
-                                    val sec = if (enableSeconds) s else 0
-                                    onPickedDateTime(
-                                        displayDt
-                                            .withHour(h)
-                                            .withMinute(m)
-                                            .withSecond(sec)
-                                            .withNano(0)
-                                    )
-                                }
-                            )
                         }
                     }
                 }
@@ -934,7 +949,7 @@ private fun YearMonthGridView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${displayedMonth.year}年 ${displayedMonth.monthValue}月",
+                    text = "${gridYear}年",
                     style = AppTnum.primary.copy(
                         fontWeight = FontWeight.Medium,
                         color = colors.text1
@@ -951,15 +966,7 @@ private fun YearMonthGridView(
             ) {
                 ChevronArrow(left = true, tint = colors.text2, modifier = Modifier.size(13.dp))
             }
-            Text(
-                text = "${gridYear}年",
-                style = AppTnum.primary.copy(
-                    fontWeight = FontWeight.Medium,
-                    color = colors.text1
-                ),
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 10.dp)
-            )
+            Spacer(Modifier.width(6.dp))
             SmallNavSquareButton(
                 onClick = { if (gridYear < 2100) gridYear++ },
                 contentDesc = "下一年"
@@ -1024,7 +1031,8 @@ private fun TimeWheelView(
     onUpdateTime: (hour: Int, minute: Int, second: Int) -> Unit
 ) {
     val colors = AppColor.colors
-    val latestDt by rememberUpdatedState(dateTime)
+    var latestDtState by remember { mutableStateOf(dateTime) }
+    latestDtState = dateTime
     val latestOnUpdate by rememberUpdatedState(onUpdateTime)
     val presets = PRESETS_TIME
 
@@ -1050,7 +1058,7 @@ private fun TimeWheelView(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(WHEEL_STAGE_HEIGHT)
+                .requiredHeight(WHEEL_STAGE_HEIGHT)
         ) {
             Box(
                 modifier = Modifier
@@ -1065,8 +1073,12 @@ private fun TimeWheelView(
                     count = 24,
                     value = dateTime.hour,
                     onValueChange = { h ->
-                        val cur = latestDt
-                        if (h != cur.hour) latestOnUpdate(h, cur.minute, cur.second)
+                        val cur = latestDtState
+                        if (h != cur.hour) {
+                            val next = cur.withHour(h)
+                            latestDtState = next
+                            latestOnUpdate(next.hour, next.minute, next.second)
+                        }
                     },
                     modifier = Modifier.weight(1f)
                 )
@@ -1074,8 +1086,12 @@ private fun TimeWheelView(
                     count = 60,
                     value = dateTime.minute,
                     onValueChange = { m ->
-                        val cur = latestDt
-                        if (m != cur.minute) latestOnUpdate(cur.hour, m, cur.second)
+                        val cur = latestDtState
+                        if (m != cur.minute) {
+                            val next = cur.withMinute(m)
+                            latestDtState = next
+                            latestOnUpdate(next.hour, next.minute, next.second)
+                        }
                     },
                     modifier = Modifier.weight(1f)
                 )
@@ -1084,8 +1100,12 @@ private fun TimeWheelView(
                         count = 60,
                         value = dateTime.second,
                         onValueChange = { s ->
-                            val cur = latestDt
-                            if (s != cur.second) latestOnUpdate(cur.hour, cur.minute, s)
+                            val cur = latestDtState
+                            if (s != cur.second) {
+                                val next = cur.withSecond(s)
+                                latestDtState = next
+                                latestOnUpdate(next.hour, next.minute, next.second)
+                            }
                         },
                         modifier = Modifier.weight(1f)
                     )
@@ -1138,7 +1158,13 @@ private fun TimeWheelView(
                             color = if (isSelected) colors.primarySoftBorder else colors.line,
                             shape = pillShape
                         )
-                        .clickable { onUpdateTime(preset.hour, preset.minute, preset.second) },
+                        .clickable {
+                            latestDtState = latestDtState
+                                .withHour(preset.hour)
+                                .withMinute(preset.minute)
+                                .withSecond(preset.second)
+                            latestOnUpdate(preset.hour, preset.minute, preset.second)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -1169,6 +1195,26 @@ private fun WheelColumnHeader(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+internal fun nearestCircularWheelIndex(
+    currentRawIndex: Int,
+    targetModValue: Int,
+    count: Int,
+    virtualCount: Int
+): Int {
+    val safeCount = count.coerceAtLeast(1)
+    val modTarget = ((targetModValue % safeCount) + safeCount) % safeCount
+    val curMod = ((currentRawIndex % safeCount) + safeCount) % safeCount
+    var delta = modTarget - curMod
+    if (delta > safeCount / 2) delta -= safeCount
+    if (delta < -safeCount / 2) delta += safeCount
+    val candidate = currentRawIndex + delta
+    return when {
+        candidate < 0 -> candidate + safeCount
+        candidate >= virtualCount -> candidate - safeCount
+        else -> candidate
+    }.coerceIn(0, (virtualCount - 1).coerceAtLeast(0))
+}
+
 @Composable
 private fun WheelColumn(
     count: Int,
@@ -1178,43 +1224,51 @@ private fun WheelColumn(
 ) {
     val colors = AppColor.colors
     val clamped = value.coerceIn(0, count - 1)
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = clamped)
+    val virtualCount = remember(count) { count * 400 }
+    val midBase = remember(count) { (virtualCount / 2 / count) * count }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = midBase + clamped)
     val flingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
     val scope = rememberCoroutineScope()
     val latestValue by rememberUpdatedState(clamped)
     val latestOnChange by rememberUpdatedState(onValueChange)
     var isProgrammaticScroll by remember { mutableStateOf(false) }
+    var lastReportedValue by remember { mutableIntStateOf(clamped) }
 
-    val centeredIndex by remember {
+    val centeredRawIndex by remember {
         derivedStateOf {
             val info = listState.layoutInfo
             val visible = info.visibleItemsInfo
-            if (visible.isEmpty()) return@derivedStateOf latestValue
+            if (visible.isEmpty()) return@derivedStateOf midBase + latestValue
             val centerY = (info.viewportStartOffset + info.viewportEndOffset) / 2
-            visible.minByOrNull { abs((it.offset + it.size / 2) - centerY) }?.index ?: latestValue
+            visible.minByOrNull { abs((it.offset + it.size / 2) - centerY) }?.index ?: (midBase + latestValue)
         }
     }
 
-    // 外部变更（文本输入/快捷胶囊/快捷操作）平滑同步到滚轮，代码主动滚动期间屏蔽反向回写
+    // 仅响应外部修改（文本编辑/快捷胶囊/快捷操作）：用户拨动回写的值与 lastReportedValue 一致，不再反向抢占滚动控制权
     LaunchedEffect(clamped) {
+        if (clamped == lastReportedValue) return@LaunchedEffect
         if (listState.isScrollInProgress) return@LaunchedEffect
-        if (centeredIndex == clamped) return@LaunchedEffect
+        lastReportedValue = clamped
+        val targetRaw = nearestCircularWheelIndex(centeredRawIndex, clamped, count, virtualCount)
+        if (centeredRawIndex == targetRaw) return@LaunchedEffect
         isProgrammaticScroll = true
         try {
-            listState.animateScrollToItem(clamped)
+            listState.animateScrollToItem(targetRaw)
         } finally {
             isProgrammaticScroll = false
         }
     }
 
-    // 用户拨动滚轮时，仅在非代码驱动下把吸附到的新值回调给外层
+    // 用户拨动滚轮时，仅在非代码驱动下把当前居中值回调给外层
     LaunchedEffect(listState) {
-        snapshotFlow { Triple(listState.isScrollInProgress, isProgrammaticScroll, centeredIndex) }
+        snapshotFlow { Triple(listState.isScrollInProgress, isProgrammaticScroll, centeredRawIndex) }
             .distinctUntilChanged()
-            .collect { (scrolling, programmatic, idx) ->
-                if (!programmatic && idx in 0 until count) {
-                    if (!scrolling || idx != latestValue) {
-                        if (idx != latestValue) latestOnChange(idx)
+            .collect { (_, programmatic, rawIdx) ->
+                if (!programmatic && rawIdx in 0 until virtualCount) {
+                    val modVal = rawIdx % count
+                    if (modVal != lastReportedValue) {
+                        lastReportedValue = modVal
+                        if (modVal != latestValue) latestOnChange(modVal)
                     }
                 }
             }
@@ -1227,9 +1281,10 @@ private fun WheelColumn(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.fillMaxHeight()
     ) {
-        items(count = count, key = { it }) { idx ->
-            val isCentered = idx == centeredIndex
-            val dist = abs(idx - centeredIndex)
+        items(count = virtualCount, key = { it }) { rawIdx ->
+            val modVal = rawIdx % count
+            val isCentered = rawIdx == centeredRawIndex
+            val dist = abs(rawIdx - centeredRawIndex)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1239,19 +1294,20 @@ private fun WheelColumn(
                         indication = null
                     ) {
                         scope.launch {
+                            lastReportedValue = modVal
                             isProgrammaticScroll = true
                             try {
-                                listState.animateScrollToItem(idx)
+                                listState.animateScrollToItem(rawIdx)
                             } finally {
                                 isProgrammaticScroll = false
                             }
-                            if (idx != latestValue) latestOnChange(idx)
+                            if (modVal != latestValue) latestOnChange(modVal)
                         }
                     },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = WHEEL_PAD_FMT.format(idx),
+                    text = WHEEL_PAD_FMT.format(modVal),
                     style = AppTnum.primary.copy(
                         fontWeight = if (isCentered) FontWeight.SemiBold else FontWeight.Normal,
                         color = when {
@@ -1459,6 +1515,7 @@ fun MinimalDateRangeSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(292.dp)
+                    .blockSheetDragInsideCard()
                     .clip(RoundedCornerShape(12.dp))
                     .background(colors.surfaceCard)
                     .border(0.5.dp, colors.line, RoundedCornerShape(12.dp))

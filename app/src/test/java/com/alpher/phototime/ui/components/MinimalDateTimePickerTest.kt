@@ -103,4 +103,14 @@ class MinimalDateTimePickerTest {
         guard.clearCooldownIfIdle()
         assertFalse(guard.isLocked(2050L))
     }
+
+    @Test
+    fun circular_wheel_target_takes_shortest_path_across_wraparound() {
+        // 24 小时滚轮从 23 到 00 应向正方向移动 1 格而非倒退 23 格
+        assertEquals(4800, nearestCircularWheelIndex(currentRawIndex = 4799, targetModValue = 0, count = 24, virtualCount = 9600))
+        // 从 01 到 23 应向负方向移动 2 格
+        assertEquals(4799, nearestCircularWheelIndex(currentRawIndex = 4801, targetModValue = 23, count = 24, virtualCount = 9600))
+        // 60 分秒滚轮从 58 到 01 应前进 3 格
+        assertEquals(12001, nearestCircularWheelIndex(currentRawIndex = 11998, targetModValue = 1, count = 60, virtualCount = 24000))
+    }
 }

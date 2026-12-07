@@ -416,13 +416,21 @@ fun PhotoViewer(
             snapSheetTo(resolveSheetSnapTarget(sheetPx, velocityY, minPx, defaultPx, maxPx))
         }
 
-        // 缩放与抽屉联动：
-        // - 抽屉在默认中部（或略低于中部）时放大照片 → 自动收起抽屉吸附到底部；
-        // - 抽屉在底部（含最低档与过渡态）或全屏隐藏时缩小照片 → 恢复到中部默认档位；
-        // - 双指捏合跨过 1x 继续缩小时实时平滑跟手抬升抽屉至中部，松手后再吸附。
+        // 三档逐级缩放状态机：
+        // - 最小档（MIN）：抽屉在中部 defaultPx，照片 1x 撑满中部灯箱；
+        // - 正常档（NORMAL）：抽屉在底部 minPx（或全屏），照片 1x 撑满底部大灯箱；
+        // - 放大档（ZOOMED）：抽屉在底部 minPx（或全屏），照片在 (1x, MAX_ZOOM] 任意连续倍率停留；
+        // 仅双击最小档进入放大档时自动收拢抽屉到底部，从放大档回退只停在正常档而不跨级跳回最小档。
         var wasZoomed by remember { mutableStateOf(false) }
         var pinchDrivingSheet by remember { mutableStateOf(false) }
         var pinchStartSheetPx by remember { mutableFloatStateOf(defaultPx) }
+        val currentZoomTier = resolveViewerZoomTier(
+            zoomed = zoomed,
+            fullscreen = fullscreen,
+            sheetPx = sheetPx,
+            minPx = minPx,
+            defaultPx = defaultPx
+        )
         LaunchedEffect(zoomed) {
             if (zoomed == wasZoomed) return@LaunchedEffect
             wasZoomed = zoomed
@@ -430,11 +438,6 @@ fun PhotoViewer(
                 pinchDrivingSheet = false
                 if (!fullscreen && sheetPx > minPx + 2f && sheetPx <= defaultPx + 36f) {
                     snapSheetTo(minPx)
-                }
-            } else if (!pinchDrivingSheet) {
-                if (fullscreen || sheetPx < defaultPx - 2f) {
-                    if (fullscreen) fullscreen = false
-                    snapSheetTo(defaultPx)
                 }
             }
         }
@@ -622,37 +625,60 @@ fun PhotoViewer(
                             floorHeightPx = floorPx,
                             zoomStageHeightPx = if (isCurrent) zoomStageHeightPx else 0,
                             fullscreenCompY = if (isCurrent) zoomTranslationCompY else 0f,
-                            canShrinkToMiddle = fullscreen || sheetPx < defaultPx - 2f,
-                            onPinchShrinkProgress = { prog ->
+                            zoomTier = if (isCurrent) currentZoomTier else ViewerZoomTier.MIN,
+                            onPinchTierProgress = { startTier, prog ->
                                 if (pagerState.currentPage != page) return@MotionPhotoStage
-                                if (prog > 0f) {
-                                    if (!pinchDrivingSheet) {
-                                        pinchDrivingSheet = true
-                                        pinchStartSheetPx = if (fullscreen) minPx else sheetPx.coerceAtMost(defaultPx)
+                                when (startTier) {
+                                    ViewerZoomTier.MIN -> {
+                                        if (prog > 0f) {
+                                            if (!pinchDrivingSheet) {
+                                                pinchDrivingSheet = true
+                                                pinchStartSheetPx = sheetPx.coerceIn(minPx, defaultPx)
+                                            }
+                                            sheetJob?.cancel()
+                                            sheetPx = (pinchStartSheetPx + (minPx - pinchStartSheetPx) * prog)
+                                                .coerceIn(minPx, defaultPx)
+                                        } else if (pinchDrivingSheet) {
+                                            sheetJob?.cancel()
+                                            sheetPx = pinchStartSheetPx
+                                        }
                                     }
-                                    if (fullscreen) fullscreen = false
-                                    sheetJob?.cancel()
-                                    sheetPx = (pinchStartSheetPx + (defaultPx - pinchStartSheetPx) * prog)
-                                        .coerceIn(minPx, defaultPx)
-                                } else if (pinchDrivingSheet) {
-                                    sheetJob?.cancel()
-                                    sheetPx = pinchStartSheetPx
+                                    ViewerZoomTier.NORMAL -> {
+                                        if (prog > 0f) {
+                                            if (!pinchDrivingSheet) {
+                                                pinchDrivingSheet = true
+                                                pinchStartSheetPx = if (fullscreen) minPx else sheetPx.coerceAtMost(defaultPx)
+                                            }
+                                            if (fullscreen) fullscreen = false
+                                            sheetJob?.cancel()
+                                            sheetPx = (pinchStartSheetPx + (defaultPx - pinchStartSheetPx) * prog)
+                                                .coerceIn(minPx, defaultPx)
+                                        } else if (pinchDrivingSheet) {
+                                            sheetJob?.cancel()
+                                            sheetPx = pinchStartSheetPx
+                                        }
+                                    }
+                                    ViewerZoomTier.ZOOMED -> Unit
                                 }
                             },
-                            onPinchShrinkEnd = { liftToMiddle ->
+                            onPinchTierEnd = { startTier, commitStep ->
                                 if (pagerState.currentPage != page) return@MotionPhotoStage
-                                val wasDriving = pinchDrivingSheet
                                 pinchDrivingSheet = false
-                                if (wasDriving) {
-                                    if (liftToMiddle) {
-                                        if (fullscreen) fullscreen = false
-                                        snapSheetTo(defaultPx)
-                                    } else {
-                                        snapSheetTo(pinchStartSheetPx)
+                                when (startTier) {
+                                    ViewerZoomTier.MIN -> {
+                                        snapSheetTo(if (commitStep) minPx else defaultPx)
                                     }
-                                } else if (!zoomed && (fullscreen || sheetPx < defaultPx - 2f)) {
-                                    if (fullscreen) fullscreen = false
-                                    snapSheetTo(defaultPx)
+                                    ViewerZoomTier.NORMAL -> {
+                                        if (!zoomed) {
+                                            if (commitStep) {
+                                                if (fullscreen) fullscreen = false
+                                                snapSheetTo(defaultPx)
+                                            } else if (!fullscreen) {
+                                                snapSheetTo(minPx)
+                                            }
+                                        }
+                                    }
+                                    ViewerZoomTier.ZOOMED -> Unit
                                 }
                             },
                             onRotationSettled = { deg -> pendingRotation[pageItem.path] = deg },

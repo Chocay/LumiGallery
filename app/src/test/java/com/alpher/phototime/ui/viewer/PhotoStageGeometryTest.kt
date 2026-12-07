@@ -315,4 +315,17 @@ class PhotoStageGeometryTest {
             assertEquals(refCenterY, curCenterY + compY, 0.001f)
         }
     }
+
+    @Test
+    fun three_tier_zoom_model_resolves_tiers_and_expand_progress() {
+        val minPx = 280f
+        val defPx = 1400f
+        assertEquals(ViewerZoomTier.MIN, resolveViewerZoomTier(zoomed = false, fullscreen = false, sheetPx = defPx, minPx = minPx, defaultPx = defPx))
+        assertEquals(ViewerZoomTier.NORMAL, resolveViewerZoomTier(zoomed = false, fullscreen = false, sheetPx = minPx, minPx = minPx, defaultPx = defPx))
+        assertEquals(ViewerZoomTier.NORMAL, resolveViewerZoomTier(zoomed = false, fullscreen = true, sheetPx = defPx, minPx = minPx, defaultPx = defPx))
+        assertEquals(ViewerZoomTier.ZOOMED, resolveViewerZoomTier(zoomed = true, fullscreen = false, sheetPx = minPx, minPx = minPx, defaultPx = defPx))
+        assertEquals(0f, pinchExpandToNormalProgress(0.95f), 0.001f)
+        assertEquals(0.5f, pinchExpandToNormalProgress(1.225f), 0.001f)
+        assertEquals(1f, pinchExpandToNormalProgress(2.5f), 0.001f)
+    }
 }

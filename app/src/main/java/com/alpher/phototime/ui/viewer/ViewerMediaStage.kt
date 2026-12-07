@@ -220,12 +220,12 @@ internal fun PhotoPage(
     fullscreenCompY: Float = 0f,
     /** 是否当前正在展示的页：仅当前页后台升级超高清大图与按区域原生解码 */
     isCurrentPage: Boolean = true,
-    /** 是否允许在 1x 基础上继续双指捏合缩小（抽屉低于中部默认档或全屏态时为 true） */
-    canShrinkToMiddle: Boolean = false,
-    /** 双指捏合越过 1x 继续缩小时的实时进度 `0f..1f`（驱动抽屉从底部平滑抬至中部） */
-    onPinchShrinkProgress: (Float) -> Unit = {},
-    /** 双指手势松手回调：`true` 表示应将抽屉吸附回中部默认档 */
-    onPinchShrinkEnd: (Boolean) -> Unit = {},
+    /** 当前照片所处的缩放档位（MIN / NORMAL / ZOOMED） */
+    zoomTier: ViewerZoomTier = ViewerZoomTier.NORMAL,
+    /** 逐级捏合跨档位（MIN→NORMAL 或 NORMAL→MIN）时的实时进度 `0f..1f` */
+    onPinchTierProgress: (ViewerZoomTier, Float) -> Unit = { _, _ -> },
+    /** 双指捏合结束回调：`commitStep = true` 表示完成跨入下一相邻档位 */
+    onPinchTierEnd: (ViewerZoomTier, Boolean) -> Unit = { _, _ -> },
     /** 手势结束后把角度交给上层暂存 —— 是否落盘由「保存方向」决定 */
     onRotationSettled: (Int) -> Unit,
     onZoomChanged: (Boolean) -> Unit,
@@ -265,9 +265,9 @@ internal fun PhotoPage(
     val latestFullscreenCompY by rememberUpdatedState(fullscreenCompY)
     val latestBw by rememberUpdatedState(bw)
     val latestBh by rememberUpdatedState(bh)
-    val latestCanShrinkToMiddle by rememberUpdatedState(canShrinkToMiddle)
-    val latestOnPinchShrinkProgress by rememberUpdatedState(onPinchShrinkProgress)
-    val latestOnPinchShrinkEnd by rememberUpdatedState(onPinchShrinkEnd)
+    val latestZoomTier by rememberUpdatedState(zoomTier)
+    val latestOnPinchTierProgress by rememberUpdatedState(onPinchTierProgress)
+    val latestOnPinchTierEnd by rememberUpdatedState(onPinchTierEnd)
     val latestOnRotationSettled by rememberUpdatedState(onRotationSettled)
     val latestOnZoomChanged by rememberUpdatedState(onZoomChanged)
     val latestOnToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
@@ -485,8 +485,9 @@ internal fun PhotoPage(
                             awaitFirstDown(requireUnconsumed = false)
                             var panSlopReached = false
                             var downAccum = Offset.Zero
-                            var maxShrinkProgress = 0f
-                            var startWasZoomed = false
+                            var startTier = ViewerZoomTier.NORMAL
+                            var tierProgress = 0f
+                            var gestureEnteredZoomed = false
                             do {
                                 val event = awaitPointerEvent()
                                 val pressed = event.changes.count { it.pressed }
@@ -502,8 +503,9 @@ internal fun PhotoPage(
                                         startTotal = total
                                         startFill = fillFor(settleAngle)
                                         startLevel = zoomLevel
-                                        startWasZoomed = zoomLevel > 1f + FILL_EPS
-                                        maxShrinkProgress = 0f
+                                        startTier = latestZoomTier
+                                        tierProgress = 0f
+                                        gestureEnteredZoomed = startTier == ViewerZoomTier.ZOOMED
                                         rotRaw = 0f
                                         zoomRaw = 1f
                                     }
@@ -524,21 +526,43 @@ internal fun PhotoPage(
                                     }
                                     if (rotDelta != 0f) rotation = startRot + rotDelta
                                     if (eff != 1f) {
-                                        val desiredTotal = startTotal * eff
-                                        if (desiredTotal >= startFill) {
-                                            total = desiredTotal.coerceIn(startFill, startFill * MAX_ZOOM)
-                                            zoomLevel = levelOf(total, settleAngle)
-                                            if (maxShrinkProgress > 0f) {
-                                                maxShrinkProgress = 0f
-                                                latestOnPinchShrinkProgress(0f)
+                                        when (startTier) {
+                                            ViewerZoomTier.MIN -> {
+                                                // 最小档单次捏合最多只能展开到正常档（1x + 底部抽屉），严禁直接进入放大档
+                                                total = startFill
+                                                zoomLevel = 1f
+                                                val prog = if (eff > 1f) pinchExpandToNormalProgress(eff) else 0f
+                                                if (prog != tierProgress) {
+                                                    tierProgress = prog
+                                                    latestOnPinchTierProgress(ViewerZoomTier.MIN, prog)
+                                                }
                                             }
-                                        } else {
-                                            total = startFill
-                                            zoomLevel = 1f
-                                            if (latestCanShrinkToMiddle) {
-                                                val prog = pinchShrinkProgress(desiredTotal, startFill)
-                                                maxShrinkProgress = prog
-                                                latestOnPinchShrinkProgress(prog)
+                                            ViewerZoomTier.NORMAL -> {
+                                                val desiredTotal = startTotal * eff
+                                                if (desiredTotal >= startFill) {
+                                                    total = desiredTotal.coerceIn(startFill, startFill * MAX_ZOOM)
+                                                    zoomLevel = levelOf(total, settleAngle)
+                                                    if (zoomLevel > 1f + FILL_EPS) gestureEnteredZoomed = true
+                                                    if (tierProgress > 0f) {
+                                                        tierProgress = 0f
+                                                        latestOnPinchTierProgress(ViewerZoomTier.NORMAL, 0f)
+                                                    }
+                                                } else {
+                                                    total = startFill
+                                                    zoomLevel = 1f
+                                                    if (!gestureEnteredZoomed) {
+                                                        val prog = pinchShrinkProgress(desiredTotal, startFill)
+                                                        if (prog != tierProgress) {
+                                                            tierProgress = prog
+                                                            latestOnPinchTierProgress(ViewerZoomTier.NORMAL, prog)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            ViewerZoomTier.ZOOMED -> {
+                                                // 放大档单次捏合最多回到正常档（1x + 底部抽屉），绝不一次跳回最小档
+                                                total = (startTotal * eff).coerceIn(startFill, startFill * MAX_ZOOM)
+                                                zoomLevel = levelOf(total, settleAngle)
                                             }
                                         }
                                     }
@@ -619,8 +643,12 @@ internal fun PhotoPage(
                                     snapJob = null
                                 }
                             }
+                            val incidentalRot = kotlin.math.abs(goal - startRot) >= ROT_ONLY_ANGLE && tierProgress < 0.35f
                             latestOnZoomChanged(zoomed)
-                            latestOnPinchShrinkEnd(!zoomed && (maxShrinkProgress >= PINCH_SHRINK_LIFT_THRESHOLD || startWasZoomed))
+                            latestOnPinchTierEnd(
+                                startTier,
+                                !incidentalRot && tierProgress >= PINCH_TIER_THRESHOLD
+                            )
                         }
                     }
                     // 缩放 + 平移（屏幕坐标系，必须在旋转之外）
@@ -845,11 +873,37 @@ internal const val DOUBLE_TAP_ZOOM = 2.5f
 /** 放大倍数上限（相对贴合值）。再大只是看糊了的像素，还会让拖动变得没法控制 */
 internal const val MAX_ZOOM = 6f
 
+internal enum class ViewerZoomTier {
+    /** 最小档：抽屉在中部，照片 1x 撑满中部灯箱 */
+    MIN,
+    /** 正常档：抽屉在最底部（或全屏），照片 1x 撑满底部大灯箱 */
+    NORMAL,
+    /** 放大档：抽屉在最底部（或全屏），照片比正常档更大（> 1x） */
+    ZOOMED
+}
+
+internal fun resolveViewerZoomTier(
+    zoomed: Boolean,
+    fullscreen: Boolean,
+    sheetPx: Float,
+    minPx: Float,
+    defaultPx: Float
+): ViewerZoomTier = when {
+    zoomed -> ViewerZoomTier.ZOOMED
+    fullscreen -> ViewerZoomTier.NORMAL
+    defaultPx <= minPx + 2f -> ViewerZoomTier.NORMAL
+    sheetPx < defaultPx - minOf(12f, (defaultPx - minPx) * 0.25f) -> ViewerZoomTier.NORMAL
+    else -> ViewerZoomTier.MIN
+}
+
 /** 从 1x 贴合态继续捏合缩小以抬升抽屉的映射下限比例 */
 internal const val PINCH_SHRINK_MIN_RATIO = 0.55f
 
-/** 双指从底部抽屉捏合缩小时，抬升超过该进度即松手吸附到中部 */
-internal const val PINCH_SHRINK_LIFT_THRESHOLD = 0.18f
+/** 从最小档双指捏合放大到正常档的映射上限比例 */
+internal const val PINCH_EXPAND_MAX_RATIO = 1.45f
+
+/** 最小档 ↔ 正常档之间跨越超过该比例时松手吸附到目标档位 */
+internal const val PINCH_TIER_THRESHOLD = 0.18f
 
 internal fun fullscreenCompensationY(
     refTop: Float,
@@ -862,6 +916,11 @@ internal fun pinchShrinkProgress(desiredTotal: Float, startFill: Float): Float {
     if (startFill <= 0f || desiredTotal >= startFill) return 0f
     val under = (desiredTotal / startFill).coerceIn(PINCH_SHRINK_MIN_RATIO, 1f)
     return ((1f - under) / (1f - PINCH_SHRINK_MIN_RATIO)).coerceIn(0f, 1f)
+}
+
+internal fun pinchExpandToNormalProgress(eff: Float): Float {
+    if (eff <= 1f) return 0f
+    return ((eff - 1f) / (PINCH_EXPAND_MAX_RATIO - 1f)).coerceIn(0f, 1f)
 }
 
 /**
@@ -1044,9 +1103,9 @@ internal fun MotionPhotoStage(
     zoomStageHeightPx: Int = 0,
     fullscreenCompY: Float = 0f,
     isCurrentPage: Boolean = true,
-    canShrinkToMiddle: Boolean = false,
-    onPinchShrinkProgress: (Float) -> Unit = {},
-    onPinchShrinkEnd: (Boolean) -> Unit = {},
+    zoomTier: ViewerZoomTier = ViewerZoomTier.NORMAL,
+    onPinchTierProgress: (ViewerZoomTier, Float) -> Unit = { _, _ -> },
+    onPinchTierEnd: (ViewerZoomTier, Boolean) -> Unit = { _, _ -> },
     onRotationSettled: (Int) -> Unit,
     onZoomChanged: (Boolean) -> Unit,
     onToggleFullscreen: () -> Unit
@@ -1059,9 +1118,9 @@ internal fun MotionPhotoStage(
             zoomStageHeightPx = zoomStageHeightPx,
             fullscreenCompY = fullscreenCompY,
             isCurrentPage = isCurrentPage,
-            canShrinkToMiddle = canShrinkToMiddle,
-            onPinchShrinkProgress = onPinchShrinkProgress,
-            onPinchShrinkEnd = onPinchShrinkEnd,
+            zoomTier = zoomTier,
+            onPinchTierProgress = onPinchTierProgress,
+            onPinchTierEnd = onPinchTierEnd,
             onRotationSettled = onRotationSettled,
             onZoomChanged = onZoomChanged,
             onToggleFullscreen = onToggleFullscreen

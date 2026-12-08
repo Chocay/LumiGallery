@@ -1006,6 +1006,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
             items = dialogItems,
             skipCount = scoped.size - withTime.size,
             allowReorder = dialogItems.size > 1,
+            newestFirst = newestFirst,
             onTemplate = { renameTemplate = it },
             onDismiss = { renameOpen = false },
             onConfirm = { tpl, orderedPaths -> runRename(tpl, orderedPaths) }

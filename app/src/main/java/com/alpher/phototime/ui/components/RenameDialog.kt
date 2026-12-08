@@ -175,87 +175,53 @@ data class RenameSample(
 
 internal data class RenameOrderGroup(
     val key: LocalDateTime?,
+    val timeLabel: String,
     val items: List<RenameSample>,
     val startIndex: Int
 ) {
     val draggable: Boolean get() = items.size > 1
 }
 
-internal sealed interface RenameDisplayBlock {
-    val items: List<RenameSample>
-    val startIndex: Int
-
-    data class DraggableGroup(
-        val groupIndex: Int,
-        val timeLabel: String,
-        override val items: List<RenameSample>,
-        override val startIndex: Int
-    ) : RenameDisplayBlock
-
-    data class FixedBlock(
-        override val items: List<RenameSample>,
-        override val startIndex: Int
-    ) : RenameDisplayBlock
-}
-
 private val RENAME_GROUP_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
 /**
- * 把待重命名项目整理成「最终实际输出顺序」分组：
- * - 按拍摄时间（精确到秒）升序排列各时间组（与模板 `IMG_yyyyMMdd_HHmmss` / `_001` 最终文件名顺序一致）；
- * - 同一时间组内保留传入顺序（即勾选先后 / 列表顺序），且仅当组内 ≥ 2 项时允许组内拖动调序。
+ * 把待重命名项目整理成「与当前缩略图列表一致的最终实际顺序」分组：
+ * - 按 [newestFirst] 决定不同时间组的先后（降序从新到旧 / 升序从旧到新），空时间兜底沉底；
+ * - 相同时间（精确到秒）的照片落在同一时间组内（同占连续网格行），保留勾选/列表先后，仅组内 ≥ 2 项时允许长按拖动调序。
  */
-internal fun buildRenameOrderGroups(items: List<RenameSample>): List<RenameOrderGroup> {
+internal fun buildRenameOrderGroups(
+    items: List<RenameSample>,
+    newestFirst: Boolean = true
+): List<RenameOrderGroup> {
     if (items.isEmpty()) return emptyList()
     val grouped = LinkedHashMap<LocalDateTime?, MutableList<RenameSample>>()
     for (item in items) {
         val key = item.shotTime?.withNano(0)
         grouped.getOrPut(key) { ArrayList() }.add(item)
     }
-    val sortedEntries = grouped.entries.sortedWith(
-        compareBy<Map.Entry<LocalDateTime?, MutableList<RenameSample>>, LocalDateTime?>(nullsLast()) { it.key }
-    )
+    val sortedEntries = grouped.entries.sortedWith { a, b ->
+        val ka = a.key
+        val kb = b.key
+        when {
+            ka == null && kb == null -> 0
+            ka == null -> 1
+            kb == null -> -1
+            newestFirst -> kb.compareTo(ka)
+            else -> ka.compareTo(kb)
+        }
+    }
     var runningIndex = 0
     return sortedEntries.map { (key, list) ->
-        val group = RenameOrderGroup(key = key, items = list.toList(), startIndex = runningIndex)
+        val label = key?.format(RENAME_GROUP_TIME_FMT) ?: "未知时间"
+        val group = RenameOrderGroup(
+            key = key,
+            timeLabel = label,
+            items = list.toList(),
+            startIndex = runningIndex
+        )
         runningIndex += list.size
         group
     }
-}
-
-/** 合并相邻的「单张不同时间」分组为只读固定块，避免多张不同时间照片各自占一整行 */
-internal fun buildRenameDisplayBlocks(groups: List<RenameOrderGroup>): List<RenameDisplayBlock> {
-    if (groups.isEmpty()) return emptyList()
-    val out = ArrayList<RenameDisplayBlock>(groups.size)
-    val fixedRun = ArrayList<RenameSample>()
-    var fixedStart = 0
-
-    fun flushFixed() {
-        if (fixedRun.isNotEmpty()) {
-            out.add(RenameDisplayBlock.FixedBlock(items = fixedRun.toList(), startIndex = fixedStart))
-            fixedRun.clear()
-        }
-    }
-
-    groups.forEachIndexed { idx, group ->
-        if (group.draggable) {
-            flushFixed()
-            val label = group.key?.format(RENAME_GROUP_TIME_FMT) ?: "同时间组"
-            out.add(
-                RenameDisplayBlock.DraggableGroup(
-                    groupIndex = idx,
-                    timeLabel = label,
-                    items = group.items,
-                    startIndex = group.startIndex
-                )
-            )
-        } else {
-            if (fixedRun.isEmpty()) fixedStart = group.startIndex
-            fixedRun.addAll(group.items)
-        }
-    }
-    flushFixed()
-    return out
 }
 
 /**
@@ -269,15 +235,17 @@ fun RenameDialog(
     items: List<RenameSample>,
     skipCount: Int,
     allowReorder: Boolean,
+    newestFirst: Boolean = true,
     onTemplate: (String) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (template: String, orderedPaths: List<String>) -> Unit
 ) {
     val colors = AppColor.colors
     var text by remember { mutableStateOf(template) }
-    var groups by remember(items) { mutableStateOf(buildRenameOrderGroups(items)) }
+    var groups by remember(items, newestFirst) {
+        mutableStateOf(buildRenameOrderGroups(items, newestFirst = newestFirst))
+    }
     val orderedItems = remember(groups) { groups.flatMap { it.items } }
-    val displayBlocks = remember(groups) { buildRenameDisplayBlocks(groups) }
     val hasDraggableGroup = remember(groups) { groups.any { it.draggable } }
     var orderEditorExpanded by remember(allowReorder, items.size) {
         mutableStateOf(allowReorder && items.size > 1)
@@ -398,12 +366,12 @@ fun RenameDialog(
                     if (orderEditorExpanded) {
                         Spacer(Modifier.height(6.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            displayBlocks.forEach { block ->
-                                when (block) {
-                                    is RenameDisplayBlock.DraggableGroup -> {
+                            groups.forEachIndexed { groupIdx, group ->
+                                androidx.compose.runtime.key(group.key?.toString() ?: "g_$groupIdx") {
+                                    if (group.draggable) {
                                         if (groups.size > 1) {
                                             Text(
-                                                "${block.timeLabel} · ${block.items.size} 项可拖动",
+                                                "${group.timeLabel} · ${group.items.size} 项（组内长按拖动）",
                                                 fontSize = AppText.Micro,
                                                 lineHeight = AppText.MicroLine,
                                                 color = colors.primary,
@@ -411,31 +379,24 @@ fun RenameDialog(
                                             )
                                         }
                                         DraggableThumbOrderGrid(
-                                            items = block.items,
+                                            items = group.items,
                                             dragEnabled = true,
-                                            baseOrderNumber = block.startIndex + 1,
+                                            baseOrderNumber = group.startIndex + 1,
                                             onOrderChanged = { next ->
                                                 groups = groups.mapIndexed { idx, g ->
-                                                    if (idx == block.groupIndex) g.copy(items = next) else g
+                                                    if (idx == groupIdx) g.copy(items = next) else g
                                                 }
                                             }
                                         )
-                                    }
-                                    is RenameDisplayBlock.FixedBlock -> {
-                                        if (hasDraggableGroup) {
-                                            Text(
-                                                "不同时间 · 固定顺序",
-                                                fontSize = AppText.Micro,
-                                                lineHeight = AppText.MicroLine,
-                                                color = colors.text3
+                                    } else {
+                                        val single = group.items.firstOrNull()
+                                        if (single != null) {
+                                            SingleTimePreviewRow(
+                                                timeLabel = group.timeLabel,
+                                                item = single,
+                                                orderNumber = group.startIndex + 1
                                             )
                                         }
-                                        DraggableThumbOrderGrid(
-                                            items = block.items,
-                                            dragEnabled = false,
-                                            baseOrderNumber = block.startIndex + 1,
-                                            onOrderChanged = {}
-                                        )
                                     }
                                 }
                             }
@@ -643,7 +604,7 @@ private fun DraggableThumbOrderGrid(
                 .border(0.5.dp, colors.line, RoundedCornerShape(10.dp))
                 .then(
                     if (!dragEnabled) Modifier
-                    else Modifier.pointerInput(Unit) {
+                    else Modifier.pointerInput(dragEnabled, baseOrderNumber) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { startOffset ->
                                 val hit = findHitThumbGridItem(gridState.layoutInfo.visibleItemsInfo, startOffset)
@@ -718,53 +679,118 @@ private fun DraggableThumbOrderGrid(
                         )
                     )
                 }
-                val bmp = rememberImage(item.path, thumbPx, allowLoad = true)
-                val imgVer = ImageLoader.versionOf(item.path)
-                val rot = remember(item.path, imgVer) { PhotoRotation.of(ctx, item.path) }
                 val badgeText = formatSelectionBadgeOrder(baseOrderNumber + idx)
-                Box(
+                RenameThumbTile(
+                    item = item,
+                    badgeText = badgeText,
+                    thumbPx = thumbPx,
+                    isDragging = isDragging,
                     modifier = tileMod
-                        .aspectRatio(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.line)
-                        .then(
-                            if (isDragging) Modifier.border(2.dp, colors.primary, RoundedCornerShape(8.dp))
-                            else Modifier
-                        )
-                ) {
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp,
-                            contentDescription = item.oldName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { rotationZ = rot.toFloat() }
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(2.dp)
-                            .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
-                            .height(16.dp)
-                            .clip(CircleShape)
-                            .background(if (isDragging) colors.primary else Color.Black.copy(alpha = 0.62f))
-                            .padding(horizontal = if (badgeText.length >= 2) 3.5.dp else 0.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = badgeText,
-                            color = Color.White,
-                            fontSize = if (badgeText.length == 1) 9.5.sp else 8.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            style = TextStyle(fontFeatureSettings = "tnum")
-                        )
-                    }
-                }
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun SingleTimePreviewRow(
+    timeLabel: String,
+    item: RenameSample,
+    orderNumber: Int
+) {
+    val colors = AppColor.colors
+    val density = LocalDensity.current
+    val thumbPx = with(density) { 64.dp.roundToPx().coerceAtLeast(96) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.surfaceChrome)
+            .border(0.5.dp, colors.line, RoundedCornerShape(10.dp))
+            .padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        RenameThumbTile(
+            item = item,
+            badgeText = formatSelectionBadgeOrder(orderNumber),
+            thumbPx = thumbPx,
+            isDragging = false,
+            modifier = Modifier.size(48.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = timeLabel,
+                fontSize = AppText.Micro,
+                lineHeight = AppText.MicroLine,
+                color = colors.text3,
+                style = AppTnum.micro
+            )
+            Text(
+                text = item.oldName,
+                fontSize = AppText.Micro,
+                lineHeight = AppText.MicroLine,
+                color = colors.text2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun RenameThumbTile(
+    item: RenameSample,
+    badgeText: String,
+    thumbPx: Int,
+    isDragging: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val colors = AppColor.colors
+    val ctx = LocalContext.current
+    val bmp = rememberImage(item.path, thumbPx, allowLoad = true)
+    val imgVer = ImageLoader.versionOf(item.path)
+    val rot = remember(item.path, imgVer) { PhotoRotation.of(ctx, item.path) }
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(8.dp))
+            .background(colors.line)
+            .then(
+                if (isDragging) Modifier.border(2.dp, colors.primary, RoundedCornerShape(8.dp))
+                else Modifier
+            )
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = item.oldName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { rotationZ = rot.toFloat() }
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(2.dp)
+                .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                .height(16.dp)
+                .clip(CircleShape)
+                .background(if (isDragging) colors.primary else Color.Black.copy(alpha = 0.62f))
+                .padding(horizontal = if (badgeText.length >= 2) 3.5.dp else 0.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = badgeText,
+                color = Color.White,
+                fontSize = if (badgeText.length == 1) 9.5.sp else 8.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                style = TextStyle(fontFeatureSettings = "tnum")
+            )
         }
     }
 }

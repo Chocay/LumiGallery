@@ -351,7 +351,7 @@ internal fun AppScreenState.refreshGpsPlan() {
  */
 
 internal fun AppScreenState.reloadTrash() {
-    val albumDirs = (albums.map { it.path } + createdAlbumDirs).distinct()
+    val albumDirs = (albums.map { it.path } + createdAlbumDirs + hiddenAlbums).distinct()
     val searchRoots = listOfNotNull(rootPath.trim().takeIf { it.isNotBlank() })
     trashLoading = true
     scope.launch {

@@ -266,7 +266,7 @@ internal sealed interface TrashGridRow {
     data class Header(
         val groupKey: String,
         val albumName: String,
-        val count: Int
+        val entries: List<TrashBin.Entry>
     ) : TrashGridRow {
         override val rowKey: String = "header_$groupKey"
     }
@@ -338,7 +338,7 @@ internal fun TrashScreen(
                         TrashGridRow.Header(
                             groupKey = group.key,
                             albumName = group.albumName,
-                            count = group.entries.size
+                            entries = group.entries
                         )
                     )
                     for (item in group.entries) {
@@ -529,7 +529,12 @@ internal fun TrashScreen(
                                     when (row) {
                                         is TrashGridRow.Header -> TrashAlbumHeader(
                                             albumName = row.albumName,
-                                            count = row.count
+                                            count = row.entries.size,
+                                            canRestoreAll = !multi && !working && row.entries.any { it.canRestore },
+                                            onRestoreAll = {
+                                                val restorable = row.entries.filter { it.canRestore }
+                                                if (restorable.isNotEmpty()) onRestore(restorable)
+                                            }
                                         )
 
                                         is TrashGridRow.Item -> {
@@ -662,7 +667,9 @@ internal fun TrashScreen(
 @Composable
 internal fun TrashAlbumHeader(
     albumName: String,
-    count: Int
+    count: Int,
+    canRestoreAll: Boolean = false,
+    onRestoreAll: () -> Unit = {}
 ) {
     val colors = AppColor.colors
     Row(
@@ -672,23 +679,35 @@ internal fun TrashAlbumHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = albumName,
-            fontSize = AppText.Secondary,
-            lineHeight = AppText.SecondaryLine,
-            fontWeight = FontWeight.Medium,
-            color = colors.text1,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false)
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = "$count 项",
-            fontSize = AppText.Secondary,
-            lineHeight = AppText.SecondaryLine,
-            color = colors.text3
-        )
+        Row(
+            modifier = Modifier.weight(1f, fill = false),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = albumName,
+                fontSize = AppText.Secondary,
+                lineHeight = AppText.SecondaryLine,
+                fontWeight = FontWeight.Medium,
+                color = colors.text1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "$count 项",
+                fontSize = AppText.Secondary,
+                lineHeight = AppText.SecondaryLine,
+                color = colors.text3
+            )
+        }
+        if (canRestoreAll) {
+            Spacer(Modifier.width(12.dp))
+            AppTextLink(
+                text = "恢复相册",
+                onClick = onRestoreAll
+            )
+        }
     }
 }
 

@@ -1477,44 +1477,58 @@ internal fun AppScreenState.doDelete(items: List<PhotoItem>, moveToTrash: Boolea
 }
 
 /**
- * 彻底删除整本相册（目录及其中的所有文件与 `.TRASH` 残留），并同步清理封面/排序/新建目录记录。
+ * 将相册内的所有照片和视频移至回收站（`.TRASH`）并从首页移除该相册，后续可在回收站按相册恢复。
  */
 internal fun AppScreenState.deleteAlbum(album: AlbumEntry) {
     if (album.isAll || deleting || transferring || applying || gpsWorking) return
     albumDeletePending = null
     deleting = true
-    progressTitle = "正在删除相册"
+    progressTitle = "正在移入回收站"
     progressDone = 0
-    progressTotal = 0
+    progressTotal = if (album.photoCount > 1) album.photoCount else 0
 
     val dir = album.folder
+    val reporter = createProgressReporter(album.photoCount.coerceAtLeast(1))
     val albumsSnap = albums
+    val coversSnap = customCovers
     val root = File(rootPath.trim())
+    val extraEmptySnap = createdAlbumDirs
 
     scope.launch {
-        var gone = false
+        var movedOk = 0
+        var failedCount = 0
+        var removedEmpty = false
         var nextAlbums: List<AlbumEntry>? = null
+        var reloadedCovers: Map<String, String>? = null
         try {
             withContext(Dispatchers.IO) {
-                val filePaths = if (dir.isDirectory) {
-                    runCatching {
-                        dir.walkBottomUp()
-                            .filter { it.isFile }
-                            .map { it.absolutePath }
-                            .toList()
-                    }.getOrDefault(emptyList())
+                val mediaPaths = if (dir.isDirectory) {
+                    PhotoScanner.listMedia(dir).map { it.first.absolutePath }
                 } else {
                     emptyList()
                 }
-                gone = !dir.exists() || runCatching { dir.deleteRecursively() }.getOrDefault(false)
-                if (gone) {
-                    if (filePaths.isNotEmpty()) {
-                        ImageLoader.forget(filePaths)
+                if (mediaPaths.isNotEmpty()) {
+                    val res = TrashBin.moveToTrash(ctx, mediaPaths, reporter)
+                    movedOk = res.ok
+                    failedCount = res.failed.size
+                    val failedSet = res.failed.toHashSet()
+                    val okPaths = mediaPaths.filterTo(HashSet(mediaPaths.size)) { it !in failedSet }
+                    if (okPaths.isNotEmpty()) {
+                        ImageLoader.forget(okPaths)
                     }
-                    TrashBin.rescan(ctx, filePaths + dir.absolutePath)
+                } else {
+                    removedEmpty = true
+                    if (dir.isDirectory) {
+                        val children = runCatching { dir.listFiles() }.getOrNull()
+                        if (children != null && children.isEmpty()) {
+                            runCatching { dir.delete() }
+                        }
+                    }
+                }
+
+                if (failedCount == 0) {
                     AlbumStore.removeCreatedAlbum(ctx, album.path)
                     AlbumStore.clearCovers(ctx, setOf(album.path))
-
                     val remainingReal = albumsSnap.filter { !it.isAll && it.key != album.key }
                     nextAlbums = if (remainingReal.isEmpty()) {
                         emptyList()
@@ -1531,6 +1545,18 @@ internal fun AppScreenState.deleteAlbum(album: AlbumEntry) {
                             listOf(allEntry) + remainingReal
                         }
                     }
+                } else {
+                    val (merged, stale) = mergeAlbumDirsOffMain(
+                        albumsSnap,
+                        setOf(album.path),
+                        root,
+                        extraEmptySnap,
+                        coversSnap
+                    )
+                    nextAlbums = merged
+                    if (stale.isNotEmpty()) {
+                        reloadedCovers = AlbumStore.loadCovers(ctx)
+                    }
                 }
             }
         } finally {
@@ -1538,20 +1564,9 @@ internal fun AppScreenState.deleteAlbum(album: AlbumEntry) {
             progressTotal = 0
         }
 
-        if (gone) {
-            createdAlbumDirs = AlbumStore.loadCreatedAlbums(ctx)
-            customCovers = AlbumStore.loadCovers(ctx)
-            if (album.path in hiddenAlbums) {
-                hiddenAlbums = AlbumStore.toggleHiddenAlbum(ctx, album.path, false)
-            }
-            if (album.key in saveAsAlbums) {
-                saveAsAlbums = AlbumStore.setSaveAsForAlbum(ctx, album.key, false)
-            }
-            if (album.key in customAlbumOrder) {
-                val nextOrder = customAlbumOrder.filterNot { it == album.key }
-                customAlbumOrder = nextOrder
-                AlbumStore.saveAlbumOrder(ctx, nextOrder)
-            }
+        createdAlbumDirs = AlbumStore.loadCreatedAlbums(ctx)
+        customCovers = reloadedCovers ?: AlbumStore.loadCovers(ctx)
+        if (failedCount == 0) {
             val nextPhotos = photos.filter { it.dirPath != album.path }
             if (nextPhotos.size != photos.size) {
                 Snapshot.withMutableSnapshot {
@@ -1562,10 +1577,13 @@ internal fun AppScreenState.deleteAlbum(album: AlbumEntry) {
             completedAlbums.remove(album.key)
             albumMemo.remove(album.key)
             if (currentAlbum?.key == album.key) currentAlbum = null
-            nextAlbums?.let { albums = it }
-            toast("已删除相册「${album.name}」")
-        } else {
-            message = "删除相册「${album.name}」失败"
+        }
+        nextAlbums?.let { albums = it }
+
+        when {
+            failedCount > 0 -> message = "相册「${album.name}」移入回收站：成功 $movedOk 项，失败 $failedCount 项"
+            removedEmpty -> toast("已移除空相册「${album.name}」")
+            else -> toast("已将相册「${album.name}」移至回收站（$movedOk 项）")
         }
     }
 }

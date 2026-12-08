@@ -1,14 +1,17 @@
 package com.alpher.phototime.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -30,6 +34,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,14 +62,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import com.alpher.phototime.media.ImageLoader
 import com.alpher.phototime.media.rememberImage
 import com.alpher.phototime.model.AlbumEntry
 import com.alpher.phototime.ui.components.AppButton
 import com.alpher.phototime.ui.components.AppDropdownDivider
-import com.alpher.phototime.ui.components.AppDropdownMenu
 import com.alpher.phototime.ui.components.AppDropdownMenuItem
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
@@ -111,6 +121,7 @@ fun AlbumList(
     onOpen: (AlbumEntry) -> Unit,
     onReorder: (List<String>) -> Unit = {},
     onChangeCover: (AlbumEntry) -> Unit = {},
+    onHideAlbum: (AlbumEntry) -> Unit = {},
     onDeleteAlbum: (AlbumEntry) -> Unit = {},
     modifier: Modifier = Modifier,
     /** 手势条高度：列表要画到屏幕最底下，只靠内容留白躲开那条小白条 */
@@ -189,14 +200,10 @@ fun AlbumList(
     fun finishDrag(cancelled: Boolean = false) {
         val key = draggingKey ?: return
         val didDrag = hasDragged
-        if (!didDrag && !cancelled) {
+        if (!didDrag) {
             draggingKey = null
             settlingKey = null
             awaitingSwapLayout = false
-            val target = localOrder.firstOrNull { it.key == key }
-            if (target != null && !target.isAll) {
-                menuAlbumKey = key
-            }
             return
         }
         val residual = currentDragTranslationFor(key)
@@ -204,7 +211,9 @@ fun AlbumList(
         draggingKey = null
         hasDragged = false
         awaitingSwapLayout = false
-        latestOnReorder(localOrder.map { it.key })
+        if (!cancelled) {
+            latestOnReorder(localOrder.map { it.key })
+        }
         scope.launch {
             settleAnim.snapTo(residual)
             settleAnim.animateTo(
@@ -240,127 +249,211 @@ fun AlbumList(
         }
     }
 
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        state = state,
-        modifier = modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { startOffset ->
-                        val hit = findHitAlbumItem(state.layoutInfo.visibleItemsInfo, startOffset)
-                            ?: return@detectDragGesturesAfterLongPress
-                        val key = hit.key as? String ?: return@detectDragGesturesAfterLongPress
-                        menuAlbumKey = null
-                        settlingKey = null
-                        awaitingSwapLayout = false
-                        hasDragged = false
-                        dragStartOffset = startOffset
-                        lastKnownSlotOffset = hit.offset
-                        grabPointInItem = Offset(
-                            x = startOffset.x - hit.offset.x,
-                            y = startOffset.y - hit.offset.y
-                        )
-                        pointerPos = startOffset
-                        draggingKey = key
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    },
-                    onDrag = { change, _ ->
-                        if (draggingKey == null) return@detectDragGesturesAfterLongPress
-                        change.consume()
-                        pointerPos = change.position
-                        if (!hasDragged) {
-                            if ((change.position - dragStartOffset).getDistance() >= dragSlopPx) {
-                                hasDragged = true
+    BackHandler(enabled = menuAlbumKey != null) {
+        menuAlbumKey = null
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            state = state,
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { startOffset ->
+                            val hit = findHitAlbumItem(state.layoutInfo.visibleItemsInfo, startOffset)
+                                ?: return@detectDragGesturesAfterLongPress
+                            val key = hit.key as? String ?: return@detectDragGesturesAfterLongPress
+                            val target = localOrder.firstOrNull { it.key == key }
+                            settlingKey = null
+                            awaitingSwapLayout = false
+                            hasDragged = false
+                            dragStartOffset = startOffset
+                            lastKnownSlotOffset = hit.offset
+                            grabPointInItem = Offset(
+                                x = startOffset.x - hit.offset.x,
+                                y = startOffset.y - hit.offset.y
+                            )
+                            pointerPos = startOffset
+                            draggingKey = key
+                            menuAlbumKey = if (target != null && !target.isAll) key else null
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        },
+                        onDrag = { change, _ ->
+                            if (draggingKey == null) return@detectDragGesturesAfterLongPress
+                            change.consume()
+                            pointerPos = change.position
+                            if (!hasDragged) {
+                                if ((change.position - dragStartOffset).getDistance() >= dragSlopPx) {
+                                    hasDragged = true
+                                    menuAlbumKey = null
+                                    swapIfNeeded(change.position)
+                                }
+                            } else {
                                 swapIfNeeded(change.position)
                             }
-                        } else {
-                            swapIfNeeded(change.position)
-                        }
-                    },
-                    onDragEnd = { finishDrag(cancelled = false) },
-                    onDragCancel = { finishDrag(cancelled = true) }
-                )
-            },
-        contentPadding = PaddingValues(
-            start = AppSize.pageMargin,
-            end = AppSize.pageMargin,
-            top = 8.dp,
-            bottom = 16.dp + bottomInset
-        ),
-        horizontalArrangement = Arrangement.spacedBy(AppSize.cardGap),
-        verticalArrangement = Arrangement.spacedBy(AppSize.cardGap)
-    ) {
-        items(localOrder, key = { it.key }) { album ->
-            val isDragging = draggingKey == album.key
-            val isSettling = settlingKey == album.key
-            val cardScale by animateFloatAsState(
-                targetValue = if (isDragging) 1.05f else 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMedium
-                ),
-                label = "album_drag_scale"
-            )
-            val itemModifier = when {
-                isDragging -> Modifier
-                    .zIndex(2f)
-                    .graphicsLayer {
-                        val t = currentDragTranslationFor(album.key)
-                        translationX = t.x
-                        translationY = t.y
-                        scaleX = cardScale
-                        scaleY = cardScale
-                    }
-                isSettling -> Modifier
-                    .zIndex(1f)
-                    .graphicsLayer {
-                        val t = settleAnim.value
-                        translationX = t.x
-                        translationY = t.y
-                        scaleX = cardScale
-                        scaleY = cardScale
-                    }
-                else -> Modifier.animateItem(
-                    fadeInSpec = null,
-                    fadeOutSpec = null,
-                    placementSpec = spring(
+                        },
+                        onDragEnd = { finishDrag(cancelled = false) },
+                        onDragCancel = { finishDrag(cancelled = true) }
+                    )
+                },
+            contentPadding = PaddingValues(
+                start = AppSize.pageMargin,
+                end = AppSize.pageMargin,
+                top = 8.dp,
+                bottom = 16.dp + bottomInset
+            ),
+            horizontalArrangement = Arrangement.spacedBy(AppSize.cardGap),
+            verticalArrangement = Arrangement.spacedBy(AppSize.cardGap)
+        ) {
+            items(localOrder, key = { it.key }) { album ->
+                val isDragging = draggingKey == album.key
+                val isSettling = settlingKey == album.key
+                val cardScale by animateFloatAsState(
+                    targetValue = if (isDragging) 1.05f else 1f,
+                    animationSpec = spring(
                         dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "album_drag_scale"
                 )
-            }
-            Box(modifier = itemModifier) {
-                AlbumCard(
-                    album = album,
-                    onClick = {
-                        if (draggingKey == null) {
-                            menuAlbumKey = null
-                            onOpen(album)
+                val itemModifier = when {
+                    isDragging -> Modifier
+                        .zIndex(2f)
+                        .graphicsLayer {
+                            val t = currentDragTranslationFor(album.key)
+                            translationX = t.x
+                            translationY = t.y
+                            scaleX = cardScale
+                            scaleY = cardScale
                         }
-                    }
-                )
-                AppDropdownMenu(
-                    expanded = menuAlbumKey == album.key && !album.isAll,
-                    onDismissRequest = { menuAlbumKey = null }
-                ) {
-                    AppDropdownMenuItem(
-                        text = "更换封面",
-                        onClick = {
-                            menuAlbumKey = null
-                            onChangeCover(album)
+                    isSettling -> Modifier
+                        .zIndex(1f)
+                        .graphicsLayer {
+                            val t = settleAnim.value
+                            translationX = t.x
+                            translationY = t.y
+                            scaleX = cardScale
+                            scaleY = cardScale
                         }
-                    )
-                    AppDropdownDivider()
-                    AppDropdownMenuItem(
-                        text = "删除相册",
-                        danger = true,
-                        onClick = {
-                            menuAlbumKey = null
-                            onDeleteAlbum(album)
-                        }
+                    else -> Modifier.animateItem(
+                        fadeInSpec = null,
+                        fadeOutSpec = null,
+                        placementSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
                     )
                 }
+                Box(modifier = itemModifier) {
+                    AlbumCard(
+                        album = album,
+                        onClick = {
+                            if (draggingKey == null) {
+                                if (menuAlbumKey != null) {
+                                    menuAlbumKey = null
+                                } else {
+                                    onOpen(album)
+                                }
+                            }
+                        }
+                    )
+                    if (menuAlbumKey == album.key && !album.isAll) {
+                        AlbumActionPopup(
+                            bottomInsetPx = bottomInsetPx,
+                            onDismiss = { menuAlbumKey = null },
+                            onChangeCover = {
+                                menuAlbumKey = null
+                                onChangeCover(album)
+                            },
+                            onHideAlbum = {
+                                menuAlbumKey = null
+                                onHideAlbum(album)
+                            },
+                            onDeleteAlbum = {
+                                menuAlbumKey = null
+                                onDeleteAlbum(album)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (menuAlbumKey != null && draggingKey == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures { menuAlbumKey = null }
+                    }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AlbumActionPopup(
+    bottomInsetPx: Float,
+    onDismiss: () -> Unit,
+    onChangeCover: () -> Unit,
+    onHideAlbum: () -> Unit,
+    onDeleteAlbum: () -> Unit
+) {
+    val colors = AppColor.colors
+    val density = LocalDensity.current
+    val gapPx = with(density) { 4.dp.roundToPx() }
+    val marginPx = with(density) { 8.dp.roundToPx() }
+    val positionProvider = remember(bottomInsetPx, gapPx, marginPx) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize
+            ): IntOffset {
+                val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+                val x = anchorBounds.left.coerceIn(marginPx, maxX)
+                val belowY = anchorBounds.bottom + gapPx
+                val maxBottom = (windowSize.height - bottomInsetPx - marginPx).toInt()
+                val y = if (belowY + popupContentSize.height <= maxBottom) {
+                    belowY
+                } else {
+                    (anchorBounds.top - popupContentSize.height - gapPx).coerceAtLeast(marginPx)
+                }
+                return IntOffset(x, y)
+            }
+        }
+    }
+    Popup(
+        popupPositionProvider = positionProvider,
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(AppRadius.menu),
+            color = colors.surfaceCard,
+            tonalElevation = 0.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(0.5.dp, colors.line),
+            modifier = Modifier.widthIn(min = 148.dp, max = 200.dp)
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
+                AppDropdownMenuItem(
+                    text = "更换封面",
+                    onClick = onChangeCover
+                )
+                AppDropdownMenuItem(
+                    text = "屏蔽相册",
+                    onClick = onHideAlbum
+                )
+                AppDropdownDivider()
+                AppDropdownMenuItem(
+                    text = "删除相册",
+                    danger = true,
+                    onClick = onDeleteAlbum
+                )
             }
         }
     }

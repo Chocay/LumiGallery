@@ -501,7 +501,8 @@ internal fun AppScreenState.syncAlbums(
     targets: List<AlbumEntry>,
     markAllLoaded: Boolean = false,
     silent: Boolean = false,
-    isAllTask: Boolean = false
+    isAllTask: Boolean = false,
+    deferUiMs: Long = 0L
 ) {
     if (targets.isEmpty()) return
 
@@ -530,6 +531,7 @@ internal fun AppScreenState.syncAlbums(
     activeIsAllSync = isAllTask
     if (!silent) loadingAlbum = true
 
+    val uiReadyAt = if (deferUiMs > 0L) SystemClock.uptimeMillis() + deferUiMs else 0L
     syncJob = scope.launch {
         try {
             var totalRead = 0
@@ -555,6 +557,25 @@ internal fun AppScreenState.syncAlbums(
                             }
                         }
                         val knownInDir = (byDir[dir].orEmpty()).mapTo(HashSet()) { it.path }
+                        val deferredItems = ArrayList<PhotoItem>()
+                        fun postItemsToUi(itemsToPost: List<PhotoItem>) {
+                            if (itemsToPost.isEmpty() || stale()) return
+                            mainHandler.post {
+                                if (stale()) return@post
+                                val curHave = HashSet<String>()
+                                for (p in photos) {
+                                    if (p.dirPath == dir) curHave.add(p.path)
+                                }
+                                val add = itemsToPost.filter { it.path !in curHave }
+                                if (add.isNotEmpty()) {
+                                    photos.addAll(add)
+                                    add.forEach { item ->
+                                        val m = runCatching { item.file.lastModified() }.getOrDefault(0L)
+                                        if (m > 0L) cacheMtime[item.path] = m
+                                    }
+                                }
+                            }
+                        }
                         val res = PhotoSync.syncSingleAlbum(
                             ctx = ctx,
                             album = album,
@@ -573,26 +594,37 @@ internal fun AppScreenState.syncAlbums(
                                 if (visibleNow && !stale()) {
                                     val freshBatch = batch.filter { knownInDir.add(it.path) }
                                     if (freshBatch.isNotEmpty()) {
-                                        mainHandler.post {
-                                            if (stale()) return@post
-                                            val curHave = HashSet<String>()
-                                            for (p in photos) {
-                                                if (p.dirPath == dir) curHave.add(p.path)
+                                        if (uiReadyAt > 0L && SystemClock.uptimeMillis() < uiReadyAt) {
+                                            synchronized(deferredItems) {
+                                                deferredItems.addAll(freshBatch)
                                             }
-                                            val add = freshBatch.filter { it.path !in curHave }
-                                            if (add.isNotEmpty()) {
-                                                photos.addAll(add)
-                                                add.forEach { item ->
-                                                    val m = runCatching { item.file.lastModified() }.getOrDefault(0L)
-                                                    if (m > 0L) cacheMtime[item.path] = m
+                                        } else {
+                                            val merged = synchronized(deferredItems) {
+                                                if (deferredItems.isEmpty()) freshBatch
+                                                else {
+                                                    val all = ArrayList<PhotoItem>(deferredItems.size + freshBatch.size)
+                                                    all.addAll(deferredItems)
+                                                    all.addAll(freshBatch)
+                                                    deferredItems.clear()
+                                                    all
                                                 }
                                             }
+                                            postItemsToUi(merged)
                                         }
                                     }
                                 }
                             },
                             shouldStop = stale
                         )
+                        if (uiReadyAt > 0L) {
+                            val remainMs = uiReadyAt - SystemClock.uptimeMillis()
+                            if (remainMs > 0L && !stale()) {
+                                delay(remainMs)
+                            }
+                        }
+                        synchronized(deferredItems) {
+                            deferredItems.clear()
+                        }
                         totalRead += res.readCount
                         // 必须用 NonCancellable 等待提交完成后才释放 mutex，保证下一轮立即可见全部已读进度
                         withContext(NonCancellable + Dispatchers.Main.immediate) {
@@ -903,7 +935,12 @@ internal fun AppScreenState.openAlbum(a: AlbumEntry) {
             return
         }
         val todo = albums.filter { it.path !in completedAlbums }.ifEmpty { albums }
-        syncAlbums(todo, markAllLoaded = true, isAllTask = true)
+        syncAlbums(
+            todo,
+            markAllLoaded = true,
+            isAllTask = true,
+            deferUiMs = if (photos.isEmpty()) NAV_MS.toLong() else 0L
+        )
         return
     }
 
@@ -917,8 +954,8 @@ internal fun AppScreenState.openAlbum(a: AlbumEntry) {
     when {
         // 已完整缓存：先把结果铺出来，后台静默对账增量变化
         cached && completed -> syncAlbums(listOf(a), silent = true)
-        // 首次进入，或此前后台暂停仅缓存了部分进度：立刻前台优先流式补全剩余照片
-        else -> syncAlbums(listOf(a))
+        // 首次进入，或此前后台暂停仅缓存了部分进度：IO 立刻起跑，UI 批处理避开转场动画窗口避免首帧掉帧
+        else -> syncAlbums(listOf(a), deferUiMs = if (cached) 0L else NAV_MS.toLong())
     }
 }
 

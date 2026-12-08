@@ -1,11 +1,17 @@
 package com.alpher.phototime.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -52,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -311,32 +318,16 @@ fun AlbumList(
                 val isDragging = draggingKey == album.key
                 val isSettling = settlingKey == album.key
                 val cardScale by animateFloatAsState(
-                    targetValue = if (isDragging) 1.05f else 1f,
+                    targetValue = if (isDragging) 0.95f else 1f,
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioNoBouncy,
                         stiffness = Spring.StiffnessMedium
                     ),
                     label = "album_drag_scale"
                 )
-                val itemModifier = when {
-                    isDragging -> Modifier
-                        .zIndex(2f)
-                        .graphicsLayer {
-                            val t = currentDragTranslationFor(album.key)
-                            translationX = t.x
-                            translationY = t.y
-                            scaleX = cardScale
-                            scaleY = cardScale
-                        }
-                    isSettling -> Modifier
-                        .zIndex(1f)
-                        .graphicsLayer {
-                            val t = settleAnim.value
-                            translationX = t.x
-                            translationY = t.y
-                            scaleX = cardScale
-                            scaleY = cardScale
-                        }
+                val slotModifier = when {
+                    isDragging -> Modifier.zIndex(2f)
+                    isSettling -> Modifier.zIndex(1f)
                     else -> Modifier.animateItem(
                         fadeInSpec = null,
                         fadeOutSpec = null,
@@ -346,19 +337,38 @@ fun AlbumList(
                         )
                     )
                 }
-                Box(modifier = itemModifier) {
-                    AlbumCard(
-                        album = album,
-                        onClick = {
-                            if (draggingKey == null) {
-                                if (menuAlbumKey != null) {
-                                    menuAlbumKey = null
-                                } else {
-                                    onOpen(album)
+                val cardTransformModifier = when {
+                    isDragging -> Modifier.graphicsLayer {
+                        val t = currentDragTranslationFor(album.key)
+                        translationX = t.x
+                        translationY = t.y
+                        scaleX = cardScale
+                        scaleY = cardScale
+                    }
+                    isSettling -> Modifier.graphicsLayer {
+                        val t = settleAnim.value
+                        translationX = t.x
+                        translationY = t.y
+                        scaleX = cardScale
+                        scaleY = cardScale
+                    }
+                    else -> Modifier
+                }
+                Box(modifier = slotModifier) {
+                    Box(modifier = cardTransformModifier) {
+                        AlbumCard(
+                            album = album,
+                            onClick = {
+                                if (draggingKey == null) {
+                                    if (menuAlbumKey != null) {
+                                        menuAlbumKey = null
+                                    } else {
+                                        onOpen(album)
+                                    }
                                 }
                             }
-                        }
-                    )
+                        )
+                    }
                     if (menuAlbumKey == album.key && !album.isAll) {
                         AlbumActionPopup(
                             bottomInsetPx = bottomInsetPx,
@@ -405,6 +415,10 @@ private fun AlbumActionPopup(
     val density = LocalDensity.current
     val gapPx = with(density) { 4.dp.roundToPx() }
     val marginPx = with(density) { 8.dp.roundToPx() }
+    var placedBelow by remember { mutableStateOf(true) }
+    val visibleState = remember {
+        MutableTransitionState(false).apply { targetState = true }
+    }
     val positionProvider = remember(bottomInsetPx, gapPx, marginPx) {
         object : PopupPositionProvider {
             override fun calculatePosition(
@@ -417,7 +431,9 @@ private fun AlbumActionPopup(
                 val x = anchorBounds.left.coerceIn(marginPx, maxX)
                 val belowY = anchorBounds.bottom + gapPx
                 val maxBottom = (windowSize.height - bottomInsetPx - marginPx).toInt()
-                val y = if (belowY + popupContentSize.height <= maxBottom) {
+                val showBelow = belowY + popupContentSize.height <= maxBottom
+                placedBelow = showBelow
+                val y = if (showBelow) {
                     belowY
                 } else {
                     (anchorBounds.top - popupContentSize.height - gapPx).coerceAtLeast(marginPx)
@@ -431,29 +447,38 @@ private fun AlbumActionPopup(
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = false)
     ) {
-        Surface(
-            shape = RoundedCornerShape(AppRadius.menu),
-            color = colors.surfaceCard,
-            tonalElevation = 0.dp,
-            shadowElevation = 8.dp,
-            border = BorderStroke(0.5.dp, colors.line),
-            modifier = Modifier.widthIn(min = 148.dp, max = 200.dp)
+        AnimatedVisibility(
+            visibleState = visibleState,
+            enter = fadeIn(tween(150)) + scaleIn(
+                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                initialScale = 0.90f,
+                transformOrigin = TransformOrigin(0.25f, if (placedBelow) 0f else 1f)
+            )
         ) {
-            Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
-                AppDropdownMenuItem(
-                    text = "更换封面",
-                    onClick = onChangeCover
-                )
-                AppDropdownMenuItem(
-                    text = "屏蔽相册",
-                    onClick = onHideAlbum
-                )
-                AppDropdownDivider()
-                AppDropdownMenuItem(
-                    text = "删除相册",
-                    danger = true,
-                    onClick = onDeleteAlbum
-                )
+            Surface(
+                shape = RoundedCornerShape(AppRadius.menu),
+                color = colors.surfaceCard,
+                tonalElevation = 0.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(0.5.dp, colors.line),
+                modifier = Modifier.widthIn(min = 148.dp, max = 200.dp)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
+                    AppDropdownMenuItem(
+                        text = "更换封面",
+                        onClick = onChangeCover
+                    )
+                    AppDropdownMenuItem(
+                        text = "屏蔽相册",
+                        onClick = onHideAlbum
+                    )
+                    AppDropdownDivider()
+                    AppDropdownMenuItem(
+                        text = "删除相册",
+                        danger = true,
+                        onClick = onDeleteAlbum
+                    )
+                }
             }
         }
     }

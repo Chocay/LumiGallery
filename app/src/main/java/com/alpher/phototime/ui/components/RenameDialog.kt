@@ -194,12 +194,31 @@ internal sealed interface RenameDisplayBlock {
     ) : RenameDisplayBlock
 
     data class FixedBlock(
+        val timeRangeLabel: String,
         override val items: List<RenameSample>,
         override val startIndex: Int
     ) : RenameDisplayBlock
 }
 
 private val RENAME_GROUP_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+private val RENAME_GROUP_HMS_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+internal fun formatFixedBlockTimeRange(items: List<RenameSample>): String {
+    val first = items.firstOrNull()?.shotTime?.withNano(0)
+    val last = items.lastOrNull()?.shotTime?.withNano(0)
+    return when {
+        first != null && last != null -> when {
+            first == last -> first.format(RENAME_GROUP_TIME_FMT)
+            first.toLocalDate() == last.toLocalDate() ->
+                "${first.format(RENAME_GROUP_TIME_FMT)} ~ ${last.format(RENAME_GROUP_HMS_FMT)}"
+            else ->
+                "${first.format(RENAME_GROUP_TIME_FMT)} ~ ${last.format(RENAME_GROUP_TIME_FMT)}"
+        }
+        first != null -> first.format(RENAME_GROUP_TIME_FMT)
+        last != null -> last.format(RENAME_GROUP_TIME_FMT)
+        else -> "未知时间"
+    }
+}
 
 internal const val RENAME_PREVIEW_AUTO_EXPAND_LIMIT = 30
 
@@ -258,7 +277,14 @@ internal fun buildRenameDisplayBlocks(groups: List<RenameOrderGroup>): List<Rena
 
     fun flushFixed() {
         if (fixedRun.isNotEmpty()) {
-            out.add(RenameDisplayBlock.FixedBlock(items = fixedRun.toList(), startIndex = fixedStart))
+            val snapshot = fixedRun.toList()
+            out.add(
+                RenameDisplayBlock.FixedBlock(
+                    timeRangeLabel = formatFixedBlockTimeRange(snapshot),
+                    items = snapshot,
+                    startIndex = fixedStart
+                )
+            )
             fixedRun.clear()
         }
     }
@@ -397,11 +423,11 @@ fun RenameDialog(
                     ) {
                         val headerTitle = when {
                             groups.size == 1 && hasDraggableGroup ->
-                                "长按拖动排序 (${orderedItems.size})"
+                                "长按拖动排序"
                             hasDraggableGroup ->
-                                "同时间可拖动排序 (${orderedItems.size})"
+                                "相同时间组内可拖动排序"
                             else ->
-                                "顺序预览 (${orderedItems.size})"
+                                "顺序预览"
                         }
                         Text(
                             headerTitle,
@@ -455,6 +481,13 @@ fun RenameDialog(
                                             )
                                         }
                                         is RenameDisplayBlock.FixedBlock -> {
+                                            Text(
+                                                block.timeRangeLabel,
+                                                fontSize = AppText.Micro,
+                                                lineHeight = AppText.MicroLine,
+                                                color = colors.text3,
+                                                style = AppTnum.micro
+                                            )
                                             DraggableThumbOrderGrid(
                                                 items = block.items,
                                                 dragEnabled = false,

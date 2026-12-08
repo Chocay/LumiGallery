@@ -38,6 +38,7 @@ class RenameOrderGroupTest {
         assertTrue(descBlocks[0] is RenameDisplayBlock.FixedBlock)
         assertEquals(0, descBlocks[0].startIndex)
         assertEquals(listOf("/p/e_10.jpg", "/p/c_08.jpg"), descBlocks[0].items.map { it.path })
+        assertEquals("2024-03-05 12:00:10 ~ 12:00:08", (descBlocks[0] as RenameDisplayBlock.FixedBlock).timeRangeLabel)
 
         assertTrue(descBlocks[1] is RenameDisplayBlock.DraggableGroup)
         assertEquals(2, descBlocks[1].startIndex)
@@ -46,6 +47,7 @@ class RenameOrderGroupTest {
         assertTrue(descBlocks[2] is RenameDisplayBlock.FixedBlock)
         assertEquals(4, descBlocks[2].startIndex)
         assertEquals(listOf("/p/b_01.jpg"), descBlocks[2].items.map { it.path })
+        assertEquals("2024-03-05 12:00:01", (descBlocks[2] as RenameDisplayBlock.FixedBlock).timeRangeLabel)
 
         // 升序（newestFirst = false）：t1 FixedBlock(0) -> t2 DraggableGroup(1..2) -> [t3, t4] FixedBlock(3..4)
         val ascGroups = buildRenameOrderGroups(items, newestFirst = false)

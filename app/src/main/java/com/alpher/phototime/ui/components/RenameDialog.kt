@@ -159,17 +159,104 @@ import com.alpher.phototime.ui.theme.AppSize
 import com.alpher.phototime.ui.theme.AppText
 import com.alpher.phototime.ui.theme.AppTnum
 import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 
-/** 重命名待执行项：文件路径、旧文件名 */
+/** 重命名待执行项：文件路径、旧文件名、用于拟定顺序的拍摄时间 */
 data class RenameSample(
     val path: String,
-    val oldName: String
+    val oldName: String,
+    val shotTime: LocalDateTime? = null
 )
+
+internal data class RenameOrderGroup(
+    val key: LocalDateTime?,
+    val items: List<RenameSample>,
+    val startIndex: Int
+) {
+    val draggable: Boolean get() = items.size > 1
+}
+
+internal sealed interface RenameDisplayBlock {
+    val items: List<RenameSample>
+    val startIndex: Int
+
+    data class DraggableGroup(
+        val groupIndex: Int,
+        val timeLabel: String,
+        override val items: List<RenameSample>,
+        override val startIndex: Int
+    ) : RenameDisplayBlock
+
+    data class FixedBlock(
+        override val items: List<RenameSample>,
+        override val startIndex: Int
+    ) : RenameDisplayBlock
+}
+
+private val RENAME_GROUP_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+/**
+ * 把待重命名项目整理成「最终实际输出顺序」分组：
+ * - 按拍摄时间（精确到秒）升序排列各时间组（与模板 `IMG_yyyyMMdd_HHmmss` / `_001` 最终文件名顺序一致）；
+ * - 同一时间组内保留传入顺序（即勾选先后 / 列表顺序），且仅当组内 ≥ 2 项时允许组内拖动调序。
+ */
+internal fun buildRenameOrderGroups(items: List<RenameSample>): List<RenameOrderGroup> {
+    if (items.isEmpty()) return emptyList()
+    val grouped = LinkedHashMap<LocalDateTime?, MutableList<RenameSample>>()
+    for (item in items) {
+        val key = item.shotTime?.withNano(0)
+        grouped.getOrPut(key) { ArrayList() }.add(item)
+    }
+    val sortedEntries = grouped.entries.sortedWith(
+        compareBy<Map.Entry<LocalDateTime?, MutableList<RenameSample>>, LocalDateTime?>(nullsLast()) { it.key }
+    )
+    var runningIndex = 0
+    return sortedEntries.map { (key, list) ->
+        val group = RenameOrderGroup(key = key, items = list.toList(), startIndex = runningIndex)
+        runningIndex += list.size
+        group
+    }
+}
+
+/** 合并相邻的「单张不同时间」分组为只读固定块，避免多张不同时间照片各自占一整行 */
+internal fun buildRenameDisplayBlocks(groups: List<RenameOrderGroup>): List<RenameDisplayBlock> {
+    if (groups.isEmpty()) return emptyList()
+    val out = ArrayList<RenameDisplayBlock>(groups.size)
+    val fixedRun = ArrayList<RenameSample>()
+    var fixedStart = 0
+
+    fun flushFixed() {
+        if (fixedRun.isNotEmpty()) {
+            out.add(RenameDisplayBlock.FixedBlock(items = fixedRun.toList(), startIndex = fixedStart))
+            fixedRun.clear()
+        }
+    }
+
+    groups.forEachIndexed { idx, group ->
+        if (group.draggable) {
+            flushFixed()
+            val label = group.key?.format(RENAME_GROUP_TIME_FMT) ?: "同时间组"
+            out.add(
+                RenameDisplayBlock.DraggableGroup(
+                    groupIndex = idx,
+                    timeLabel = label,
+                    items = group.items,
+                    startIndex = group.startIndex
+                )
+            )
+        } else {
+            if (fixedRun.isEmpty()) fixedStart = group.startIndex
+            fixedRun.addAll(group.items)
+        }
+    }
+    flushFixed()
+    return out
+}
 
 /**
  * 按拍摄时间批量重命名的对话框（纯白 16dp 圆角确认框 + 46dp 输入框 + 8dp 预设芯片 + 缩略图拖拽调序 + 46dp 按钮）。
@@ -188,7 +275,10 @@ fun RenameDialog(
 ) {
     val colors = AppColor.colors
     var text by remember { mutableStateOf(template) }
-    var orderedItems by remember(items) { mutableStateOf(items) }
+    var groups by remember(items) { mutableStateOf(buildRenameOrderGroups(items)) }
+    val orderedItems = remember(groups) { groups.flatMap { it.items } }
+    val displayBlocks = remember(groups) { buildRenameDisplayBlocks(groups) }
+    val hasDraggableGroup = remember(groups) { groups.any { it.draggable } }
     var orderEditorExpanded by remember(allowReorder, items.size) {
         mutableStateOf(allowReorder && items.size > 1)
     }
@@ -277,8 +367,16 @@ fun RenameDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        val headerTitle = when {
+                            groups.size == 1 && hasDraggableGroup ->
+                                "长按拖动缩略图调整顺序 (${orderedItems.size})"
+                            hasDraggableGroup ->
+                                "同时间组内可长按拖动排序 (${orderedItems.size})"
+                            else ->
+                                "最终顺序预览 (${orderedItems.size}) · 时间不同无需拖动"
+                        }
                         Text(
-                            "长按拖动缩略图调整顺序 (${orderedItems.size})",
+                            headerTitle,
                             fontSize = AppText.Micro,
                             lineHeight = AppText.MicroLine,
                             fontWeight = FontWeight.Medium,
@@ -299,10 +397,49 @@ fun RenameDialog(
                     }
                     if (orderEditorExpanded) {
                         Spacer(Modifier.height(6.dp))
-                        DraggableThumbOrderGrid(
-                            items = orderedItems,
-                            onOrderChanged = { orderedItems = it }
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            displayBlocks.forEach { block ->
+                                when (block) {
+                                    is RenameDisplayBlock.DraggableGroup -> {
+                                        if (groups.size > 1) {
+                                            Text(
+                                                "${block.timeLabel} · ${block.items.size} 项可拖动",
+                                                fontSize = AppText.Micro,
+                                                lineHeight = AppText.MicroLine,
+                                                color = colors.primary,
+                                                style = AppTnum.micro
+                                            )
+                                        }
+                                        DraggableThumbOrderGrid(
+                                            items = block.items,
+                                            dragEnabled = true,
+                                            baseOrderNumber = block.startIndex + 1,
+                                            onOrderChanged = { next ->
+                                                groups = groups.mapIndexed { idx, g ->
+                                                    if (idx == block.groupIndex) g.copy(items = next) else g
+                                                }
+                                            }
+                                        )
+                                    }
+                                    is RenameDisplayBlock.FixedBlock -> {
+                                        if (hasDraggableGroup) {
+                                            Text(
+                                                "不同时间 · 固定顺序",
+                                                fontSize = AppText.Micro,
+                                                lineHeight = AppText.MicroLine,
+                                                color = colors.text3
+                                            )
+                                        }
+                                        DraggableThumbOrderGrid(
+                                            items = block.items,
+                                            dragEnabled = false,
+                                            baseOrderNumber = block.startIndex + 1,
+                                            onOrderChanged = {}
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -374,6 +511,8 @@ private fun findHitThumbGridItem(
 @Composable
 private fun DraggableThumbOrderGrid(
     items: List<RenameSample>,
+    dragEnabled: Boolean = true,
+    baseOrderNumber: Int = 1,
     onOrderChanged: (List<RenameSample>) -> Unit
 ) {
     val colors = AppColor.colors
@@ -502,33 +641,36 @@ private fun DraggableThumbOrderGrid(
                 .clip(RoundedCornerShape(10.dp))
                 .background(colors.surfaceChrome)
                 .border(0.5.dp, colors.line, RoundedCornerShape(10.dp))
-                .pointerInput(Unit) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { startOffset ->
-                            val hit = findHitThumbGridItem(gridState.layoutInfo.visibleItemsInfo, startOffset)
-                                ?: return@detectDragGesturesAfterLongPress
-                            val key = hit.key as? String ?: return@detectDragGesturesAfterLongPress
-                            settlingKey = null
-                            awaitingSwapLayout = false
-                            lastKnownSlotOffset = hit.offset
-                            grabPointInItem = Offset(
-                                x = startOffset.x - hit.offset.x,
-                                y = startOffset.y - hit.offset.y
-                            )
-                            pointerPos = startOffset
-                            draggingKey = key
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        },
-                        onDrag = { change, _ ->
-                            if (draggingKey == null) return@detectDragGesturesAfterLongPress
-                            change.consume()
-                            pointerPos = change.position
-                            swapIfNeeded(change.position)
-                        },
-                        onDragEnd = { finishDrag() },
-                        onDragCancel = { finishDrag() }
-                    )
-                }
+                .then(
+                    if (!dragEnabled) Modifier
+                    else Modifier.pointerInput(Unit) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { startOffset ->
+                                val hit = findHitThumbGridItem(gridState.layoutInfo.visibleItemsInfo, startOffset)
+                                    ?: return@detectDragGesturesAfterLongPress
+                                val key = hit.key as? String ?: return@detectDragGesturesAfterLongPress
+                                settlingKey = null
+                                awaitingSwapLayout = false
+                                lastKnownSlotOffset = hit.offset
+                                grabPointInItem = Offset(
+                                    x = startOffset.x - hit.offset.x,
+                                    y = startOffset.y - hit.offset.y
+                                )
+                                pointerPos = startOffset
+                                draggingKey = key
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            },
+                            onDrag = { change, _ ->
+                                if (draggingKey == null) return@detectDragGesturesAfterLongPress
+                                change.consume()
+                                pointerPos = change.position
+                                swapIfNeeded(change.position)
+                            },
+                            onDragEnd = { finishDrag() },
+                            onDragCancel = { finishDrag() }
+                        )
+                    }
+                )
         ) {
             itemsIndexed(localOrder, key = { _, it -> it.path }) { idx, item ->
                 val isDragging = draggingKey == item.path
@@ -579,7 +721,7 @@ private fun DraggableThumbOrderGrid(
                 val bmp = rememberImage(item.path, thumbPx, allowLoad = true)
                 val imgVer = ImageLoader.versionOf(item.path)
                 val rot = remember(item.path, imgVer) { PhotoRotation.of(ctx, item.path) }
-                val badgeText = formatSelectionBadgeOrder(idx + 1)
+                val badgeText = formatSelectionBadgeOrder(baseOrderNumber + idx)
                 Box(
                     modifier = tileMod
                         .aspectRatio(1f)

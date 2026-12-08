@@ -1595,15 +1595,25 @@ internal fun AppScreenState.runTransfer(items: List<PhotoItem>, targetAlbum: Alb
 
 /** 将时间修改计划写入 [photos] 并立即把最新的 [PhotoItem] 列表交给 [runApply]（避免读取重组前的旧列表快照） */
 internal fun AppScreenState.applyTimePlan(paths: Set<String>, plan: TimePlan) {
-    val updated = ArrayList<PhotoItem>(paths.size)
+    if (paths.isEmpty()) return
+    val orderedPlans = photos.mapNotNull { p -> if (p.path in paths) p.path to plan else null }
+    applyTimePlans(orderedPlans)
+}
+
+/** 按 [orderedPlans] 顺序写入各自的 [TimePlan]，并保持相同顺序交给 [runApply] 执行 */
+internal fun AppScreenState.applyTimePlans(orderedPlans: List<Pair<String, TimePlan>>) {
+    if (orderedPlans.isEmpty()) return
+    val planByPath = HashMap<String, TimePlan>(orderedPlans.size * 2)
+    orderedPlans.forEach { (path, plan) -> planByPath[path] = plan }
+    val updatedByPath = HashMap<String, PhotoItem>(orderedPlans.size * 2)
     for (i in photos.indices) {
         val p = photos[i]
-        if (p.path in paths) {
-            val np = p.copy(plan = plan)
-            photos[i] = np
-            updated.add(np)
-        }
+        val plan = planByPath[p.path] ?: continue
+        val np = p.copy(plan = plan)
+        photos[i] = np
+        updatedByPath[p.path] = np
     }
+    val updated = orderedPlans.mapNotNull { (path, _) -> updatedByPath[path] }
     if (updated.isNotEmpty()) runApply(updated)
 }
 

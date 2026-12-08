@@ -330,4 +330,84 @@ class TimeResolverTest {
             TimeResolver.resolveForRename(item(guess = wrongNameGuess, exif = null, plan = TimePlan.AUTO))
         )
     }
+
+    @Test
+    fun buildBatchPlans_stepOneSecond_progresses_shot_and_modify_in_selection_order() {
+        val g1 = LocalDateTime.of(2024, 5, 1, 10, 0, 0)
+        val g2 = LocalDateTime.of(2024, 5, 1, 12, 30, 0)
+        val g3 = LocalDateTime.of(2024, 5, 2, 8, 15, 0)
+        val p1 = item(guess = g1, exif = g1).copy(file = File("p1.jpg"))
+        val p2 = item(guess = g2, exif = g2).copy(file = File("p2.jpg"))
+        val p3 = item(guess = g3, exif = g3).copy(file = File("p3.jpg"))
+        val ordered = listOf(p2, p1, p3)
+
+        // 1) 勾选「使用推算时间」+「按序递进1秒」+「跟随拍摄时间」：
+        // 严格以第 1 张勾选照片（p2）的推算时间 g2 为基准，依次 +0s / +1s / +2s
+        val guessPlans = TimeResolver.buildBatchPlans(
+            orderedItems = ordered,
+            shot = null,
+            modify = null,
+            followShot = true,
+            useGuess = true,
+            stepOneSecond = true
+        )
+        assertEquals(listOf(p2.path, p1.path, p3.path), guessPlans.map { it.first })
+        val resolvedGuess = ordered.zip(guessPlans).map { (p, pair) ->
+            TimeResolver.resolve(p.copy(plan = pair.second), shiftSeconds = 0L, followShot = false)
+        }
+        assertEquals(listOf(g2, g2.plusSeconds(1), g2.plusSeconds(2)), resolvedGuess.map { it.shot })
+        assertEquals(listOf(g2, g2.plusSeconds(1), g2.plusSeconds(2)), resolvedGuess.map { it.modify })
+
+        // 2) 手动输入固定拍摄时间 +「按序递进1秒」，不改修改时间：依次 +0s / +1s / +2s，modify 保留 null
+        val manualBase = LocalDateTime.of(2025, 1, 1, 9, 0, 0)
+        val manualPlans = TimeResolver.buildBatchPlans(
+            orderedItems = ordered,
+            shot = manualBase,
+            modify = null,
+            followShot = false,
+            useGuess = false,
+            stepOneSecond = true
+        )
+        val resolvedManual = ordered.zip(manualPlans).map { (p, pair) ->
+            TimeResolver.resolve(p.copy(plan = pair.second), shiftSeconds = 0L, followShot = false)
+        }
+        assertEquals(
+            listOf(manualBase, manualBase.plusSeconds(1), manualBase.plusSeconds(2)),
+            resolvedManual.map { it.shot }
+        )
+        assertTrue(resolvedManual.all { it.modify == null })
+
+        // 3) 仅手填修改时间 +「按序递进1秒」：拍摄时间不动，修改时间依次 +0s / +1s / +2s
+        val modBase = LocalDateTime.of(2025, 6, 1, 18, 0, 0)
+        val modOnlyPlans = TimeResolver.buildBatchPlans(
+            orderedItems = ordered,
+            shot = null,
+            modify = modBase,
+            followShot = false,
+            useGuess = false,
+            stepOneSecond = true
+        )
+        val resolvedModOnly = ordered.zip(modOnlyPlans).map { (p, pair) ->
+            TimeResolver.resolve(p.copy(plan = pair.second), shiftSeconds = 0L, followShot = false)
+        }
+        assertTrue(resolvedModOnly.all { it.shot == null })
+        assertEquals(
+            listOf(modBase, modBase.plusSeconds(1), modBase.plusSeconds(2)),
+            resolvedModOnly.map { it.modify }
+        )
+
+        // 4) 默认未选中「按序递进1秒」+ 勾选「使用推算时间」：每张保持使用各自的推算时间
+        val normalPlans = TimeResolver.buildBatchPlans(
+            orderedItems = ordered,
+            shot = null,
+            modify = null,
+            followShot = false,
+            useGuess = true,
+            stepOneSecond = false
+        )
+        val resolvedNormal = ordered.zip(normalPlans).map { (p, pair) ->
+            TimeResolver.resolve(p.copy(plan = pair.second), shiftSeconds = 0L, followShot = false)
+        }
+        assertEquals(listOf(g2, g1, g3), resolvedNormal.map { it.shot })
+    }
 }

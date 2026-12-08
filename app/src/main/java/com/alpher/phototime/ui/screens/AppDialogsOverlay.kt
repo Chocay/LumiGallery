@@ -917,7 +917,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
             initialShot = currentShot?.format(FMT_FULL) ?: "",
             initialModify = currentModify?.format(FMT_FULL) ?: "",
             onDismiss = { editing = null },
-            onConfirm = { shot, modify, followShot, useGuess ->
+            onConfirm = { shot, modify, followShot, useGuess, _ ->
                 // 只改一项时绝不掺入另一项的自动推算值（避免改修改时间时误改 EXIF 拍摄时间）
                 val nShot = if (field == TimePart.SHOT) shot else null
                 val nModify = if (field == TimePart.MODIFY) modify else null
@@ -943,6 +943,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
             title = "批量设置时间",
             isBatch = true,
             subject = if (selectionMode) "将应用到已选的 $count 项" else "将应用到当前相册的 $count 项",
+            guessFill = scope.firstOrNull()?.guessTime?.format(FMT_FULL),
             hint = buildString {
                 if (anchors < count) {
                     append("其中 ${count - anchors} 项没有任何拍摄时间可用，使用推算或跟随时将被跳过。")
@@ -951,7 +952,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
             initialShot = "",
             initialModify = "",
             onDismiss = { batchEditing = false },
-            onConfirm = { shot, modify, followShot, useGuess ->
+            onConfirm = { shot, modify, followShot, useGuess, stepOneSecond ->
                 batchEditing = false
                 if (!followShot && !useGuess && shot == null && modify == null) {
                     toast("两个时间都未填写，没有可写入的内容")
@@ -959,9 +960,18 @@ internal fun AppScreenState.AppDialogsOverlay() {
                     val scopeNow = scopeItems()
                     if (scopeNow.isEmpty()) {
                         toast("没有可应用的目标照片")
+                    } else if (stepOneSecond && useGuess && scopeNow.first().guessTime == null) {
+                        toast("第 1 张照片没有可用的推算时间")
                     } else {
-                        val paths = scopeNow.mapTo(HashSet()) { it.path }
-                        applyTimePlan(paths, TimeResolver.planOf(shot, modify, followShot, useGuess))
+                        val plans = TimeResolver.buildBatchPlans(
+                            orderedItems = scopeNow,
+                            shot = shot,
+                            modify = modify,
+                            followShot = followShot,
+                            useGuess = useGuess,
+                            stepOneSecond = stepOneSecond
+                        )
+                        applyTimePlans(plans)
                     }
                 }
             }

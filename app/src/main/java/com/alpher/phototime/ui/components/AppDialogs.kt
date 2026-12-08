@@ -530,13 +530,14 @@ fun TimeEditorDialog(
     initialShot: String,
     initialModify: String,
     onDismiss: () -> Unit,
-    onConfirm: (LocalDateTime?, LocalDateTime?, Boolean, Boolean) -> Unit
+    onConfirm: (LocalDateTime?, LocalDateTime?, Boolean, Boolean, Boolean) -> Unit
 ) {
     val colors = AppColor.colors
     var shotText by remember { mutableStateOf(initialShot) }
     var modifyText by remember { mutableStateOf(initialModify) }
     var followShot by remember { mutableStateOf(false) }
     var useGuess by remember { mutableStateOf(false) }
+    var stepByOneSecond by remember(isBatch) { mutableStateOf(false) }
 
     val showShot = field != TimePart.MODIFY
     val showModify = field != TimePart.SHOT
@@ -579,12 +580,16 @@ fun TimeEditorDialog(
         shotBaseline != null &&
         parsedModify.isBefore(shotBaseline)
 
-    val shotQuickAction = remember(isBatch, guessFill, guessNote, shotFallback) {
+    val shotQuickAction = remember(isBatch, guessFill, guessNote, shotFallback, stepByOneSecond) {
         if (isBatch) {
             DateTimeQuickAction(
                 label = "使用推算时间",
                 targetDateTime = shotFallback,
-                explanation = "已启用：每张照片将使用各自对应的推算时间"
+                explanation = if (stepByOneSecond) {
+                    "已启用：以第 1 张勾选照片的推算时间为基准依次 +1 秒"
+                } else {
+                    "已启用：每张照片将使用各自对应的推算时间"
+                }
             )
         } else {
             val dt = guessFill?.let { DateTimeSmartParser.parse(it) } ?: shotFallback
@@ -597,12 +602,16 @@ fun TimeEditorDialog(
         }
     }
 
-    val modifyQuickAction = remember(isBatch, parsedShot, followFill, modifyFallback) {
+    val modifyQuickAction = remember(isBatch, parsedShot, followFill, modifyFallback, stepByOneSecond) {
         if (isBatch) {
             DateTimeQuickAction(
                 label = "跟随拍摄时间",
                 targetDateTime = modifyFallback,
-                explanation = "已启用：每张照片将跟随各自对应的拍摄时间"
+                explanation = if (stepByOneSecond) {
+                    "已启用：每张照片将跟随各自递进后的拍摄时间"
+                } else {
+                    "已启用：每张照片将跟随各自对应的拍摄时间"
+                }
             )
         } else {
             val dt = parsedShot ?: followFill?.let { DateTimeSmartParser.parse(it) } ?: modifyFallback
@@ -625,22 +634,49 @@ fun TimeEditorDialog(
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
             ) {
-                if (subject.isNotBlank()) {
-                    Text(
-                        subject,
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
-                        color = colors.text3,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                if (subject.isNotBlank() || isBatch) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            subject,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
+                            color = colors.text3,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isBatch) {
+                            AppChip(
+                                selected = stepByOneSecond,
+                                onClick = { stepByOneSecond = !stepByOneSecond }
+                            ) {
+                                Text(
+                                    text = "按序递进1秒",
+                                    fontSize = AppText.Micro,
+                                    lineHeight = AppText.MicroLine,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
                 }
 
                 if (showShot) {
                     DateTimePickerField(
                         label = if (field == TimePart.BOTH) "拍摄时间" else null,
-                        text = if (shotModeDynamic) "使用各自对应的推算时间" else shotText,
+                        text = if (shotModeDynamic) {
+                            if (stepByOneSecond) {
+                                guessFill?.let { "首张 $it" } ?: "以首张时间起依次 +1 秒"
+                            } else {
+                                "使用各自对应的推算时间"
+                            }
+                        } else shotText,
                         onTextChange = { next ->
                             shotText = next
                             if (!isBatch && useGuess && next != guessFill) useGuess = false
@@ -755,7 +791,7 @@ fun TimeEditorDialog(
                         if (!hasFormatError) {
                             val outShot = if (shotActiveInput) parsedShot else null
                             val outModify = if (modifyActiveInput) parsedModify else null
-                            onConfirm(outShot, outModify, followShot, useGuess)
+                            onConfirm(outShot, outModify, followShot, useGuess, isBatch && stepByOneSecond)
                         }
                     },
                     enabled = !hasFormatError,

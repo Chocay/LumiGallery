@@ -76,4 +76,50 @@ object TimeResolver {
             shotFollowsGuess = shotFollowsGuess
         )
     }
+
+    /**
+     * 按 [orderedItems] 的先后顺序生成批量时间修改计划：
+     * - 未开启 [stepOneSecond] 时沿用同一份 [TimePlan]；
+     * - 开启 [stepOneSecond] 时，按列表顺序第 i 项偏移 `+i` 秒：
+     *   - 若勾选 [useGuess]（「使用推算时间」），严格以第 1 项的 `guessTime` 为起点递进 1 秒；
+     *   - 若手动输入 [shot]，以该时间为起点逐项 +1 秒；
+     *   - 若勾选 [followShot] 且设置了递进后的拍摄时间，每项修改时间自动跟随各自递进后的拍摄时间；
+     *   - 若仅指定 [modify]（或仅勾选 [followShot] 但未改拍摄时间），对应修改时间同样按顺序 +1 秒。
+     */
+    fun buildBatchPlans(
+        orderedItems: List<PhotoItem>,
+        shot: LocalDateTime?,
+        modify: LocalDateTime?,
+        followShot: Boolean,
+        useGuess: Boolean,
+        stepOneSecond: Boolean
+    ): List<Pair<String, TimePlan>> {
+        if (orderedItems.isEmpty()) return emptyList()
+        if (!stepOneSecond) {
+            val shared = planOf(shot, modify, followShot, useGuess)
+            return orderedItems.map { it.path to shared }
+        }
+        val anchorGuess = if (useGuess) orderedItems.first().guessTime else null
+        return orderedItems.mapIndexed { index, item ->
+            val offsetSec = index.toLong()
+            val itemShot = when {
+                useGuess -> anchorGuess?.plusSeconds(offsetSec)
+                shot != null -> shot.plusSeconds(offsetSec)
+                else -> null
+            }
+            val itemModify = when {
+                followShot && itemShot != null -> null
+                followShot -> (item.exifTime ?: item.guessTime)?.plusSeconds(offsetSec)
+                modify != null -> modify.plusSeconds(offsetSec)
+                else -> null
+            }
+            val itemPlan = planOf(
+                shot = itemShot,
+                modify = itemModify,
+                modifyFollowsShot = followShot && itemShot != null,
+                shotFollowsGuess = false
+            )
+            item.path to itemPlan
+        }
+    }
 }

@@ -346,15 +346,6 @@ fun RenameDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    subject,
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
-                    style = AppTnum.secondary,
-                    color = colors.text3
-                )
-                Spacer(Modifier.height(10.dp))
-
-                Text(
                     "文件名模板",
                     fontSize = AppText.Micro,
                     lineHeight = AppText.MicroLine,
@@ -472,7 +463,8 @@ fun RenameDialog(
                                             DraggableThumbOrderGrid(
                                                 items = block.items,
                                                 dragEnabled = true,
-                                                baseOrderNumber = block.startIndex + 1,
+                                                showBadges = true,
+                                                baseOrderNumber = 1,
                                                 onOrderChanged = { next ->
                                                     groups = groups.mapIndexed { idx, g ->
                                                         if (idx == block.groupIndex) g.copy(items = next) else g
@@ -491,7 +483,7 @@ fun RenameDialog(
                                             DraggableThumbOrderGrid(
                                                 items = block.items,
                                                 dragEnabled = false,
-                                                baseOrderNumber = block.startIndex + 1,
+                                                showBadges = false,
                                                 onOrderChanged = {}
                                             )
                                         }
@@ -571,6 +563,7 @@ private fun findHitThumbGridItem(
 private fun DraggableThumbOrderGrid(
     items: List<RenameSample>,
     dragEnabled: Boolean = true,
+    showBadges: Boolean = true,
     baseOrderNumber: Int = 1,
     onOrderChanged: (List<RenameSample>) -> Unit
 ) {
@@ -777,7 +770,7 @@ private fun DraggableThumbOrderGrid(
                         )
                     )
                 }
-                val badgeText = formatSelectionBadgeOrder(baseOrderNumber + idx)
+                val badgeText = if (showBadges) formatSelectionBadgeOrder(baseOrderNumber + idx) else null
                 RenameThumbTile(
                     item = item,
                     badgeText = badgeText,
@@ -793,7 +786,7 @@ private fun DraggableThumbOrderGrid(
 @Composable
 private fun RenameThumbTile(
     item: RenameSample,
-    badgeText: String,
+    badgeText: String?,
     thumbPx: Int,
     isDragging: Boolean,
     modifier: Modifier = Modifier
@@ -823,26 +816,28 @@ private fun RenameThumbTile(
                     .graphicsLayer { rotationZ = rot.toFloat() }
             )
         }
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(2.dp)
-                .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
-                .height(16.dp)
-                .clip(CircleShape)
-                .background(if (isDragging) colors.primary else Color.Black.copy(alpha = 0.62f))
-                .padding(horizontal = if (badgeText.length >= 2) 3.5.dp else 0.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = badgeText,
-                color = Color.White,
-                fontSize = if (badgeText.length == 1) 9.5.sp else 8.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                style = TextStyle(fontFeatureSettings = "tnum")
-            )
+        if (badgeText != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(2.dp)
+                    .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                    .height(16.dp)
+                    .clip(CircleShape)
+                    .background(if (isDragging) colors.primary else Color.Black.copy(alpha = 0.62f))
+                    .padding(horizontal = if (badgeText.length >= 2) 3.5.dp else 0.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = badgeText,
+                    color = Color.White,
+                    fontSize = if (badgeText.length == 1) 9.5.sp else 8.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
+            }
         }
     }
 }

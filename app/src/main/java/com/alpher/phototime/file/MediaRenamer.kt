@@ -333,7 +333,24 @@ object MediaRenamer {
 
             // 只认「源文件真的不在了」这一种成功：个别 ROM 会返回 1 行但文件没动，
             // 那种情况直接当没改过，走下面的 renameTo
-            if (claimed && !from.exists()) return null
+            if (claimed && !from.exists()) {
+                if (!to.name.startsWith("__ptmp_")) {
+                    // 部分 ROM 仅改 DISPLAY_NAME 不会同步更新 TITLE，导致系统相册仍展示旧文件名
+                    val cvTitle = ContentValues().apply {
+                        put(MediaStore.MediaColumns.TITLE, to.nameWithoutExtension)
+                    }
+                    runCatching { ctx.contentResolver.update(row, cvTitle, null, null) }
+                    runCatching {
+                        android.media.MediaScannerConnection.scanFile(
+                            ctx.applicationContext ?: ctx,
+                            arrayOf(to.absolutePath),
+                            null,
+                            null
+                        )
+                    }
+                }
+                return null
+            }
             if (claimed) Log.w(TAG, "update claimed ok but file not moved")
         }
 

@@ -717,7 +717,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         AppDropdownDivider()
 
                                                         AppDropdownMenuItem(
-                                                            text = "通知系统相册刷新",
+                                                            text = "刷新系统相册",
                                                             enabled = !applying && !renaming && !gpsWorking && !transferring && !deleting && !notifyingMedia,
                                                             onClick = {
                                                                 albumMoreMenuOpen = false

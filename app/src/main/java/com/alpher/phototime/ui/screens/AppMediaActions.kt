@@ -1280,7 +1280,6 @@ internal fun AppScreenState.runRename(template: String, orderedPaths: List<Strin
             val touchedPaths = (oldToNew.keys + oldToNew.values).toList()
             withContext(Dispatchers.IO) {
                 ImageLoader.clearDiskForPaths(touchedPaths)
-                MediaRefresh.forceRescanPaths(ctx, oldToNew.values)
             }
             // 同一事务内更新路径并递增图片版本号，防止 LazyGrid 同名槽位（互换/前移顶替）沿用旧位图
             Snapshot.withMutableSnapshot {

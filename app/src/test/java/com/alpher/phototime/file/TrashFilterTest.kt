@@ -83,8 +83,9 @@ class TrashFilterTest {
     @Test
     fun 回收站目录整目录跳过() {
         // scanAlbums 会走 android.util.Log，本地 JVM 跑不了，所以直接测目录判定这条纯规则
-        assertEquals(".photoTimeTrash", TrashBin.DIR_NAME)
+        assertEquals(".TRASH", TrashBin.DIR_NAME)
         assertTrue(PhotoScanner.shouldSkipDir(TrashBin.DIR_NAME))
+        assertTrue(PhotoScanner.shouldSkipDir(TrashBin.LEGACY_DIR_NAME))
         assertTrue(PhotoScanner.shouldSkipDir(MediaExt.GLOBAL_TRASH_DIR))
         assertTrue(PhotoScanner.shouldSkipDir(".hidden"))
         assertFalse(PhotoScanner.shouldSkipDir("Camera"))

@@ -351,9 +351,13 @@ internal fun AppScreenState.refreshGpsPlan() {
  */
 
 internal fun AppScreenState.reloadTrash() {
+    val albumDirs = (albums.map { it.path } + createdAlbumDirs).distinct()
+    val searchRoots = listOfNotNull(rootPath.trim().takeIf { it.isNotBlank() })
     trashLoading = true
     scope.launch {
-        trashEntries = withContext(Dispatchers.IO) { TrashBin.list() }
+        trashEntries = withContext(Dispatchers.IO) {
+            TrashBin.list(albumDirs = albumDirs, searchRoots = searchRoots)
+        }
         trashLoading = false
     }
 }

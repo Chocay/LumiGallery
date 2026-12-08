@@ -63,6 +63,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -246,6 +247,65 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+internal enum class TrashViewMode {
+    FLAT_NEWEST,
+    GROUPED_BY_ALBUM
+}
+
+internal data class TrashAlbumGroup(
+    val key: String,
+    val albumName: String,
+    val albumDir: String?,
+    val entries: List<TrashBin.Entry>,
+    val latestTrashedAt: Long
+)
+
+internal sealed interface TrashGridRow {
+    val rowKey: String
+
+    data class Header(
+        val groupKey: String,
+        val albumName: String,
+        val count: Int
+    ) : TrashGridRow {
+        override val rowKey: String = "header_$groupKey"
+    }
+
+    data class Item(val entry: TrashBin.Entry) : TrashGridRow {
+        override val rowKey: String = entry.file.absolutePath
+    }
+}
+
+/**
+ * 将回收站条目按相册目录分组，每个相册内部按最新删除时间降序排列，
+ * 相册分组本身也按组内最新删除时间降序排列。
+ */
+internal fun buildTrashAlbumGroups(entries: List<TrashBin.Entry>): List<TrashAlbumGroup> {
+    if (entries.isEmpty()) return emptyList()
+    val grouped = LinkedHashMap<String, MutableList<TrashBin.Entry>>()
+    for (entry in entries) {
+        val dir = entry.albumDir ?: entry.originalPath?.let { File(it).parent } ?: ""
+        grouped.getOrPut(dir) { ArrayList() }.add(entry)
+    }
+    return grouped.entries.map { (dir, list) ->
+        val sorted = list.sortedByDescending { it.trashedAt }
+        val first = sorted.first()
+        val albumName = first.albumName?.takeIf { it.isNotBlank() }
+            ?: dir.takeIf { it.isNotBlank() }?.let { File(it).name }?.takeIf { it.isNotBlank() }
+            ?: "未知相册"
+        TrashAlbumGroup(
+            key = dir.ifBlank { "__unknown__" },
+            albumName = albumName,
+            albumDir = dir.takeIf { it.isNotBlank() },
+            entries = sorted,
+            latestTrashedAt = first.trashedAt
+        )
+    }.sortedWith(
+        compareByDescending<TrashAlbumGroup> { it.latestTrashedAt }
+            .thenBy { it.albumName.lowercase() }
+    )
+}
+
 @Composable
 internal fun TrashScreen(
     entries: List<TrashBin.Entry>,
@@ -261,10 +321,40 @@ internal fun TrashScreen(
     var multi by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var preview by remember { mutableStateOf<TrashBin.Entry?>(null) }
+    var viewMode by remember { mutableStateOf(TrashViewMode.FLAT_NEWEST) }
 
     fun keyOf(e: TrashBin.Entry) = e.file.absolutePath
     val chosen = entries.filter { keyOf(it) in selected }
-    val orderedKeys = remember(entries) { entries.map { keyOf(it) } }
+    val albumGroups = remember(entries, viewMode) {
+        if (viewMode == TrashViewMode.GROUPED_BY_ALBUM) buildTrashAlbumGroups(entries) else emptyList()
+    }
+    val gridRows = remember(entries, viewMode, albumGroups) {
+        if (viewMode == TrashViewMode.FLAT_NEWEST) {
+            emptyList()
+        } else {
+            buildList {
+                for (group in albumGroups) {
+                    add(
+                        TrashGridRow.Header(
+                            groupKey = group.key,
+                            albumName = group.albumName,
+                            count = group.entries.size
+                        )
+                    )
+                    for (item in group.entries) {
+                        add(TrashGridRow.Item(item))
+                    }
+                }
+            }
+        }
+    }
+    val orderedKeys = remember(entries, viewMode, gridRows) {
+        if (viewMode == TrashViewMode.FLAT_NEWEST) {
+            entries.map { keyOf(it) }
+        } else {
+            gridRows.mapNotNull { (it as? TrashGridRow.Item)?.entry?.let(::keyOf) }
+        }
+    }
     val entriesNow by rememberUpdatedState(entries)
 
     LaunchedEffect(entries) {
@@ -322,6 +412,17 @@ internal fun TrashScreen(
                     )
                 } else {
                     AppTopBarTextAction(
+                        text = if (viewMode == TrashViewMode.FLAT_NEWEST) "按相册" else "平铺",
+                        enabled = !working,
+                        onClick = {
+                            viewMode = if (viewMode == TrashViewMode.FLAT_NEWEST) {
+                                TrashViewMode.GROUPED_BY_ALBUM
+                            } else {
+                                TrashViewMode.FLAT_NEWEST
+                            }
+                        }
+                    )
+                    AppTopBarTextAction(
                         text = "清空",
                         enabled = !working,
                         color = colors.danger,
@@ -359,9 +460,18 @@ internal fun TrashScreen(
 
             else -> {
                 val zone = remember { ZoneId.systemDefault() }
-                val trashYearAnchors = remember(entries) {
-                    buildFastScrollYearAnchors(entries) { entry ->
-                        Instant.ofEpochMilli(entry.trashedAt).atZone(zone).year
+                val gridRowsNow by rememberUpdatedState(gridRows)
+                val viewModeNow by rememberUpdatedState(viewMode)
+                val trashYearAnchors = remember(entries, viewMode, gridRows) {
+                    if (viewMode == TrashViewMode.FLAT_NEWEST) {
+                        buildFastScrollYearAnchors(entries) { entry ->
+                            Instant.ofEpochMilli(entry.trashedAt).atZone(zone).year
+                        }
+                    } else {
+                        buildFastScrollYearAnchors(gridRows) { row ->
+                            val e = (row as? TrashGridRow.Item)?.entry
+                            e?.let { Instant.ofEpochMilli(it.trashedAt).atZone(zone).year }
+                        }
                     }
                 }
                 Column(Modifier.fillMaxSize()) {
@@ -389,28 +499,76 @@ internal fun TrashScreen(
                             horizontalArrangement = Arrangement.spacedBy(1.dp),
                             verticalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
-                            items(entries, key = { keyOf(it) }) { e ->
-                                TrashTile(
-                                    e = e,
-                                    selected = keyOf(e) in selected,
-                                    multi = multi,
-                                    onClick = {
-                                        if (multi) {
-                                            val k = keyOf(e)
-                                            selected = if (k in selected) selected - k else selected + k
-                                        } else {
-                                            preview = e
+                            if (viewMode == TrashViewMode.FLAT_NEWEST) {
+                                items(entries, key = { keyOf(it) }) { e ->
+                                    TrashTile(
+                                        e = e,
+                                        selected = keyOf(e) in selected,
+                                        multi = multi,
+                                        onClick = {
+                                            if (multi) {
+                                                val k = keyOf(e)
+                                                selected = if (k in selected) selected - k else selected + k
+                                            } else {
+                                                preview = e
+                                            }
+                                        }
+                                    )
+                                }
+                            } else {
+                                items(
+                                    items = gridRows,
+                                    key = { it.rowKey },
+                                    span = { row ->
+                                        if (row is TrashGridRow.Header) GridItemSpan(maxLineSpan) else GridItemSpan(1)
+                                    },
+                                    contentType = { row ->
+                                        if (row is TrashGridRow.Header) "trash_header" else "trash_item"
+                                    }
+                                ) { row ->
+                                    when (row) {
+                                        is TrashGridRow.Header -> TrashAlbumHeader(
+                                            albumName = row.albumName,
+                                            count = row.count
+                                        )
+
+                                        is TrashGridRow.Item -> {
+                                            val e = row.entry
+                                            TrashTile(
+                                                e = e,
+                                                selected = keyOf(e) in selected,
+                                                multi = multi,
+                                                onClick = {
+                                                    if (multi) {
+                                                        val k = keyOf(e)
+                                                        selected = if (k in selected) selected - k else selected + k
+                                                    } else {
+                                                        preview = e
+                                                    }
+                                                }
+                                            )
                                         }
                                     }
-                                )
+                                }
                             }
                         }
                         GalleryFastScroller(
                             gridState = state,
-                            totalItemCount = entries.size,
+                            totalItemCount = if (viewMode == TrashViewMode.FLAT_NEWEST) entries.size else gridRows.size,
                             yearAnchors = trashYearAnchors,
                             bubbleInfoProvider = { idx ->
-                                val e = entriesNow.getOrNull(idx)
+                                val e = if (viewModeNow == TrashViewMode.FLAT_NEWEST) {
+                                    entriesNow.getOrNull(idx)
+                                } else {
+                                    when (val row = gridRowsNow.getOrNull(idx)) {
+                                        is TrashGridRow.Item -> row.entry
+                                        is TrashGridRow.Header -> {
+                                            val nextItem = (gridRowsNow.getOrNull(idx + 1) as? TrashGridRow.Item)?.entry
+                                            nextItem
+                                        }
+                                        null -> null
+                                    }
+                                }
                                 if (e == null) {
                                     FastScrollBubbleInfo(dateText = "无时间")
                                 } else {
@@ -418,10 +576,10 @@ internal fun TrashScreen(
                                         .atZone(zone)
                                         .toLocalDate()
                                         .format(FAST_SCROLL_DATE_FMT)
-                                    val albumDir = e.originalPath?.let { File(it).parentFile?.name }
+                                    val albumName = e.albumName ?: e.originalPath?.let { File(it).parentFile?.name }
                                     FastScrollBubbleInfo(
                                         dateText = dateStr,
-                                        locationText = albumDir?.takeIf { it.isNotBlank() }?.let { "原相册：$it" }
+                                        locationText = albumName?.takeIf { it.isNotBlank() }?.let { "原相册：$it" }
                                     )
                                 }
                             },
@@ -498,6 +656,39 @@ internal fun TrashScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun TrashAlbumHeader(
+    albumName: String,
+    count: Int
+) {
+    val colors = AppColor.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = albumName,
+            fontSize = AppText.Secondary,
+            lineHeight = AppText.SecondaryLine,
+            fontWeight = FontWeight.Medium,
+            color = colors.text1,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "$count 项",
+            fontSize = AppText.Secondary,
+            lineHeight = AppText.SecondaryLine,
+            color = colors.text3
+        )
     }
 }
 

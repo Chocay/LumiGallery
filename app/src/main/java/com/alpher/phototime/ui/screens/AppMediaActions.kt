@@ -1411,7 +1411,7 @@ internal fun AppScreenState.removeLocal(
 
 /**
  * 真正执行删除：
- * - [moveToTrash] = true：移入应用专属回收站（`DCIM/.photoTimeTrash`），可恢复；
+ * - [moveToTrash] = true：移入所属相册下的 `.TRASH` 目录，可恢复；
  * - [moveToTrash] = false：直接从存储设备彻底删除，不可恢复。
  */
 internal fun AppScreenState.doDelete(items: List<PhotoItem>, moveToTrash: Boolean = true) {

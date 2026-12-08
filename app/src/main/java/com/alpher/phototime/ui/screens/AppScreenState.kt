@@ -462,6 +462,7 @@ internal class AppScreenState(
     var diagText by mutableStateOf<String?>(null)
     var message by mutableStateOf<String?>(null)
     var deletePending by mutableStateOf<List<PhotoItem>?>(null)
+    var albumDeletePending by mutableStateOf<AlbumEntry?>(null)
     var deleting by mutableStateOf(false)
 
     // ---- 相册封面 / 创建相册 / 移动与复制 / 修改即另保存 ----

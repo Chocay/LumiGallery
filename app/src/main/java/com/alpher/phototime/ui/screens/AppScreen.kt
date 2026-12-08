@@ -694,15 +694,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         )
 
                                                         AppDropdownMenuItem(
-                                                            text = "设置相册封面",
-                                                            enabled = !album.isAll,
-                                                            onClick = {
-                                                                albumMoreMenuOpen = false
-                                                                openCoverPicker(album)
-                                                            }
-                                                        )
-
-                                                        AppDropdownMenuItem(
                                                             text = "相似照片去重",
                                                             enabled = albumPhotos.size >= 2,
                                                             onClick = {
@@ -841,6 +832,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                 customAlbumOrder = keys
                                                                 AlbumStore.saveAlbumOrder(ctx, keys)
                                                             },
+                                                            onChangeCover = { openCoverPicker(it) },
+                                                            onDeleteAlbum = { albumDeletePending = it },
                                                             // 列表一直画到手势条后面，只把最后一行让开那一条
                                                             bottomInset = navBottom
                                                         )

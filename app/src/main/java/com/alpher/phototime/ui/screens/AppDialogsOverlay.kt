@@ -1295,6 +1295,41 @@ internal fun AppScreenState.AppDialogsOverlay() {
         )
     }
 
+    // ---- 首页长按删除相册的二次确认 ----
+    albumDeletePending?.let { album ->
+        AppAlertDialog(
+            onDismissRequest = { albumDeletePending = null },
+            title = {
+                Text("删除相册「${album.name}」？")
+            },
+            text = {
+                Text(
+                    if (album.photoCount > 0) {
+                        "将彻底删除该相册文件夹及其中的 ${album.photoCount} 项照片/视频（含回收站残留），删除后无法恢复。"
+                    } else {
+                        "将彻底删除空相册文件夹「${album.name}」，删除后无法恢复。"
+                    }
+                )
+            },
+            confirmButton = {
+                AppButton(
+                    text = "删除",
+                    onClick = { deleteAlbum(album) },
+                    style = AppButtonStyle.Danger,
+                    fillWidth = true
+                )
+            },
+            dismissButton = {
+                AppButton(
+                    text = "取消",
+                    onClick = { albumDeletePending = null },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
+            }
+        )
+    }
+
     // ---- 回收站里彻底删除的确认 ----
     purgePending?.let { list ->
         AppAlertDialog(

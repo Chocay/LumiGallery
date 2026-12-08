@@ -483,7 +483,7 @@ object TrashBin {
 
     private const val RESCAN_CHUNK = 200
 
-    private fun rescan(ctx: Context, paths: List<String>) {
+    internal fun rescan(ctx: Context, paths: List<String>) {
         val appCtx = ctx.applicationContext ?: ctx
         paths.chunked(RESCAN_CHUNK).forEach { chunk ->
             runCatching {

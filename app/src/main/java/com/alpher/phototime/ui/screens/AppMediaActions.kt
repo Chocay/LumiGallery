@@ -1476,6 +1476,100 @@ internal fun AppScreenState.doDelete(items: List<PhotoItem>, moveToTrash: Boolea
     }
 }
 
+/**
+ * 彻底删除整本相册（目录及其中的所有文件与 `.TRASH` 残留），并同步清理封面/排序/新建目录记录。
+ */
+internal fun AppScreenState.deleteAlbum(album: AlbumEntry) {
+    if (album.isAll || deleting || transferring || applying || gpsWorking) return
+    albumDeletePending = null
+    deleting = true
+    progressTitle = "正在删除相册"
+    progressDone = 0
+    progressTotal = 0
+
+    val dir = album.folder
+    val albumsSnap = albums
+    val root = File(rootPath.trim())
+
+    scope.launch {
+        var gone = false
+        var nextAlbums: List<AlbumEntry>? = null
+        try {
+            withContext(Dispatchers.IO) {
+                val filePaths = if (dir.isDirectory) {
+                    runCatching {
+                        dir.walkBottomUp()
+                            .filter { it.isFile }
+                            .map { it.absolutePath }
+                            .toList()
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                gone = !dir.exists() || runCatching { dir.deleteRecursively() }.getOrDefault(false)
+                if (gone) {
+                    if (filePaths.isNotEmpty()) {
+                        ImageLoader.forget(filePaths)
+                    }
+                    TrashBin.rescan(ctx, filePaths + dir.absolutePath)
+                    AlbumStore.removeCreatedAlbum(ctx, album.path)
+                    AlbumStore.clearCovers(ctx, setOf(album.path))
+
+                    val remainingReal = albumsSnap.filter { !it.isAll && it.key != album.key }
+                    nextAlbums = if (remainingReal.isEmpty()) {
+                        emptyList()
+                    } else {
+                        val hasAll = albumsSnap.any { it.isAll }
+                        if (!hasAll) {
+                            remainingReal
+                        } else {
+                            val totalCount = remainingReal.sumOf { it.photoCount }
+                            val latestReal = remainingReal.maxByOrNull { it.newestMtime }
+                            val allEntry = AlbumEntry.all(root, totalCount).copy(
+                                coverPath = latestReal?.coverPath
+                            )
+                            listOf(allEntry) + remainingReal
+                        }
+                    }
+                }
+            }
+        } finally {
+            deleting = false
+            progressTotal = 0
+        }
+
+        if (gone) {
+            createdAlbumDirs = AlbumStore.loadCreatedAlbums(ctx)
+            customCovers = AlbumStore.loadCovers(ctx)
+            if (album.path in hiddenAlbums) {
+                hiddenAlbums = AlbumStore.toggleHiddenAlbum(ctx, album.path, false)
+            }
+            if (album.key in saveAsAlbums) {
+                saveAsAlbums = AlbumStore.setSaveAsForAlbum(ctx, album.key, false)
+            }
+            if (album.key in customAlbumOrder) {
+                val nextOrder = customAlbumOrder.filterNot { it == album.key }
+                customAlbumOrder = nextOrder
+                AlbumStore.saveAlbumOrder(ctx, nextOrder)
+            }
+            val nextPhotos = photos.filter { it.dirPath != album.path }
+            if (nextPhotos.size != photos.size) {
+                Snapshot.withMutableSnapshot {
+                    photos.clear()
+                    photos.addAll(nextPhotos)
+                }
+            }
+            completedAlbums.remove(album.key)
+            albumMemo.remove(album.key)
+            if (currentAlbum?.key == album.key) currentAlbum = null
+            nextAlbums?.let { albums = it }
+            toast("已删除相册「${album.name}」")
+        } else {
+            message = "删除相册「${album.name}」失败"
+        }
+    }
+}
+
 // ---------------------------------------------------------------- 选择 / 方案
 
 internal fun AppScreenState.runTransfer(items: List<PhotoItem>, targetAlbum: AlbumEntry, mode: MediaTransfer.Mode) {

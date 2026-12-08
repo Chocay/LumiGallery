@@ -63,6 +63,9 @@ import com.alpher.phototime.media.ImageLoader
 import com.alpher.phototime.media.rememberImage
 import com.alpher.phototime.model.AlbumEntry
 import com.alpher.phototime.ui.components.AppButton
+import com.alpher.phototime.ui.components.AppDropdownDivider
+import com.alpher.phototime.ui.components.AppDropdownMenu
+import com.alpher.phototime.ui.components.AppDropdownMenuItem
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -107,6 +110,8 @@ fun AlbumList(
     state: LazyGridState,
     onOpen: (AlbumEntry) -> Unit,
     onReorder: (List<String>) -> Unit = {},
+    onChangeCover: (AlbumEntry) -> Unit = {},
+    onDeleteAlbum: (AlbumEntry) -> Unit = {},
     modifier: Modifier = Modifier,
     /** 手势条高度：列表要画到屏幕最底下，只靠内容留白躲开那条小白条 */
     bottomInset: Dp = 0.dp
@@ -117,11 +122,15 @@ fun AlbumList(
     val edgeZonePx = with(density) { 64.dp.toPx() }
     val maxScrollPerFramePx = with(density) { 18.dp.toPx() }
     val swapInsetPx = with(density) { 10.dp.toPx() }
+    val dragSlopPx = with(density) { 12.dp.toPx() }
     val bottomInsetPx = with(density) { bottomInset.toPx() }
 
     var localOrder by remember { mutableStateOf(albums) }
     var draggingKey by remember { mutableStateOf<String?>(null) }
     var settlingKey by remember { mutableStateOf<String?>(null) }
+    var menuAlbumKey by remember { mutableStateOf<String?>(null) }
+    var hasDragged by remember { mutableStateOf(false) }
+    var dragStartOffset by remember { mutableStateOf(Offset.Zero) }
     var grabPointInItem by remember { mutableStateOf(Offset.Zero) }
     var pointerPos by remember { mutableStateOf(Offset.Zero) }
     var lastKnownSlotOffset by remember { mutableStateOf(IntOffset.Zero) }
@@ -155,6 +164,7 @@ fun AlbumList(
     }
 
     fun currentDragTranslationFor(key: String): Offset {
+        if (!hasDragged) return Offset.Zero
         val slot = currentSlotOffsetFor(key)
         return Offset(
             x = (pointerPos.x - grabPointInItem.x) - slot.x,
@@ -176,11 +186,23 @@ fun AlbumList(
         localOrder = moveAlbumListItem(localOrder, fromIdx, toIdx)
     }
 
-    fun finishDrag() {
+    fun finishDrag(cancelled: Boolean = false) {
         val key = draggingKey ?: return
+        val didDrag = hasDragged
+        if (!didDrag && !cancelled) {
+            draggingKey = null
+            settlingKey = null
+            awaitingSwapLayout = false
+            val target = localOrder.firstOrNull { it.key == key }
+            if (target != null && !target.isAll) {
+                menuAlbumKey = key
+            }
+            return
+        }
         val residual = currentDragTranslationFor(key)
         settlingKey = key
         draggingKey = null
+        hasDragged = false
         awaitingSwapLayout = false
         latestOnReorder(localOrder.map { it.key })
         scope.launch {
@@ -198,8 +220,8 @@ fun AlbumList(
         }
     }
 
-    LaunchedEffect(draggingKey) {
-        if (draggingKey == null) return@LaunchedEffect
+    LaunchedEffect(draggingKey, hasDragged) {
+        if (draggingKey == null || !hasDragged) return@LaunchedEffect
         while (isActive && draggingKey != null) {
             withFrameNanos { }
             val vh = (state.layoutInfo.viewportSize.height - bottomInsetPx).coerceAtLeast(1f)
@@ -229,8 +251,11 @@ fun AlbumList(
                         val hit = findHitAlbumItem(state.layoutInfo.visibleItemsInfo, startOffset)
                             ?: return@detectDragGesturesAfterLongPress
                         val key = hit.key as? String ?: return@detectDragGesturesAfterLongPress
+                        menuAlbumKey = null
                         settlingKey = null
                         awaitingSwapLayout = false
+                        hasDragged = false
+                        dragStartOffset = startOffset
                         lastKnownSlotOffset = hit.offset
                         grabPointInItem = Offset(
                             x = startOffset.x - hit.offset.x,
@@ -244,10 +269,17 @@ fun AlbumList(
                         if (draggingKey == null) return@detectDragGesturesAfterLongPress
                         change.consume()
                         pointerPos = change.position
-                        swapIfNeeded(change.position)
+                        if (!hasDragged) {
+                            if ((change.position - dragStartOffset).getDistance() >= dragSlopPx) {
+                                hasDragged = true
+                                swapIfNeeded(change.position)
+                            }
+                        } else {
+                            swapIfNeeded(change.position)
+                        }
                     },
-                    onDragEnd = { finishDrag() },
-                    onDragCancel = { finishDrag() }
+                    onDragEnd = { finishDrag(cancelled = false) },
+                    onDragCancel = { finishDrag(cancelled = true) }
                 )
             },
         contentPadding = PaddingValues(
@@ -298,13 +330,38 @@ fun AlbumList(
                     )
                 )
             }
-            AlbumCard(
-                album = album,
-                modifier = itemModifier,
-                onClick = {
-                    if (draggingKey == null) onOpen(album)
+            Box(modifier = itemModifier) {
+                AlbumCard(
+                    album = album,
+                    onClick = {
+                        if (draggingKey == null) {
+                            menuAlbumKey = null
+                            onOpen(album)
+                        }
+                    }
+                )
+                AppDropdownMenu(
+                    expanded = menuAlbumKey == album.key && !album.isAll,
+                    onDismissRequest = { menuAlbumKey = null }
+                ) {
+                    AppDropdownMenuItem(
+                        text = "更换封面",
+                        onClick = {
+                            menuAlbumKey = null
+                            onChangeCover(album)
+                        }
+                    )
+                    AppDropdownDivider()
+                    AppDropdownMenuItem(
+                        text = "删除相册",
+                        danger = true,
+                        onClick = {
+                            menuAlbumKey = null
+                            onDeleteAlbum(album)
+                        }
+                    )
                 }
-            )
+            }
         }
     }
 }

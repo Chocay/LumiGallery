@@ -987,19 +987,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
         val dialogItems = withTime.map { (p, t) ->
             RenameSample(path = p.path, oldName = p.name, shotTime = t)
         }
-        val hasSameTimeGroup = withTime
-            .groupingBy { (_, t) -> t.withNano(0) }
-            .eachCount()
-            .values
-            .any { it > 1 }
-        val subject = when {
-            hasSameTimeGroup && selectionMode && !selectionState.bySelectAll ->
-                "按拍摄时间顺序（同时间按勾选序） · 已选 ${dialogItems.size} 项"
-            hasSameTimeGroup ->
-                "按拍摄时间顺序（同时间按列表序） · ${if (selectionMode) "已选" else "共"} ${dialogItems.size} 项"
-            else ->
-                "按拍摄时间顺序 · ${if (selectionMode) "已选" else "共"} ${dialogItems.size} 项"
-        }
+        val subject = "${if (selectionMode) "已选" else "共"} ${dialogItems.size} 项"
         RenameDialog(
             subject = subject,
             template = renameTemplate,

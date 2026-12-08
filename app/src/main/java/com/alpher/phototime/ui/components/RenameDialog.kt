@@ -182,7 +182,32 @@ internal data class RenameOrderGroup(
     val draggable: Boolean get() = items.size > 1
 }
 
+internal sealed interface RenameDisplayBlock {
+    val items: List<RenameSample>
+    val startIndex: Int
+
+    data class DraggableGroup(
+        val groupIndex: Int,
+        val timeLabel: String,
+        override val items: List<RenameSample>,
+        override val startIndex: Int
+    ) : RenameDisplayBlock
+
+    data class FixedBlock(
+        override val items: List<RenameSample>,
+        override val startIndex: Int
+    ) : RenameDisplayBlock
+}
+
 private val RENAME_GROUP_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+internal const val RENAME_PREVIEW_AUTO_EXPAND_LIMIT = 30
+
+internal fun defaultRenameOrderExpanded(
+    allowReorder: Boolean,
+    totalCount: Int,
+    hasDraggableGroup: Boolean
+): Boolean = allowReorder && totalCount in 2..RENAME_PREVIEW_AUTO_EXPAND_LIMIT && hasDraggableGroup
 
 /**
  * 把待重命名项目整理成「与当前缩略图列表一致的最终实际顺序」分组：
@@ -224,6 +249,40 @@ internal fun buildRenameOrderGroups(
     }
 }
 
+/** 合并相邻的「单张不同时间」分组为同一只读虚拟化网格块，不展示单张时间与文件名 */
+internal fun buildRenameDisplayBlocks(groups: List<RenameOrderGroup>): List<RenameDisplayBlock> {
+    if (groups.isEmpty()) return emptyList()
+    val out = ArrayList<RenameDisplayBlock>(groups.size)
+    val fixedRun = ArrayList<RenameSample>()
+    var fixedStart = 0
+
+    fun flushFixed() {
+        if (fixedRun.isNotEmpty()) {
+            out.add(RenameDisplayBlock.FixedBlock(items = fixedRun.toList(), startIndex = fixedStart))
+            fixedRun.clear()
+        }
+    }
+
+    groups.forEachIndexed { idx, group ->
+        if (group.draggable) {
+            flushFixed()
+            out.add(
+                RenameDisplayBlock.DraggableGroup(
+                    groupIndex = idx,
+                    timeLabel = group.timeLabel,
+                    items = group.items,
+                    startIndex = group.startIndex
+                )
+            )
+        } else {
+            if (fixedRun.isEmpty()) fixedStart = group.startIndex
+            fixedRun.addAll(group.items)
+        }
+    }
+    flushFixed()
+    return out
+}
+
 /**
  * 按拍摄时间批量重命名的对话框（纯白 16dp 圆角确认框 + 46dp 输入框 + 8dp 预设芯片 + 缩略图拖拽调序 + 46dp 按钮）。
  */
@@ -246,9 +305,10 @@ fun RenameDialog(
         mutableStateOf(buildRenameOrderGroups(items, newestFirst = newestFirst))
     }
     val orderedItems = remember(groups) { groups.flatMap { it.items } }
+    val displayBlocks = remember(groups) { buildRenameDisplayBlocks(groups) }
     val hasDraggableGroup = remember(groups) { groups.any { it.draggable } }
-    var orderEditorExpanded by remember(allowReorder, items.size) {
-        mutableStateOf(allowReorder && items.size > 1)
+    var orderEditorExpanded by remember(allowReorder, items.size, hasDraggableGroup) {
+        mutableStateOf(defaultRenameOrderExpanded(allowReorder, items.size, hasDraggableGroup))
     }
 
     val parsed = remember(text) { RenameTemplate.parse(text) }
@@ -290,7 +350,7 @@ fun RenameDialog(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "扩展名保持不变，重名将自动添加 _001 序号后缀",
+                    "重名自动加 _001，扩展名不变",
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
                     color = colors.text3
@@ -337,11 +397,11 @@ fun RenameDialog(
                     ) {
                         val headerTitle = when {
                             groups.size == 1 && hasDraggableGroup ->
-                                "长按拖动缩略图调整顺序 (${orderedItems.size})"
+                                "长按拖动排序 (${orderedItems.size})"
                             hasDraggableGroup ->
-                                "同时间组内可长按拖动排序 (${orderedItems.size})"
+                                "同时间可拖动排序 (${orderedItems.size})"
                             else ->
-                                "最终顺序预览 (${orderedItems.size}) · 时间不同无需拖动"
+                                "顺序预览 (${orderedItems.size})"
                         }
                         Text(
                             headerTitle,
@@ -366,35 +426,40 @@ fun RenameDialog(
                     if (orderEditorExpanded) {
                         Spacer(Modifier.height(6.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            groups.forEachIndexed { groupIdx, group ->
-                                androidx.compose.runtime.key(group.key?.toString() ?: "g_$groupIdx") {
-                                    if (group.draggable) {
-                                        if (groups.size > 1) {
-                                            Text(
-                                                "${group.timeLabel} · ${group.items.size} 项（组内长按拖动）",
-                                                fontSize = AppText.Micro,
-                                                lineHeight = AppText.MicroLine,
-                                                color = colors.primary,
-                                                style = AppTnum.micro
+                            displayBlocks.forEachIndexed { blockIdx, block ->
+                                val blockKey = when (block) {
+                                    is RenameDisplayBlock.DraggableGroup -> "d_${block.groupIndex}_${block.timeLabel}"
+                                    is RenameDisplayBlock.FixedBlock -> "f_${blockIdx}_${block.startIndex}"
+                                }
+                                androidx.compose.runtime.key(blockKey) {
+                                    when (block) {
+                                        is RenameDisplayBlock.DraggableGroup -> {
+                                            if (displayBlocks.size > 1) {
+                                                Text(
+                                                    block.timeLabel,
+                                                    fontSize = AppText.Micro,
+                                                    lineHeight = AppText.MicroLine,
+                                                    color = colors.primary,
+                                                    style = AppTnum.micro
+                                                )
+                                            }
+                                            DraggableThumbOrderGrid(
+                                                items = block.items,
+                                                dragEnabled = true,
+                                                baseOrderNumber = block.startIndex + 1,
+                                                onOrderChanged = { next ->
+                                                    groups = groups.mapIndexed { idx, g ->
+                                                        if (idx == block.groupIndex) g.copy(items = next) else g
+                                                    }
+                                                }
                                             )
                                         }
-                                        DraggableThumbOrderGrid(
-                                            items = group.items,
-                                            dragEnabled = true,
-                                            baseOrderNumber = group.startIndex + 1,
-                                            onOrderChanged = { next ->
-                                                groups = groups.mapIndexed { idx, g ->
-                                                    if (idx == groupIdx) g.copy(items = next) else g
-                                                }
-                                            }
-                                        )
-                                    } else {
-                                        val single = group.items.firstOrNull()
-                                        if (single != null) {
-                                            SingleTimePreviewRow(
-                                                timeLabel = group.timeLabel,
-                                                item = single,
-                                                orderNumber = group.startIndex + 1
+                                        is RenameDisplayBlock.FixedBlock -> {
+                                            DraggableThumbOrderGrid(
+                                                items = block.items,
+                                                dragEnabled = false,
+                                                baseOrderNumber = block.startIndex + 1,
+                                                onOrderChanged = {}
                                             )
                                         }
                                     }
@@ -688,52 +753,6 @@ private fun DraggableThumbOrderGrid(
                     modifier = tileMod
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun SingleTimePreviewRow(
-    timeLabel: String,
-    item: RenameSample,
-    orderNumber: Int
-) {
-    val colors = AppColor.colors
-    val density = LocalDensity.current
-    val thumbPx = with(density) { 64.dp.roundToPx().coerceAtLeast(96) }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(colors.surfaceChrome)
-            .border(0.5.dp, colors.line, RoundedCornerShape(10.dp))
-            .padding(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        RenameThumbTile(
-            item = item,
-            badgeText = formatSelectionBadgeOrder(orderNumber),
-            thumbPx = thumbPx,
-            isDragging = false,
-            modifier = Modifier.size(48.dp)
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = timeLabel,
-                fontSize = AppText.Micro,
-                lineHeight = AppText.MicroLine,
-                color = colors.text3,
-                style = AppTnum.micro
-            )
-            Text(
-                text = item.oldName,
-                fontSize = AppText.Micro,
-                lineHeight = AppText.MicroLine,
-                color = colors.text2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

@@ -204,7 +204,7 @@ enum class SortKey(
                     else -> x.compareTo(y)
                 }
             }
-            byTime.then(NAME_TIE)
+            byTime.then(if (desc) NAME_TIE_DESC else NAME_TIE)
         }
 
         NAME -> Comparator<PhotoItem> { a, b ->
@@ -278,6 +278,9 @@ enum class SortKey(
          */
         val NAME_TIE = Comparator<PhotoItem> { a, b ->
             a.name.compareTo(b.name, ignoreCase = true)
+        }
+        val NAME_TIE_DESC = Comparator<PhotoItem> { a, b ->
+            b.name.compareTo(a.name, ignoreCase = true)
         }
         val PATH_TIE = Comparator<PhotoItem> { a, b -> a.path.compareTo(b.path) }
     }

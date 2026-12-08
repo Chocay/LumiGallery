@@ -100,4 +100,24 @@ class SortKeyTest {
         assertTrue(SortKey.NAME.descFirst)
         assertTrue(SortKey.SIMILAR.descFirst)
     }
+
+    @Test
+    fun `拍摄时间相同时降序按文件名降序排，升序按文件名升序排`() {
+        val same = t(2024, 3, 5)
+        val p0 = photo("IMG_20240305_120000.jpg", shot = same)
+        val p1 = photo("IMG_20240305_120000_001.jpg", shot = same)
+        val p2 = photo("IMG_20240305_120000_002.jpg", shot = same)
+
+        val descOut = listOf(p0, p2, p1).sortedWith(SortKey.SHOT.comparator(desc = true))
+        assertEquals(
+            listOf("IMG_20240305_120000_002.jpg", "IMG_20240305_120000_001.jpg", "IMG_20240305_120000.jpg"),
+            descOut.map { it.name }
+        )
+
+        val ascOut = listOf(p2, p0, p1).sortedWith(SortKey.SHOT.comparator(desc = false))
+        assertEquals(
+            listOf("IMG_20240305_120000.jpg", "IMG_20240305_120000_001.jpg", "IMG_20240305_120000_002.jpg"),
+            ascOut.map { it.name }
+        )
+    }
 }

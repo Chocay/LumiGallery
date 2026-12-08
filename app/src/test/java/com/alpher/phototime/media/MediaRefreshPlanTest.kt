@@ -47,4 +47,11 @@ class MediaRefreshPlanTest {
         assertEquals(listOf(staleInAlbum), plan.stalePaths)
         assertEquals(4, plan.totalCount)
     }
+
+    @Test
+    fun `computeForceScanMtime bumps valid timestamps by 2 seconds to bypass ModernMediaScanner skip`() {
+        assertEquals(1_700_002_000L, MediaRefresh.computeForceScanMtime(1_700_000_000L))
+        assertEquals(null, MediaRefresh.computeForceScanMtime(0L))
+        assertEquals(null, MediaRefresh.computeForceScanMtime(-1L))
+    }
 }

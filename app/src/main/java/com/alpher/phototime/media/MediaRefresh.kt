@@ -7,6 +7,7 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.provider.MediaStore
 import android.util.Log
+import com.alpher.phototime.file.FileTimeSetter
 import com.alpher.phototime.file.MediaExt
 import com.alpher.phototime.model.Geo
 import com.alpher.phototime.model.GeoPoint
@@ -358,9 +359,64 @@ object MediaRefresh {
         )
     }
 
+    /** Android 11+ ModernMediaScanner 跳过「mtime 与大小均未变」的文件；临时推后 2 秒再扫可强制触发重索引与缩略图失效 */
+    internal fun computeForceScanMtime(origMtimeMs: Long): Long? =
+        if (origMtimeMs > 0L) origMtimeMs + 2_000L else null
+
+    /**
+     * 对一组现存文件执行「临时推后 mtime +2s → 同步 scanFile → 还原原 mtime」的强制媒体库重扫：
+     * 解决仅改名或互换文件名时因大小和修改时间未变导致系统媒体库跳过扫描、系统相册缩略图一直不更新的问题。
+     */
+    fun forceRescanPaths(
+        ctx: Context,
+        paths: Collection<String>,
+        onChunkDone: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ) {
+        val list = paths.distinct()
+        if (list.isEmpty()) return
+        val appCtx = ctx.applicationContext ?: ctx
+        val total = list.size
+        var done = 0
+        list.chunked(50).forEach { chunk ->
+            val origMtimes = HashMap<String, Long>(chunk.size * 2)
+            try {
+                for (p in chunk) {
+                    val f = File(p)
+                    if (!f.exists()) continue
+                    val orig = f.lastModified()
+                    val bumped = computeForceScanMtime(orig) ?: continue
+                    if (FileTimeSetter.set(f, bumped).ok) {
+                        origMtimes[p] = orig
+                    }
+                }
+                val latch = CountDownLatch(chunk.size)
+                val queued = runCatching {
+                    MediaScannerConnection.scanFile(appCtx, chunk.toTypedArray(), null) { _, _ ->
+                        latch.countDown()
+                    }
+                    true
+                }.onFailure {
+                    Log.w(TAG, "forceRescanPaths scanFile chunk failed", it)
+                }.getOrDefault(false)
+                if (queued) {
+                    val waitMs = (chunk.size * 120L).coerceIn(SCAN_WAIT_MS, 12_000L)
+                    runCatching { latch.await(waitMs, TimeUnit.MILLISECONDS) }
+                }
+            } finally {
+                for ((p, orig) in origMtimes) {
+                    runCatching { FileTimeSetter.set(File(p), orig) }
+                }
+            }
+            done += chunk.size
+            onChunkDone(done.coerceAtMost(total), total)
+        }
+        runCatching { appCtx.contentResolver.notifyChange(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, null) }
+        runCatching { appCtx.contentResolver.notifyChange(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, null) }
+    }
+
     /**
      * 通知系统媒体库重新扫描当前相册：
-     * 1. 重扫相册内全部现存图片/视频，把改名、修改时间、旋转、位置等变更同步到系统相册；
+     * 1. 对相册内现存图片/视频执行强制重扫（临时 +2s mtime 后立刻还原），确保系统相册刷新缩略图与文件名；
      * 2. 扫描已失效的媒体库幽灵路径触发对账清理（不调用 delete）；
      * 3. 主动发出 Images / Video 集合变更通知，推动系统相册刷新界面与缩略图缓存。
      */
@@ -388,11 +444,16 @@ object MediaRefresh {
             albumDirPath = albumDirPath
         )
 
-        val allTargets = plan.existingPaths + plan.stalePaths
-        val total = allTargets.size
+        val total = plan.totalCount
         onProgress(0, total)
         var done = 0
-        allTargets.chunked(50).forEach { chunk ->
+        if (plan.existingPaths.isNotEmpty()) {
+            forceRescanPaths(appCtx, plan.existingPaths) { scannedDone, _ ->
+                done = scannedDone
+                onProgress(done.coerceAtMost(total), total)
+            }
+        }
+        plan.stalePaths.chunked(50).forEach { chunk ->
             val latch = CountDownLatch(chunk.size)
             val queued = runCatching {
                 MediaScannerConnection.scanFile(appCtx, chunk.toTypedArray(), null) { _, _ ->
@@ -400,7 +461,7 @@ object MediaRefresh {
                 }
                 true
             }.onFailure {
-                Log.w(TAG, "notifyAlbumMediaStore scanFile chunk failed", it)
+                Log.w(TAG, "notifyAlbumMediaStore stale scanFile chunk failed", it)
             }.getOrDefault(false)
             if (queued) {
                 val waitMs = (chunk.size * 120L).coerceIn(SCAN_WAIT_MS, 12_000L)

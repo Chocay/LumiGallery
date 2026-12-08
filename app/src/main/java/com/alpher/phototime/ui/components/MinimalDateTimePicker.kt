@@ -419,6 +419,7 @@ internal fun DateTimePickerField(
     errorText: String? = null,
     softWarningText: String? = null,
     infoNoticeText: String? = null,
+    highlightInfoNotice: Boolean = false,
     enableSeconds: Boolean = true,
     enableSmartPaste: Boolean = true,
     enabled: Boolean = true,
@@ -580,7 +581,7 @@ internal fun DateTimePickerField(
                 Icon(
                     imageVector = Icons.Outlined.Info,
                     contentDescription = null,
-                    tint = if (showQuickExplanation) colors.primary else colors.text3,
+                    tint = if (showQuickExplanation || highlightInfoNotice) colors.primary else colors.text3,
                     modifier = Modifier
                         .padding(top = 2.dp)
                         .size(14.dp)

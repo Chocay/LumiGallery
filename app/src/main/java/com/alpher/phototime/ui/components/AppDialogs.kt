@@ -586,9 +586,9 @@ fun TimeEditorDialog(
                 label = "使用推算时间",
                 targetDateTime = shotFallback,
                 explanation = if (stepByOneSecond) {
-                    "已启用：以第 1 张勾选照片的推算时间为基准依次 +1 秒"
+                    "以首张勾选照片的推算时间为基准依次 +1 秒"
                 } else {
-                    "已启用：每张照片将使用各自对应的推算时间"
+                    "每张照片将使用各自对应的推算时间"
                 }
             )
         } else {
@@ -608,9 +608,9 @@ fun TimeEditorDialog(
                 label = "跟随拍摄时间",
                 targetDateTime = modifyFallback,
                 explanation = if (stepByOneSecond) {
-                    "已启用：每张照片将跟随各自递进后的拍摄时间"
+                    "每张照片将跟随各自递进后的拍摄时间"
                 } else {
-                    "已启用：每张照片将跟随各自对应的拍摄时间"
+                    "每张照片将跟随各自对应的拍摄时间"
                 }
             )
         } else {
@@ -686,7 +686,12 @@ fun TimeEditorDialog(
                         isError = shotInvalid,
                         errorText = if (shotInvalid) "时间格式或日期无效，请输入 YYYY-MM-DD HH:MM:SS" else null,
                         softWarningText = if (!shotInvalid && !warning.isNullOrBlank()) warning else null,
-                        infoNoticeText = if (!isBatch) "部分相册以拍摄时间作为照片排序的时间线" else null,
+                        infoNoticeText = when {
+                            !isBatch -> "部分相册以拍摄时间作为照片排序的时间线"
+                            stepByOneSecond -> "为首张勾选照片设置时间并以此基准依次 +1 秒"
+                            else -> null
+                        },
+                        highlightInfoNotice = isBatch && stepByOneSecond,
                         pickerExpanded = shotExpanded,
                         onToggleExpanded = {
                             val next = !shotExpanded

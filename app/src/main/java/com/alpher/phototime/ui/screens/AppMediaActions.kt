@@ -1248,7 +1248,13 @@ internal fun AppScreenState.runRename(template: String, orderedPaths: List<Strin
         currentScope
     }
 
-    val tasks = MediaRenamer.planTasks(orderedScope, template, ::nameTimeOf)
+    val batchDescending = sortKey.usesGridDirectionForBatchOrder() && newestFirst
+    val tasks = MediaRenamer.planTasks(
+        orderedItems = orderedScope,
+        template = template,
+        timeOf = ::nameTimeOf,
+        descendingSameBaseOrder = batchDescending
+    )
     if (tasks.isNullOrEmpty()) {
         message = "这些项没有拍摄时间"
         return

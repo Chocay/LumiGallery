@@ -85,7 +85,8 @@ object MediaRenamer {
     internal fun planTasks(
         orderedItems: List<PhotoItem>,
         template: String,
-        timeOf: (PhotoItem) -> LocalDateTime? = TimeResolver::resolveForRename
+        timeOf: (PhotoItem) -> LocalDateTime? = TimeResolver::resolveForRename,
+        descendingSameBaseOrder: Boolean = false
     ): List<Pair<PhotoItem, String>>? {
         val parsed = RenameTemplate.parse(template).getOrNull() ?: return null
         // 视频用换过前缀的模板：IMG_yyyyMMdd_HHmmss → VID_yyyyMMdd_HHmmss。
@@ -94,11 +95,29 @@ object MediaRenamer {
         val videoParsed = if (videoTemplate == template) parsed
         else RenameTemplate.parse(videoTemplate).getOrNull() ?: parsed
 
-        return orderedItems.mapNotNull { item ->
+        val tasks = orderedItems.mapNotNull { item ->
             val time = timeOf(item) ?: return@mapNotNull null
             val base = RenameTemplate.format(if (item.isVideo) videoParsed else parsed, time)
             item to base
         }
+        if (!descendingSameBaseOrder || tasks.size <= 1) return tasks
+
+        // 降序视图下，同一时间/同主干名内第 1 个选中的项应拿到最大后缀（如 _002），最后 1 个拿主名，
+        // 这样在降序列表里从左到右正好维持勾选/调整后的顺序。
+        val out = tasks.toMutableList()
+        val indicesByKey = LinkedHashMap<Pair<String, String>, MutableList<Int>>()
+        tasks.forEachIndexed { idx, (item, base) ->
+            val key = item.dirPath to base.lowercase()
+            indicesByKey.getOrPut(key) { ArrayList() }.add(idx)
+        }
+        for (idxs in indicesByKey.values) {
+            if (idxs.size <= 1) continue
+            val groupItems = idxs.map { tasks[it] }
+            for (k in idxs.indices) {
+                out[idxs[k]] = groupItems[idxs.size - 1 - k]
+            }
+        }
+        return out
     }
 
     internal fun executeBatch(

@@ -120,4 +120,11 @@ class SortKeyTest {
             ascOut.map { it.name }
         )
     }
+
+    @Test
+    fun `拍摄时间、修改时间、文件名称参与批量操作方向联动`() {
+        assertTrue(SortKey.SHOT.usesGridDirectionForBatchOrder())
+        assertTrue(SortKey.ADDED.usesGridDirectionForBatchOrder())
+        assertTrue(SortKey.NAME.usesGridDirectionForBatchOrder())
+    }
 }

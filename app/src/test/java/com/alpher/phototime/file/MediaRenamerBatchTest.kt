@@ -205,4 +205,31 @@ class MediaRenamerBatchTest {
         assertEquals("p1", File(dir, "IMG_20240305_090708_002.jpg").readText())
         assertEquals("v1", File(dir, "VID_20240305_090708.mp4").readText())
     }
+
+    @Test
+    fun `descending grid assigns largest suffix to first checked photo within same timestamp`() {
+        val dir = tempDir()
+        val shotSame = LocalDateTime.of(2024, 3, 5, 9, 7, 8)
+        val f1 = File(dir, "A.jpg").apply { writeText("first-checked") }
+        val f2 = File(dir, "B.jpg").apply { writeText("second-checked") }
+        val f3 = File(dir, "C.jpg").apply { writeText("third-checked") }
+        val items = listOf(f1, f2, f3).map {
+            PhotoItem(
+                file = it, exifTime = shotSame, mediaModify = null, hasGps = false,
+                guessTime = shotSame, guessSource = TimeSource.FILENAME, guessNote = null, writable = true
+            )
+        }
+
+        val tasks = MediaRenamer.planTasks(
+            orderedItems = items,
+            template = RenameTemplate.DEFAULT,
+            descendingSameBaseOrder = true
+        )!!
+        val res = MediaRenamer.executeBatch(tasks) { from, to, _ -> diskMover(from, to) }
+        assertTrue(res.all { it.ok })
+        // 降序视图下：第 1 张勾选的 A 得到最大后缀 _002，B 得到 _001，C 得到主名
+        assertEquals("first-checked", File(dir, "IMG_20240305_090708_002.jpg").readText())
+        assertEquals("second-checked", File(dir, "IMG_20240305_090708_001.jpg").readText())
+        assertEquals("third-checked", File(dir, "IMG_20240305_090708.jpg").readText())
+    }
 }

@@ -409,5 +409,27 @@ class TimeResolverTest {
             TimeResolver.resolve(p.copy(plan = pair.second), shiftSeconds = 0L, followShot = false)
         }
         assertEquals(listOf(g2, g1, g3), resolvedNormal.map { it.shot })
+
+        // 5) 降序列表下（descendingOrder = true）：第 1 项取最大时间 (+2s)，最后 1 项取基准时间 (+0s)
+        val descPlans = TimeResolver.buildBatchPlans(
+            orderedItems = ordered,
+            shot = manualBase,
+            modify = null,
+            followShot = true,
+            useGuess = false,
+            stepOneSecond = true,
+            descendingOrder = true
+        )
+        val resolvedDesc = ordered.zip(descPlans).map { (p, pair) ->
+            TimeResolver.resolve(p.copy(plan = pair.second), shiftSeconds = 0L, followShot = false)
+        }
+        assertEquals(
+            listOf(manualBase.plusSeconds(2), manualBase.plusSeconds(1), manualBase),
+            resolvedDesc.map { it.shot }
+        )
+        assertEquals(
+            listOf(manualBase.plusSeconds(2), manualBase.plusSeconds(1), manualBase),
+            resolvedDesc.map { it.modify }
+        )
     }
 }

@@ -183,6 +183,10 @@ enum class SortKey(
     SIZE("文件大小", true, false),
     SIMILAR("相似程度", true, false);
 
+    /** 是否使用当前列表的升降序方向来决定批量重命名/递进时间的先后顺序 */
+    fun usesGridDirectionForBatchOrder(): Boolean =
+        this == SHOT || this == ADDED || this == NAME
+
     /** 参与排序的时间值；NAME / SIZE / SIMILAR 不按时间排 */
     fun timeOf(p: PhotoItem): LocalDateTime? = when (this) {
         ADDED -> p.mediaModify

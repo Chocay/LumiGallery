@@ -969,7 +969,8 @@ internal fun AppScreenState.AppDialogsOverlay() {
                             modify = modify,
                             followShot = followShot,
                             useGuess = useGuess,
-                            stepOneSecond = stepOneSecond
+                            stepOneSecond = stepOneSecond,
+                            descendingOrder = sortKey.usesGridDirectionForBatchOrder() && newestFirst
                         )
                         applyTimePlans(plans)
                     }

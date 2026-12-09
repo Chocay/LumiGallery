@@ -219,6 +219,7 @@ import com.alpher.phototime.ui.location.MapDot
 import com.alpher.phototime.ui.location.MapPin
 import com.alpher.phototime.ui.location.MapStage
 import com.alpher.phototime.ui.location.PickState
+import com.alpher.phototime.ui.location.TrailMapScreen
 import com.alpher.phototime.ui.location.PreviewFilterState
 import com.alpher.phototime.ui.location.PreviewReturnAnchor
 import com.alpher.phototime.ui.location.PreviewSort
@@ -280,30 +281,48 @@ internal fun AppScreenState.AppRouteViews(
                     }
 
                     AppRoute.TRAIL -> {
-                        // 地图足迹：线按拍摄时间连，点停留点进那一处第一张照片的详情。
-                        // 详情页压在这一页上面，返回时线还在（栈自己记得），不用手工恢复。
                         val t = trailTrack
                         if (t != null) {
-                            MapStage(
-                                // 基础地图跟着转场一起加载，线点等停稳后再画（见 overlayMs）
+                            val unlocated = remember(trailSourcePhotos) {
+                                trailSourcePhotos.count { p ->
+                                    val lat = p.params.lat
+                                    val lon = p.params.lon
+                                    lat == null || lon == null || !GeoPoint(lat, lon).isValid
+                                }
+                            }
+                            TrailMapScreen(
+                                track = t,
+                                sourcePhotos = trailSourcePhotos,
+                                unlocatedCount = unlocated,
+                                dateRangeText = trailDateRangeDisplay(),
                                 overlayMs = NAV_MS.toLong(),
-                                pin = null,
                                 onClose = {
-                                    // trailTrack 先留着：清了之后退出动画里这一页就只剩背景。
-                                    // 下次 openTrail() 会用新的一批点重建，不会串。
                                     MapCameraMemo.clear()
                                     back()
                                 },
-                                trail = t,
-                                trailDateRangeText = trailDateRangeDisplay(),
-                                onOpenPhoto = { key -> openPhotoFromEvidence(key) },
+                                onOpenPhoto = { keys, idx ->
+                                    if (keys.isNotEmpty()) {
+                                        viewerPaths = keys
+                                        viewerIndex = idx.coerceIn(0, keys.lastIndex)
+                                        go(AppRoute.VIEWER)
+                                    }
+                                },
                                 onTimeRange = {
                                     if (trailMinDate != null && trailMaxDate != null) {
                                         trailTimeRangeOpen = true
                                     } else {
                                         toast("当前足迹没有拍摄时间")
                                     }
-                                }
+                                },
+                                onExportGpx = { exportTrail(trailSourcePhotos, t.title) },
+                                onFixMissingGps = if (currentAlbum != null && unlocated > 0) {
+                                    {
+                                        MapCameraMemo.clear()
+                                        back()
+                                        openGpsSheet()
+                                    }
+                                } else null,
+                                onToast = { toast(it) }
                             )
                         } else {
                             LoadingPane()

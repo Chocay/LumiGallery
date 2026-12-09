@@ -1,0 +1,138 @@
+package com.alpher.phototime.location
+
+import com.alpher.phototime.model.GeoPoint
+import java.io.ByteArrayInputStream
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TrailGeometryTest {
+
+    @Test
+    fun 弧线生成起终点精确且中点偏离直线() {
+        val from = GeoPoint(31.2304, 121.4737) // 上海
+        val to = GeoPoint(30.5728, 104.0668)   // 成都
+        val pts = TrailGeometry.buildArcPoints(from, to, steps = 20, curvature = 0.16)
+        assertEquals(21, pts.size)
+        assertEquals(from.lat, pts.first().lat, 1e-6)
+        assertEquals(from.lon, pts.first().lon, 1e-6)
+        assertEquals(to.lat, pts.last().lat, 1e-6)
+        assertEquals(to.lon, pts.last().lon, 1e-6)
+
+        val linearMidLat = (from.lat + to.lat) * 0.5
+        val arcMid = pts[10]
+        assertTrue("弧线中点应向北微弯", arcMid.lat > linearMidLat)
+    }
+
+    @Test
+    fun 按天分组与单日筛选统计准确() {
+        val photos = listOf(
+            TrailTrack.Photo("p1", "1.jpg", GeoPoint(30.000, 104.000), LocalDateTime.of(2025, 5, 1, 9, 0)),
+            TrailTrack.Photo("p2", "2.jpg", GeoPoint(30.010, 104.010), LocalDateTime.of(2025, 5, 1, 10, 0)),
+            TrailTrack.Photo("p3", "3.jpg", GeoPoint(30.200, 104.200), LocalDateTime.of(2025, 5, 2, 11, 0))
+        )
+        val track = TrailTrack.of(photos, "川西行")
+        val stats = TrailGeometry.computeStats(track)
+        assertEquals(3, stats.photoCount)
+        assertEquals(3, stats.stopCount)
+        assertEquals(2, stats.dayCount)
+        assertTrue(stats.estimatedMeters > 10_000.0)
+
+        val buckets = TrailGeometry.buildDayBuckets(track)
+        assertEquals(2, buckets.size)
+        assertEquals(LocalDate.of(2025, 5, 1), buckets[0].date)
+        assertEquals(2, buckets[0].photoCount)
+        assertEquals(LocalDate.of(2025, 5, 2), buckets[1].date)
+        assertEquals(1, buckets[1].photoCount)
+
+        val day1 = TrailGeometry.filterByDate(track, LocalDate.of(2025, 5, 1))
+        assertEquals(2, day1.photos.size)
+        assertEquals(listOf("p1", "p2"), day1.photos.map { it.key })
+    }
+
+    @Test
+    fun 照片气泡聚合保留簇内全部照片与起终点标记() {
+        val stops = listOf(
+            TrailTrack.Stop(
+                GeoPoint(30.0000, 104.0000),
+                listOf(TrailTrack.Photo("a", "a.jpg", GeoPoint(30.0000, 104.0000), LocalDateTime.of(2025, 5, 1, 9, 0)))
+            ),
+            TrailTrack.Stop(
+                GeoPoint(30.0005, 104.0005),
+                listOf(TrailTrack.Photo("b", "b.jpg", GeoPoint(30.0005, 104.0005), LocalDateTime.of(2025, 5, 1, 9, 5)))
+            ),
+            TrailTrack.Stop(
+                GeoPoint(31.0000, 105.0000),
+                listOf(TrailTrack.Photo("c", "c.jpg", GeoPoint(31.0000, 105.0000), LocalDateTime.of(2025, 5, 1, 14, 0)))
+            )
+        )
+        val merged = TrailGeometry.buildPhotoClusters(stops, cellMeters = 5_000.0)
+        assertEquals(2, merged.size)
+        assertEquals(2, merged[0].totalPhotos)
+        assertTrue(merged[0].isStart)
+        assertEquals(listOf("a", "b"), merged[0].photos.map { it.key })
+        assertTrue(merged[1].isEnd)
+        assertEquals(listOf("c"), merged[1].photos.map { it.key })
+    }
+
+    @Test
+    fun 距离格式化符合米与公里规范() {
+        assertEquals("0 m", TrailGeometry.formatDistance(0.0))
+        assertEquals("450 m", TrailGeometry.formatDistance(450.2))
+        assertEquals("12.4 km", TrailGeometry.formatDistance(12_420.0))
+        assertEquals("1250 km", TrailGeometry.formatDistance(1_250_000.0))
+    }
+
+    @Test
+    fun GPX导入解析与时间戳线性插值匹配准确() {
+        val xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <gpx version="1.1">
+              <trk>
+                <name>折多山徒步</name>
+                <trkseg>
+                  <trkpt lat="30.0000" lon="101.8000">
+                    <ele>4100</ele>
+                    <time>2025-05-01T02:00:00Z</time>
+                  </trkpt>
+                  <trkpt lat="30.0200" lon="101.8200">
+                    <ele>4298</ele>
+                    <time>2025-05-01T02:20:00Z</time>
+                  </trkpt>
+                </trkseg>
+              </trk>
+            </gpx>
+        """.trimIndent()
+        val parsed = GpxImporter.parse(ByteArrayInputStream(xml.toByteArray()), "fallback")
+        assertNotNull(parsed)
+        assertEquals("折多山徒步", parsed!!.name)
+        assertEquals(1, parsed.segments.size)
+        assertEquals(2, parsed.pointCount)
+        assertTrue(parsed.totalMeters > 2_000.0)
+
+        // 中间时刻（02:10 UTC）应插值到 (30.01, 101.81)
+        val mid = GpxImporter.matchTime(
+            photoTime = LocalDateTime.of(2025, 5, 1, 2, 10),
+            zone = ZoneOffset.UTC,
+            gpx = parsed,
+            maxGapMinutes = 30L
+        )
+        assertNotNull(mid)
+        assertEquals(30.01, mid!!.lat, 1e-4)
+        assertEquals(101.81, mid.lon, 1e-4)
+
+        // 超出 maxGapMinutes 应返回 null
+        val tooFar = GpxImporter.matchTime(
+            photoTime = LocalDateTime.of(2025, 5, 1, 6, 0),
+            zone = ZoneOffset.UTC,
+            gpx = parsed,
+            maxGapMinutes = 30L
+        )
+        assertNull(tooFar)
+    }
+}

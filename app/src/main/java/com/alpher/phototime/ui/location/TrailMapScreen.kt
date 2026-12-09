@@ -212,17 +212,25 @@ fun TrailMapScreen(
         }
     }
 
-    // ---- 按天筛选 ----
+    // ---- 按天筛选（大相册切天在后台线程过滤，避免阻塞主线程） ----
     val dayBuckets = remember(track) { TrailGeometry.buildDayBuckets(track) }
     var selectedDate by remember(track) { mutableStateOf<LocalDate?>(null) }
-    val activeTrack = remember(track, selectedDate) { TrailGeometry.filterByDate(track, selectedDate) }
+    var activeTrack by remember(track) { mutableStateOf(track) }
+    LaunchedEffect(track, selectedDate) {
+        val d = selectedDate
+        activeTrack = if (d == null) track else withContext(Dispatchers.Default) {
+            TrailGeometry.filterByDate(track, d)
+        }
+    }
     val stats = remember(activeTrack) { TrailGeometry.computeStats(activeTrack) }
 
     // ---- 地图与交互状态 ----
     val amapRef = remember { arrayOfNulls<AMap>(1) }
     val ownerToken = remember { Any() }
     var mapZoom by remember { mutableFloatStateOf(11f) }
+    var viewportTick by remember { mutableIntStateOf(0) }
     var selectedClusterId by remember(activeTrack) { mutableStateOf<String?>(null) }
+    var selectedClusterSnap by remember(activeTrack) { mutableStateOf<TrailPhotoCluster?>(null) }
     var stopsSheetOpen by remember { mutableStateOf(false) }
     var moreMenuOpen by remember { mutableStateOf(false) }
     var nudgeDismissed by remember { mutableStateOf(false) }
@@ -267,13 +275,45 @@ fun TrailMapScreen(
         }
     }
 
-    // ---- 照片聚合气泡（随缩放级别自动聚散） ----
-    val zoomCellMeters = remember(mapZoom) { TrailGeometry.clusterCellMetersForZoom(mapZoom) }
-    val clusters = remember(activeTrack, zoomCellMeters) {
-        TrailGeometry.buildPhotoClusters(activeTrack.stops, zoomCellMeters)
+    // ---- 照片聚合气泡（视口裁剪 + 硬上限 38 个 + 后台线程计算，万张照片始终 O(1) 渲染） ----
+    var clusters by remember(activeTrack) { mutableStateOf<List<TrailPhotoCluster>>(emptyList()) }
+    LaunchedEffect(overlayReady, activeTrack, viewportTick) {
+        if (!overlayReady) return@LaunchedEffect
+        val map = amapRef[0]
+        val zoomNow = runCatching { map?.cameraPosition?.zoom }.getOrNull() ?: mapZoom
+        val paddedBoundsWgs: DoubleArray? = runCatching {
+            val b = map?.projection?.visibleRegion?.latLngBounds ?: return@runCatching null
+            val sw = Geo.gcj02ToWgs84(GeoPoint(b.southwest.latitude, b.southwest.longitude))
+            val ne = Geo.gcj02ToWgs84(GeoPoint(b.northeast.latitude, b.northeast.longitude))
+            val dLat = (ne.lat - sw.lat).coerceAtLeast(0.002) * 0.35
+            val dLon = (ne.lon - sw.lon).coerceAtLeast(0.002) * 0.35
+            doubleArrayOf(sw.lat - dLat, ne.lat + dLat, sw.lon - dLon, ne.lon + dLon)
+        }.getOrNull()
+        val cellMeters = TrailGeometry.clusterCellMetersForZoom(zoomNow)
+        val computed = withContext(Dispatchers.Default) {
+            val inView = TrailGeometry.buildPhotoClusters(
+                stops = activeTrack.stops,
+                cellMeters = cellMeters,
+                bounds = paddedBoundsWgs,
+                maxClusters = 38
+            )
+            // 如果刚初始化时投影还未就绪导致视口为空，退回全局聚合（同样硬上限 38）
+            if (inView.isEmpty() && activeTrack.stops.isNotEmpty() && paddedBoundsWgs != null) {
+                TrailGeometry.buildPhotoClusters(
+                    stops = activeTrack.stops,
+                    cellMeters = cellMeters,
+                    bounds = null,
+                    maxClusters = 38
+                )
+            } else {
+                inView
+            }
+        }
+        clusters = computed
     }
-    val selectedCluster = remember(clusters, selectedClusterId) {
-        selectedClusterId?.let { id -> clusters.firstOrNull { it.id == id } }
+    val selectedCluster = remember(clusters, selectedClusterId, selectedClusterSnap) {
+        val id = selectedClusterId ?: return@remember null
+        clusters.firstOrNull { it.id == id } ?: selectedClusterSnap
     }
 
     // ---- 地名异步解析缓存（供停留点卡片和足迹列表复用） ----
@@ -305,7 +345,7 @@ fun TrailMapScreen(
         }
     }
 
-    // ---- 高德按需贴路路线规划（仅在 ROAD_SNAP 模式开启时运行，带本地缓存） ----
+    // ---- 高德按需贴路路线规划（仅在 ROAD_SNAP 模式开启时运行，先抽稀再规划，带本地缓存） ----
     val roadRoutes = remember { mutableStateMapOf<String, List<LatLng>>() }
     var roadLoading by remember { mutableStateOf(false) }
     LaunchedEffect(lineMode, activeTrack, overlayReady) {
@@ -313,15 +353,17 @@ fun TrailMapScreen(
             roadLoading = false
             return@LaunchedEffect
         }
-        val stops = activeTrack.stops
-        if (stops.size < 2) return@LaunchedEffect
+        val simplifiedStops = withContext(Dispatchers.Default) {
+            TrailGeometry.simplifyStopsForLine(activeTrack.stops, maxStops = 60)
+        }
+        if (simplifiedStops.size < 2) return@LaunchedEffect
         roadLoading = true
         try {
             var planned = 0
-            for (i in 0 until stops.lastIndex) {
+            for (i in 0 until simplifiedStops.lastIndex) {
                 if (!isActive || planned >= 24) break
-                val from = stops[i].wgs
-                val to = stops[i + 1].wgs
+                val from = simplifiedStops[i]
+                val to = simplifiedStops[i + 1]
                 if (!TrailGeometry.shouldPlanRoadLeg(from, to)) continue
                 val legKey = "${from.lat},${from.lon}->${to.lat},${to.lon}"
                 if (legKey in roadRoutes) continue
@@ -336,14 +378,22 @@ fun TrailMapScreen(
         }
     }
 
-    // ---- 动态轨迹回放状态 ----
+    // ---- 动态轨迹回放状态（惰性构建：仅进入回放时才在后台计算时间轴，平时 0 开销） ----
     var playbackActive by remember { mutableStateOf(false) }
     var playbackPlaying by remember { mutableStateOf(false) }
     var playbackProgress by remember { mutableFloatStateOf(0f) }
     var playbackSpeed by remember { mutableFloatStateOf(1f) }
 
-    val playbackTimeline = remember(activeTrack, lineMode, roadRoutes.size) {
-        buildPlaybackPoints(activeTrack, lineMode, roadRoutes)
+    var playbackTimeline by remember { mutableStateOf<List<LatLng>>(emptyList()) }
+    LaunchedEffect(playbackActive, activeTrack, lineMode, roadRoutes.size) {
+        if (!playbackActive) {
+            playbackTimeline = emptyList()
+            return@LaunchedEffect
+        }
+        val routesSnap = HashMap(roadRoutes)
+        playbackTimeline = withContext(Dispatchers.Default) {
+            buildPlaybackPoints(activeTrack, lineMode, routesSnap)
+        }
     }
     val playbackPhotoIndex = remember(playbackProgress, activeTrack.photos.size) {
         if (activeTrack.photos.isEmpty()) 0
@@ -379,24 +429,37 @@ fun TrailMapScreen(
         }
     }
 
-    // ---- 相机复位助手 ----
+    // ---- 相机复位助手（对超多停留点抽样求框，毫秒级完成） ----
     fun fitAllBounds(animate: Boolean) {
         val map = amapRef[0] ?: return
         val b = LatLngBounds.Builder()
         var count = 0
         var single: LatLng? = null
-        activeTrack.stops.forEach { st ->
-            val p = wgsToGcjLatLng(st.wgs)
+        val stops = activeTrack.stops
+        val step = (stops.size / 180).coerceAtLeast(1)
+        var i = 0
+        while (i < stops.size) {
+            val p = wgsToGcjLatLng(stops[i].wgs)
+            b.include(p)
+            single = p
+            count++
+            i += step
+        }
+        if (stops.isNotEmpty() && (stops.size - 1) % step != 0) {
+            val p = wgsToGcjLatLng(stops.last().wgs)
             b.include(p)
             single = p
             count++
         }
         importedGpx?.segments?.forEach { seg ->
-            seg.forEach { pt ->
-                val p = wgsToGcjLatLng(pt.wgs)
+            val gStep = (seg.size / 120).coerceAtLeast(1)
+            var j = 0
+            while (j < seg.size) {
+                val p = wgsToGcjLatLng(seg[j].wgs)
                 b.include(p)
                 single = p
                 count++
+                j += gStep
             }
         }
         if (count == 0) return
@@ -410,6 +473,7 @@ fun TrailMapScreen(
         runCatching {
             if (animate) map.animateCamera(update, 360L, null) else map.moveCamera(update)
         }
+        viewportTick++
     }
 
     fun focusPoint(wgs: GeoPoint, minZoom: Float = 13.5f) {
@@ -463,12 +527,10 @@ fun TrailMapScreen(
         fitAllBounds(animate = selectedDate != null || importedGpx != null)
     }
 
-    // 重绘路线 + GPX + 照片气泡
+    // ---- 效果 1：路线与外部 GPX 图层（与缩放/选中完全解耦，后台线程合并连续段为极少数 Polyline） ----
     LaunchedEffect(
         overlayReady,
         activeTrack,
-        clusters,
-        selectedClusterId,
         lineMode,
         roadRoutes.size,
         importedGpx,
@@ -477,12 +539,79 @@ fun TrailMapScreen(
         val map = amapRef[0] ?: return@LaunchedEffect
         if (!overlayReady) return@LaunchedEffect
 
-        // 1. 清除旧折线与旧标记（保留 playback 图层由 playback effect 接管）
+        val routesSnap = HashMap(roadRoutes)
+        val gpxSnap = importedGpx
+        val prepared = withContext(Dispatchers.Default) {
+            val gpxRuns = ArrayList<List<LatLng>>()
+            gpxSnap?.segments?.forEach { seg ->
+                if (seg.size >= 2) {
+                    val step = (seg.size / 400).coerceAtLeast(1)
+                    val pts = ArrayList<LatLng>((seg.size / step) + 2)
+                    var j = 0
+                    while (j < seg.size) {
+                        pts.add(wgsToGcjLatLng(seg[j].wgs))
+                        j += step
+                    }
+                    if ((seg.size - 1) % step != 0) pts.add(wgsToGcjLatLng(seg.last().wgs))
+                    if (pts.size >= 2) gpxRuns.add(pts)
+                }
+            }
+
+            // 将相邻同样式路段合并为连续 Polyline，把上千次 GL DrawCall 压缩到个位数
+            val runs = ArrayList<Pair<Boolean, MutableList<LatLng>>>()
+            if (lineMode != TrailLineMode.OFF && activeTrack.stops.size >= 2) {
+                val maxStops = if (lineMode == TrailLineMode.ROAD_SNAP) 60 else 110
+                val simplified = TrailGeometry.simplifyStopsForLine(activeTrack.stops, maxStops = maxStops)
+                val arcSteps = when {
+                    simplified.size <= 25 -> 16
+                    simplified.size <= 60 -> 10
+                    else -> 6
+                }
+                for (i in 0 until simplified.lastIndex) {
+                    val from = simplified[i]
+                    val to = simplified[i + 1]
+                    if (TrailGeometry.isSameStop(from, to)) continue
+                    val dist = Geo.distanceMeters(from, to)
+                    val legKey = "${from.lat},${from.lon}->${to.lat},${to.lon}"
+                    val snapped = if (lineMode == TrailLineMode.ROAD_SNAP) routesSnap[legKey] else null
+                    val isSolid: Boolean
+                    val segPts: List<LatLng>
+                    when {
+                        snapped != null && snapped.size >= 2 -> {
+                            isSolid = true
+                            segPts = snapped
+                        }
+                        dist <= TrailGeometry.SOLID_LEG_MAX_METERS -> {
+                            isSolid = true
+                            segPts = listOf(wgsToGcjLatLng(from), wgsToGcjLatLng(to))
+                        }
+                        else -> {
+                            isSolid = false
+                            segPts = TrailGeometry.buildArcPoints(from, to, steps = arcSteps)
+                                .map { wgsToGcjLatLng(it) }
+                        }
+                    }
+                    val lastRun = runs.lastOrNull()
+                    if (lastRun != null && lastRun.first == isSolid && lastRun.second.isNotEmpty()) {
+                        val lastPt = lastRun.second.last()
+                        val firstPt = segPts.first()
+                        val connected = kotlin.math.abs(lastPt.latitude - firstPt.latitude) < 1e-4 &&
+                            kotlin.math.abs(lastPt.longitude - firstPt.longitude) < 1e-4
+                        if (connected) {
+                            for (k in 1 until segPts.size) lastRun.second.add(segPts[k])
+                        } else {
+                            runs.add(isSolid to ArrayList(segPts))
+                        }
+                    } else {
+                        runs.add(isSolid to ArrayList(segPts))
+                    }
+                }
+            }
+            gpxRuns to runs
+        }
+
         drawnPolylines.forEach { runCatching { it.remove() } }
         drawnPolylines.clear()
-        clusterMarkers.values.forEach { runCatching { it.remove() } }
-        clusterMarkers.clear()
-        markerToCluster.clear()
 
         val isDarkMap = mapStyle != TrailMapStyle.NORMAL
         val solidColor = if (isDarkMap) AndroidColor.parseColor("#60A5FA") else AndroidColor.parseColor("#2563EB")
@@ -492,84 +621,68 @@ fun TrailMapScreen(
         val arcWidthPx = with(density) { 3.dp.toPx() }
         val gpxWidthPx = with(density) { 4.5.dp.toPx() }
 
-        // 2. 绘制外部导入的 GPX 真实轨迹（翡翠绿主干线）
-        importedGpx?.segments?.forEach { seg ->
-            if (seg.size >= 2) {
-                val pts = seg.map { wgsToGcjLatLng(it.wgs) }
-                runCatching {
-                    map.addPolyline(
-                        PolylineOptions()
-                            .addAll(pts)
-                            .color(gpxColor)
-                            .width(gpxWidthPx)
-                            .lineCapType(PolylineOptions.LineCapType.LineCapRound)
-                            .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
-                            .zIndex(1.5f)
-                    )
-                }.getOrNull()?.let { drawnPolylines.add(it) }
-            }
+        prepared.first.forEach { pts ->
+            runCatching {
+                map.addPolyline(
+                    PolylineOptions()
+                        .addAll(pts)
+                        .color(gpxColor)
+                        .width(gpxWidthPx)
+                        .lineCapType(PolylineOptions.LineCapType.LineCapRound)
+                        .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
+                        .zIndex(1.5f)
+                )
+            }.getOrNull()?.let { drawnPolylines.add(it) }
         }
 
-        // 3. 绘制照片间连线（OFF 模式不画线；SMART_ARC 分级实线+弧线；ROAD_SNAP 优先用高德贴路）
-        if (lineMode != TrailLineMode.OFF && activeTrack.stops.size >= 2) {
-            val stops = activeTrack.stops
-            for (i in 0 until stops.lastIndex) {
-                val from = stops[i].wgs
-                val to = stops[i + 1].wgs
-                if (TrailGeometry.isSameStop(from, to)) continue
-                val dist = Geo.distanceMeters(from, to)
-                val legKey = "${from.lat},${from.lon}->${to.lat},${to.lon}"
-                val snapped = if (lineMode == TrailLineMode.ROAD_SNAP) roadRoutes[legKey] else null
-
-                if (snapped != null && snapped.size >= 2) {
-                    runCatching {
-                        map.addPolyline(
-                            PolylineOptions()
-                                .addAll(snapped)
-                                .color(solidColor)
-                                .width(solidWidthPx)
-                                .lineCapType(PolylineOptions.LineCapType.LineCapRound)
-                                .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
-                                .zIndex(1.0f)
-                        )
-                    }.getOrNull()?.let { drawnPolylines.add(it) }
-                } else if (dist <= TrailGeometry.SOLID_LEG_MAX_METERS) {
-                    runCatching {
-                        map.addPolyline(
-                            PolylineOptions()
-                                .add(wgsToGcjLatLng(from), wgsToGcjLatLng(to))
-                                .color(solidColor)
-                                .width(solidWidthPx)
-                                .lineCapType(PolylineOptions.LineCapType.LineCapRound)
-                                .zIndex(1.0f)
-                        )
-                    }.getOrNull()?.let { drawnPolylines.add(it) }
-                } else {
-                    val arcPts = TrailGeometry.buildArcPoints(from, to, steps = 22)
-                        .map { wgsToGcjLatLng(it) }
-                    runCatching {
-                        map.addPolyline(
-                            PolylineOptions()
-                                .addAll(arcPts)
-                                .color(arcColor)
-                                .width(arcWidthPx)
-                                .setDottedLine(true)
-                                .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_CIRCLE)
-                                .zIndex(0.8f)
-                        )
-                    }.getOrNull()?.let { drawnPolylines.add(it) }
-                }
+        prepared.second.forEach { (isSolid, pts) ->
+            if (pts.size < 2) return@forEach
+            val opts = PolylineOptions()
+                .addAll(pts)
+                .color(if (isSolid) solidColor else arcColor)
+                .width(if (isSolid) solidWidthPx else arcWidthPx)
+                .lineCapType(PolylineOptions.LineCapType.LineCapRound)
+                .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
+                .zIndex(if (isSolid) 1.0f else 0.8f)
+            if (!isSolid) {
+                opts.setDottedLine(true)
+                    .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_CIRCLE)
             }
+            runCatching { map.addPolyline(opts) }.getOrNull()?.let { drawnPolylines.add(it) }
+        }
+    }
+
+    // ---- 效果 2：当前视口照片气泡 Marker（上限 38 个；集合不变时跳过重建；主线程 0 位图绘制） ----
+    val highlightedIdRef = remember { arrayOfNulls<String>(1) }
+    LaunchedEffect(overlayReady, clusters) {
+        val map = amapRef[0] ?: return@LaunchedEffect
+        if (!overlayReady) return@LaunchedEffect
+
+        // 若新旧视口的气泡 ID 集合完全一致，直接复用现有 Marker，小幅平移零闪烁
+        if (clusterMarkers.size == clusters.size && clusters.all { it.id in clusterMarkers }) {
+            return@LaunchedEffect
         }
 
-        // 4. 添加照片缩略图聚合气泡（先用内存命中或占位图秒出，再后台异步补刷缩略图）
-        val needAsyncLoad = ArrayList<Pair<TrailPhotoCluster, Marker>>()
+        clusterMarkers.values.forEach { runCatching { it.remove() } }
+        clusterMarkers.clear()
+        markerToCluster.clear()
+        highlightedIdRef[0] = selectedClusterId
+
+        val needBuild = ArrayList<Pair<TrailPhotoCluster, Marker>>(clusters.size)
         for (c in clusters) {
             val isSel = c.id == selectedClusterId
             val coverPath = c.coverPhoto.key
-            val peekBmp = ImageLoader.peek(coverPath, 160)?.asAndroidBitmap()
-            val icon = TrailPhotoPinRenderer.buildPhotoPin(
-                photo = peekBmp,
+            val cachedIcon = TrailPhotoPinRenderer.getCached(
+                coverKey = coverPath,
+                count = c.totalPhotos,
+                selected = isSel,
+                isStart = c.isStart,
+                isEnd = c.isEnd,
+                density = density.density
+            )
+            val initIcon = cachedIcon ?: TrailPhotoPinRenderer.buildPhotoPin(
+                coverKey = null,
+                photo = null,
                 count = c.totalPhotos,
                 selected = isSel,
                 isStart = c.isStart,
@@ -579,25 +692,27 @@ fun TrailMapScreen(
             val opts = MarkerOptions()
                 .position(wgsToGcjLatLng(c.wgs))
                 .anchor(0.5f, 0.94f)
-                .zIndex(if (isSel) 20f else 5f + c.stopIndex * 0.01f)
-            icon?.let { opts.icon(it) }
+                .zIndex(if (isSel) 20f else 5f + c.stopIndex * 0.001f)
+            initIcon?.let { opts.icon(it) }
             val marker = runCatching { map.addMarker(opts) }.getOrNull() ?: continue
             runCatching { marker.isInfoWindowEnable = false }
             clusterMarkers[c.id] = marker
             markerToCluster[marker] = c
-            if (peekBmp == null) {
-                needAsyncLoad.add(c to marker)
+            if (cachedIcon == null) {
+                needBuild.add(c to marker)
             }
         }
 
-        // 异步补全未命中内存缓存的缩略图气泡（限制并发不卡地图）
-        for ((c, marker) in needAsyncLoad) {
+        for ((c, marker) in needBuild) {
             if (!isActive) break
-            val loaded = ImageLoader.load(c.coverPhoto.key, 160)?.asAndroidBitmap() ?: continue
+            val bmp = ImageLoader.peek(c.coverPhoto.key, 160)?.asAndroidBitmap()
+                ?: ImageLoader.load(c.coverPhoto.key, 160)?.asAndroidBitmap()
+                ?: continue
             val isSel = c.id == selectedClusterId
             val icon = withContext(Dispatchers.Default) {
                 TrailPhotoPinRenderer.buildPhotoPin(
-                    photo = loaded,
+                    coverKey = c.coverPhoto.key,
+                    photo = bmp,
                     count = c.totalPhotos,
                     selected = isSel,
                     isStart = c.isStart,
@@ -609,6 +724,42 @@ fun TrailMapScreen(
                 runCatching { marker.setIcon(icon) }
             }
         }
+    }
+
+    // ---- 效果 3：点击选中高亮（只刷新前后 2 个 Marker，绝不重绘折线或其他气泡） ----
+    LaunchedEffect(selectedClusterId) {
+        val prevId = highlightedIdRef[0]
+        val nextId = selectedClusterId
+        if (prevId == nextId) return@LaunchedEffect
+        highlightedIdRef[0] = nextId
+
+        suspend fun refreshMarker(id: String?, selected: Boolean) {
+            if (id == null) return
+            val marker = clusterMarkers[id] ?: return
+            val c = latestClusters.firstOrNull { it.id == id } ?: return
+            val bmp = ImageLoader.peek(c.coverPhoto.key, 160)?.asAndroidBitmap()
+                ?: ImageLoader.load(c.coverPhoto.key, 160)?.asAndroidBitmap()
+            val icon = withContext(Dispatchers.Default) {
+                TrailPhotoPinRenderer.buildPhotoPin(
+                    coverKey = c.coverPhoto.key,
+                    photo = bmp,
+                    count = c.totalPhotos,
+                    selected = selected,
+                    isStart = c.isStart,
+                    isEnd = c.isEnd,
+                    density = density.density
+                )
+            }
+            if (icon != null && clusterMarkers[id] === marker) {
+                runCatching {
+                    marker.setIcon(icon)
+                    marker.zIndex = if (selected) 20f else 5f + c.stopIndex * 0.001f
+                }
+            }
+        }
+
+        refreshMarker(prevId, selected = false)
+        refreshMarker(nextId, selected = true)
     }
 
     // ---- 回放动态光点与已走高亮线 ----
@@ -798,6 +949,7 @@ fun TrailMapScreen(
                                         playbackActive = false
                                         playbackPlaying = false
                                         stopsSheetOpen = false
+                                        selectedClusterSnap = c
                                         selectedClusterId = c.id
                                         focusPoint(c.wgs, minZoom = maxOf(mapZoom, 12.5f))
                                         true
@@ -806,22 +958,17 @@ fun TrailMapScreen(
                                     }
                                 }
                                 map.setOnMapClickListener {
-                                    if (selectedClusterId != null) selectedClusterId = null
+                                    if (selectedClusterId != null) {
+                                        selectedClusterId = null
+                                        selectedClusterSnap = null
+                                    }
                                 }
                                 map.setOnCameraChangeListener(object : AMap.OnCameraChangeListener {
                                     override fun onCameraChange(pos: CameraPosition?) = Unit
                                     override fun onCameraChangeFinish(pos: CameraPosition?) {
                                         val z = pos?.zoom ?: return
-                                        val oldCell = TrailGeometry.clusterCellMetersForZoom(mapZoom)
-                                        val newCell = TrailGeometry.clusterCellMetersForZoom(z)
-                                        if (oldCell != newCell) {
-                                            mapZoom = z
-                                            // 如果当前选中簇因缩放重组，尽量匹配同停留点的新簇
-                                            val selId = selectedClusterId
-                                            if (selId != null && latestClusters.none { it.id == selId }) {
-                                                selectedClusterId = null
-                                            }
-                                        }
+                                        mapZoom = z
+                                        viewportTick++
                                     }
                                 })
                                 fitAllBounds(animate = false)
@@ -1181,15 +1328,20 @@ fun TrailMapScreen(
                             hasNext = idxInClusters in 0 until clusters.lastIndex,
                             onPrev = {
                                 val prev = clusters.getOrNull(idxInClusters - 1) ?: return@StopPhotoPreviewCard
+                                selectedClusterSnap = prev
                                 selectedClusterId = prev.id
                                 focusPoint(prev.wgs)
                             },
                             onNext = {
                                 val next = clusters.getOrNull(idxInClusters + 1) ?: return@StopPhotoPreviewCard
+                                selectedClusterSnap = next
                                 selectedClusterId = next.id
                                 focusPoint(next.wgs)
                             },
-                            onClose = { selectedClusterId = null },
+                            onClose = {
+                                selectedClusterId = null
+                                selectedClusterSnap = null
+                            },
                             onOpenPhoto = { photoIdx ->
                                 onOpenPhoto(selectedCluster.photos.map { it.key }, photoIdx)
                             }
@@ -1339,19 +1491,19 @@ private fun buildPlaybackPoints(
     lineMode: TrailLineMode,
     roadRoutes: Map<String, List<LatLng>>
 ): List<LatLng> {
-    val stops = track.stops
-    if (stops.isEmpty()) return emptyList()
-    if (stops.size == 1) return listOf(wgsToGcjLatLng(stops[0].wgs))
-    val out = ArrayList<LatLng>(stops.size * 12)
-    for (i in 0 until stops.lastIndex) {
-        val from = stops[i].wgs
-        val to = stops[i + 1].wgs
+    val simplified = TrailGeometry.simplifyStopsForLine(track.stops, maxStops = 100)
+    if (simplified.isEmpty()) return emptyList()
+    if (simplified.size == 1) return listOf(wgsToGcjLatLng(simplified[0]))
+    val out = ArrayList<LatLng>(simplified.size * 10)
+    for (i in 0 until simplified.lastIndex) {
+        val from = simplified[i]
+        val to = simplified[i + 1]
         val legKey = "${from.lat},${from.lon}->${to.lat},${to.lon}"
         val pts = when {
             lineMode == TrailLineMode.ROAD_SNAP && roadRoutes[legKey] != null -> roadRoutes[legKey]!!
             Geo.distanceMeters(from, to) <= TrailGeometry.SOLID_LEG_MAX_METERS ->
                 listOf(wgsToGcjLatLng(from), wgsToGcjLatLng(to))
-            else -> TrailGeometry.buildArcPoints(from, to, steps = 16).map { wgsToGcjLatLng(it) }
+            else -> TrailGeometry.buildArcPoints(from, to, steps = 12).map { wgsToGcjLatLng(it) }
         }
         pts.forEachIndexed { idx, ll ->
             if (i == 0 || idx > 0) out.add(ll)

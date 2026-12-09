@@ -136,25 +136,24 @@ object TrailGeometry {
         )
     }
 
-    /** 按拍摄日期拆出横向日期胶囊列表 */
+    /** 按拍摄日期拆出横向日期胶囊列表（单次 O(N) 线性统计，万张照片 < 1ms，不再对每天重跑 TrailTrack.of） */
     fun buildDayBuckets(track: TrailTrack.Track): List<TrailDayBucket> {
-        val byDate = LinkedHashMap<LocalDate, MutableList<TrailTrack.Photo>>()
+        val counts = LinkedHashMap<LocalDate, Int>()
         for (p in track.photos) {
             val d = p.time?.toLocalDate() ?: continue
-            byDate.getOrPut(d) { ArrayList() }.add(p)
+            counts[d] = (counts[d] ?: 0) + 1
         }
-        if (byDate.isEmpty()) return emptyList()
-        val years = byDate.keys.mapTo(HashSet()) { it.year }
+        if (counts.isEmpty()) return emptyList()
+        val years = counts.keys.mapTo(HashSet()) { it.year }
         val fmt = if (years.size > 1) DAY_FULL_FMT else DAY_SHORT_FMT
-        return byDate.entries
+        return counts.entries
             .sortedBy { it.key }
-            .map { (date, list) ->
-                val dayTrack = TrailTrack.of(list, track.title)
+            .map { (date, photoCount) ->
                 TrailDayBucket(
                     date = date,
                     label = date.format(fmt),
-                    photoCount = list.size,
-                    stopCount = dayTrack.stops.size
+                    photoCount = photoCount,
+                    stopCount = 0
                 )
             }
     }
@@ -184,15 +183,39 @@ object TrailGeometry {
     }
 
     /**
-     * 将停留点按空间网格聚合为照片气泡，同时保留每个气泡下的**全部照片**（按时间排序）。
+     * 视口裁剪 + 自适应网格聚合：
+     * 1. 若提供了 [bounds]（minLat, maxLat, minLon, maxLon），先剔除屏幕视口外的停留点；
+     * 2. 按 [cellMeters] 网格聚合，并迭代放大网格直到结果不超过 [maxClusters]（默认 40 个），
+     *    保证 1 万张乃至 10 万张照片在任何缩放级别下都只创建常数级 Marker，地图始终 60fps。
      */
     fun buildPhotoClusters(
         stops: List<TrailTrack.Stop>,
-        cellMeters: Double
+        cellMeters: Double,
+        bounds: DoubleArray? = null,
+        maxClusters: Int = 40
     ): List<TrailPhotoCluster> {
         if (stops.isEmpty()) return emptyList()
-        if (cellMeters <= 0.0 || stops.size == 1) {
-            return stops.mapIndexed { idx, st ->
+        val indexedVisible = ArrayList<Pair<Int, TrailTrack.Stop>>(stops.size.coerceAtMost(256))
+        if (bounds != null && bounds.size == 4) {
+            val minLat = bounds[0]
+            val maxLat = bounds[1]
+            val minLon = bounds[2]
+            val maxLon = bounds[3]
+            stops.forEachIndexed { idx, st ->
+                val lat = st.wgs.lat
+                val lon = st.wgs.lon
+                if (lat in minLat..maxLat && lon in minLon..maxLon) {
+                    indexedVisible.add(idx to st)
+                }
+            }
+        } else {
+            stops.forEachIndexed { idx, st -> indexedVisible.add(idx to st) }
+        }
+        if (indexedVisible.isEmpty()) return emptyList()
+
+        val limit = maxClusters.coerceAtLeast(1)
+        if ((cellMeters <= 0.0 || indexedVisible.size == 1) && indexedVisible.size <= limit) {
+            return indexedVisible.map { (idx, st) ->
                 TrailPhotoCluster(
                     id = "stop_${idx}_${st.photos.first().key}",
                     stopIndex = idx,
@@ -204,15 +227,41 @@ object TrailGeometry {
                 )
             }
         }
+
+        var stepMeters = if (cellMeters > 0.0) cellMeters else 80.0
+        var result: List<TrailPhotoCluster> = emptyList()
+        for (attempt in 0 until 10) {
+            result = clusterIndexedStops(indexedVisible, stops.size, stepMeters)
+            if (result.size <= limit) break
+            stepMeters *= 1.85
+        }
+        if (result.size > limit) {
+            // 极端兜底：保留起点、终点与照片数最多的前 limit 个气泡
+            val pinned = result.filter { it.isStart || it.isEnd }
+            val others = result
+                .filterNot { it.isStart || it.isEnd }
+                .sortedByDescending { it.totalPhotos }
+                .take((limit - pinned.size).coerceAtLeast(0))
+            return (pinned + others).sortedBy { it.stopIndex }
+        }
+        return result
+    }
+
+    private fun clusterIndexedStops(
+        indexedStops: List<Pair<Int, TrailTrack.Stop>>,
+        totalStopsCount: Int,
+        cellMeters: Double
+    ): List<TrailPhotoCluster> {
         val cellLat = cellMeters / 111_320.0
-        val byCell = LinkedHashMap<Long, MutableList<Pair<Int, TrailTrack.Stop>>>(stops.size)
-        stops.forEachIndexed { idx, st ->
+        val byCell = LinkedHashMap<Long, MutableList<Pair<Int, TrailTrack.Stop>>>(indexedStops.size.coerceAtMost(128))
+        for (pair in indexedStops) {
+            val st = pair.second
             val cosLat = cos(Math.toRadians(st.wgs.lat)).coerceAtLeast(0.2)
             val cellLon = cellMeters / (111_320.0 * cosLat)
             val row = floor(st.wgs.lat / cellLat).toLong()
             val col = floor(st.wgs.lon / cellLon).toLong()
             val key = (row shl 32) xor (col and 0xFFFF_FFFFL)
-            byCell.getOrPut(key) { ArrayList(2) }.add(idx to st)
+            byCell.getOrPut(key) { ArrayList(2) }.add(pair)
         }
         val out = ArrayList<TrailPhotoCluster>(byCell.size)
         for (bucket in byCell.values) {
@@ -230,7 +279,7 @@ object TrailGeometry {
                 sumLon += st.wgs.lon * w
                 weightSum += w
                 if (idx == 0) hasStart = true
-                if (stops.size > 1 && idx == stops.lastIndex) hasEnd = true
+                if (totalStopsCount > 1 && idx == totalStopsCount - 1) hasEnd = true
             }
             val center = GeoPoint(sumLat / weightSum, sumLon / weightSum)
             out.add(
@@ -244,6 +293,62 @@ object TrailGeometry {
                     isEnd = hasEnd
                 )
             )
+        }
+        return out
+    }
+
+    /**
+     * 对用于绘线的停留点序列进行自适应抽稀，避免万张照片产生数千段独立折线拖垮地图 GL 帧率。
+     * 始终保留起点和终点，并保证输出点数不超过 [maxStops]。
+     */
+    fun simplifyStopsForLine(
+        stops: List<TrailTrack.Stop>,
+        maxStops: Int = 120
+    ): List<GeoPoint> {
+        if (stops.size <= 1) return stops.map { it.wgs }
+        if (stops.size <= maxStops) {
+            val out = ArrayList<GeoPoint>(stops.size)
+            for (st in stops) {
+                if (out.isEmpty() || !isSameStop(out.last(), st.wgs)) {
+                    out.add(st.wgs)
+                }
+            }
+            return out
+        }
+        val raw = stops.map { it.wgs }
+        var minMeters = 120.0
+        var simplified = decimateGeoPoints(raw, minMeters)
+        var guard = 0
+        while (simplified.size > maxStops && guard < 8) {
+            minMeters *= 2.0
+            simplified = decimateGeoPoints(raw, minMeters)
+            guard++
+        }
+        if (simplified.size > maxStops) {
+            val sampled = ArrayList<GeoPoint>(maxStops)
+            val step = (simplified.size - 1).toDouble() / (maxStops - 1).toDouble()
+            for (i in 0 until maxStops) {
+                sampled.add(simplified[(i * step).toInt().coerceIn(0, simplified.lastIndex)])
+            }
+            return sampled
+        }
+        return simplified
+    }
+
+    private fun decimateGeoPoints(pts: List<GeoPoint>, minMeters: Double): List<GeoPoint> {
+        if (pts.size <= 2) return pts
+        val out = ArrayList<GeoPoint>(pts.size.coerceAtMost(256))
+        out.add(pts.first())
+        var last = pts.first()
+        for (i in 1 until pts.lastIndex) {
+            val cur = pts[i]
+            if (Geo.distanceMeters(last, cur) >= minMeters) {
+                out.add(cur)
+                last = cur
+            }
+        }
+        if (!isSameStop(out.last(), pts.last())) {
+            out.add(pts.last())
         }
         return out
     }

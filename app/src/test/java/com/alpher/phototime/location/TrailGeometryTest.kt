@@ -135,4 +135,36 @@ class TrailGeometryTest {
         )
         assertNull(tooFar)
     }
+
+    @Test
+    fun 万张照片视口裁剪与自适应聚合严守气泡上限且抽稀保留首尾() {
+        val stops = ArrayList<TrailTrack.Stop>(2_000)
+        val baseTime = LocalDateTime.of(2024, 1, 1, 8, 0)
+        for (i in 0 until 2_000) {
+            val lat = 22.0 + (i % 200) * 0.08
+            val lon = 100.0 + (i / 200) * 1.5
+            val g = GeoPoint(lat, lon)
+            val photos = List(5) { j ->
+                TrailTrack.Photo("p_${i}_$j", "img_${i}_$j.jpg", g, baseTime.plusHours(i.toLong()))
+            }
+            stops.add(TrailTrack.Stop(g, photos))
+        }
+
+        // 即使 cellMeters = 0（高缩放），全局气泡数仍严格 <= 38
+        val capped = TrailGeometry.buildPhotoClusters(stops, cellMeters = 0.0, maxClusters = 38)
+        assertTrue("气泡数应不超过 38，实际 ${capped.size}", capped.size <= 38)
+        assertTrue(capped.isNotEmpty())
+
+        // 视口裁剪仅保留范围内的停留点
+        val subBounds = doubleArrayOf(22.0, 23.0, 100.0, 102.0)
+        val inView = TrailGeometry.buildPhotoClusters(stops, cellMeters = 5_000.0, bounds = subBounds, maxClusters = 38)
+        assertTrue(inView.isNotEmpty())
+        assertTrue(inView.all { it.wgs.lat in 21.9..23.1 && it.wgs.lon in 99.9..102.1 })
+
+        // 绘线抽稀上限 110 且保留首尾
+        val simplified = TrailGeometry.simplifyStopsForLine(stops, maxStops = 110)
+        assertTrue("抽稀后应 <= 110 点，实际 ${simplified.size}", simplified.size <= 110)
+        assertEquals(stops.first().wgs, simplified.first())
+        assertEquals(stops.last().wgs, simplified.last())
+    }
 }

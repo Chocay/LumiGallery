@@ -743,7 +743,7 @@ private fun QuickActionButton(
             text = label,
             fontSize = AppText.Secondary,
             lineHeight = AppText.SecondaryLine,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            fontWeight = FontWeight.Normal,
             color = fg,
             maxLines = 1,
             softWrap = false
@@ -788,7 +788,7 @@ private fun SegmentedDateTimeTabs(
                 Text(
                     text = title,
                     style = AppTnum.secondary.copy(
-                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                        fontWeight = FontWeight.Normal,
                         color = if (selected) colors.text1 else colors.text3
                     ),
                     maxLines = 1,
@@ -1205,7 +1205,7 @@ private fun TimeWheelView(
                     Text(
                         text = preset.label,
                         style = AppTnum.micro.copy(
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Normal,
                             color = if (isSelected) colors.primary else colors.text2
                         ),
                         maxLines = 1

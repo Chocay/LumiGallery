@@ -604,7 +604,7 @@ fun GpsPreviewScreen(
                         "清空筛选",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Normal,
                         color = colors.primary,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -930,7 +930,7 @@ private fun <T> PreviewSegmentTrack(
                 Text(
                     text = labelOf(entry),
                     style = AppTnum.micro,
-                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                    fontWeight = FontWeight.Normal,
                     color = if (isSelected) colors.primary else colors.text2,
                     maxLines = 1,
                     softWrap = false,
@@ -1112,7 +1112,7 @@ private fun PreviewRow(
                         text = "添加位置",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Normal,
                         color = colors.primary,
                         maxLines = 1,
                         softWrap = false

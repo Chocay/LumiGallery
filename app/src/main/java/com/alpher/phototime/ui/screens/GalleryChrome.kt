@@ -587,7 +587,6 @@ internal fun FilterBar(
                                     text = "清空",
                                     fontSize = AppText.Secondary,
                                     lineHeight = AppText.SecondaryLine,
-                                    fontWeight = FontWeight.Medium,
                                     color = colors.primary,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
@@ -664,7 +663,6 @@ internal fun FilterBar(
                             text = "清空",
                             fontSize = AppText.Secondary,
                             lineHeight = AppText.SecondaryLine,
-                            fontWeight = FontWeight.Medium,
                             color = colors.primary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -708,7 +706,7 @@ private fun CompactFilterPill(
             text = label,
             fontSize = AppText.Secondary,
             lineHeight = AppText.SecondaryLine,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            fontWeight = FontWeight.Normal,
             color = if (selected) colors.primary else colors.text2,
             maxLines = 1,
             softWrap = false
@@ -745,7 +743,7 @@ private fun ActiveFilterTag(
             text = text,
             fontSize = AppText.Micro,
             lineHeight = AppText.MicroLine,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.Normal,
             color = colors.primary,
             maxLines = 1,
             softWrap = false
@@ -1148,7 +1146,7 @@ internal fun BottomBarAction(
             text = text,
             fontSize = AppText.Micro,
             lineHeight = AppText.MicroLine,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.Normal,
             color = fg,
             maxLines = 1,
             softWrap = false

@@ -968,7 +968,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                                         "退出",
                                                                         fontSize = AppText.Secondary,
                                                                         lineHeight = AppText.SecondaryLine,
-                                                                        fontWeight = FontWeight.Medium,
+                                                                        fontWeight = FontWeight.Normal,
                                                                         color = appColors.primary,
                                                                         modifier = Modifier
                                                                             .clip(RoundedCornerShape(6.dp))

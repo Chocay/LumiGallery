@@ -678,7 +678,7 @@ internal fun CommentCard(
                             text = "删除",
                             fontSize = AppText.Secondary,
                             lineHeight = AppText.SecondaryLine,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Normal,
                             color = colors.danger,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))

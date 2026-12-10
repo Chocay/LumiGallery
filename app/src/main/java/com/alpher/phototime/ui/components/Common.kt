@@ -287,7 +287,7 @@ fun AppChip(
             LocalTextStyle provides TextStyle(
                 fontSize = AppText.Secondary,
                 lineHeight = AppText.SecondaryLine,
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = FontWeight.Normal,
                 color = fg,
                 fontFeatureSettings = "tnum"
             )
@@ -415,7 +415,7 @@ fun MiniAction(text: String, active: Boolean = false, onClick: () -> Unit) {
             text,
             fontSize = AppText.Secondary,
             lineHeight = AppText.SecondaryLine,
-            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+            fontWeight = FontWeight.Normal,
             color = if (active) colors.primary else colors.text2
         )
     }
@@ -676,7 +676,7 @@ fun AppTextLink(
             text = text,
             fontSize = fontSize,
             lineHeight = lineHeight,
-            fontWeight = FontWeight.Medium,
+            fontWeight = if (fontSize == AppText.Primary) FontWeight.SemiBold else FontWeight.Normal,
             color = if (pressed) color.copy(alpha = 0.6f) else color,
             maxLines = 1
         )
@@ -755,7 +755,7 @@ fun AppToastHost(
                             text = toast.actionLabel,
                             fontSize = AppText.Secondary,
                             lineHeight = AppText.SecondaryLine,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Normal,
                             color = colors.toastAction,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
@@ -811,7 +811,7 @@ fun ParamRow(
                 actionLabel,
                 fontSize = AppText.Secondary,
                 lineHeight = AppText.SecondaryLine,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.Normal,
                 color = actionColor ?: colors.primary,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))

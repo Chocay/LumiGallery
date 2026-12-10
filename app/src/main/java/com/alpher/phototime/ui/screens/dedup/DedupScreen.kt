@@ -250,7 +250,8 @@ internal fun DedupScreen(
                         Text(
                             text = "智能选重",
                             fontSize = AppText.Primary,
-                            fontWeight = FontWeight.Normal,
+                            lineHeight = AppText.PrimaryLine,
+                            fontWeight = FontWeight.SemiBold,
                             color = colors.primary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -261,7 +262,8 @@ internal fun DedupScreen(
                         Text(
                             text = "清空",
                             fontSize = AppText.Primary,
-                            fontWeight = FontWeight.Normal,
+                            lineHeight = AppText.PrimaryLine,
+                            fontWeight = FontWeight.SemiBold,
                             color = colors.text2,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))

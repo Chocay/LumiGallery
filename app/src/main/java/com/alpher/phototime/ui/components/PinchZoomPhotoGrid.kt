@@ -1129,8 +1129,8 @@ fun PinchZoomPhotoGrid(
                             ) {
                                 Text(
                                     text = entry.title,
-                                    fontSize = AppText.Primary,
-                                    lineHeight = AppText.PrimaryLine,
+                                    fontSize = AppText.Title,
+                                    lineHeight = AppText.TitleLine,
                                     fontWeight = FontWeight.Bold,
                                     style = AppTnum.style,
                                     color = AppColor.colors.text1,

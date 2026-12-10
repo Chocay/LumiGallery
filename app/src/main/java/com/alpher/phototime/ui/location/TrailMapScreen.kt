@@ -880,8 +880,10 @@ fun TrailMapScreen(
                         Text(
                             "重试加载地图",
                             color = Color.White,
-                            fontSize = AppText.Secondary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            fontSize = AppText.Primary,
+                            lineHeight = AppText.PrimaryLine,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                         )
                     }
                 }
@@ -912,7 +914,13 @@ fun TrailMapScreen(
                                     modifier = Modifier.weight(1f).clickable(onClick = onClose)
                                 ) {
                                     Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                                        Text("取消", color = appColors.text2, fontSize = AppText.Primary)
+                                        Text(
+                                            "取消",
+                                            color = appColors.text2,
+                                            fontSize = AppText.Primary,
+                                            lineHeight = AppText.PrimaryLine,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
                                 }
                                 Surface(
@@ -924,7 +932,13 @@ fun TrailMapScreen(
                                     }
                                 ) {
                                     Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                                        Text("同意并进入", color = Color.White, fontSize = AppText.Primary, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            "同意并进入",
+                                            color = Color.White,
+                                            fontSize = AppText.Primary,
+                                            lineHeight = AppText.PrimaryLine,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
                                 }
                             }
@@ -1260,7 +1274,7 @@ fun TrailMapScreen(
                                 color = Color.White.copy(alpha = 0.85f),
                                 fontSize = AppText.Secondary,
                                 lineHeight = AppText.SecondaryLine,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.Normal,
                                 modifier = Modifier.clickable {
                                     importedGpx = null
                                     gpxMatchedUnlocated = 0
@@ -1568,7 +1582,7 @@ private fun MapToolPillItem(
                 text = label,
                 fontSize = AppText.Micro,
                 lineHeight = AppText.MicroLine,
-                fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = FontWeight.Normal,
                 color = if (active) appColors.primary else appColors.text2
             )
         }
@@ -1621,7 +1635,7 @@ private fun DayPill(
             text = text,
             fontSize = AppText.Micro,
             lineHeight = AppText.MicroLine,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            fontWeight = FontWeight.Normal,
             color = if (selected) Color.White else appColors.text2,
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
         )
@@ -1788,7 +1802,7 @@ private fun StopPhotoPreviewCard(
                             fontSize = AppText.Secondary,
                             lineHeight = AppText.SecondaryLine,
                             color = if (hasPrev) appColors.primary else appColors.text4,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Normal,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(AppRadius.badge))
                                 .clickable(enabled = hasPrev, onClick = onPrev)
@@ -1799,7 +1813,7 @@ private fun StopPhotoPreviewCard(
                             fontSize = AppText.Secondary,
                             lineHeight = AppText.SecondaryLine,
                             color = if (hasNext) appColors.primary else appColors.text4,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Normal,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(AppRadius.badge))
                                 .clickable(enabled = hasNext, onClick = onNext)
@@ -1910,7 +1924,7 @@ private fun TrailPlaybackCard(
                 Text(
                     text = "${speed.toInt()}x",
                     style = AppTnum.micro,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.Normal,
                     color = appColors.primary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(AppRadius.icon))

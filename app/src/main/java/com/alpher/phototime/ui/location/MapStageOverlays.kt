@@ -425,7 +425,7 @@ internal fun MapStageState.MapStageBottomBar() {
                                         "时间范围",
                                         fontSize = AppText.Secondary,
                                         lineHeight = AppText.SecondaryLine,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = FontWeight.Normal,
                                         color = appColors.primary
                                     )
                                 }

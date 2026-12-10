@@ -610,7 +610,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
                                     text = if (m == MediaTransfer.Mode.MOVE) "移动" else "复制",
                                     fontSize = AppText.Secondary,
                                     lineHeight = AppText.SecondaryLine,
-                                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                                    fontWeight = FontWeight.Normal,
                                     color = if (active) appColors.primary else appColors.text2
                                 )
                             }

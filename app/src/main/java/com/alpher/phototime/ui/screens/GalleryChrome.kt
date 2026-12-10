@@ -766,7 +766,7 @@ internal fun BottomBarAction(
             text = text,
             fontSize = AppText.Primary,
             lineHeight = AppText.PrimaryLine,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             color = if (enabled) color else colors.text4,
             maxLines = 1
         )

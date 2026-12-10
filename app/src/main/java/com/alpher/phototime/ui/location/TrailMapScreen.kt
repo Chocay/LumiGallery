@@ -1197,8 +1197,8 @@ fun TrailMapScreen(
                                     if (gpxMatchedUnlocated > 0) append(" · 覆盖 $gpxMatchedUnlocated 张无定位")
                                 },
                                 color = Color.White,
-                                fontSize = AppText.Micro,
-                                lineHeight = AppText.MicroLine,
+                                fontSize = AppText.Secondary,
+                                lineHeight = AppText.SecondaryLine,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -1207,7 +1207,8 @@ fun TrailMapScreen(
                             Text(
                                 text = "清除",
                                 color = Color.White.copy(alpha = 0.85f),
-                                fontSize = AppText.Micro,
+                                fontSize = AppText.Secondary,
+                                lineHeight = AppText.SecondaryLine,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier.clickable {
                                     importedGpx = null
@@ -1236,15 +1237,15 @@ fun TrailMapScreen(
                     ) {
                         Text(
                             text = "还有 $unlocatedCount 张照片无位置信息",
-                            fontSize = AppText.Micro,
-                            lineHeight = AppText.MicroLine,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
                             color = appColors.text2,
                             modifier = Modifier.weight(1f)
                         )
                         Text(
                             text = "去补全 →",
-                            fontSize = AppText.Micro,
-                            lineHeight = AppText.MicroLine,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
                             fontWeight = FontWeight.Medium,
                             color = appColors.primary
                         )
@@ -1665,11 +1666,12 @@ private fun TrailOverviewCard(
                         .weight(1f)
                         .clickable(onClick = onOpenStopsList)
                 ) {
-                    Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
                         Text(
                             text = "足迹列表",
-                            fontSize = AppText.Secondary,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = AppText.Primary,
+                            lineHeight = AppText.PrimaryLine,
+                            fontWeight = FontWeight.SemiBold,
                             color = appColors.text1
                         )
                     }
@@ -1683,7 +1685,7 @@ private fun TrailOverviewCard(
                             .clickable(onClick = onPlay)
                     ) {
                         Row(
-                            modifier = Modifier.padding(vertical = 8.dp),
+                            modifier = Modifier.padding(vertical = 10.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1691,8 +1693,9 @@ private fun TrailOverviewCard(
                             Spacer(Modifier.width(5.dp))
                             Text(
                                 text = "播放足迹",
-                                fontSize = AppText.Secondary,
-                                fontWeight = FontWeight.Medium,
+                                fontSize = AppText.Primary,
+                                lineHeight = AppText.PrimaryLine,
+                                fontWeight = FontWeight.SemiBold,
                                 color = Color.White
                             )
                         }
@@ -1763,7 +1766,7 @@ private fun StopPhotoPreviewCard(
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = "${TrailGeometry.formatClusterTimeRange(cluster)} · ${cluster.totalPhotos} 张",
-                        style = AppTnum.micro,
+                        style = AppTnum.secondary,
                         color = appColors.text3,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1773,7 +1776,8 @@ private fun StopPhotoPreviewCard(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "上一处",
-                            fontSize = AppText.Micro,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
                             color = if (hasPrev) appColors.primary else appColors.text4,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier
@@ -1783,7 +1787,8 @@ private fun StopPhotoPreviewCard(
                         )
                         Text(
                             text = "下一处",
-                            fontSize = AppText.Micro,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
                             color = if (hasNext) appColors.primary else appColors.text4,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier

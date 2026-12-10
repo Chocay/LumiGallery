@@ -299,8 +299,8 @@ internal fun GaugeCard(params: ShootingParams, modifier: Modifier = Modifier) {
                     }
                     Text(
                         cell.value,
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine,
                         fontWeight = FontWeight.Bold,
                         style = AppTnum.style,
                         color = colors.text1,
@@ -408,8 +408,8 @@ internal fun TimeTile(
         if (old == null) {
             Text(
                 "-",
-                fontSize = AppText.Secondary,
-                lineHeight = AppText.SecondaryLine,
+                fontSize = AppText.Primary,
+                lineHeight = AppText.PrimaryLine,
                 style = AppTnum.style,
                 color = colors.text4
             )
@@ -417,8 +417,8 @@ internal fun TimeTile(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     old.format(DATE_FMT),
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
+                    fontSize = AppText.Primary,
+                    lineHeight = AppText.PrimaryLine,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.2).sp,
                     style = AppTnum.style,
@@ -430,7 +430,7 @@ internal fun TimeTile(
                     text = buildAnnotatedString {
                         withStyle(
                             SpanStyle(
-                                fontSize = AppText.Secondary,
+                                fontSize = AppText.Primary,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = (-0.2).sp,
                                 color = colors.text3
@@ -440,7 +440,7 @@ internal fun TimeTile(
                         }
                         withStyle(
                             SpanStyle(
-                                fontSize = AppText.Micro,
+                                fontSize = AppText.Secondary,
                                 fontWeight = FontWeight.Normal,
                                 letterSpacing = (-0.2).sp,
                                 color = colors.text3
@@ -449,7 +449,7 @@ internal fun TimeTile(
                             append(old.format(CLOCK_SEC_FMT))
                         }
                     },
-                    lineHeight = AppText.SecondaryLine,
+                    lineHeight = AppText.PrimaryLine,
                     style = AppTnum.style,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -514,7 +514,7 @@ internal fun LocationCard(
                         text = if (item.isVideo) "视频不支持添加" else "添加位置",
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         color = if (item.isVideo) colors.text4 else colors.primary
                     )
                 }
@@ -639,7 +639,7 @@ internal fun CommentCard(
                     text = "+ 添加评论",
                     fontSize = AppText.Primary,
                     lineHeight = AppText.PrimaryLine,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     color = colors.primary
                 )
                 if (!hasComments) {
@@ -670,7 +670,7 @@ internal fun CommentCard(
                     ) {
                         Text(
                             text = entry.time.ifBlank { "早先评论" },
-                            style = AppTnum.micro,
+                            style = AppTnum.secondary,
                             color = colors.text3,
                             modifier = Modifier.weight(1f)
                         )
@@ -1002,9 +1002,9 @@ internal fun GeoCell(
             Spacer(Modifier.height(3.dp))
             Text(
                 value,
-                fontSize = AppText.Secondary,
-                lineHeight = AppText.SecondaryLine,
-                style = if (isCoord) AppTnum.coord else AppTnum.secondary,
+                fontSize = AppText.Micro,
+                lineHeight = AppText.MicroLine,
+                style = if (isCoord) AppTnum.micro.copy(letterSpacing = (-0.2).sp) else AppTnum.micro,
                 color = colors.text1,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

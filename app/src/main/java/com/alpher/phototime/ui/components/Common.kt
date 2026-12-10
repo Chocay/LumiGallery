@@ -627,7 +627,7 @@ fun AppDropdownMenuItem(
             text = text,
             fontSize = AppText.Primary,
             lineHeight = AppText.PrimaryLine,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            fontWeight = FontWeight.SemiBold,
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -890,7 +890,7 @@ fun AppButton(
             text,
             fontSize = AppText.Primary,
             lineHeight = AppText.PrimaryLine,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

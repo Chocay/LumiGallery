@@ -183,7 +183,7 @@ internal fun DedupScreen(
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     "预计可释放 ${PhotoDedup.formatBytes(selectedBytes)}",
-                                    style = AppTnum.micro,
+                                    style = AppTnum.secondary,
                                     color = colors.text3
                                 )
                             }

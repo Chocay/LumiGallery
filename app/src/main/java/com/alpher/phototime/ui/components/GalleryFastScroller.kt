@@ -547,8 +547,8 @@ fun GalleryFastScroller(
                     if (loc != null) {
                         Text(
                             text = loc,
-                            fontSize = AppText.Micro,
-                            lineHeight = AppText.MicroLine,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
                             color = bubbleLocColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

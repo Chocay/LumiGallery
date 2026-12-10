@@ -574,8 +574,8 @@ internal fun HiddenAlbumsScreen(
                                 }
                                 Text(
                                     text = album.subPath.ifBlank { album.path },
-                                    fontSize = AppText.Micro,
-                                    lineHeight = AppText.MicroLine,
+                                    fontSize = AppText.Secondary,
+                                    lineHeight = AppText.SecondaryLine,
                                     color = colors.text3,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis

@@ -70,6 +70,8 @@ import com.alpher.phototime.ui.components.AppButtonStyle
 import com.alpher.phototime.ui.components.AppDivider
 import com.alpher.phototime.ui.components.AppDropdownMenu
 import com.alpher.phototime.ui.components.AppDropdownMenuItem
+import com.alpher.phototime.ui.components.AppSelectSurface
+import com.alpher.phototime.ui.components.AppSelectablePill
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.AppTopBarTextAction
@@ -547,7 +549,7 @@ fun GpsPreviewScreen(
             }
         )
 
-        // 等宽三选一分组分段控件：全选项永久留在屏内，互斥关系直观，不横向滚出屏幕
+        // 顶部状态 × 方式筛选标签卡片：复用全应用统一的高质感可选按钮体系
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -571,7 +573,8 @@ fun GpsPreviewScreen(
                 PreviewSegmentTrack(
                     items = PreviewStatusFilter.entries,
                     selected = filters.status,
-                    labelOf = { "${it.shortLabel} ${statusCounts[it] ?: 0}" },
+                    labelOf = { it.shortLabel },
+                    countOf = { statusCounts[it] ?: 0 },
                     onSelect = { onFilters(filters.toggleStatus(it)) },
                     modifier = Modifier.weight(1f)
                 )
@@ -590,7 +593,8 @@ fun GpsPreviewScreen(
                 PreviewSegmentTrack(
                     items = PreviewMethodFilter.entries,
                     selected = filters.method,
-                    labelOf = { "${it.shortLabel} ${methodCounts[it] ?: 0}" },
+                    labelOf = { it.shortLabel },
+                    countOf = { methodCounts[it] ?: 0 },
                     onSelect = { onFilters(filters.toggleMethod(it)) },
                     modifier = Modifier.weight(1f)
                 )
@@ -906,46 +910,48 @@ private fun <T> PreviewSegmentTrack(
     items: List<T>,
     selected: T?,
     labelOf: (T) -> String,
+    countOf: (T) -> Int,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = AppColor.colors
-    val trackShape = RoundedCornerShape(AppRadius.icon)
-    val itemShape = RoundedCornerShape(6.dp)
     Row(
-        modifier = modifier
-            .height(32.dp)
-            .clip(trackShape)
-            .background(colors.surfaceChrome)
-            .border(0.5.dp, colors.line, trackShape)
-            .padding(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         items.forEach { entry ->
             val isSelected = selected == entry
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(itemShape)
-                    .background(if (isSelected) colors.primarySoftBg else colors.surfaceChrome)
-                    .then(
-                        if (isSelected) Modifier.border(1.dp, colors.primarySoftBorder, itemShape)
-                        else Modifier
-                    )
-                    .clickable { onSelect(entry) }
-                    .padding(horizontal = 4.dp),
-                contentAlignment = Alignment.Center
+            AppSelectablePill(
+                selected = isSelected,
+                onClick = { onSelect(entry) },
+                modifier = Modifier.weight(1f),
+                height = AppSize.chip,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp),
+                surface = AppSelectSurface.OnCard,
+                textStyle = AppTnum.micro
             ) {
-                Text(
-                    text = labelOf(entry),
-                    style = AppTnum.micro,
-                    fontWeight = FontWeight.Normal,
-                    color = if (isSelected) colors.primary else colors.text2,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+                val baseColor = androidx.compose.material3.LocalContentColor.current
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = labelOf(entry),
+                        style = AppTnum.micro,
+                        color = baseColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = countOf(entry).toString(),
+                        style = AppTnum.micro,
+                        color = baseColor.copy(alpha = if (isSelected) 0.78f else 0.58f),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }

@@ -89,6 +89,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -737,68 +738,189 @@ fun AppDivider(
 }
 
 /**
- * 筛选标签：32dp 高、8dp 圆角、13sp（tnum）。
- * 未选中：#FFFFFF 底 + 0.5dp #E3E6EB 边框 + #5C6470 字；
- * 选中：#EDF3FF 底 + 1dp #C5D8FF 边框 + #2F6BFF Medium 字。
+ * 可选按钮 / 筛选标签的宿主页背景类型，用于自动匹配无描边实体底色与层次感。
+ */
+enum class AppSelectSurface {
+    /** 位于冷灰底（抽屉 / 页面画布）上，与纯白输入框清晰区分 */
+    OnChrome,
+    /** 位于纯白 / 深灰卡片内部 */
+    OnCard,
+    /** 悬浮在地图等复杂底图之上 */
+    Floating
+}
+
+/**
+ * 全应用统一的高质感可选中按钮 / 筛选标签基座：
+ * - 去除生硬廉价的 1px 浅蓝/细灰边框（Web/小程序风）；
+ * - 未选中态：柔和无描边实体冷灰面 + 清晰主文字；
+ * - 选中态：浅色模式为带微弱顶光的曜石深墨色 + 纯白字 + 柔和悬浮影，深色模式为柔光陶瓷白 + 深墨字；
+ * - 全状态自带按压缩放微动效（0.96x 弹簧反馈）与平滑色彩/阴影过渡。
+ */
+@Composable
+fun AppSelectablePill(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    height: Dp = AppSize.chip,
+    shape: Shape = RoundedCornerShape(10.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp),
+    surface: AppSelectSurface = AppSelectSurface.OnChrome,
+    textStyle: TextStyle = TextStyle(
+        fontSize = AppText.Secondary,
+        lineHeight = AppText.SecondaryLine,
+        fontWeight = FontWeight.Normal,
+        fontFeatureSettings = "tnum"
+    ),
+    content: @Composable () -> Unit
+) {
+    val colors = AppColor.colors
+    val isDark = colors.isDark
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 700f),
+        label = "selectPillScale"
+    )
+
+    val idleBg = when (surface) {
+        AppSelectSurface.OnChrome -> if (isDark) Color(0xFF222632) else Color(0xFFE7EBF2)
+        AppSelectSurface.OnCard -> if (isDark) Color(0xFF252A36) else Color(0xFFF0F2F7)
+        AppSelectSurface.Floating -> colors.surfaceCard.copy(alpha = 0.95f)
+    }
+    val pressedIdleBg = when (surface) {
+        AppSelectSurface.OnChrome -> if (isDark) Color(0xFF2C3140) else Color(0xFFDBE0EA)
+        AppSelectSurface.OnCard -> if (isDark) Color(0xFF303646) else Color(0xFFE3E7F0)
+        AppSelectSurface.Floating -> colors.surfacePressed
+    }
+    val disabledBg = if (isDark) Color(0xFF1C2029) else Color(0xFFECEFF4).copy(alpha = 0.75f)
+
+    val selectedTop = if (isDark) Color(0xFFF6F8FC) else Color(0xFF272C37)
+    val selectedBot = if (isDark) Color(0xFFE4E9F2) else Color(0xFF151821)
+    val selectedTopPressed = if (isDark) Color(0xFFE8EDF6) else Color(0xFF1E222C)
+    val selectedBotPressed = if (isDark) Color(0xFFD8DFEC) else Color(0xFF10131A)
+
+    val targetTop = when {
+        !enabled -> disabledBg
+        selected && pressed -> selectedTopPressed
+        selected -> selectedTop
+        pressed -> pressedIdleBg
+        else -> idleBg
+    }
+    val targetBot = when {
+        !enabled -> disabledBg
+        selected && pressed -> selectedBotPressed
+        selected -> selectedBot
+        pressed -> pressedIdleBg
+        else -> idleBg
+    }
+    val topColor by animateColorAsState(
+        targetValue = targetTop,
+        animationSpec = tween(durationMillis = 160),
+        label = "selectPillTop"
+    )
+    val botColor by animateColorAsState(
+        targetValue = targetBot,
+        animationSpec = tween(durationMillis = 160),
+        label = "selectPillBot"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = when {
+            !enabled -> colors.text4
+            selected -> if (isDark) Color(0xFF11141B) else Color.White
+            else -> if (isDark) Color(0xFFDCE1EC) else Color(0xFF232833)
+        },
+        animationSpec = tween(durationMillis = 160),
+        label = "selectPillFg"
+    )
+    val elevation by animateDpAsState(
+        targetValue = when {
+            !enabled -> 0.dp
+            selected -> if (surface == AppSelectSurface.Floating) 4.dp else 3.dp
+            surface == AppSelectSurface.Floating -> 2.dp
+            else -> 0.dp
+        },
+        animationSpec = tween(durationMillis = 160),
+        label = "selectPillElev"
+    )
+    val shadowTint = Color(0xFF0F172A).copy(alpha = if (isDark) 0.44f else 0.20f)
+    val rimBrush = when {
+        enabled && selected -> Brush.verticalGradient(
+            0f to Color.White.copy(alpha = if (isDark) 0.72f else 0.22f),
+            0.55f to Color.Transparent
+        )
+        surface == AppSelectSurface.Floating && enabled -> Brush.verticalGradient(
+            0f to if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
+            1f to if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.06f)
+        )
+        else -> null
+    }
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .height(height)
+            .then(
+                if (elevation > 0.dp) {
+                    Modifier.shadow(
+                        elevation = elevation,
+                        shape = shape,
+                        clip = false,
+                        ambientColor = shadowTint,
+                        spotColor = shadowTint
+                    )
+                } else Modifier
+            )
+            .clip(shape)
+            .background(Brush.verticalGradient(0f to topColor, 1f to botColor))
+            .then(
+                if (rimBrush != null) Modifier.border(0.5.dp, rimBrush, shape)
+                else Modifier
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(contentPadding),
+        contentAlignment = Alignment.Center
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides fgColor,
+            LocalTextStyle provides textStyle.copy(color = fgColor)
+        ) {
+            content()
+        }
+    }
+}
+
+/**
+ * 标准可选标签按钮：36dp 高、10dp 柔和圆角，复用 [AppSelectablePill] 统一质感体系。
  */
 @Composable
 fun AppChip(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    surface: AppSelectSurface = AppSelectSurface.OnChrome,
     label: @Composable () -> Unit
 ) {
-    val colors = AppColor.colors
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(AppRadius.icon)
-    val bg by animateColorAsState(
-        targetValue = when {
-            selected -> colors.primarySoftBg
-            pressed -> colors.surfacePressed
-            else -> colors.surfaceCard
-        },
-        animationSpec = tween(durationMillis = 150),
-        label = "chipBg"
+    AppSelectablePill(
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier,
+        height = AppSize.chip,
+        shape = RoundedCornerShape(10.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        surface = surface,
+        content = label
     )
-    val borderWidth = if (selected) 1.dp else 0.5.dp
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) colors.primarySoftBorder else colors.line,
-        animationSpec = tween(durationMillis = 150),
-        label = "chipBorder"
-    )
-    val fg by animateColorAsState(
-        targetValue = if (selected) colors.primary else colors.text2,
-        animationSpec = tween(durationMillis = 150),
-        label = "chipFg"
-    )
-
-    Box(
-        modifier = modifier
-            .height(AppSize.chip)
-            .clip(shape)
-            .background(bg)
-            .border(borderWidth, borderColor, shape)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        CompositionLocalProvider(
-            LocalTextStyle provides TextStyle(
-                fontSize = AppText.Secondary,
-                lineHeight = AppText.SecondaryLine,
-                fontWeight = FontWeight.Normal,
-                color = fg,
-                fontFeatureSettings = "tnum"
-            )
-        ) {
-            label()
-        }
-    }
 }
 
 /**
@@ -895,32 +1017,21 @@ fun TinyTag(text: String, color: Color = AppColor.colors.text3) {
 }
 
 /**
- * 小开关按钮：32dp 高、8dp 圆角、13sp，未选中白底描边，选中淡主色底 + 主色字。
+ * 小开关按钮：复用 [AppSelectablePill] 统一质感体系。
  */
 @Composable
 fun MiniAction(text: String, active: Boolean = false, onClick: () -> Unit) {
-    val colors = AppColor.colors
-    val shape = RoundedCornerShape(AppRadius.icon)
-    Box(
-        Modifier
-            .height(AppSize.chip)
-            .clip(shape)
-            .background(if (active) colors.primarySoftBg else colors.surfaceCard)
-            .border(
-                width = if (active) 1.dp else 0.5.dp,
-                color = if (active) colors.primarySoftBorder else colors.line,
-                shape = shape
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
-        contentAlignment = Alignment.Center
+    AppSelectablePill(
+        selected = active,
+        onClick = onClick,
+        height = AppSize.chip,
+        shape = RoundedCornerShape(10.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp)
     ) {
         Text(
-            text,
-            fontSize = AppText.Secondary,
-            lineHeight = AppText.SecondaryLine,
-            fontWeight = FontWeight.Normal,
-            color = if (active) colors.primary else colors.text2
+            text = text,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

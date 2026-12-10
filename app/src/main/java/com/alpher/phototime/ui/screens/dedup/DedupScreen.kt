@@ -62,6 +62,7 @@ import com.alpher.phototime.model.PhotoItem
 import com.alpher.phototime.ui.components.AppButton
 import com.alpher.phototime.ui.components.AppButtonStyle
 import com.alpher.phototime.ui.components.AppChip
+import com.alpher.phototime.ui.components.AppSelectSurface
 import com.alpher.phototime.ui.components.AppDivider
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
@@ -225,7 +226,8 @@ internal fun DedupScreen(
                                     onSensitivityChange(level)
                                     onSelectedPathsChange(emptySet())
                                 }
-                            }
+                            },
+                            surface = AppSelectSurface.OnCard
                         ) {
                             Text(level.label, maxLines = 1, softWrap = false)
                         }

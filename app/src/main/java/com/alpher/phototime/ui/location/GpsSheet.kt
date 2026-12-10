@@ -27,6 +27,7 @@ import com.alpher.phototime.location.GpsCluster
 import com.alpher.phototime.ui.components.AppButton
 import com.alpher.phototime.ui.components.AppButtonStyle
 import com.alpher.phototime.ui.components.AppChip
+import com.alpher.phototime.ui.components.AppSelectSurface
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -155,11 +156,13 @@ fun GpsSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppChip(
                     selected = scope == GpsScope.ALBUM,
-                    onClick = { onScope(GpsScope.ALBUM) }
+                    onClick = { onScope(GpsScope.ALBUM) },
+                    surface = AppSelectSurface.OnCard
                 ) { Text("当前相册 $albumCount") }
                 AppChip(
                     selected = scope == GpsScope.ALL,
-                    onClick = { onScope(GpsScope.ALL) }
+                    onClick = { onScope(GpsScope.ALL) },
+                    surface = AppSelectSurface.OnCard
                 ) { Text("全部相册 $allCount") }
             }
             Spacer(Modifier.height(8.dp))

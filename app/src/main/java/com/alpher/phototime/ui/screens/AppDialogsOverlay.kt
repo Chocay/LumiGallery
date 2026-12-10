@@ -187,6 +187,7 @@ import com.alpher.phototime.ui.components.AppButton
 import com.alpher.phototime.ui.components.LocalSheetExpanded
 import com.alpher.phototime.ui.components.AppButtonStyle
 import com.alpher.phototime.ui.components.AppChip
+import com.alpher.phototime.ui.components.AppSelectSurface
 import com.alpher.phototime.ui.components.AppDivider
 import com.alpher.phototime.ui.components.AppDropdownDivider
 import com.alpher.phototime.ui.components.AppDropdownMenu
@@ -532,7 +533,8 @@ internal fun AppScreenState.AppDialogsOverlay() {
                             val label = if (option.absolutePath == rootDir.absolutePath) "根目录" else option.name
                             AppChip(
                                 selected = option.absolutePath == selectedParent.absolutePath,
-                                onClick = { createAlbumParentPath = option.absolutePath }
+                                onClick = { createAlbumParentPath = option.absolutePath },
+                                surface = AppSelectSurface.OnCard
                             ) {
                                 Text(label, maxLines = 1, softWrap = false)
                             }

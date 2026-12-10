@@ -349,27 +349,30 @@ fun RenameDialog(
                     fontWeight = FontWeight.Medium,
                     color = colors.text3
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     RenameTemplate.PRESETS.forEach { p ->
                         AppChip(
                             selected = text == p,
-                            onClick = { text = p; onTemplate(p) }
+                            onClick = { text = p; onTemplate(p) },
+                            surface = AppSelectSurface.OnChrome
                         ) {
                             Text(
                                 p,
-                                style = AppTnum.micro,
-                                maxLines = 1
+                                style = AppTnum.secondary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
 
                 if (allowReorder && hasDraggableGroup) {
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(14.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
@@ -381,16 +384,16 @@ fun RenameDialog(
                         }
                         Text(
                             headerTitle,
-                            fontSize = AppText.Secondary,
-                            lineHeight = AppText.SecondaryLine,
+                            fontSize = AppText.Primary,
+                            lineHeight = AppText.PrimaryLine,
                             fontWeight = FontWeight.Medium,
-                            color = colors.text3,
+                            color = colors.text1,
                             modifier = Modifier.weight(1f)
                         )
                         Text(
                             if (orderEditorExpanded) "收起 ▴" else "展开 ▾",
-                            fontSize = AppText.Secondary,
-                            lineHeight = AppText.SecondaryLine,
+                            fontSize = AppText.Primary,
+                            lineHeight = AppText.PrimaryLine,
                             fontWeight = FontWeight.Normal,
                             color = colors.primary,
                             modifier = Modifier
@@ -417,7 +420,7 @@ fun RenameDialog(
                                 androidx.compose.runtime.key("d_${dBlock.groupIndex}_${dBlock.timeLabel}") {
                                     Text(
                                         dBlock.timeLabel,
-                                        color = colors.primary,
+                                        color = colors.text2,
                                         style = AppTnum.micro
                                     )
                                     DraggableThumbOrderGrid(

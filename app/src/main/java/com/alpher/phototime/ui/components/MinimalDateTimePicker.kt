@@ -742,62 +742,20 @@ private fun QuickActionButton(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val colors = AppColor.colors
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(AppRadius.ctrl)
-
-    val bg by animateColorAsState(
-        targetValue = when {
-            !enabled -> colors.surfacePressed
-            selected -> colors.primarySoftBg
-            pressed -> colors.surfacePressed
-            else -> colors.surfaceCard
-        },
-        animationSpec = tween(durationMillis = 150),
-        label = "quickActionBg"
-    )
-    val borderWidth = if (enabled && selected) 1.dp else 0.5.dp
-    val border by animateColorAsState(
-        targetValue = when {
-            !enabled -> colors.line
-            selected -> colors.primarySoftBorder
-            else -> colors.line
-        },
-        animationSpec = tween(durationMillis = 150),
-        label = "quickActionBorder"
-    )
-    val fg by animateColorAsState(
-        targetValue = when {
-            !enabled -> colors.text4
-            selected -> colors.primary
-            else -> colors.text2
-        },
-        animationSpec = tween(durationMillis = 150),
-        label = "quickActionFg"
-    )
-
-    Box(
-        modifier = Modifier
-            .height(AppSize.field)
-            .clip(shape)
-            .background(bg)
-            .border(borderWidth, border, shape)
-            .clickable(
-                enabled = enabled,
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center
+    AppSelectablePill(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        height = AppSize.field,
+        shape = RoundedCornerShape(AppRadius.ctrl),
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        surface = AppSelectSurface.OnChrome
     ) {
         Text(
             text = label,
             fontSize = AppText.Secondary,
             lineHeight = AppText.SecondaryLine,
             fontWeight = FontWeight.Normal,
-            color = fg,
             maxLines = 1,
             softWrap = false
         )
@@ -1226,42 +1184,35 @@ private fun TimeWheelView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp),
+                .height(30.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             presets.forEach { preset ->
                 val isSelected = dateTime.hour == preset.hour &&
                     dateTime.minute == preset.minute &&
                     (!enableSeconds || dateTime.second == preset.second)
-                val pillShape = RoundedCornerShape(8.dp)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(pillShape)
-                        .background(if (isSelected) colors.primarySoftBg else colors.surfaceChrome)
-                        .border(
-                            width = 1.dp,
-                            color = if (isSelected) colors.primarySoftBorder else colors.line,
-                            shape = pillShape
-                        )
-                        .clickable {
-                            externalSyncSeq++
-                            latestDtState = latestDtState
-                                .withHour(preset.hour)
-                                .withMinute(preset.minute)
-                                .withSecond(preset.second)
-                            latestOnUpdate(preset.hour, preset.minute, preset.second)
-                        },
-                    contentAlignment = Alignment.Center
+                AppSelectablePill(
+                    selected = isSelected,
+                    onClick = {
+                        externalSyncSeq++
+                        latestDtState = latestDtState
+                            .withHour(preset.hour)
+                            .withMinute(preset.minute)
+                            .withSecond(preset.second)
+                        latestOnUpdate(preset.hour, preset.minute, preset.second)
+                    },
+                    modifier = Modifier.weight(1f),
+                    height = 30.dp,
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                    surface = AppSelectSurface.OnCard,
+                    textStyle = AppTnum.micro
                 ) {
                     Text(
                         text = preset.label,
-                        style = AppTnum.micro.copy(
-                            fontWeight = FontWeight.Normal,
-                            color = if (isSelected) colors.primary else colors.text2
-                        ),
-                        maxLines = 1
+                        style = AppTnum.micro,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

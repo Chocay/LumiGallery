@@ -196,7 +196,7 @@ object AppRadius {
 object AppSize {
     val button = 46.dp
     val field = 46.dp
-    val chip = 34.dp
+    val chip = 36.dp
     val iconButton = 44.dp
     /** 顶栏图标视觉尺寸：与 19sp 顶栏标题和 56dp 顶栏高度协调统一 */
     val topBarIcon = 24.dp

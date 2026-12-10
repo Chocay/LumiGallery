@@ -191,6 +191,8 @@ import com.alpher.phototime.ui.components.AppDropdownDivider
 import com.alpher.phototime.ui.components.AppDropdownMenu
 import com.alpher.phototime.ui.components.AppDropdownMenuItem
 import com.alpher.phototime.ui.components.AppPullToRefreshBox
+import com.alpher.phototime.ui.components.AppSelectSurface
+import com.alpher.phototime.ui.components.AppSelectablePill
 import com.alpher.phototime.ui.components.AppTextField
 import com.alpher.phototime.ui.components.AppTextLink
 import com.alpher.phototime.ui.components.AppToastData
@@ -689,38 +691,37 @@ private fun CompactFilterPill(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val colors = AppColor.colors
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier
-            .height(28.dp)
-            .clip(CircleShape)
-            .background(if (selected) colors.primarySoftBg else colors.surfaceChrome)
-            .border(
-                width = if (selected) 1.dp else 0.5.dp,
-                color = if (selected) colors.primarySoftBorder else colors.line,
-                shape = CircleShape
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp)
+    AppSelectablePill(
+        selected = selected,
+        onClick = onClick,
+        height = 30.dp,
+        shape = RoundedCornerShape(9.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp),
+        surface = AppSelectSurface.OnCard,
+        textStyle = AppTnum.micro
     ) {
-        Text(
-            text = label,
-            fontSize = AppText.Micro,
-            lineHeight = AppText.MicroLine,
-            fontWeight = FontWeight.Normal,
-            color = if (selected) colors.primary else colors.text2,
-            maxLines = 1,
-            softWrap = false
-        )
-        Text(
-            text = count.toString(),
-            style = AppTnum.micro,
-            color = if (selected) colors.primary.copy(alpha = 0.8f) else colors.text3,
-            maxLines = 1,
-            softWrap = false
-        )
+        val baseColor = androidx.compose.material3.LocalContentColor.current
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = AppText.Micro,
+                lineHeight = AppText.MicroLine,
+                fontWeight = FontWeight.Normal,
+                color = baseColor,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = count.toString(),
+                style = AppTnum.micro,
+                color = baseColor.copy(alpha = if (selected) 0.78f else 0.58f),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 
@@ -730,35 +731,38 @@ private fun ActiveFilterTag(
     onClick: () -> Unit,
     onRemove: () -> Unit
 ) {
-    val colors = AppColor.colors
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        modifier = Modifier
-            .height(26.dp)
-            .clip(CircleShape)
-            .background(colors.primarySoftBg)
-            .border(1.dp, colors.primarySoftBorder, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(start = 9.dp, end = 6.dp)
+    AppSelectablePill(
+        selected = true,
+        onClick = onClick,
+        height = 28.dp,
+        shape = RoundedCornerShape(9.dp),
+        contentPadding = PaddingValues(start = 10.dp, end = 7.dp),
+        surface = AppSelectSurface.OnChrome,
+        textStyle = AppTnum.micro
     ) {
-        Text(
-            text = text,
-            fontSize = AppText.Micro,
-            lineHeight = AppText.MicroLine,
-            fontWeight = FontWeight.Normal,
-            color = colors.primary,
-            maxLines = 1,
-            softWrap = false
-        )
-        Icon(
-            Icons.Filled.Close,
-            contentDescription = "移除条件",
-            tint = colors.primary.copy(alpha = 0.8f),
-            modifier = Modifier
-                .size(13.dp)
-                .clickable(onClick = onRemove)
-        )
+        val baseColor = androidx.compose.material3.LocalContentColor.current
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = text,
+                fontSize = AppText.Micro,
+                lineHeight = AppText.MicroLine,
+                fontWeight = FontWeight.Normal,
+                color = baseColor,
+                maxLines = 1,
+                softWrap = false
+            )
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = "移除条件",
+                tint = baseColor.copy(alpha = 0.82f),
+                modifier = Modifier
+                    .size(13.dp)
+                    .clickable(onClick = onRemove)
+            )
+        }
     }
 }
 

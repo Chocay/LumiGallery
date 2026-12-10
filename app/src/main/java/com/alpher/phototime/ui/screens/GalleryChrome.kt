@@ -203,6 +203,7 @@ import com.alpher.phototime.ui.components.FastScrollBubbleInfo
 import com.alpher.phototime.ui.components.GalleryFastScroller
 import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.ProgressDialog
+import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
 import com.alpher.phototime.ui.components.RenameDialog
 import com.alpher.phototime.ui.components.RenameSample
 import com.alpher.phototime.ui.components.SectionCard
@@ -885,11 +886,11 @@ internal fun TrailMapOutlineIcon(tint: Color, modifier: Modifier = Modifier.size
     }
 }
 
-/** 浮层底栏的内容高度：容纳 26dp 极简图标 + Micro 文字标签 */
-internal val BAR_HEIGHT = 68.dp
+/** 浮层底栏的内容高度：与照片详情页底部液态玻璃胶囊统一为 64dp */
+internal val BAR_HEIGHT = 64.dp
 
-/** 底栏本体 + 它离手势条那条缝：网格底部要让出的总高度 */
-internal val BAR_SPACE = BAR_HEIGHT + 12.dp
+/** 底栏本体 + 底部边距：网格底部要让出的总高度 */
+internal val BAR_SPACE = BAR_HEIGHT + 14.dp
 
 /** 极简线性删除图标（垃圾桶） */
 @Composable
@@ -1039,19 +1040,22 @@ internal fun GalleryBottomBar(
     onDelete: () -> Unit
 ) {
     val colors = AppColor.colors
+    val barMetrics = rememberFloatingBarMetrics()
     LiquidGlassSurface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = AppSize.pageMargin)
-            .navigationBarsPadding()
-            .padding(bottom = 10.dp),
-        shape = RoundedCornerShape(34.dp),
-        shadowElevation = 14.dp
+            .padding(
+                start = barMetrics.horizontalMargin,
+                end = barMetrics.horizontalMargin,
+                bottom = barMetrics.bottomMargin
+            ),
+        shape = RoundedCornerShape(barMetrics.cornerRadius),
+        shadowElevation = barMetrics.shadowElevation
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(BAR_HEIGHT)
+                .height(barMetrics.barHeight)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

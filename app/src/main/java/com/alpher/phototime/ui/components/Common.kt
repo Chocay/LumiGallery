@@ -1,6 +1,11 @@
 package com.alpher.phototime.ui.components
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
 import android.os.SystemClock
+import android.view.RoundedCorner
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -44,6 +49,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,6 +58,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -167,6 +175,81 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private val EaseSpec = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+
+/**
+ * 全应用统一的底部悬浮液态玻璃栏几何指标：
+ * - 水平留白统一 `14.dp`，栏高统一 `64.dp`，阴影统一 `14.dp`；
+ * - 全面屏手势导航（`navBottom < 36.dp`）时下沉贴近手势条上方（约 `12–16.dp`），
+ *   与左右留白近乎等距，使浮栏底角自然贴合手机物理屏幕 R 角；
+ * - 经典三键导航（`navBottom >= 36.dp`）时保留在导航栏上方 `8.dp`；
+ * - 圆角按设备物理底部 R 角（API 31+ `Display.getRoundedCorner`）减去边距计算同心圆角，
+ *   并钳制在 `[22.dp, 32.dp]`（直屏或低版本兜底 `26.dp`）。
+ */
+data class FloatingBarMetrics(
+    val horizontalMargin: Dp,
+    val bottomMargin: Dp,
+    val cornerRadius: Dp,
+    val barHeight: Dp,
+    val shadowElevation: Dp
+)
+
+private fun Context.findHostActivity(): Activity? {
+    var c: Context? = this
+    while (c is ContextWrapper) {
+        if (c is Activity) return c
+        c = c.baseContext
+    }
+    return c as? Activity
+}
+
+internal fun computeFloatingBarMetrics(
+    navBottomDp: Float,
+    screenBottomCornerDp: Float
+): FloatingBarMetrics {
+    val hMargin = 14f
+    val bMargin = if (navBottomDp >= 36f) {
+        navBottomDp + 8f
+    } else {
+        (navBottomDp - 8f).coerceIn(12f, 16f)
+    }
+    val corner = if (screenBottomCornerDp > 0f) {
+        val refInset = if (navBottomDp >= 36f) hMargin else minOf(hMargin, bMargin)
+        (screenBottomCornerDp - refInset).coerceIn(22f, 32f)
+    } else {
+        26f
+    }
+    return FloatingBarMetrics(
+        horizontalMargin = hMargin.dp,
+        bottomMargin = bMargin.dp,
+        cornerRadius = corner.dp,
+        barHeight = 64.dp,
+        shadowElevation = 14.dp
+    )
+}
+
+@Composable
+fun rememberFloatingBarMetrics(): FloatingBarMetrics {
+    val ctx = LocalContext.current
+    val density = LocalDensity.current
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val screenBottomCornerDp = remember(ctx, density) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            0f
+        } else {
+            runCatching {
+                val d = ctx.findHostActivity()?.display ?: return@runCatching 0f
+                val px = maxOf(
+                    d.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius ?: 0,
+                    d.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius ?: 0
+                )
+                with(density) { px.toDp().value }
+            }.getOrDefault(0f)
+        }
+    }
+    return remember(navBottom, screenBottomCornerDp) {
+        computeFloatingBarMetrics(navBottom.value, screenBottomCornerDp)
+    }
+}
 
 /**
  * 苹果液态玻璃风格悬浮容器（Liquid Glass）：

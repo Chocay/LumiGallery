@@ -172,6 +172,7 @@ import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.MiddleTruncatedFilename
+import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
 import com.alpher.phototime.ui.components.SolidPlayIcon
 import com.alpher.phototime.ui.components.SolidStopIcon
 import com.alpher.phototime.ui.components.TOP_BAR_HEIGHT
@@ -391,14 +392,14 @@ fun PhotoViewer(
         val navBottomPx = with(density) { navBottom.toPx() }
         val topBarPx = with(density) { TOP_BAR_HEIGHT.toPx() } + cachedStatusBarPx
 
-        // 最低档（BOTTOM 悬浮液态玻璃胶囊态）：紧凑 4 参数玻璃胶囊浮于导航条上方；
-        // 按当前字号缩放精确计算高度（不依赖拖拽中会变化的 gaugePx），避免拖拉时 minPx 漂移或首帧跳动。
+        // 最低档（BOTTOM 悬浮液态玻璃胶囊态）：与全应用悬浮底栏共用同心圆角、边距、高度与离底间距
+        val barMetrics = rememberFloatingBarMetrics()
         val initialDrawerTier = remember { ViewerDrawerPrefs.loadInitialTier(ctx) }
-        val pillLiftDp = navBottom + 10.dp
+        val pillLiftDp = barMetrics.bottomMargin
         val pillLiftPx = with(density) { pillLiftDp.toPx() }
         val pillBodyPx = with(density) {
             maxOf(
-                62.dp.toPx(),
+                barMetrics.barHeight.toPx(),
                 (10.dp + 12.dp + 3.dp + 4.dp).toPx() + AppText.SecondaryLine.toPx() + AppText.MicroLine.toPx()
             )
         }
@@ -1065,10 +1066,10 @@ fun PhotoViewer(
 
             // ---- 底部液态玻璃悬浮胶囊 ⇄ 满宽参数抽屉（一镜到底连续形变，单击进纯全屏时下滑淡出）----
             if (fsProgress < 0.999f) {
-                val sideMargin = lerpDp(16.dp, 0.dp, expandT)
+                val sideMargin = lerpDp(barMetrics.horizontalMargin, 0.dp, expandT)
                 val bottomMargin = lerpDp(pillLiftDp, 0.dp, expandT)
-                val topCorner = lerpDp(28.dp, 20.dp, expandT)
-                val bottomCorner = lerpDp(28.dp, 0.dp, expandT)
+                val topCorner = lerpDp(barMetrics.cornerRadius, 20.dp, expandT)
+                val bottomCorner = lerpDp(barMetrics.cornerRadius, 0.dp, expandT)
                 val drawerShape = RoundedCornerShape(
                     topStart = topCorner,
                     topEnd = topCorner,
@@ -1094,7 +1095,7 @@ fun PhotoViewer(
                             alpha = 1f - fsProgress
                         },
                     shape = drawerShape,
-                    shadowElevation = lerpDp(14.dp, 6.dp, expandT),
+                    shadowElevation = lerpDp(barMetrics.shadowElevation, 6.dp, expandT),
                     solidBackground = pageBg,
                     glassFraction = glassFraction
                 ) {

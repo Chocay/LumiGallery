@@ -110,6 +110,7 @@ import com.alpher.phototime.ui.components.AppDropdownMenuItem
 import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.SolidPlayIcon
 import com.alpher.phototime.ui.components.SolidStopIcon
+import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -1235,13 +1236,18 @@ fun TrailMapScreen(
             }
         }
 
-        // 5. 底部悬浮交互区域（概览卡 / 停留点照片预览卡 / 回放控制条）
+        // 5. 底部悬浮交互区域（概览卡 / 停留点照片预览卡 / 回放控制条，统一同心圆角与下沉边距）
+        val barMetrics = rememberFloatingBarMetrics()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(
+                    start = barMetrics.horizontalMargin,
+                    end = barMetrics.horizontalMargin,
+                    top = 8.dp,
+                    bottom = barMetrics.bottomMargin
+                ),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // 导入 GPX 提示条
@@ -1651,9 +1657,10 @@ private fun TrailOverviewCard(
     onOpenStopsList: () -> Unit
 ) {
     val appColors = AppColor.colors
+    val barMetrics = rememberFloatingBarMetrics()
     LiquidGlassSurface(
-        shape = RoundedCornerShape(24.dp),
-        shadowElevation = 12.dp,
+        shape = RoundedCornerShape(barMetrics.cornerRadius),
+        shadowElevation = barMetrics.shadowElevation,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
@@ -1761,9 +1768,10 @@ private fun StopPhotoPreviewCard(
     onOpenPhoto: (index: Int) -> Unit
 ) {
     val appColors = AppColor.colors
+    val barMetrics = rememberFloatingBarMetrics()
     LiquidGlassSurface(
-        shape = RoundedCornerShape(24.dp),
-        shadowElevation = 14.dp,
+        shape = RoundedCornerShape(barMetrics.cornerRadius),
+        shadowElevation = barMetrics.shadowElevation,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(vertical = 12.dp)) {
@@ -1870,9 +1878,10 @@ private fun TrailPlaybackCard(
     onExit: () -> Unit
 ) {
     val appColors = AppColor.colors
+    val barMetrics = rememberFloatingBarMetrics()
     LiquidGlassSurface(
-        shape = RoundedCornerShape(24.dp),
-        shadowElevation = 14.dp,
+        shape = RoundedCornerShape(barMetrics.cornerRadius),
+        shadowElevation = barMetrics.shadowElevation,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {

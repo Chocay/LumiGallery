@@ -262,7 +262,7 @@ fun GpsSheet(
 
         // ---- 底部按钮 ----
         AppButton(
-            text = if (totalMissing > 0) "位置修改（$totalMissing 张）" else "没有缺位置的照片",
+            text = if (totalMissing > 0) "补全位置（$totalMissing 张）" else "没有缺位置的照片",
             onClick = onPreview,
             enabled = totalMissing > 0 && !working,
             style = AppButtonStyle.Primary,

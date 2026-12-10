@@ -115,7 +115,6 @@ import com.alpher.phototime.ui.components.AppTextLink
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.AppTopBarTextAction
-import com.alpher.phototime.ui.components.FloatingGlassBar
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -444,25 +443,29 @@ internal fun BoxScope.MapStageMapOverlays(state: MapStageState) {
 }
 
 @Composable
-internal fun BoxScope.MapStageBottomBar(state: MapStageState) {
+internal fun MapStageState.MapStageBottomBar() {
     val appColors = AppColor.colors
-    with(state) {
-        val pin = this.pin
-        val dots = this.dots
-        val evidence = this.evidence
-        val picking = this.picking
-        val nearbyMaxTotal = this.nearbyMaxTotal
-        val onNearbyMaxChange = this.onNearbyMaxChange
-        val trailDateRangeText = this.trailDateRangeText
-        val onTimeRange = this.onTimeRange
-        val pickPoint = this.picked
-        // 底部悬浮液态玻璃栏：全应用统一复用 FloatingGlassBar（20dp 边距、同心 R 角、高对比度磨砂玻璃）
-        if (!trail.none()) {
-            FloatingGlassBar {
+    val pin = this.pin
+    val dots = this.dots
+    val evidence = this.evidence
+    val picking = this.picking
+    val nearbyMaxTotal = this.nearbyMaxTotal
+    val onNearbyMaxChange = this.onNearbyMaxChange
+    val trailDateRangeText = this.trailDateRangeText
+    val onTimeRange = this.onTimeRange
+    val pickPoint = this.picked
+    // 贴底通栏：地图下方独立控制面板（#F4F5F7 / #0F1115 + 0.5dp 顶部分割线），不遮挡地图视野
+    if (!trail.none()) {
+        Surface(
+            color = appColors.surfaceChrome,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                AppDivider()
                 Column(
                     Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .navigationBarsPadding()
+                        .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -478,7 +481,7 @@ internal fun BoxScope.MapStageBottomBar(state: MapStageState) {
                             Text(
                                 trailDateRangeText ?: trail?.dateRangeText ?: "",
                                 style = AppTnum.secondary,
-                                color = appColors.text2,
+                                color = appColors.text3,
                                 maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
@@ -487,8 +490,9 @@ internal fun BoxScope.MapStageBottomBar(state: MapStageState) {
                             Spacer(Modifier.width(10.dp))
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(appColors.primary.copy(alpha = if (appColors.isDark) 0.18f else 0.11f))
+                                    .clip(RoundedCornerShape(AppRadius.icon))
+                                    .background(appColors.surfaceCard)
+                                    .border(0.5.dp, appColors.line, RoundedCornerShape(AppRadius.icon))
                                     .clickable(onClick = onTimeRange)
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                                 contentAlignment = Alignment.Center
@@ -505,12 +509,18 @@ internal fun BoxScope.MapStageBottomBar(state: MapStageState) {
                     }
                 }
             }
-        } else if (pickingMode) {
-            FloatingGlassBar {
+        }
+    } else if (pickingMode) {
+        Surface(
+            color = appColors.surfaceChrome,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                AppDivider()
                 Column(
                     Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .navigationBarsPadding()
+                        .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
                 ) {
                     Text(
                         if (pickPoint == null) "点击地图选择此照片的拍摄位置"
@@ -527,12 +537,18 @@ internal fun BoxScope.MapStageBottomBar(state: MapStageState) {
                     )
                 }
             }
-        } else if (!dots.isNullOrEmpty()) {
-            FloatingGlassBar {
+        }
+    } else if (!dots.isNullOrEmpty()) {
+        Surface(
+            color = appColors.surfaceChrome,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                AppDivider()
                 Column(
                     Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .navigationBarsPadding()
+                        .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
                 ) {
                     Text(
                         "${dots.size} 处落点 · 覆盖 ${dots.sumOf { it.count }} 张",
@@ -545,18 +561,24 @@ internal fun BoxScope.MapStageBottomBar(state: MapStageState) {
                         "仅展示推算出的落点，点击标记可查看对应时段。",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
-                        color = appColors.text2
+                        color = appColors.text3
                     )
                 }
             }
-        } else if (picking != null || (evidence != null && !evidence.isEmpty)) {
-            val ev = evidence ?: emptyEvidence(picking?.name)
-            val modifyMode = picking?.isModify == true
-            FloatingGlassBar {
+        }
+    } else if (picking != null || (evidence != null && !evidence.isEmpty)) {
+        val ev = evidence ?: emptyEvidence(picking?.name)
+        val modifyMode = picking?.isModify == true
+        Surface(
+            color = appColors.surfaceChrome,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                AppDivider()
                 Column(
                     Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .navigationBarsPadding()
+                        .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
                 ) {
                     val thumbKey = picking?.photoPath ?: ev.targetKey
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -634,7 +656,7 @@ internal fun BoxScope.MapStageBottomBar(state: MapStageState) {
                                     else -> "拍摄时间前后邻近 ${pinNearbyClusters.size} 个位置"
                                 },
                                 style = AppTnum.secondary,
-                                color = appColors.text2,
+                                color = appColors.text3,
                                 maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -652,14 +674,14 @@ internal fun BoxScope.MapStageBottomBar(state: MapStageState) {
                         Text(
                             ev.reason,
                             style = AppTnum.secondary,
-                            color = appColors.text2
+                            color = appColors.text3
                         )
                         if (ev.refTruncated) {
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 "只显示前 ${ev.refs.size} 张",
                                 style = AppTnum.secondary,
-                                color = appColors.text2
+                                color = appColors.text3
                             )
                         }
                     }
@@ -682,14 +704,20 @@ internal fun BoxScope.MapStageBottomBar(state: MapStageState) {
                     }
                 }
             }
-        } else {
-            pin?.let { p ->
-                // 拍摄位置底栏：地图上已直接展示目标照片缩略图，底栏不再重复放缩略图，改为精简两段信息卡（时间与坐标 + 外部地图胶囊按钮 / 周边照片步进控制）
-                FloatingGlassBar {
+        }
+    } else {
+        pin?.let { p ->
+            // 拍摄位置贴底栏：地图上已直接展示目标照片缩略图，底栏不再重复放缩略图，保持两段精简布局
+            Surface(
+                color = appColors.surfaceChrome,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    AppDivider()
                     Column(
                         Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .navigationBarsPadding()
+                            .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -739,7 +767,7 @@ internal fun BoxScope.MapStageBottomBar(state: MapStageState) {
                             }
                         }
                         if (nearbyMaxTotal != null && onNearbyMaxChange != null) {
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(8.dp))
                             AppDivider(color = appColors.line.copy(alpha = 0.6f))
                             Spacer(Modifier.height(8.dp))
                             Row(
@@ -753,7 +781,7 @@ internal fun BoxScope.MapStageBottomBar(state: MapStageState) {
                                         else -> "拍摄时间前后邻近 ${pinNearbyClusters.size} 处位置"
                                     },
                                     style = AppTnum.secondary,
-                                    color = appColors.text2,
+                                    color = appColors.text3,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)

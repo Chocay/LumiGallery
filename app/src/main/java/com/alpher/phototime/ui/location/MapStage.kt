@@ -844,10 +844,8 @@ fun MapStage(
                     MapStageMapOverlays(state)
                 }
             }
-            if (MapConfig.keyReady && consented && !(crashedBefore && !forceRetry) && failure == null) {
-                MapStageBottomBar(state)
-            }
         }
+        MapStageBottomBar()
     }
     }
 }

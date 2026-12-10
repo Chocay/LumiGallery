@@ -91,7 +91,7 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 /**
- * 位置修改筛选条件（组内互斥三选一，可再次点击取消；组间可自由组合）：
+ * 补全位置筛选条件（组内互斥三选一，可再次点击取消；组间可自由组合）：
  * - [PreviewStatusFilter]：自动推算 / 低置信推算 / 无法推算
  * - [PreviewMethodFilter]：停留簇共享 / 移动段插值 / 单侧外推
  */
@@ -482,7 +482,7 @@ fun GpsPreviewScreen(
             },
             title = {
                 Text(
-                    if (selecting) "已选 ${selected.size} 项" else "位置修改",
+                    if (selecting) "已选 ${selected.size} 项" else "补全位置",
                     fontSize = AppText.Title,
                     lineHeight = AppText.TitleLine,
                     fontWeight = FontWeight.Medium,

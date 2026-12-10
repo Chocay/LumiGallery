@@ -141,8 +141,7 @@ internal fun DedupScreen(
                         )
                         Text(
                             text = "$albumName · ${result.groups.size} 组相似",
-                            fontSize = AppText.Micro,
-                            lineHeight = AppText.MicroLine,
+                            style = AppTnum.secondary,
                             color = colors.text3
                         )
                     }

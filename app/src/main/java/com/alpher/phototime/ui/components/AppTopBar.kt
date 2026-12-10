@@ -177,7 +177,7 @@ fun AppTopBarTextAction(
 }
 
 /**
- * 详情页中段截断文件名（与全局顶栏标题统一为 Title 19sp Medium，tnum）：
+ * 详情页中段截断文件名（15sp Medium，tnum）：
  * 保留尾段字符与扩展名，扩展名降级为 42% 透明度。
  */
 @Composable
@@ -202,8 +202,8 @@ fun MiddleTruncatedFilename(
     ) {
         Text(
             text = head,
-            fontSize = AppText.Title,
-            lineHeight = AppText.TitleLine,
+            fontSize = AppText.Primary,
+            lineHeight = AppText.PrimaryLine,
             fontWeight = FontWeight.Medium,
             style = AppTnum.style,
             color = color,
@@ -214,8 +214,8 @@ fun MiddleTruncatedFilename(
         if (tail.isNotEmpty()) {
             Text(
                 text = tail,
-                fontSize = AppText.Title,
-                lineHeight = AppText.TitleLine,
+                fontSize = AppText.Primary,
+                lineHeight = AppText.PrimaryLine,
                 fontWeight = FontWeight.Medium,
                 style = AppTnum.style,
                 color = color,
@@ -226,8 +226,8 @@ fun MiddleTruncatedFilename(
         if (ext.isNotEmpty()) {
             Text(
                 text = ext,
-                fontSize = AppText.Title,
-                lineHeight = AppText.TitleLine,
+                fontSize = AppText.Primary,
+                lineHeight = AppText.PrimaryLine,
                 fontWeight = FontWeight.Medium,
                 style = AppTnum.style,
                 color = color.copy(alpha = 0.42f),

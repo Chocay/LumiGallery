@@ -299,8 +299,8 @@ internal fun GaugeCard(params: ShootingParams, modifier: Modifier = Modifier) {
                     }
                     Text(
                         cell.value,
-                        fontSize = AppText.Primary,
-                        lineHeight = AppText.PrimaryLine,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
                         fontWeight = FontWeight.Bold,
                         style = AppTnum.style,
                         color = colors.text1,
@@ -408,8 +408,8 @@ internal fun TimeTile(
         if (old == null) {
             Text(
                 "-",
-                fontSize = AppText.Primary,
-                lineHeight = AppText.PrimaryLine,
+                fontSize = AppText.Secondary,
+                lineHeight = AppText.SecondaryLine,
                 style = AppTnum.style,
                 color = colors.text4
             )
@@ -417,8 +417,8 @@ internal fun TimeTile(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     old.format(DATE_FMT),
-                    fontSize = AppText.Primary,
-                    lineHeight = AppText.PrimaryLine,
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.2).sp,
                     style = AppTnum.style,
@@ -430,7 +430,7 @@ internal fun TimeTile(
                     text = buildAnnotatedString {
                         withStyle(
                             SpanStyle(
-                                fontSize = AppText.Primary,
+                                fontSize = AppText.Secondary,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = (-0.2).sp,
                                 color = colors.text3
@@ -440,7 +440,7 @@ internal fun TimeTile(
                         }
                         withStyle(
                             SpanStyle(
-                                fontSize = AppText.Secondary,
+                                fontSize = AppText.Micro,
                                 fontWeight = FontWeight.Normal,
                                 letterSpacing = (-0.2).sp,
                                 color = colors.text3
@@ -449,7 +449,7 @@ internal fun TimeTile(
                             append(old.format(CLOCK_SEC_FMT))
                         }
                     },
-                    lineHeight = AppText.PrimaryLine,
+                    lineHeight = AppText.SecondaryLine,
                     style = AppTnum.style,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

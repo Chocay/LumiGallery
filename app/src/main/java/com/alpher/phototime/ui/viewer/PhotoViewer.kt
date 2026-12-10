@@ -8,7 +8,9 @@ import android.media.MediaPlayer
 import android.os.ParcelFileDescriptor
 import android.view.Surface
 import android.view.TextureView
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -188,6 +190,9 @@ import kotlinx.coroutines.withContext
 
 /** 抽屉里卡片的圆角 */
 internal val SHEET_CARD_CORNER = AppRadius.card
+
+private val VIEWER_HEADER_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日")
+private val VIEWER_HEADER_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 /** tooltip 与参数格上缘的间距：贴近格子上方又刚好让开按压指尖 */
 internal val TIP_GAP = 10.dp
@@ -763,10 +768,79 @@ fun PhotoViewer(
                         }
                     },
                     title = {
-                        MiddleTruncatedFilename(
-                            filename = current.name,
-                            modifier = Modifier.padding(end = 4.dp)
-                        )
+                        val dt = current.displayTime
+                        val showDateHeader = atPeek && dt != null
+                        AnimatedContent(
+                            targetState = showDateHeader,
+                            transitionSpec = {
+                                fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+                            },
+                            label = "viewer_top_bar_title"
+                        ) { dateMode ->
+                            if (dateMode && dt != null) {
+                                val dateText = remember(dt) { dt.format(VIEWER_HEADER_DATE_FMT) }
+                                val timeText = remember(dt) { dt.format(VIEWER_HEADER_TIME_FMT) }
+                                val locText = place.second?.takeIf { it.isNotBlank() }
+                                val hasGps = current.params.gpsLabel != null
+                                val subText = if (locText != null) "$timeText | $locText" else timeText
+                                Column(
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .then(
+                                            if (hasGps && !fullscreen) {
+                                                Modifier.clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                    onClick = { onShowMap(current) }
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                ) {
+                                    Text(
+                                        text = dateText,
+                                        fontSize = AppText.Title,
+                                        lineHeight = AppText.TitleLine,
+                                        fontWeight = FontWeight.Medium,
+                                        style = AppTnum.style,
+                                        color = appColors.text1,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = subText,
+                                            style = AppTnum.secondary,
+                                            color = appColors.text3,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (hasGps && locText != null) {
+                                            Spacer(Modifier.width(4.dp))
+                                            Canvas(Modifier.size(11.dp)) {
+                                                val w = size.width
+                                                val h = size.height
+                                                val arrow = androidx.compose.ui.graphics.Path().apply {
+                                                    moveTo(w * 0.92f, h * 0.08f)
+                                                    lineTo(w * 0.56f, h * 0.92f)
+                                                    lineTo(w * 0.44f, h * 0.56f)
+                                                    lineTo(w * 0.08f, h * 0.44f)
+                                                    close()
+                                                }
+                                                drawPath(arrow, color = appColors.primary)
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                MiddleTruncatedFilename(
+                                    filename = current.name,
+                                    modifier = Modifier.padding(end = 4.dp)
+                                )
+                            }
+                        }
                     },
                     actions = {
                         if (applying) {

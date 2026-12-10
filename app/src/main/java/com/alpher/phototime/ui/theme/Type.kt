@@ -16,19 +16,19 @@ import androidx.compose.ui.unit.sp
  * | [Micro] | `12.sp` Medium/Regular (LH `16.sp`) | 紧凑状态徽章（「移动段插值」等）、键值对字段名（「设备」「分辨率」等） |
  */
 object AppText {
-    val Title = 19.sp
-    val TitleLine = 26.sp
+    val Title = 18.sp
+    val TitleLine = 24.sp
 
-    val Primary = 16.sp
-    val PrimaryLine = 23.sp
+    val Primary = 15.sp
+    val PrimaryLine = 22.sp
 
-    val Secondary = 14.sp
-    val SecondaryLine = 20.sp
+    val Secondary = 13.sp
+    val SecondaryLine = 19.sp
 
     val Micro = 12.sp
-    val MicroLine = 17.sp
+    val MicroLine = 16.sp
 
-    // 语义别名，全部严格收敛到 4 档（19 / 16 / 14 / 12sp）
+    // 语义别名，全部严格收敛到 4 档（18 / 15 / 13 / 12sp）
     val Filename = Primary
     val Emphasis = Primary
     val Body = Primary
@@ -68,16 +68,16 @@ object AppTnum {
     )
 }
 
-/** Material 组件默认排版，严格对齐 4 档字号（19 / 16 / 14 / 12sp） */
+/** Material 组件默认排版，严格对齐 4 档字号（18 / 15 / 13 / 12sp） */
 val AppTypography = Typography(
-    headlineSmall = TextStyle(fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium),
-    titleLarge = TextStyle(fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium),
-    titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium),
-    titleSmall = TextStyle(fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium),
-    bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 23.sp),
-    bodyMedium = TextStyle(fontSize = 16.sp, lineHeight = 23.sp),
-    bodySmall = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
-    labelLarge = TextStyle(fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium),
-    labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium),
-    labelSmall = TextStyle(fontSize = 12.sp, lineHeight = 17.sp)
+    headlineSmall = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium),
+    titleLarge = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium),
+    titleMedium = TextStyle(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
+    titleSmall = TextStyle(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
+    bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 22.sp),
+    bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 22.sp),
+    bodySmall = TextStyle(fontSize = 13.sp, lineHeight = 19.sp),
+    labelLarge = TextStyle(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
+    labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+    labelSmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp)
 )

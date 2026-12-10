@@ -285,7 +285,7 @@ internal fun PanelScaffold(
                     subtitle?.let {
                         Text(
                             it,
-                            style = AppTnum.micro,
+                            style = AppTnum.secondary,
                             color = colors.text3
                         )
                     }

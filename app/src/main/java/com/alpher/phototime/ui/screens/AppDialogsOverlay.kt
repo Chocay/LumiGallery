@@ -975,11 +975,12 @@ internal fun AppScreenState.AppDialogsOverlay() {
         val count = scope.size
         // 「跟随拍摄时间」时，一张照片得有可跟随的拍摄时间（EXIF 优先，其次推断值）
         val anchors = scope.count { it.exifTime != null || it.guessTime != null }
+        val minGuess = scope.mapNotNull { it.guessTime }.minOrNull()
         TimeEditorDialog(
             title = "批量设置时间",
             isBatch = true,
             subject = if (selectionMode) "将应用到已选的 $count 项" else "将应用到当前相册的 $count 项",
-            guessFill = scope.firstOrNull()?.guessTime?.format(FMT_FULL),
+            guessFill = minGuess?.format(FMT_FULL),
             hint = buildString {
                 if (anchors < count) {
                     append("其中 ${count - anchors} 项没有任何拍摄时间可用，使用推算或跟随时将被跳过。")
@@ -996,8 +997,8 @@ internal fun AppScreenState.AppDialogsOverlay() {
                     val scopeNow = scopeItems()
                     if (scopeNow.isEmpty()) {
                         toast("没有可应用的目标照片")
-                    } else if (stepOneSecond && useGuess && scopeNow.first().guessTime == null) {
-                        toast("第 1 张照片没有可用的推算时间")
+                    } else if (stepOneSecond && useGuess && scopeNow.none { it.guessTime != null }) {
+                        toast("所选照片没有可用的推算时间")
                     } else {
                         val plans = TimeResolver.buildBatchPlans(
                             orderedItems = scopeNow,

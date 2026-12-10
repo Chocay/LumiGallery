@@ -83,7 +83,7 @@ object TimeResolver {
      * - 开启 [stepOneSecond] 时，按列表顺序偏移 1 秒：
      *   - [descendingOrder] = false（升序）：第 1 项取基准时间，后续依次 +1 秒（第 1 项最小）；
      *   - [descendingOrder] = true（降序）：第 1 项取最大时间 `base + (N - 1) 秒`，依次递减至第 N 项为基准时间（保证在降序列表里仍按勾选序从左到右排列）；
-     *   - 若勾选 [useGuess]（「使用推算时间」），严格以第 1 项的 `guessTime` 为基准；
+     *   - 若勾选 [useGuess]（「使用推算时间」），以所选照片中最早（最小）的 `guessTime` 为基准；
      *   - 若手动输入 [shot]，以该时间为基准；
      *   - 若勾选 [followShot] 且设置了递进后的拍摄时间，每项修改时间自动跟随各自递进后的拍摄时间；
      *   - 若仅指定 [modify]（或仅勾选 [followShot] 但未改拍摄时间），对应修改时间同样按上述规则偏移。
@@ -102,7 +102,7 @@ object TimeResolver {
             val shared = planOf(shot, modify, followShot, useGuess)
             return orderedItems.map { it.path to shared }
         }
-        val anchorGuess = if (useGuess) orderedItems.first().guessTime else null
+        val anchorGuess = if (useGuess) orderedItems.mapNotNull { it.guessTime }.minOrNull() else null
         val total = orderedItems.size
         return orderedItems.mapIndexed { index, item ->
             val offsetSec = if (descendingOrder) (total - 1 - index).toLong() else index.toLong()

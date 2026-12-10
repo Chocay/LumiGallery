@@ -342,7 +342,7 @@ class TimeResolverTest {
         val ordered = listOf(p2, p1, p3)
 
         // 1) 勾选「使用推算时间」+「按序递进1秒」+「跟随拍摄时间」：
-        // 严格以第 1 张勾选照片（p2）的推算时间 g2 为基准，依次 +0s / +1s / +2s
+        // 以所选照片中最早（最小）的推算时间 g1 为基准，按勾选顺序依次 +0s / +1s / +2s
         val guessPlans = TimeResolver.buildBatchPlans(
             orderedItems = ordered,
             shot = null,
@@ -355,8 +355,46 @@ class TimeResolverTest {
         val resolvedGuess = ordered.zip(guessPlans).map { (p, pair) ->
             TimeResolver.resolve(p.copy(plan = pair.second), shiftSeconds = 0L, followShot = false)
         }
-        assertEquals(listOf(g2, g2.plusSeconds(1), g2.plusSeconds(2)), resolvedGuess.map { it.shot })
-        assertEquals(listOf(g2, g2.plusSeconds(1), g2.plusSeconds(2)), resolvedGuess.map { it.modify })
+        assertEquals(listOf(g1, g1.plusSeconds(1), g1.plusSeconds(2)), resolvedGuess.map { it.shot })
+        assertEquals(listOf(g1, g1.plusSeconds(1), g1.plusSeconds(2)), resolvedGuess.map { it.modify })
+
+        // 1b) 降序列表下勾选「使用推算时间」+「按序递进1秒」：仍以最小推算时间 g1 为基准，首项最大 (+2s) 尾项最小 (+0s)
+        val descGuessPlans = TimeResolver.buildBatchPlans(
+            orderedItems = ordered,
+            shot = null,
+            modify = null,
+            followShot = true,
+            useGuess = true,
+            stepOneSecond = true,
+            descendingOrder = true
+        )
+        val resolvedDescGuess = ordered.zip(descGuessPlans).map { (p, pair) ->
+            TimeResolver.resolve(p.copy(plan = pair.second), shiftSeconds = 0L, followShot = false)
+        }
+        assertEquals(
+            listOf(g1.plusSeconds(2), g1.plusSeconds(1), g1),
+            resolvedDescGuess.map { it.shot }
+        )
+        assertEquals(
+            listOf(g1.plusSeconds(2), g1.plusSeconds(1), g1),
+            resolvedDescGuess.map { it.modify }
+        )
+
+        // 1c) 首张勾选照片缺少推算时间时，只要其余勾选项有推算时间，依然取其中的最小推算时间作为基准
+        val pNoGuess = item(guess = null, exif = null).copy(file = File("p0.jpg"))
+        val mixedOrdered = listOf(pNoGuess, p3, p1)
+        val mixedPlans = TimeResolver.buildBatchPlans(
+            orderedItems = mixedOrdered,
+            shot = null,
+            modify = null,
+            followShot = true,
+            useGuess = true,
+            stepOneSecond = true
+        )
+        val resolvedMixed = mixedOrdered.zip(mixedPlans).map { (p, pair) ->
+            TimeResolver.resolve(p.copy(plan = pair.second), shiftSeconds = 0L, followShot = false)
+        }
+        assertEquals(listOf(g1, g1.plusSeconds(1), g1.plusSeconds(2)), resolvedMixed.map { it.shot })
 
         // 2) 手动输入固定拍摄时间 +「按序递进1秒」，不改修改时间：依次 +0s / +1s / +2s，modify 保留 null
         val manualBase = LocalDateTime.of(2025, 1, 1, 9, 0, 0)

@@ -588,7 +588,7 @@ fun TimeEditorDialog(
                 label = "使用推算时间",
                 targetDateTime = shotFallback,
                 explanation = if (stepByOneSecond) {
-                    "以首张勾选照片的推算时间为基准依次 +1 秒"
+                    "以所选照片中最早的推算时间为基准按序递进 1 秒"
                 } else {
                     "每张照片将使用各自对应的推算时间"
                 }
@@ -674,7 +674,7 @@ fun TimeEditorDialog(
                         label = if (field == TimePart.BOTH) "拍摄时间" else null,
                         text = if (shotModeDynamic) {
                             if (stepByOneSecond) {
-                                guessFill?.let { "首张 $it" } ?: "以首张时间起依次 +1 秒"
+                                guessFill?.let { "最小 $it 起" } ?: "以最早推算时间起按序递进 1 秒"
                             } else {
                                 "使用各自对应的推算时间"
                             }
@@ -690,7 +690,8 @@ fun TimeEditorDialog(
                         softWarningText = if (!shotInvalid && !warning.isNullOrBlank()) warning else null,
                         infoNoticeText = when {
                             !isBatch -> "部分相册以拍摄时间作为照片排序的时间线"
-                            stepByOneSecond -> "为首张勾选照片设置时间并以此基准依次 +1 秒"
+                            stepByOneSecond && useGuess -> "以所选照片中最早的推算时间为基准按序递进 1 秒"
+                            stepByOneSecond -> "以填写时间为基准按序递进 1 秒"
                             else -> null
                         },
                         highlightInfoNotice = isBatch && stepByOneSecond,

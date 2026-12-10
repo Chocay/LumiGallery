@@ -1628,11 +1628,15 @@ private fun DayPill(
     onClick: () -> Unit
 ) {
     val appColors = AppColor.colors
+    val selectedBg = if (appColors.isDark) Color(0xFF1E2C4A) else Color(0xFFEAF2FF)
     Surface(
         shape = RoundedCornerShape(AppRadius.sheet),
-        color = if (selected) appColors.primary else appColors.surfaceCard.copy(alpha = 0.94f),
+        color = if (selected) selectedBg else appColors.surfaceCard.copy(alpha = 0.94f),
         shadowElevation = 2.dp,
-        border = if (selected) null else BorderStroke(0.5.dp, appColors.line),
+        border = BorderStroke(
+            width = if (selected) 1.dp else 0.5.dp,
+            color = if (selected) appColors.primarySoftBorder else appColors.line
+        ),
         modifier = Modifier.clickable(onClick = onClick)
     ) {
         Text(
@@ -1640,7 +1644,7 @@ private fun DayPill(
             fontSize = AppText.Micro,
             lineHeight = AppText.MicroLine,
             fontWeight = FontWeight.Normal,
-            color = if (selected) Color.White else appColors.text2,
+            color = if (selected) appColors.primary else appColors.text2,
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
         )
     }

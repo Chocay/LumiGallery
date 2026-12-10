@@ -697,9 +697,10 @@ private fun CompactFilterPill(
             .height(28.dp)
             .clip(CircleShape)
             .background(if (selected) colors.primarySoftBg else colors.surfaceChrome)
-            .then(
-                if (selected) Modifier.border(0.8.dp, colors.primarySoftBorder, CircleShape)
-                else Modifier
+            .border(
+                width = if (selected) 1.dp else 0.5.dp,
+                color = if (selected) colors.primarySoftBorder else colors.line,
+                shape = CircleShape
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp)
@@ -737,7 +738,7 @@ private fun ActiveFilterTag(
             .height(26.dp)
             .clip(CircleShape)
             .background(colors.primarySoftBg)
-            .border(0.8.dp, colors.primarySoftBorder, CircleShape)
+            .border(1.dp, colors.primarySoftBorder, CircleShape)
             .clickable(onClick = onClick)
             .padding(start = 9.dp, end = 6.dp)
     ) {

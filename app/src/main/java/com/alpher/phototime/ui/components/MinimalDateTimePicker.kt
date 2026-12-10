@@ -1,6 +1,7 @@
 package com.alpher.phototime.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -746,37 +747,49 @@ private fun QuickActionButton(
     val pressed by interaction.collectIsPressedAsState()
     val shape = RoundedCornerShape(AppRadius.ctrl)
 
-    val bg = when {
-        !enabled -> colors.surfacePressed
-        selected && pressed -> colors.primary.copy(alpha = 0.88f)
-        selected -> colors.primary
-        pressed -> colors.surfacePressed
-        else -> colors.surfaceCard
-    }
-    val border = when {
-        !enabled -> colors.line
-        selected -> colors.primary
-        else -> colors.primarySoftBorder
-    }
-    val fg = when {
-        !enabled -> colors.text4
-        selected -> Color.White
-        else -> colors.primary
-    }
+    val bg by animateColorAsState(
+        targetValue = when {
+            !enabled -> colors.surfacePressed
+            selected -> colors.primarySoftBg
+            pressed -> colors.surfacePressed
+            else -> colors.surfaceCard
+        },
+        animationSpec = tween(durationMillis = 150),
+        label = "quickActionBg"
+    )
+    val borderWidth = if (enabled && selected) 1.dp else 0.5.dp
+    val border by animateColorAsState(
+        targetValue = when {
+            !enabled -> colors.line
+            selected -> colors.primarySoftBorder
+            else -> colors.line
+        },
+        animationSpec = tween(durationMillis = 150),
+        label = "quickActionBorder"
+    )
+    val fg by animateColorAsState(
+        targetValue = when {
+            !enabled -> colors.text4
+            selected -> colors.primary
+            else -> colors.text2
+        },
+        animationSpec = tween(durationMillis = 150),
+        label = "quickActionFg"
+    )
 
     Box(
         modifier = Modifier
             .height(AppSize.field)
             .clip(shape)
             .background(bg)
-            .border(1.dp, border, shape)
+            .border(borderWidth, border, shape)
             .clickable(
                 enabled = enabled,
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 11.dp),
+            .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(

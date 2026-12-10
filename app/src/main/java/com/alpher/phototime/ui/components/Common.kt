@@ -752,14 +752,26 @@ fun AppChip(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val shape = RoundedCornerShape(AppRadius.icon)
-    val bg = when {
-        selected -> colors.primarySoftBg
-        pressed -> colors.surfacePressed
-        else -> colors.surfaceCard
-    }
+    val bg by animateColorAsState(
+        targetValue = when {
+            selected -> colors.primarySoftBg
+            pressed -> colors.surfacePressed
+            else -> colors.surfaceCard
+        },
+        animationSpec = tween(durationMillis = 150),
+        label = "chipBg"
+    )
     val borderWidth = if (selected) 1.dp else 0.5.dp
-    val borderColor = if (selected) colors.primarySoftBorder else colors.line
-    val fg = if (selected) colors.primary else colors.text2
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) colors.primarySoftBorder else colors.line,
+        animationSpec = tween(durationMillis = 150),
+        label = "chipBorder"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) colors.primary else colors.text2,
+        animationSpec = tween(durationMillis = 150),
+        label = "chipFg"
+    )
 
     Box(
         modifier = modifier

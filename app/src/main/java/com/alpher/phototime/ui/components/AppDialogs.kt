@@ -904,7 +904,7 @@ fun TimeEditorDialog(
                 label = "使用推算时间",
                 targetDateTime = shotFallback,
                 explanation = if (stepByOneSecond) {
-                    "以所选照片中最早的推算时间为基准按序递进 1 秒"
+                    "以所选照片中最早的推算时间开始递进"
                 } else {
                     "每张照片将使用各自对应的推算时间"
                 }
@@ -1007,7 +1007,7 @@ fun TimeEditorDialog(
                         infoNoticeText = when {
                             !isBatch -> "部分相册以拍摄时间作为照片排序的时间线"
                             stepByOneSecond && useGuess -> "以照片中推算时间最小的为基准按序递进"
-                            stepByOneSecond -> "以填写时间为基准按序递进"
+                            stepByOneSecond -> "以填写时间为基准开始按序递进"
                             else -> null
                         },
                         highlightInfoNotice = isBatch && stepByOneSecond,

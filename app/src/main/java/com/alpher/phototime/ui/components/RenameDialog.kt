@@ -196,41 +196,17 @@ internal sealed interface RenameDisplayBlock {
         override val items: List<RenameSample>,
         override val startIndex: Int
     ) : RenameDisplayBlock
-
-    data class FixedBlock(
-        val timeRangeLabel: String,
-        override val items: List<RenameSample>,
-        override val startIndex: Int
-    ) : RenameDisplayBlock
 }
 
 private val RENAME_GROUP_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
-private val RENAME_GROUP_HMS_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
-
-internal fun formatFixedBlockTimeRange(items: List<RenameSample>): String {
-    val first = items.firstOrNull()?.shotTime?.withNano(0)
-    val last = items.lastOrNull()?.shotTime?.withNano(0)
-    return when {
-        first != null && last != null -> when {
-            first == last -> first.format(RENAME_GROUP_TIME_FMT)
-            first.toLocalDate() == last.toLocalDate() ->
-                "${first.format(RENAME_GROUP_TIME_FMT)} ~ ${last.format(RENAME_GROUP_HMS_FMT)}"
-            else ->
-                "${first.format(RENAME_GROUP_TIME_FMT)} ~ ${last.format(RENAME_GROUP_TIME_FMT)}"
-        }
-        first != null -> first.format(RENAME_GROUP_TIME_FMT)
-        last != null -> last.format(RENAME_GROUP_TIME_FMT)
-        else -> "未知时间"
-    }
-}
 
 internal const val RENAME_PREVIEW_AUTO_EXPAND_LIMIT = 30
 
 internal fun defaultRenameOrderExpanded(
     allowReorder: Boolean,
-    totalCount: Int,
+    draggablePhotoCount: Int,
     hasDraggableGroup: Boolean
-): Boolean = allowReorder && totalCount in 2..RENAME_PREVIEW_AUTO_EXPAND_LIMIT && hasDraggableGroup
+): Boolean = allowReorder && draggablePhotoCount in 2..RENAME_PREVIEW_AUTO_EXPAND_LIMIT && hasDraggableGroup
 
 /**
  * 把待重命名项目整理成「与当前缩略图列表一致的最终实际顺序」分组：
@@ -272,30 +248,12 @@ internal fun buildRenameOrderGroups(
     }
 }
 
-/** 合并相邻的「单张不同时间」分组为同一只读虚拟化网格块，不展示单张时间与文件名 */
+/** 仅保留需要调序的「同时间多张（≥2 张）」分组，单张不同时间不再预览以节省缩略图解码与滚动空间 */
 internal fun buildRenameDisplayBlocks(groups: List<RenameOrderGroup>): List<RenameDisplayBlock> {
     if (groups.isEmpty()) return emptyList()
-    val out = ArrayList<RenameDisplayBlock>(groups.size)
-    val fixedRun = ArrayList<RenameSample>()
-    var fixedStart = 0
-
-    fun flushFixed() {
-        if (fixedRun.isNotEmpty()) {
-            val snapshot = fixedRun.toList()
-            out.add(
-                RenameDisplayBlock.FixedBlock(
-                    timeRangeLabel = formatFixedBlockTimeRange(snapshot),
-                    items = snapshot,
-                    startIndex = fixedStart
-                )
-            )
-            fixedRun.clear()
-        }
-    }
-
+    val out = ArrayList<RenameDisplayBlock>()
     groups.forEachIndexed { idx, group ->
         if (group.draggable) {
-            flushFixed()
             out.add(
                 RenameDisplayBlock.DraggableGroup(
                     groupIndex = idx,
@@ -304,12 +262,8 @@ internal fun buildRenameDisplayBlocks(groups: List<RenameOrderGroup>): List<Rena
                     startIndex = group.startIndex
                 )
             )
-        } else {
-            if (fixedRun.isEmpty()) fixedStart = group.startIndex
-            fixedRun.addAll(group.items)
         }
     }
-    flushFixed()
     return out
 }
 
@@ -336,9 +290,10 @@ fun RenameDialog(
     }
     val orderedItems = remember(groups) { groups.flatMap { it.items } }
     val displayBlocks = remember(groups) { buildRenameDisplayBlocks(groups) }
-    val hasDraggableGroup = remember(groups) { groups.any { it.draggable } }
-    var orderEditorExpanded by remember(allowReorder, items.size, hasDraggableGroup) {
-        mutableStateOf(defaultRenameOrderExpanded(allowReorder, items.size, hasDraggableGroup))
+    val draggablePhotoCount = remember(displayBlocks) { displayBlocks.sumOf { it.items.size } }
+    val hasDraggableGroup = displayBlocks.isNotEmpty()
+    var orderEditorExpanded by remember(allowReorder, draggablePhotoCount, hasDraggableGroup) {
+        mutableStateOf(defaultRenameOrderExpanded(allowReorder, draggablePhotoCount, hasDraggableGroup))
     }
 
     val parsed = remember(text) { RenameTemplate.parse(text) }
@@ -413,19 +368,16 @@ fun RenameDialog(
                     }
                 }
 
-                if (allowReorder && orderedItems.size > 1) {
+                if (allowReorder && hasDraggableGroup) {
                     Spacer(Modifier.height(12.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        val headerTitle = when {
-                            groups.size == 1 && hasDraggableGroup ->
-                                "长按拖动排序"
-                            hasDraggableGroup ->
-                                "相同时间组内可拖动排序"
-                            else ->
-                                "顺序预览"
+                        val headerTitle = if (displayBlocks.size == 1) {
+                            "同时间照片排序（长按拖动）"
+                        } else {
+                            "同时间组内排序（${displayBlocks.size} 组，长按拖动）"
                         }
                         Text(
                             headerTitle,
@@ -460,47 +412,25 @@ fun RenameDialog(
                             modifier = Modifier.padding(top = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            displayBlocks.forEachIndexed { blockIdx, block ->
-                                val blockKey = when (block) {
-                                    is RenameDisplayBlock.DraggableGroup -> "d_${block.groupIndex}_${block.timeLabel}"
-                                    is RenameDisplayBlock.FixedBlock -> "f_${blockIdx}_${block.startIndex}"
-                                }
-                                androidx.compose.runtime.key(blockKey) {
-                                    when (block) {
-                                        is RenameDisplayBlock.DraggableGroup -> {
-                                            if (displayBlocks.size > 1) {
-                                                Text(
-                                                    block.timeLabel,
-                                                    color = colors.primary,
-                                                    style = AppTnum.micro
-                                                )
+                            displayBlocks.forEach { block ->
+                                val dBlock = block as RenameDisplayBlock.DraggableGroup
+                                androidx.compose.runtime.key("d_${dBlock.groupIndex}_${dBlock.timeLabel}") {
+                                    Text(
+                                        dBlock.timeLabel,
+                                        color = colors.primary,
+                                        style = AppTnum.micro
+                                    )
+                                    DraggableThumbOrderGrid(
+                                        items = dBlock.items,
+                                        dragEnabled = true,
+                                        showBadges = true,
+                                        baseOrderNumber = 1,
+                                        onOrderChanged = { next ->
+                                            groups = groups.mapIndexed { idx, g ->
+                                                if (idx == dBlock.groupIndex) g.copy(items = next) else g
                                             }
-                                            DraggableThumbOrderGrid(
-                                                items = block.items,
-                                                dragEnabled = true,
-                                                showBadges = true,
-                                                baseOrderNumber = 1,
-                                                onOrderChanged = { next ->
-                                                    groups = groups.mapIndexed { idx, g ->
-                                                        if (idx == block.groupIndex) g.copy(items = next) else g
-                                                    }
-                                                }
-                                            )
                                         }
-                                        is RenameDisplayBlock.FixedBlock -> {
-                                            Text(
-                                                block.timeRangeLabel,
-                                                color = colors.text3,
-                                                style = AppTnum.micro
-                                            )
-                                            DraggableThumbOrderGrid(
-                                                items = block.items,
-                                                dragEnabled = false,
-                                                showBadges = false,
-                                                onOrderChanged = {}
-                                            )
-                                        }
-                                    }
+                                    )
                                 }
                             }
                         }

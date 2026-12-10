@@ -207,13 +207,13 @@ internal fun computeFloatingBarMetrics(
     screenBottomCornerDp: Float
 ): FloatingBarMetrics {
     val hMargin = 14f
-    val bMargin = if (navBottomDp >= 36f) {
-        navBottomDp + 8f
-    } else {
-        (navBottomDp - 8f).coerceIn(12f, 16f)
+    val bMargin = when {
+        navBottomDp >= 36f -> navBottomDp + 8f
+        navBottomDp > 0f -> maxOf(navBottomDp + 2f, 14f)
+        else -> 14f
     }
     val corner = if (screenBottomCornerDp > 0f) {
-        val refInset = if (navBottomDp >= 36f) hMargin else minOf(hMargin, bMargin)
+        val refInset = minOf(hMargin, bMargin)
         (screenBottomCornerDp - refInset).coerceIn(22f, 32f)
     } else {
         26f

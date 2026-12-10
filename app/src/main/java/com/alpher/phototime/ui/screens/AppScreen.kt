@@ -88,6 +88,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -196,7 +197,10 @@ import com.alpher.phototime.ui.components.AppTopBarTextAction
 import com.alpher.phototime.ui.components.FAST_SCROLL_DATE_FMT
 import com.alpher.phototime.ui.components.FastScrollBubbleInfo
 import com.alpher.phototime.ui.components.GalleryFastScroller
+import com.alpher.phototime.ui.components.LocalBackdropBlurState
 import com.alpher.phototime.ui.components.ProgressDialog
+import com.alpher.phototime.ui.components.backdropSource
+import com.alpher.phototime.ui.components.rememberBackdropBlurState
 import com.alpher.phototime.ui.components.RenameDialog
 import com.alpher.phototime.ui.components.RenameSample
 import com.alpher.phototime.ui.components.SectionCard
@@ -783,6 +787,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                 // 而且它的「有/没有」会改变 Scaffold 的 padding —— 就是刷新时那下「闪」。
                             }
                         ) { pad ->
+                            val showGalleryBar = selectionMode && album != null &&
+                                (albumPhotos.isNotEmpty() || lastOrder.value?.ordered?.isNotEmpty() == true)
+                            val gridBackdropBlur = rememberBackdropBlurState(enabled = showGalleryBar)
+                            CompositionLocalProvider(LocalBackdropBlurState provides gridBackdropBlur) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -798,7 +806,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         if (!pageSyncing) pullAlbum = false
                                     }
                                 }
-                                Column(Modifier.fillMaxSize()) {
+                                Column(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .backdropSource(gridBackdropBlur)
+                                ) {
                                     // 固定 3dp 的进度槽：首页有任意后台任务即显示；相册内仅当前相册（或「全部照片」包含的任意相册）加载时才显示
                                     Box(
                                         Modifier
@@ -1056,8 +1068,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
                                 // 与逐条预览统一：常态隐藏底栏，仅在触发多选时浮出操作条
                                 AnimatedVisibility(
-                                    visible = selectionMode && album != null &&
-                                        (albumPhotos.isNotEmpty() || lastOrder.value?.ordered?.isNotEmpty() == true),
+                                    visible = showGalleryBar,
                                     enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 2 },
                                     exit = fadeOut(tween(150)) + slideOutVertically(tween(150)) { it / 2 },
                                     modifier = Modifier.align(Alignment.BottomCenter)
@@ -1089,6 +1100,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         }
                                     )
                                 }
+                            }
                             }
                         }
                         }

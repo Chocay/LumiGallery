@@ -81,6 +81,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -171,7 +172,11 @@ import com.alpher.phototime.ui.components.AppDropdownMenuItem
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.LiquidGlassSurface
+import com.alpher.phototime.ui.components.LiquidGlassTopBarContainer
+import com.alpher.phototime.ui.components.LocalBackdropBlurState
 import com.alpher.phototime.ui.components.MiddleTruncatedFilename
+import com.alpher.phototime.ui.components.backdropSource
+import com.alpher.phototime.ui.components.rememberBackdropBlurState
 import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
 import com.alpher.phototime.ui.components.SolidPlayIcon
 import com.alpher.phototime.ui.components.SolidStopIcon
@@ -631,11 +636,14 @@ fun PhotoViewer(
             }
         }
 
+        val backdropBlur = rememberBackdropBlurState(enabled = !current.isVideo && glassFraction > 0.01f && fsProgress < 0.999f)
+        CompositionLocalProvider(LocalBackdropBlurState provides backdropBlur) {
         Box(Modifier.fillMaxSize().background(stageBg)) {
             // ---- 图 / 视频（底部悬浮态铺满全屏，拖至中部平滑收进 4:3 灯箱；抽屉上拉超中档不压缩画布）----
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .backdropSource(backdropBlur)
                     .padding(
                         top = with(density) { curStagePadTopPx.toDp() },
                         bottom = with(density) { curStagePadBotPx.toDp() }
@@ -760,24 +768,20 @@ fun PhotoViewer(
                 }
             }
 
-            // ---- 顶栏（底部悬浮态采用轻透磨砂浮于全屏照片上方，拖至中部平滑过渡为实色顶栏与分割线）----
+            // ---- 顶栏（底部悬浮态采用实时高斯模糊 + 高对比度磨砂液态玻璃浮于照片上方，拖至中部平滑过渡为实色顶栏与分割线）----
             if (fsProgress < 0.999f) {
-                val topBarBg = lerp(
-                    if (appColors.isDark) Color(0xFF0F1115).copy(alpha = 0.58f) else Color.White.copy(alpha = 0.80f),
-                    pageBg,
-                    expandT
-                )
-                Box(
+                LiquidGlassTopBarContainer(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .graphicsLayer {
                             translationY = -topBarPx * fsProgress
                             alpha = 1f - fsProgress
-                        }
-                        .background(topBarBg)
-                        .padding(top = with(density) { cachedStatusBarPx.toDp() })
+                        },
+                    solidBackground = pageBg,
+                    glassFraction = glassFraction
                 ) {
+                    Box(modifier = Modifier.padding(top = with(density) { cachedStatusBarPx.toDp() })) {
                     AppTopBar(
                         backgroundColor = Color.Transparent,
                         showDivider = expandT > 0.5f,
@@ -835,7 +839,7 @@ fun PhotoViewer(
                                         Text(
                                             text = subText,
                                             style = AppTnum.secondary,
-                                            color = appColors.text3,
+                                            color = appColors.text2,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
@@ -1061,6 +1065,7 @@ fun PhotoViewer(
                         }
                     }
                     )
+                    }
                 }
             }
 
@@ -1201,8 +1206,9 @@ fun PhotoViewer(
                     }
                 }
             }
+        }
+        }
     }
-}
 
     restoreConfirmPending?.let { target ->
         AppAlertDialog(

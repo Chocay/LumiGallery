@@ -50,6 +50,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -69,6 +70,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.Path as ComposePath
 import androidx.compose.ui.graphics.StrokeCap
@@ -112,6 +115,7 @@ import com.alpher.phototime.ui.components.AppTextLink
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.AppTopBarTextAction
+import com.alpher.phototime.ui.components.FloatingGlassBar
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -238,20 +242,93 @@ internal fun BoxScope.MapStageMapOverlays(state: MapStageState) {
                             }
                         }
                     }
-                    // ---- Layer 3 & Layer 4：导航蓝悬浮水滴定位针（针尖严格对齐 activePinPt）与极简文本气泡（最顶层） ----
+                    // ---- Layer 3 & Layer 4：拍摄位置直接展示目标照片缩略图卡片 + 底部坐标锚点；选点/核对模式仍显示可拖动定位针与气泡 ----
                     val activePinPt = pinScreenPt
+                    val showTargetPhotoCard = pin != null && picking == null && evidence == null &&
+                        !pickingMode && trail.none() && dots.isNullOrEmpty()
                     if (overlayReady && activePinPt != null) {
-                        MapTeardropPin(
-                            isDragging = isPinDragging,
-                            modifier = Modifier.offset {
-                                androidx.compose.ui.unit.IntOffset(
-                                    kotlin.math.round(activePinPt.x).toInt(),
-                                    kotlin.math.round(activePinPt.y).toInt()
+                        if (showTargetPhotoCard) {
+                            val targetBmp = pin?.path?.let { thumbs[it] }
+                            val photoPinSizeDp = 54.dp
+                            val photoPinPx = with(density) { photoPinSizeDp.roundToPx() }
+                            val card = remember(pin?.path, targetBmp, photoPinPx) {
+                                photoCardRenderBitmap(
+                                    src = targetBmp,
+                                    sizePx = photoPinPx,
+                                    ring = 0xFF2F6BFF.toInt(),
+                                    badge = 0,
+                                    timeText = "",
+                                    isPrimary = true,
+                                    anchorBelowCard = false
                                 )
                             }
-                        )
+                            val cardImage = remember(card.bitmap) {
+                                runCatching { card.bitmap.asImageBitmap() }.getOrNull()
+                            }
+                            val anchorLiftPx = with(density) { 8.dp.roundToPx() }
+                            val dotSizeDp = 12.dp
+                            val dotHalfPx = with(density) { (dotSizeDp / 2).roundToPx() }
+                            // 1) 精确落在地理坐标上的双层锚点圆点（白边 + 主题蓝芯）
+                            ComposeCanvas(
+                                modifier = Modifier
+                                    .offset {
+                                        androidx.compose.ui.unit.IntOffset(
+                                            kotlin.math.round(activePinPt.x).toInt() - dotHalfPx,
+                                            kotlin.math.round(activePinPt.y).toInt() - dotHalfPx
+                                        )
+                                    }
+                                    .size(dotSizeDp)
+                            ) {
+                                val rOuter = size.minDimension * 0.48f
+                                val rInner = size.minDimension * 0.30f
+                                drawCircle(
+                                    color = ComposeColor(0x330F172A),
+                                    radius = rOuter + 1.dp.toPx(),
+                                    center = Offset(center.x, center.y + 0.8.dp.toPx())
+                                )
+                                drawCircle(color = ComposeColor.White, radius = rOuter)
+                                drawCircle(color = ComposeColor(0xFF2F6BFF), radius = rInner)
+                            }
+                            // 2) 紧贴锚点正上方的目标照片缩略图卡片（白边 + 蓝色内环 + 柔和投影）
+                            if (cardImage != null) {
+                                val cardCorner = 10.dp
+                                Image(
+                                    bitmap = cardImage,
+                                    contentDescription = pin?.label ?: "拍摄照片",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .offset {
+                                            androidx.compose.ui.unit.IntOffset(
+                                                kotlin.math.round(activePinPt.x - card.widthPx * 0.5f).toInt(),
+                                                kotlin.math.round(activePinPt.y - card.cardHeightPx - anchorLiftPx).toInt()
+                                            )
+                                        }
+                                        .size(
+                                            width = with(density) { card.widthPx.toDp() },
+                                            height = with(density) { card.cardHeightPx.toDp() }
+                                        )
+                                        .shadow(
+                                            elevation = 8.dp,
+                                            shape = RoundedCornerShape(cardCorner),
+                                            clip = false,
+                                            ambientColor = ComposeColor(0x330F172A),
+                                            spotColor = ComposeColor(0x400F172A)
+                                        )
+                                )
+                            }
+                        } else {
+                            MapTeardropPin(
+                                isDragging = isPinDragging,
+                                modifier = Modifier.offset {
+                                    androidx.compose.ui.unit.IntOffset(
+                                        kotlin.math.round(activePinPt.x).toInt(),
+                                        kotlin.math.round(activePinPt.y).toInt()
+                                    )
+                                }
+                            )
+                        }
                     }
-                    if (overlayReady && activePinPt != null && pinBubbleOpen && pinBubbleTitle.isNotEmpty()) {
+                    if (overlayReady && activePinPt != null && !showTargetPhotoCard && pinBubbleOpen && pinBubbleTitle.isNotEmpty()) {
                         var bubbleW by remember { mutableStateOf(0) }
                         var bubbleH by remember { mutableStateOf(0) }
                         val gapPx = with(density) { 4.dp.roundToPx() }
@@ -367,166 +444,257 @@ internal fun BoxScope.MapStageMapOverlays(state: MapStageState) {
 }
 
 @Composable
-internal fun MapStageState.MapStageBottomBar() {
+internal fun BoxScope.MapStageBottomBar(state: MapStageState) {
     val appColors = AppColor.colors
-    val pin = this.pin
-    val dots = this.dots
-    val evidence = this.evidence
-    val picking = this.picking
-    val nearbyMaxTotal = this.nearbyMaxTotal
-    val onNearbyMaxChange = this.onNearbyMaxChange
-    val trailDateRangeText = this.trailDateRangeText
-    val onTimeRange = this.onTimeRange
-    val pickPoint = this.picked
-        // 底部控制栏：与顶栏/抽屉保持一致的 Chrome 底色（#F4F5F7 / #0F1115）+ 0.5dp 顶部分割线
+    with(state) {
+        val pin = this.pin
+        val dots = this.dots
+        val evidence = this.evidence
+        val picking = this.picking
+        val nearbyMaxTotal = this.nearbyMaxTotal
+        val onNearbyMaxChange = this.onNearbyMaxChange
+        val trailDateRangeText = this.trailDateRangeText
+        val onTimeRange = this.onTimeRange
+        val pickPoint = this.picked
+        // 底部悬浮液态玻璃栏：全应用统一复用 FloatingGlassBar（20dp 边距、同心 R 角、高对比度磨砂玻璃）
         if (!trail.none()) {
-            Surface(
-                color = appColors.surfaceChrome,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column {
-                    AppDivider()
-                    Column(
-                        Modifier
-                            .navigationBarsPadding()
-                            .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
+            FloatingGlassBar {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                trail?.let { "${it.photos.size} 张照片，其中 ${it.stops.size} 处位置" } ?: "",
+                                style = AppTnum.primary,
+                                fontWeight = FontWeight.Medium,
+                                color = appColors.text1,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                trailDateRangeText ?: trail?.dateRangeText ?: "",
+                                style = AppTnum.secondary,
+                                color = appColors.text2,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                        }
+                        if (onTimeRange != null) {
+                            Spacer(Modifier.width(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(appColors.primary.copy(alpha = if (appColors.isDark) 0.18f else 0.11f))
+                                    .clickable(onClick = onTimeRange)
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
-                                    trail?.let { "${it.photos.size} 张照片，其中 ${it.stops.size} 处位置" } ?: "",
-                                    style = AppTnum.primary,
-                                    fontWeight = FontWeight.Medium,
-                                    color = appColors.text1,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    "时间范围",
+                                    fontSize = AppText.Secondary,
+                                    lineHeight = AppText.SecondaryLine,
+                                    fontWeight = FontWeight.Normal,
+                                    color = appColors.primary
                                 )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    trailDateRangeText ?: trail?.dateRangeText ?: "",
-                                    style = AppTnum.secondary,
-                                    color = appColors.text3,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                )
-                            }
-                            if (onTimeRange != null) {
-                                Spacer(Modifier.width(10.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(AppRadius.icon))
-                                        .background(appColors.surfaceCard)
-                                        .border(0.5.dp, appColors.line, RoundedCornerShape(AppRadius.icon))
-                                        .clickable(onClick = onTimeRange)
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        "时间范围",
-                                        fontSize = AppText.Secondary,
-                                        lineHeight = AppText.SecondaryLine,
-                                        fontWeight = FontWeight.Normal,
-                                        color = appColors.primary
-                                    )
-                                }
                             }
                         }
                     }
                 }
             }
         } else if (pickingMode) {
-            Surface(
-                color = appColors.surfaceChrome,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column {
-                    AppDivider()
-                    Column(
-                        Modifier
-                            .navigationBarsPadding()
-                            .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
-                    ) {
-                        Text(
-                            if (pickPoint == null) "点击地图选择此照片的拍摄位置"
-                            else Geo.formatHemi(pickPoint),
-                            style = AppTnum.secondary,
-                            color = appColors.text2
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        AppButton(
-                            text = "用这个位置",
-                            onClick = { pickPoint?.let { onPick?.invoke(it) } },
-                            enabled = pickPoint != null,
-                            fillWidth = true
-                        )
-                    }
+            FloatingGlassBar {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        if (pickPoint == null) "点击地图选择此照片的拍摄位置"
+                        else Geo.formatHemi(pickPoint),
+                        style = AppTnum.secondary,
+                        color = appColors.text2
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    AppButton(
+                        text = "用这个位置",
+                        onClick = { pickPoint?.let { onPick?.invoke(it) } },
+                        enabled = pickPoint != null,
+                        fillWidth = true
+                    )
                 }
             }
         } else if (!dots.isNullOrEmpty()) {
-            Surface(
-                color = appColors.surfaceChrome,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column {
-                    AppDivider()
-                    Column(
-                        Modifier
-                            .navigationBarsPadding()
-                            .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
-                    ) {
-                        Text(
-                            "${dots.size} 处落点 · 覆盖 ${dots.sumOf { it.count }} 张",
-                            style = AppTnum.primary,
-                            fontWeight = FontWeight.Medium,
-                            color = appColors.text1
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            "仅展示推算出的落点，点击标记可查看对应时段。",
-                            fontSize = AppText.Secondary,
-                            lineHeight = AppText.SecondaryLine,
-                            color = appColors.text3
-                        )
-                    }
+            FloatingGlassBar {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        "${dots.size} 处落点 · 覆盖 ${dots.sumOf { it.count }} 张",
+                        style = AppTnum.primary,
+                        fontWeight = FontWeight.Medium,
+                        color = appColors.text1
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "仅展示推算出的落点，点击标记可查看对应时段。",
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = appColors.text2
+                    )
                 }
             }
         } else if (picking != null || (evidence != null && !evidence.isEmpty)) {
             val ev = evidence ?: emptyEvidence(picking?.name)
             val modifyMode = picking?.isModify == true
-            Surface(
-                color = appColors.surfaceChrome,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column {
-                    AppDivider()
+            FloatingGlassBar {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    val thumbKey = picking?.photoPath ?: ev.targetKey
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        thumbs[thumbKey]?.let { bmp ->
+                            val img = runCatching { bmp.asImageBitmap() }.getOrNull()
+                            if (img != null) {
+                                Image(
+                                    bitmap = img,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(AppRadius.icon))
+                                        .clickable {
+                                            onOpenPhoto?.invoke(thumbKey)
+                                        }
+                                )
+                                Spacer(Modifier.width(10.dp))
+                            }
+                        }
+                        val mainTime = picking?.timeText?.takeIf { it.isNotEmpty() } ?: ev.timeText
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                mainTime,
+                                fontSize = AppText.Primary,
+                                lineHeight = AppText.PrimaryLine,
+                                fontWeight = FontWeight.Medium,
+                                style = AppTnum.style,
+                                color = appColors.text1,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            if (modifyMode) {
+                                val coord = picking?.current ?: picking?.auto
+                                Text(
+                                    coord?.let { Geo.formatHemi(it) } ?: "点击地图或拖动定位针选点",
+                                    style = AppTnum.secondary,
+                                    color = appColors.text2,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Text(
+                                    if (ev.contextRefs.isNotEmpty()) {
+                                        "核心参考 ${ev.refCount} 张 · 外围 ${contextRefClusters.size} 个位置"
+                                    } else {
+                                        "参考照片 ${ev.refCount} 张"
+                                    },
+                                    style = AppTnum.secondary,
+                                    color = appColors.text2,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (!modifyMode && nearbyMaxTotal != null && onNearbyMaxChange != null) {
+                            Spacer(Modifier.width(10.dp))
+                            NearbyLimitStepper(
+                                value = nearbyMaxTotal,
+                                onChange = onNearbyMaxChange
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    if (modifyMode) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                when {
+                                    !showNearby -> "点击显示周边可显示邻近位置照片"
+                                    pinNearbyClusters.isEmpty() -> "拍摄时间前后暂无邻近位置"
+                                    else -> "拍摄时间前后邻近 ${pinNearbyClusters.size} 个位置"
+                                },
+                                style = AppTnum.secondary,
+                                color = appColors.text2,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (nearbyMaxTotal != null && onNearbyMaxChange != null) {
+                                Spacer(Modifier.width(8.dp))
+                                NearbyLimitStepper(
+                                    value = nearbyMaxTotal,
+                                    onChange = onNearbyMaxChange,
+                                    enabled = showNearby
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            ev.reason,
+                            style = AppTnum.secondary,
+                            color = appColors.text2
+                        )
+                        if (ev.refTruncated) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "只显示前 ${ev.refs.size} 张",
+                                style = AppTnum.secondary,
+                                color = appColors.text2
+                            )
+                        }
+                    }
+                    if (picking != null) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AppButton(
+                                text = "重置",
+                                onClick = picking.onReset,
+                                style = AppButtonStyle.Secondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            AppButton(
+                                text = "确认",
+                                onClick = picking.onConfirm,
+                                enabled = picking.current != null,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            pin?.let { p ->
+                // 拍摄位置底栏：地图上已直接展示目标照片缩略图，底栏不再重复放缩略图，改为精简两段信息卡（时间与坐标 + 外部地图胶囊按钮 / 周边照片步进控制）
+                FloatingGlassBar {
                     Column(
                         Modifier
-                            .navigationBarsPadding()
-                            .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
-                        val thumbKey = picking?.photoPath ?: ev.targetKey
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            thumbs[thumbKey]?.let { bmp ->
-                                val img = runCatching { bmp.asImageBitmap() }.getOrNull()
-                                if (img != null) {
-                                    Image(
-                                        bitmap = img,
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(RoundedCornerShape(AppRadius.icon))
-                                            .clickable {
-                                                onOpenPhoto?.invoke(thumbKey)
-                                            }
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                }
-                            }
-                            val mainTime = picking?.timeText?.takeIf { it.isNotEmpty() } ?: ev.timeText
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    mainTime,
+                                    p.subtitle?.takeIf { it.isNotBlank() } ?: pinPlaceName ?: p.label,
                                     fontSize = AppText.Primary,
                                     lineHeight = AppText.PrimaryLine,
                                     fontWeight = FontWeight.Medium,
@@ -536,185 +704,66 @@ internal fun MapStageState.MapStageBottomBar() {
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                                 Spacer(Modifier.height(2.dp))
-                                if (modifyMode) {
-                                    val coord = picking?.current ?: picking?.auto
-                                    Text(
-                                        coord?.let { Geo.formatHemi(it) } ?: "点击地图或拖动定位针选点",
-                                        style = AppTnum.coord,
-                                        color = appColors.text2,
-                                        maxLines = 1,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                    )
-                                } else {
-                                    Text(
-                                        if (ev.contextRefs.isNotEmpty()) {
-                                            "核心参考 ${ev.refCount} 张 · 外围 ${contextRefClusters.size} 个位置"
-                                        } else {
-                                            "参考照片 ${ev.refCount} 张"
-                                        },
-                                        style = AppTnum.secondary,
-                                        color = appColors.text2,
-                                        maxLines = 1,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    Geo.formatHemi(p.wgs),
+                                    style = AppTnum.secondary,
+                                    color = appColors.text2,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
                             }
-                            if (!modifyMode && nearbyMaxTotal != null && onNearbyMaxChange != null) {
-                                Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(appColors.primary.copy(alpha = if (appColors.isDark) 0.18f else 0.11f))
+                                    .clickable { openExternal(ctx, p) }
+                                    .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "外部地图",
+                                    fontSize = AppText.Secondary,
+                                    lineHeight = AppText.SecondaryLine,
+                                    fontWeight = FontWeight.Normal,
+                                    color = appColors.primary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = appColors.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        if (nearbyMaxTotal != null && onNearbyMaxChange != null) {
+                            Spacer(Modifier.height(10.dp))
+                            AppDivider(color = appColors.line.copy(alpha = 0.6f))
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    when {
+                                        !showNearby -> "点击顶部「显示周边」查看前后照片"
+                                        pinNearbyClusters.isEmpty() -> "拍摄时间前后暂无邻近定位照片"
+                                        else -> "拍摄时间前后邻近 ${pinNearbyClusters.size} 处位置"
+                                    },
+                                    style = AppTnum.secondary,
+                                    color = appColors.text2,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
                                 NearbyLimitStepper(
                                     value = nearbyMaxTotal,
-                                    onChange = onNearbyMaxChange
+                                    onChange = onNearbyMaxChange,
+                                    enabled = showNearby
                                 )
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        if (modifyMode) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    when {
-                                        !showNearby -> "点击显示周边可显示邻近位置照片"
-                                        pinNearbyClusters.isEmpty() -> "拍摄时间前后暂无邻近位置"
-                                        else -> "拍摄时间前后邻近 ${pinNearbyClusters.size} 个位置"
-                                    },
-                                    style = AppTnum.secondary,
-                                    color = appColors.text3,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (nearbyMaxTotal != null && onNearbyMaxChange != null) {
-                                    Spacer(Modifier.width(8.dp))
-                                    NearbyLimitStepper(
-                                        value = nearbyMaxTotal,
-                                        onChange = onNearbyMaxChange,
-                                        enabled = showNearby
-                                    )
-                                }
-                            }
-                        } else {
-                            Text(
-                                ev.reason,
-                                style = AppTnum.secondary,
-                                color = appColors.text3
-                            )
-                            if (ev.refTruncated) {
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    "只显示前 ${ev.refs.size} 张",
-                                    style = AppTnum.secondary,
-                                    color = appColors.text3
-                                )
-                            }
-                        }
-                        if (picking != null) {
-                            Spacer(Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                AppButton(
-                                    text = "重置",
-                                    onClick = picking.onReset,
-                                    style = AppButtonStyle.Secondary,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                AppButton(
-                                    text = "确认",
-                                    onClick = picking.onConfirm,
-                                    enabled = picking.current != null,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            pin?.let { p ->
-                Surface(
-                    color = appColors.surfaceChrome,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column {
-                        AppDivider()
-                        Column(
-                            Modifier
-                                .navigationBarsPadding()
-                                .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                p.path?.let { key ->
-                                    thumbs[key]?.let { bmp ->
-                                        val img = runCatching { bmp.asImageBitmap() }.getOrNull()
-                                        if (img != null) {
-                                            Image(
-                                                bitmap = img,
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .size(40.dp)
-                                                    .clip(RoundedCornerShape(AppRadius.icon))
-                                            )
-                                            Spacer(Modifier.width(10.dp))
-                                        }
-                                    }
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    p.subtitle?.let {
-                                        Text(
-                                            it,
-                                            fontSize = AppText.Primary,
-                                            lineHeight = AppText.PrimaryLine,
-                                            fontWeight = FontWeight.Medium,
-                                            style = AppTnum.style,
-                                            color = appColors.text1,
-                                            maxLines = 1,
-                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        Geo.formatHemi(p.wgs),
-                                        style = AppTnum.coord,
-                                        color = appColors.text2,
-                                        maxLines = 1,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                AppTextLink(
-                                    text = "外部地图",
-                                    fontSize = AppText.Primary,
-                                    lineHeight = AppText.PrimaryLine,
-                                    showChevron = true,
-                                    onClick = { openExternal(ctx, p) }
-                                )
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    when {
-                                        !showNearby -> "点击显示周边可显示邻近位置照片"
-                                        pinNearbyClusters.isEmpty() -> "拍摄时间前后暂无邻近位置"
-                                        else -> "拍摄时间前后邻近 ${pinNearbyClusters.size} 个位置"
-                                    },
-                                    style = AppTnum.secondary,
-                                    color = appColors.text3,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (nearbyMaxTotal != null && onNearbyMaxChange != null) {
-                                    Spacer(Modifier.width(8.dp))
-                                    NearbyLimitStepper(
-                                        value = nearbyMaxTotal,
-                                        onChange = onNearbyMaxChange,
-                                        enabled = showNearby
-                                    )
-                                }
                             }
                         }
                     }
@@ -722,3 +771,4 @@ internal fun MapStageState.MapStageBottomBar() {
             }
         }
     }
+}

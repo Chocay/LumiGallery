@@ -112,6 +112,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -119,6 +121,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -126,9 +129,14 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -138,7 +146,9 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -178,12 +188,11 @@ private val EaseSpec = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
 /**
  * 全应用统一的底部悬浮液态玻璃栏几何指标：
- * - 水平留白统一 `14.dp`，栏高统一 `64.dp`，阴影统一 `14.dp`；
- * - 全面屏手势导航（`navBottom < 36.dp`）时下沉贴近手势条上方（约 `12–16.dp`），
- *   与左右留白近乎等距，使浮栏底角自然贴合手机物理屏幕 R 角；
- * - 经典三键导航（`navBottom >= 36.dp`）时保留在导航栏上方 `8.dp`；
- * - 圆角按设备物理底部 R 角（API 31+ `Display.getRoundedCorner`）减去边距计算同心圆角，
- *   并钳制在 `[22.dp, 32.dp]`（直屏或低版本兜底 `26.dp`）。
+ * - 水平留白统一 `20.dp`（与全面屏底部手势留白近乎等距，收窄视觉宽度，底角与屏幕物理 R 角真正同心）；
+ * - 全面屏手势导航（`0 < navBottom < 36.dp`）时取 `maxOf(navBottom + 6.dp, 20.dp)`，稳稳避开小白条；
+ * - 隐藏手势条（`navBottom == 0`）时取 `20.dp`；经典三键导航（`navBottom >= 36.dp`）取 `navBottom + 10.dp`；
+ * - 圆角按设备物理底部 R 角（API 31+ `Display.getRoundedCorner`）减去同心边距计算，
+ *   并钳制在 `[24.dp, 30.dp]`（直屏或低版本兜底 `26.dp`）；单行操作栏高统一 `62.dp`。
  */
 data class FloatingBarMetrics(
     val horizontalMargin: Dp,
@@ -206,15 +215,15 @@ internal fun computeFloatingBarMetrics(
     navBottomDp: Float,
     screenBottomCornerDp: Float
 ): FloatingBarMetrics {
-    val hMargin = 14f
+    val hMargin = 20f
     val bMargin = when {
-        navBottomDp >= 36f -> navBottomDp + 8f
-        navBottomDp > 0f -> maxOf(navBottomDp + 2f, 14f)
-        else -> 14f
+        navBottomDp >= 36f -> navBottomDp + 10f
+        navBottomDp > 0f -> maxOf(navBottomDp + 6f, 20f)
+        else -> 20f
     }
     val corner = if (screenBottomCornerDp > 0f) {
         val refInset = minOf(hMargin, bMargin)
-        (screenBottomCornerDp - refInset).coerceIn(22f, 32f)
+        (screenBottomCornerDp - refInset).coerceIn(24f, 30f)
     } else {
         26f
     }
@@ -222,8 +231,8 @@ internal fun computeFloatingBarMetrics(
         horizontalMargin = hMargin.dp,
         bottomMargin = bMargin.dp,
         cornerRadius = corner.dp,
-        barHeight = 64.dp,
-        shadowElevation = 14.dp
+        barHeight = 62.dp,
+        shadowElevation = 12.dp
     )
 }
 
@@ -252,60 +261,121 @@ fun rememberFloatingBarMetrics(): FloatingBarMetrics {
 }
 
 /**
+ * 实时 GPU 背景采样模糊状态（Android 12+ API 31 使用 Compose GraphicsLayer + RenderEffect BlurEffect）：
+ * - 零第三方依赖、零 CPU 像素回读，全在 GPU RenderNode 管线内实时高斯模糊背后画面；
+ * - API 30 或 OpenGL TextureMapView 场景自动降级为高对比度磨砂玻璃，保证文字始终清晰可读。
+ */
+class BackdropBlurState(
+    val layer: GraphicsLayer,
+    enabled: Boolean = true
+) {
+    var enabled by mutableStateOf(enabled)
+    var hostOriginInRoot by mutableStateOf(Offset.Zero)
+    var hasRecorded by mutableStateOf(false)
+}
+
+val LocalBackdropBlurState = staticCompositionLocalOf<BackdropBlurState?> { null }
+
+@Composable
+fun rememberBackdropBlurState(enabled: Boolean = true): BackdropBlurState {
+    val layer = rememberGraphicsLayer()
+    val state = remember(layer) { BackdropBlurState(layer, enabled) }
+    state.enabled = enabled
+    return state
+}
+
+/** 挂在背景内容容器（照片画布 / 网格 / 列表）上，供上层液态玻璃浮栏与顶栏实时采样背景做高斯模糊 */
+fun Modifier.backdropSource(state: BackdropBlurState): Modifier = this
+    .onGloballyPositioned { coords ->
+        state.hostOriginInRoot = coords.positionInRoot()
+    }
+    .drawWithContent {
+        if (state.enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            size.width >= 1f && size.height >= 1f
+        ) {
+            state.layer.record {
+                this@drawWithContent.drawContent()
+            }
+            if (!state.hasRecorded) state.hasRecorded = true
+            drawLayer(state.layer)
+        } else {
+            drawContent()
+        }
+    }
+
+/**
  * 苹果液态玻璃风格悬浮容器（Liquid Glass）：
- * - 半透明多段光学渐变底色（浅色白霜 / 深色烟熏），支持通过 [glassFraction] 与实底无缝形变插值；
- * - 顶部柔和弧面镜面高光层 + 1dp 上亮下淡镜面渐变描边 + 柔和冷灰弥散阴影；
- * - 全版本 Android 120fps 零掉帧。
+ * - 当上层提供 [LocalBackdropBlurState] 且运行在 Android 12+ 时，自动在背后叠加 24dp GPU 实时高斯模糊；
+ * - 无论是否开启实时背景模糊，均采用高可读性磨砂霜白 / 烟熏深色半透明底色，确保复杂照片/地图上文字清晰锐利；
+ * - 顶部柔和弧面镜面高光 + 1dp 上亮下淡镜面渐变描边 + 柔和冷灰弥散阴影，支持 [glassFraction] 无缝形变。
  */
 @Composable
 fun LiquidGlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(28.dp),
+    shape: Shape = RoundedCornerShape(26.dp),
     shadowElevation: Dp = 12.dp,
     solidBackground: Color = AppColor.colors.surfaceChrome,
     glassFraction: Float = 1f,
+    blurRadius: Dp = 24.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val colors = AppColor.colors
     val isDark = colors.isDark
     val gf = glassFraction.coerceIn(0f, 1f)
+    val backdrop = LocalBackdropBlurState.current
+    val realBlurActive = backdrop != null && backdrop.enabled &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && gf > 0.01f
+    var surfaceOriginInRoot by remember { mutableStateOf(Offset.Zero) }
 
     val topFill = if (isDark) {
-        lerp(solidBackground, Color(0xFF2E3442).copy(alpha = 0.84f), gf)
+        val alpha = if (realBlurActive) 0.80f else 0.92f
+        lerp(solidBackground, Color(0xFF232833).copy(alpha = alpha), gf)
     } else {
-        lerp(solidBackground, Color.White.copy(alpha = 0.88f), gf)
+        val alpha = if (realBlurActive) 0.84f else 0.94f
+        lerp(solidBackground, Color.White.copy(alpha = alpha), gf)
     }
     val midFill = if (isDark) {
-        lerp(solidBackground, Color(0xFF1A1E28).copy(alpha = 0.74f), gf)
+        val alpha = if (realBlurActive) 0.74f else 0.88f
+        lerp(solidBackground, Color(0xFF171B24).copy(alpha = alpha), gf)
     } else {
-        lerp(solidBackground, Color(0xFFF3F6FC).copy(alpha = 0.74f), gf)
+        val alpha = if (realBlurActive) 0.78f else 0.90f
+        lerp(solidBackground, Color(0xFFF6F8FC).copy(alpha = alpha), gf)
     }
     val botFill = if (isDark) {
-        lerp(solidBackground, Color(0xFF242A37).copy(alpha = 0.80f), gf)
+        val alpha = if (realBlurActive) 0.78f else 0.91f
+        lerp(solidBackground, Color(0xFF1E232E).copy(alpha = alpha), gf)
     } else {
-        lerp(solidBackground, Color.White.copy(alpha = 0.82f), gf)
+        val alpha = if (realBlurActive) 0.82f else 0.93f
+        lerp(solidBackground, Color.White.copy(alpha = alpha), gf)
     }
 
     val rimTop = if (isDark) {
-        lerp(colors.line.copy(alpha = 0.5f), Color.White.copy(alpha = 0.36f), gf)
+        lerp(colors.line.copy(alpha = 0.5f), Color.White.copy(alpha = 0.34f), gf)
     } else {
         lerp(colors.line.copy(alpha = 0.5f), Color.White.copy(alpha = 0.96f), gf)
     }
     val rimMid = if (isDark) {
         lerp(Color.Transparent, Color.White.copy(alpha = 0.14f), gf)
     } else {
-        lerp(Color.Transparent, Color(0xFFCCD6E6).copy(alpha = 0.62f), gf)
+        lerp(Color.Transparent, Color(0xFFD0DAE8).copy(alpha = 0.70f), gf)
     }
     val rimBot = if (isDark) {
-        lerp(Color.Transparent, Color.White.copy(alpha = 0.06f), gf)
+        lerp(Color.Transparent, Color.White.copy(alpha = 0.08f), gf)
     } else {
-        lerp(Color.Transparent, Color(0xFFB3C0D4).copy(alpha = 0.45f), gf)
+        lerp(Color.Transparent, Color(0xFFBAC6D8).copy(alpha = 0.54f), gf)
     }
 
-    val shadowColor = Color(0xFF0F172A).copy(alpha = if (isDark) 0.48f else 0.16f)
+    val shadowColor = Color(0xFF0F172A).copy(alpha = if (isDark) 0.50f else 0.15f)
 
     Box(
         modifier = modifier
+            .then(
+                if (realBlurActive) {
+                    Modifier.onGloballyPositioned { coords ->
+                        surfaceOriginInRoot = coords.positionInRoot()
+                    }
+                } else Modifier
+            )
             .then(
                 if (shadowElevation > 0.dp) {
                     Modifier.shadow(
@@ -318,42 +388,210 @@ fun LiquidGlassSurface(
                 } else Modifier
             )
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    0f to topFill,
-                    0.52f to midFill,
-                    1f to botFill
-                )
-            )
-            .then(
-                if (gf > 0.01f) {
-                    Modifier.border(
-                        width = 1.dp,
-                        brush = Brush.verticalGradient(
-                            0f to rimTop,
-                            0.45f to rimMid,
-                            1f to rimBot
-                        ),
-                        shape = shape
-                    )
-                } else Modifier
-            )
     ) {
-        // 顶部柔和弧面镜面反光层（随 glassFraction 淡入/淡出）
+        // 1. 真实 GPU 高斯模糊背板（Android 12+ 且有背景采样层时激活）
+        if (realBlurActive && backdrop != null) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        val rPx = blurRadius.toPx().coerceAtLeast(1f)
+                        renderEffect = BlurEffect(rPx, rPx, TileMode.Clamp)
+                        alpha = gf
+                        clip = true
+                    }
+                    .drawBehind {
+                        if (backdrop.hasRecorded &&
+                            !backdrop.layer.isReleased &&
+                            backdrop.layer.size.width > 0 &&
+                            backdrop.layer.size.height > 0
+                        ) {
+                            val rel = surfaceOriginInRoot - backdrop.hostOriginInRoot
+                            translate(left = -rel.x, top = -rel.y) {
+                                drawLayer(backdrop.layer)
+                            }
+                        }
+                    }
+            )
+        }
+        // 2. 高可读性磨砂液态玻璃底色 + 顶部镜面高光 + 1dp 玻璃高光描边
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to topFill,
+                        0.52f to midFill,
+                        1f to botFill
+                    )
+                )
+                .then(
+                    if (gf > 0.01f) {
+                        Modifier.border(
+                            width = 1.dp,
+                            brush = Brush.verticalGradient(
+                                0f to rimTop,
+                                0.45f to rimMid,
+                                1f to rimBot
+                            ),
+                            shape = shape
+                        )
+                    } else Modifier
+                )
+        )
         if (gf > 0.02f) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .background(
                         Brush.verticalGradient(
-                            0f to Color.White.copy(alpha = (if (isDark) 0.12f else 0.42f) * gf),
-                            0.38f to Color.Transparent
+                            0f to Color.White.copy(alpha = (if (isDark) 0.10f else 0.36f) * gf),
+                            0.36f to Color.Transparent
                         )
                     )
             )
         }
         content()
     }
+}
+
+/**
+ * 悬浮液态玻璃顶栏背板（供详情页全屏悬浮态等全宽顶栏使用）：
+ * - 同样支持 Android 12+ 实时 GPU 背景模糊，并带高可读性顶部霜白/深灰渐变与极细底部高光线；
+ * - 通过 [glassFraction] 可与实色顶栏（[solidBackground]）平滑过渡。
+ */
+@Composable
+fun LiquidGlassTopBarContainer(
+    modifier: Modifier = Modifier,
+    solidBackground: Color = AppColor.colors.surfaceChrome,
+    glassFraction: Float = 1f,
+    blurRadius: Dp = 24.dp,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val colors = AppColor.colors
+    val isDark = colors.isDark
+    val gf = glassFraction.coerceIn(0f, 1f)
+    val backdrop = LocalBackdropBlurState.current
+    val realBlurActive = backdrop != null && backdrop.enabled &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && gf > 0.01f
+    var originInRoot by remember { mutableStateOf(Offset.Zero) }
+
+    val topTint = if (isDark) {
+        val alpha = if (realBlurActive) 0.84f else 0.92f
+        lerp(solidBackground, Color(0xFF10131A).copy(alpha = alpha), gf)
+    } else {
+        val alpha = if (realBlurActive) 0.88f else 0.95f
+        lerp(solidBackground, Color.White.copy(alpha = alpha), gf)
+    }
+    val botTint = if (isDark) {
+        val alpha = if (realBlurActive) 0.76f else 0.86f
+        lerp(solidBackground, Color(0xFF141821).copy(alpha = alpha), gf)
+    } else {
+        val alpha = if (realBlurActive) 0.82f else 0.91f
+        lerp(solidBackground, Color(0xFFF6F8FC).copy(alpha = alpha), gf)
+    }
+    val bottomEdge = if (isDark) {
+        Color.White.copy(alpha = 0.10f * gf)
+    } else {
+        Color(0xFFC8D3E3).copy(alpha = 0.55f * gf)
+    }
+
+    Box(
+        modifier = modifier
+            .then(
+                if (realBlurActive) {
+                    Modifier.onGloballyPositioned { coords ->
+                        originInRoot = coords.positionInRoot()
+                    }
+                } else Modifier
+            )
+    ) {
+        if (realBlurActive && backdrop != null) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        val rPx = blurRadius.toPx().coerceAtLeast(1f)
+                        renderEffect = BlurEffect(rPx, rPx, TileMode.Clamp)
+                        alpha = gf
+                        clip = true
+                    }
+                    .drawBehind {
+                        if (backdrop.hasRecorded &&
+                            !backdrop.layer.isReleased &&
+                            backdrop.layer.size.width > 0 &&
+                            backdrop.layer.size.height > 0
+                        ) {
+                            val rel = originInRoot - backdrop.hostOriginInRoot
+                            translate(left = -rel.x, top = -rel.y) {
+                                drawLayer(backdrop.layer)
+                            }
+                        }
+                    }
+            )
+        }
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(Brush.verticalGradient(0f to topTint, 1f to botTint))
+        )
+        content()
+        if (gf > 0.05f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(bottomEdge)
+            )
+        }
+    }
+}
+
+/**
+ * 全应用统一的底部悬浮液态玻璃栏组件（非 BoxScope 版本，供 AnimatedVisibility / Column 内部复用）：
+ * 统一封装水平边距（20dp）、离底边距（稳妥高于手势小白条）、同心 R 角、阴影与液态玻璃材质。
+ */
+@Composable
+fun FloatingGlassBarContainer(
+    modifier: Modifier = Modifier,
+    metrics: FloatingBarMetrics = rememberFloatingBarMetrics(),
+    includeOuterMargins: Boolean = true,
+    content: @Composable BoxScope.() -> Unit
+) {
+    LiquidGlassSurface(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (includeOuterMargins) {
+                    Modifier.padding(
+                        start = metrics.horizontalMargin,
+                        end = metrics.horizontalMargin,
+                        bottom = metrics.bottomMargin
+                    )
+                } else Modifier
+            ),
+        shape = RoundedCornerShape(metrics.cornerRadius),
+        shadowElevation = metrics.shadowElevation,
+        content = content
+    )
+}
+
+/**
+ * 全应用统一的底部悬浮液态玻璃栏组件（BoxScope 快捷版本，直接底居中悬浮于全屏内容之上）。
+ */
+@Composable
+fun BoxScope.FloatingGlassBar(
+    modifier: Modifier = Modifier,
+    metrics: FloatingBarMetrics = rememberFloatingBarMetrics(),
+    content: @Composable BoxScope.() -> Unit
+) {
+    FloatingGlassBarContainer(
+        modifier = modifier.align(Alignment.BottomCenter),
+        metrics = metrics,
+        includeOuterMargins = true,
+        content = content
+    )
 }
 
 /** 通用独立卡片：#FFFFFF 底、14dp 圆角、14dp×12dp 内边距、零厚重阴影 */

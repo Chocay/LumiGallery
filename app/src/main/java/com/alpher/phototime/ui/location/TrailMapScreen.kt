@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -107,6 +108,7 @@ import com.alpher.phototime.ui.components.AppDivider
 import com.alpher.phototime.ui.components.AppDropdownDivider
 import com.alpher.phototime.ui.components.AppDropdownMenu
 import com.alpher.phototime.ui.components.AppDropdownMenuItem
+import com.alpher.phototime.ui.components.FloatingGlassBarContainer
 import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.SolidPlayIcon
 import com.alpher.phototime.ui.components.SolidStopIcon
@@ -1078,17 +1080,17 @@ fun TrailMapScreen(
                 )
             }
             Spacer(Modifier.width(10.dp))
-            Surface(
+            LiquidGlassSurface(
                 shape = CircleShape,
-                color = appColors.surfaceCard.copy(alpha = 0.94f),
-                shadowElevation = 4.dp,
-                border = BorderStroke(0.5.dp, appColors.line),
+                shadowElevation = 6.dp,
                 modifier = Modifier
                     .weight(1f)
                     .clickable(onClick = onTimeRange)
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -1103,7 +1105,7 @@ fun TrailMapScreen(
                     Text(
                         text = dateRangeText ?: track.dateRangeText,
                         style = AppTnum.micro,
-                        color = appColors.text3,
+                        color = appColors.text2,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1171,11 +1173,9 @@ fun TrailMapScreen(
         }
 
         // 4. 右侧悬浮竖排地图控制工具条（底图 / 连线模式 / 全景复位）
-        Surface(
+        LiquidGlassSurface(
             shape = RoundedCornerShape(AppRadius.card),
-            color = appColors.surfaceCard.copy(alpha = 0.94f),
-            shadowElevation = 4.dp,
-            border = BorderStroke(0.5.dp, appColors.line),
+            shadowElevation = 6.dp,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
@@ -1311,7 +1311,7 @@ fun TrailMapScreen(
                     selectedCluster != null -> "stop_${selectedCluster.id}"
                     else -> "overview"
                 },
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                transitionSpec = { (fadeIn() togetherWith fadeOut()).using(SizeTransform(clip = false)) },
                 label = "trail_bottom_card"
             ) { modeKey ->
                 when {
@@ -1547,12 +1547,9 @@ private fun FloatingCircleButton(
     onClick: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    val appColors = AppColor.colors
-    Surface(
+    LiquidGlassSurface(
         shape = CircleShape,
-        color = appColors.surfaceCard.copy(alpha = 0.94f),
-        shadowElevation = 4.dp,
-        border = BorderStroke(0.5.dp, appColors.line),
+        shadowElevation = 6.dp,
         modifier = Modifier
             .size(AppSize.iconButton)
             .clickable(onClick = onClick)
@@ -1658,10 +1655,9 @@ private fun TrailOverviewCard(
 ) {
     val appColors = AppColor.colors
     val barMetrics = rememberFloatingBarMetrics()
-    LiquidGlassSurface(
-        shape = RoundedCornerShape(barMetrics.cornerRadius),
-        shadowElevation = barMetrics.shadowElevation,
-        modifier = Modifier.fillMaxWidth()
+    FloatingGlassBarContainer(
+        metrics = barMetrics,
+        includeOuterMargins = false
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(
@@ -1688,7 +1684,7 @@ private fun TrailOverviewCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(AppRadius.ctrl),
+                    shape = RoundedCornerShape(16.dp),
                     color = appColors.surfaceChrome,
                     border = BorderStroke(0.5.dp, appColors.line),
                     modifier = Modifier
@@ -1707,7 +1703,7 @@ private fun TrailOverviewCard(
                 }
                 if (canPlay) {
                     Surface(
-                        shape = RoundedCornerShape(AppRadius.ctrl),
+                        shape = RoundedCornerShape(16.dp),
                         color = appColors.primary,
                         modifier = Modifier
                             .weight(1f)
@@ -1769,10 +1765,9 @@ private fun StopPhotoPreviewCard(
 ) {
     val appColors = AppColor.colors
     val barMetrics = rememberFloatingBarMetrics()
-    LiquidGlassSurface(
-        shape = RoundedCornerShape(barMetrics.cornerRadius),
-        shadowElevation = barMetrics.shadowElevation,
-        modifier = Modifier.fillMaxWidth()
+    FloatingGlassBarContainer(
+        metrics = barMetrics,
+        includeOuterMargins = false
     ) {
         Column(Modifier.padding(vertical = 12.dp)) {
             Row(
@@ -1879,10 +1874,9 @@ private fun TrailPlaybackCard(
 ) {
     val appColors = AppColor.colors
     val barMetrics = rememberFloatingBarMetrics()
-    LiquidGlassSurface(
-        shape = RoundedCornerShape(barMetrics.cornerRadius),
-        shadowElevation = barMetrics.shadowElevation,
-        modifier = Modifier.fillMaxWidth()
+    FloatingGlassBarContainer(
+        metrics = barMetrics,
+        includeOuterMargins = false
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

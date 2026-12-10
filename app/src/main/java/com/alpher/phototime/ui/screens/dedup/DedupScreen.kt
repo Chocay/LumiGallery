@@ -39,6 +39,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,10 @@ import com.alpher.phototime.ui.components.AppChip
 import com.alpher.phototime.ui.components.AppDivider
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
+import com.alpher.phototime.ui.components.FloatingGlassBar
+import com.alpher.phototime.ui.components.LocalBackdropBlurState
+import com.alpher.phototime.ui.components.backdropSource
+import com.alpher.phototime.ui.components.rememberBackdropBlurState
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -158,52 +163,20 @@ internal fun DedupScreen(
                 }
             )
         },
-        bottomBar = {
-            if (result.groups.isNotEmpty()) {
-                Surface(
-                    color = colors.surfaceChrome,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column {
-                        AppDivider()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = AppSize.pageMargin, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "已选 ${selectedItems.size} 张待清理",
-                                    style = AppTnum.primary,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.text1
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    "预计可释放 ${PhotoDedup.formatBytes(selectedBytes)}",
-                                    style = AppTnum.secondary,
-                                    color = colors.text3
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            AppButton(
-                                text = "移入回收站 (${selectedItems.size})",
-                                onClick = { if (selectedItems.isNotEmpty()) onDelete(selectedItems) },
-                                enabled = selectedItems.isNotEmpty(),
-                                style = AppButtonStyle.Danger
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        bottomBar = {}
     ) { innerPadding ->
-        Column(
+        val showDedupBar = result.groups.isNotEmpty()
+        val dedupBackdropBlur = rememberBackdropBlurState(enabled = showDedupBar)
+        CompositionLocalProvider(LocalBackdropBlurState provides dedupBackdropBlur) {
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .backdropSource(dedupBackdropBlur)
         ) {
             // 灵敏度切换与快捷选择栏
             Column(
@@ -316,7 +289,12 @@ internal fun DedupScreen(
                 else -> LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = AppSize.pageMargin, vertical = 12.dp),
+                    contentPadding = PaddingValues(
+                        start = AppSize.pageMargin,
+                        end = AppSize.pageMargin,
+                        top = 12.dp,
+                        bottom = 120.dp
+                    ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     itemsIndexed(result.groups, key = { _, g -> g.id }) { groupIdx, group ->
@@ -347,6 +325,40 @@ internal fun DedupScreen(
                     }
                 }
             }
+        }
+        if (showDedupBar) {
+            FloatingGlassBar {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "已选 ${selectedItems.size} 张待清理",
+                            style = AppTnum.primary,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.text1
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "预计可释放 ${PhotoDedup.formatBytes(selectedBytes)}",
+                            style = AppTnum.secondary,
+                            color = colors.text2
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    AppButton(
+                        text = "移入回收站 (${selectedItems.size})",
+                        onClick = { if (selectedItems.isNotEmpty()) onDelete(selectedItems) },
+                        enabled = selectedItems.isNotEmpty(),
+                        style = AppButtonStyle.Danger
+                    )
+                }
+            }
+        }
+        }
         }
     }
 }

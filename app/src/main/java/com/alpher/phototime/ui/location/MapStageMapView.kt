@@ -1500,8 +1500,22 @@ internal fun MapStageState.MapStageAndroidView() {
                                                     }
                                                 }
                                             }
-                                            syncClusterMarkersInPlace(animateTransition = false)
                                             val useComposePin = !pickingMode
+                                            val isPinPhotoCard = pin != null && !pickingMode
+                                            if (isPinPhotoCard) {
+                                                val photoPinPx = with(density) { 54.dp.toPx() }
+                                                activeExcludeNodes.add(
+                                                    ExcludeNodeSpec(
+                                                        pos = target,
+                                                        widthPx = photoPinPx,
+                                                        heightPx = photoPinPx,
+                                                        cornerPx = with(density) { 10.dp.toPx() },
+                                                        offsetYPx = photoPinPx * 0.56f,
+                                                        isPin = true
+                                                    )
+                                                )
+                                            }
+                                            syncClusterMarkersInPlace(animateTransition = false)
                                             val pinIcon = if (useComposePin) {
                                                 transparentRectIcon(redPinWPx, redPinHPx)
                                             } else {

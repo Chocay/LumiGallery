@@ -41,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,8 +73,10 @@ import com.alpher.phototime.ui.components.AppDropdownMenuItem
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.AppTopBarTextAction
-import com.alpher.phototime.ui.components.LiquidGlassSurface
-import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
+import com.alpher.phototime.ui.components.FloatingGlassBar
+import com.alpher.phototime.ui.components.LocalBackdropBlurState
+import com.alpher.phototime.ui.components.backdropSource
+import com.alpher.phototime.ui.components.rememberBackdropBlurState
 import com.alpher.phototime.ui.components.BadgeKind
 import com.alpher.phototime.ui.components.SelectionBadge
 import com.alpher.phototime.ui.components.SortDirectionIcon
@@ -617,8 +620,12 @@ fun GpsPreviewScreen(
             }
         }
 
+        val showGpsBar = selecting && selected.isNotEmpty()
+        val listBackdropBlur = rememberBackdropBlurState(enabled = showGpsBar)
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (shown.isEmpty()) {
+            CompositionLocalProvider(LocalBackdropBlurState provides listBackdropBlur) {
+                Box(Modifier.fillMaxSize()) {
+                    if (shown.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
                         if (filters.isActive) "当前筛选条件下暂无内容" else "暂无可预览的条目",
@@ -632,8 +639,9 @@ fun GpsPreviewScreen(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
+                        .backdropSource(listBackdropBlur)
                         .padding(horizontal = AppSize.pageMargin),
-                    contentPadding = PaddingValues(bottom = if (selecting) 96.dp else 20.dp)
+                    contentPadding = PaddingValues(bottom = if (selecting) 132.dp else 24.dp)
                 ) {
                     itemsIndexed(shown, key = { _, it -> it.first.path }) { idx, (item, fix) ->
                         val itemShape: Shape = when {
@@ -678,28 +686,16 @@ fun GpsPreviewScreen(
                 }
             }
 
-            // 底部操作条：只有真的选中了才出现
-            if (selecting && selected.isNotEmpty()) {
+            // 底部操作条：只有真的选中了才出现，统一复用 FloatingGlassBar
+            if (showGpsBar) {
                 val chosenRows = rows.filter { it.first.path in selected }
                 val chosen = chosenRows.map { it.first }
                 val ownCount = chosenRows.count { (item, fix) ->
                     !item.isVideo && fix.source.isInferred && fix.geo?.isValid == true
                 }
-                val barMetrics = rememberFloatingBarMetrics()
-                LiquidGlassSurface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(
-                            start = barMetrics.horizontalMargin,
-                            end = barMetrics.horizontalMargin,
-                            bottom = barMetrics.bottomMargin
-                        ),
-                    shape = RoundedCornerShape(barMetrics.cornerRadius),
-                    shadowElevation = barMetrics.shadowElevation
-                ) {
+                FloatingGlassBar {
                     Column(
-                        Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -761,6 +757,8 @@ fun GpsPreviewScreen(
                             )
                         }
                     }
+                }
+            }
                 }
             }
         }

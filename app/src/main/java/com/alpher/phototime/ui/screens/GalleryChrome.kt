@@ -200,8 +200,8 @@ import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.AppTopBarTextAction
 import com.alpher.phototime.ui.components.FAST_SCROLL_DATE_FMT
 import com.alpher.phototime.ui.components.FastScrollBubbleInfo
+import com.alpher.phototime.ui.components.FloatingGlassBarContainer
 import com.alpher.phototime.ui.components.GalleryFastScroller
-import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.ProgressDialog
 import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
 import com.alpher.phototime.ui.components.RenameDialog
@@ -1041,16 +1041,9 @@ internal fun GalleryBottomBar(
 ) {
     val colors = AppColor.colors
     val barMetrics = rememberFloatingBarMetrics()
-    LiquidGlassSurface(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(
-                start = barMetrics.horizontalMargin,
-                end = barMetrics.horizontalMargin,
-                bottom = barMetrics.bottomMargin
-            ),
-        shape = RoundedCornerShape(barMetrics.cornerRadius),
-        shadowElevation = barMetrics.shadowElevation
+    FloatingGlassBarContainer(
+        modifier = modifier,
+        metrics = barMetrics
     ) {
         Row(
             modifier = Modifier

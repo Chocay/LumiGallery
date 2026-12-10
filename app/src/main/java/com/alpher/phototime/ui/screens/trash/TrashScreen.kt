@@ -89,6 +89,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -196,8 +197,12 @@ import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.AppTopBarTextAction
 import com.alpher.phototime.ui.components.FAST_SCROLL_DATE_FMT
 import com.alpher.phototime.ui.components.FastScrollBubbleInfo
+import com.alpher.phototime.ui.components.FloatingGlassBar
 import com.alpher.phototime.ui.components.GalleryFastScroller
+import com.alpher.phototime.ui.components.LocalBackdropBlurState
 import com.alpher.phototime.ui.components.ProgressDialog
+import com.alpher.phototime.ui.components.backdropSource
+import com.alpher.phototime.ui.components.rememberBackdropBlurState
 import com.alpher.phototime.ui.components.RenameDialog
 import com.alpher.phototime.ui.components.RenameSample
 import com.alpher.phototime.ui.components.SectionCard
@@ -474,12 +479,14 @@ internal fun TrashScreen(
                         }
                     }
                 }
-                Column(Modifier.fillMaxSize()) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    ) {
+                val trashBackdropBlur = rememberBackdropBlurState(enabled = multi)
+                CompositionLocalProvider(LocalBackdropBlurState provides trashBackdropBlur) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .backdropSource(trashBackdropBlur)
+                        ) {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(4),
                             state = state,
@@ -495,7 +502,7 @@ internal fun TrashScreen(
                                         if (enter && !multi) multi = true
                                     }
                                 ),
-                            contentPadding = PaddingValues(bottom = 12.dp),
+                            contentPadding = PaddingValues(bottom = if (multi) 116.dp else 24.dp),
                             horizontalArrangement = Arrangement.spacedBy(1.dp),
                             verticalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
@@ -590,35 +597,35 @@ internal fun TrashScreen(
                             },
                             showYearTicks = trashYearAnchors.isNotEmpty()
                         )
-                    }
+                        }
 
-                if (multi) {
-                    AppDivider()
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(colors.surfaceCard)
-                            .navigationBarsPadding()
-                            .padding(horizontal = AppSize.pageMargin, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        AppButton(
-                            text = "恢复 ${chosen.count { it.canRestore }}",
-                            onClick = { onRestore(chosen.filter { it.canRestore }) },
-                            enabled = chosen.any { it.canRestore } && !working,
-                            style = AppButtonStyle.Secondary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        AppButton(
-                            text = "删除 ${chosen.size}",
-                            onClick = { onPurge(chosen) },
-                            enabled = chosen.isNotEmpty() && !working,
-                            style = AppButtonStyle.Danger,
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (multi) {
+                            FloatingGlassBar {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    AppButton(
+                                        text = "恢复 ${chosen.count { it.canRestore }}",
+                                        onClick = { onRestore(chosen.filter { it.canRestore }) },
+                                        enabled = chosen.any { it.canRestore } && !working,
+                                        style = AppButtonStyle.Secondary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    AppButton(
+                                        text = "删除 ${chosen.size}",
+                                        onClick = { onPurge(chosen) },
+                                        enabled = chosen.isNotEmpty() && !working,
+                                        style = AppButtonStyle.Danger,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-            }
             }
         }
     }

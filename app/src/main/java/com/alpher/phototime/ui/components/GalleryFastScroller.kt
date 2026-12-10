@@ -295,7 +295,7 @@ fun GalleryFastScroller(
     val accentBlue = if (isDark) Color(0xFF4D82FF) else Color(0xFF2F6BFF)
     val thumbIconIdle = if (isDark) Color(0xFFF4F5F7) else Color(0xFF14161A)
     val thumbIconColor = if (isDragging) accentBlue else thumbIconIdle
-    val thumbBorderColor = if (isDragging) accentBlue else railBorder
+    val thumbBorderColor = railBorder
 
     val bubbleBg = if (isDark) Color(0xFF1E222A).copy(alpha = 0.96f) else Color(0xFFFFFFFF).copy(alpha = 0.96f)
     val bubbleDateColor = if (isDark) Color(0xFFF4F5F7) else Color(0xFF14161A)
@@ -468,7 +468,7 @@ fun GalleryFastScroller(
                     scaleY = thumbScale
                     translationX = with(density) { chromeShiftX.toPx() }
                 }
-                .border(if (isDragging) 1.dp else 0.5.dp, thumbBorderColor, CircleShape)
+                .border(0.5.dp, thumbBorderColor, CircleShape)
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(width = 8.dp, height = 16.dp)) {

@@ -401,6 +401,8 @@ internal class AppScreenState(
     }
     /** 文件名关键词（空格分隔多个，AND 匹配）。空串 = 不过滤 */
     var keyword by mutableStateOf("")
+    /** 相册顶部条件筛选与搜索面板是否展开 */
+    var filterPanelOpen by mutableStateOf(false)
     var selectionMode by mutableStateOf(false)
     /**
      * 勾选中的照片路径（严格保序）。

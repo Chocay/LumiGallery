@@ -147,7 +147,7 @@ object TrailGeometry {
         val years = counts.keys.mapTo(HashSet()) { it.year }
         val fmt = if (years.size > 1) DAY_FULL_FMT else DAY_SHORT_FMT
         return counts.entries
-            .sortedBy { it.key }
+            .sortedByDescending { it.key }
             .map { (date, photoCount) ->
                 TrailDayBucket(
                     date = date,

@@ -1238,7 +1238,7 @@ internal fun photoCardRenderBitmap(
     }
 
     if (badge > 1) {
-        val badgeStr = badge.toString()
+        val badgeStr = if (badge > 99) "99+" else badge.toString()
         val textW = textPaint.measureText(badgeStr)
         val r = maxOf(safeSize * 0.19f, textW / 2f + safeSize * 0.055f)
         val cx = thumbLeft + safeSize - r

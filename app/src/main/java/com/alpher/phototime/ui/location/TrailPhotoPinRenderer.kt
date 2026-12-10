@@ -4,10 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.util.LruCache
 import com.amap.api.maps.model.BitmapDescriptor
 import com.amap.api.maps.model.BitmapDescriptorFactory
@@ -74,38 +71,46 @@ internal object TrailPhotoPinRenderer {
         isEnd: Boolean,
         density: Float
     ): BitmapDescriptor? = runCatching {
-        val boxDp = if (selected) 56f else 46f
+        // 复用拍摄位置页 [photoCardRenderBitmap] 的 48dp 圆角双层边框（外白 + 内环）与磨砂计数角标，保持全应用地图视觉统一
+        val boxDp = if (selected) 54f else MARKER_DP.toFloat()
         val boxPx = (boxDp * density).toInt().coerceAtLeast(36)
-        val borderPx = (if (selected) 3f else 2.5f) * density
-        val radiusPx = (if (selected) 11f else 9.5f) * density
-        val pointerW = 10f * density
-        val pointerH = 6f * density
-        val shadowPad = (5f * density).toInt().coerceAtLeast(4)
-        val badgeOverhang = if (count > 1) (8f * density).toInt() else 0
+        val ringColor = when {
+            selected -> Color.parseColor("#2F6BFF")
+            isStart -> STOP_START
+            isEnd -> Color.parseColor("#EF4444")
+            else -> RING_CONTEXT
+        }
+        val card = photoCardRenderBitmap(
+            src = photo,
+            sizePx = boxPx,
+            ring = ringColor,
+            badge = if (count > 1) count else 0,
+            timeText = "",
+            isPrimary = selected || isStart || isEnd,
+            anchorBelowCard = false
+        )
 
-        val sidePad = shadowPad + badgeOverhang
-        val topPad = shadowPad + (badgeOverhang * 0.65f).toInt()
-        val bottomPad = shadowPad
-        val totalW = boxPx + sidePad * 2
-        val totalH = (boxPx + pointerH + topPad + bottomPad).toInt()
+        val shadowPad = (4f * density).toInt().coerceAtLeast(4)
+        val cardW = card.bitmap.width
+        val cardH = card.bitmap.height
+        val totalW = cardW + shadowPad * 2
+        val totalH = cardH + shadowPad * 2
+        val radiusPx = 9f * (boxPx / 48f)
 
         val out = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
 
-        val cardLeft = sidePad.toFloat()
-        val cardTop = topPad.toFloat()
-        val cardRight = cardLeft + boxPx
-        val cardBottom = cardTop + boxPx
-        val cardRect = RectF(cardLeft, cardTop, cardRight, cardBottom)
-        val tipX = totalW * 0.5f
-        val tipY = cardBottom + pointerH
+        val cardLeft = shadowPad.toFloat()
+        val cardTop = shadowPad.toFloat()
+        val cardRight = cardLeft + cardW
+        val cardBottom = cardTop + cardH
 
-        // 0. 轻量双层投影（替代慢速 CPU setShadowLayer 模糊）
+        // 轻量双层投影（无 CPU 高斯模糊开销）
         val outerShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(if (selected) 34 else 24, 15, 23, 42)
+            color = Color.argb(if (selected) 36 else 24, 15, 23, 42)
         }
         val innerShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(if (selected) 52 else 38, 15, 23, 42)
+            color = Color.argb(if (selected) 52 else 36, 15, 23, 42)
         }
         val d2 = 2f * density
         val d1 = 1f * density
@@ -122,101 +127,8 @@ internal object TrailPhotoPinRenderer {
             innerShadowPaint
         )
 
-        // 1. 外框 + 底部尖角
-        val borderColor = when {
-            selected -> Color.parseColor("#2F6BFF")
-            isStart -> Color.parseColor("#16794B")
-            isEnd -> Color.parseColor("#EF4444")
-            else -> Color.WHITE
-        }
-        val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = borderColor
-            style = Paint.Style.FILL
-        }
-        val pointerPath = Path().apply {
-            moveTo(tipX - pointerW * 0.5f, cardBottom - 1.5f * density)
-            lineTo(tipX, tipY)
-            lineTo(tipX + pointerW * 0.5f, cardBottom - 1.5f * density)
-            close()
-        }
-        canvas.drawPath(pointerPath, framePaint)
-        canvas.drawRoundRect(cardRect, radiusPx, radiusPx, framePaint)
-
-        // 2. 内侧白色细隔层（选中或起终点彩色外框时让照片更通透）
-        val innerInset = if (selected || isStart || isEnd) borderPx else borderPx
-        val photoRect = RectF(
-            cardLeft + innerInset,
-            cardTop + innerInset,
-            cardRight - innerInset,
-            cardBottom - innerInset
-        )
-        val innerRadius = (radiusPx - innerInset * 0.7f).coerceAtLeast(3f)
-
-        canvas.save()
-        val clipPath = Path().apply {
-            addRoundRect(photoRect, innerRadius, innerRadius, Path.Direction.CW)
-        }
-        canvas.clipPath(clipPath)
-        if (photo != null && !photo.isRecycled) {
-            val srcSize = minOf(photo.width, photo.height)
-            val sx = (photo.width - srcSize) / 2
-            val sy = (photo.height - srcSize) / 2
-            val srcRect = Rect(sx, sy, sx + srcSize, sy + srcSize)
-            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.drawBitmap(photo, srcRect, photoRect, imgPaint)
-        } else {
-            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#E2E8F0")
-            }
-            canvas.drawRect(photoRect, bgPaint)
-            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#94A3B8")
-            }
-            canvas.drawCircle(photoRect.centerX(), photoRect.centerY(), boxPx * 0.16f, dotPaint)
-        }
-        canvas.restore()
-
-        // 3. 右上角张数角标（count > 1）
-        if (count > 1) {
-            val label = if (count > 99) "99+" else count.toString()
-            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                textSize = 10.5f * density
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textAlign = Paint.Align.CENTER
-            }
-            val textW = textPaint.measureText(label)
-            val pillH = 17f * density
-            val pillW = (textW + 10f * density).coerceAtLeast(pillH)
-            val cx = cardRight - 2f * density
-            val cy = cardTop + 2f * density
-            val badgeRect = RectF(
-                cx - pillW * 0.5f,
-                cy - pillH * 0.5f,
-                cx + pillW * 0.5f,
-                cy + pillH * 0.5f
-            )
-            val badgeStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                style = Paint.Style.FILL
-            }
-            val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (selected) Color.parseColor("#2F6BFF") else Color.parseColor("#14161A")
-                style = Paint.Style.FILL
-            }
-            val pad = 1.5f * density
-            canvas.drawRoundRect(
-                RectF(badgeRect.left - pad, badgeRect.top - pad, badgeRect.right + pad, badgeRect.bottom + pad),
-                pillH * 0.6f,
-                pillH * 0.6f,
-                badgeStroke
-            )
-            canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, badgeBg)
-            val fm = textPaint.fontMetrics
-            val ty = badgeRect.centerY() - (fm.ascent + fm.descent) * 0.5f
-            canvas.drawText(label, badgeRect.centerX(), ty, textPaint)
-        }
-
+        val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(card.bitmap, cardLeft, cardTop, bmpPaint)
         BitmapDescriptorFactory.fromBitmap(out)
     }.getOrNull()
 

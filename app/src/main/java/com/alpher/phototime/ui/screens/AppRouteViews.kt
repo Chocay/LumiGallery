@@ -281,52 +281,56 @@ internal fun AppScreenState.AppRouteViews(
                     }
 
                     AppRoute.TRAIL -> {
-                        val t = trailTrack
-                        if (t != null) {
-                            val unlocated = remember(trailSourcePhotos) {
-                                trailSourcePhotos.count { p ->
-                                    val lat = p.params.lat
-                                    val lon = p.params.lon
-                                    lat == null || lon == null || !GeoPoint(lat, lon).isValid
-                                }
+                        val t = trailTrack ?: remember(trailSourceTitle) {
+                            TrailTrack.Track(
+                                title = trailSourceTitle,
+                                photos = emptyList(),
+                                legs = emptyList(),
+                                stops = emptyList()
+                            )
+                        }
+                        val unlocated = remember(trailSourcePhotos) {
+                            trailSourcePhotos.count { p ->
+                                val lat = p.params.lat
+                                val lon = p.params.lon
+                                lat == null || lon == null || !GeoPoint(lat, lon).isValid
                             }
-                            TrailMapScreen(
-                                track = t,
-                                sourcePhotos = trailSourcePhotos,
-                                unlocatedCount = unlocated,
-                                dateRangeText = trailDateRangeDisplay(),
-                                overlayMs = NAV_MS.toLong(),
-                                onClose = {
+                        }
+                        TrailMapScreen(
+                            track = t,
+                            sourcePhotos = trailSourcePhotos,
+                            unlocatedCount = unlocated,
+                            dateRangeText = trailDateRangeDisplay(),
+                            settleMs = NAV_MS.toLong(),
+                            overlayMs = NAV_MS.toLong(),
+                            onClose = {
+                                MapCameraMemo.clear()
+                                back()
+                            },
+                            onOpenPhoto = { keys, idx ->
+                                if (keys.isNotEmpty()) {
+                                    viewerPaths = keys
+                                    viewerIndex = idx.coerceIn(0, keys.lastIndex)
+                                    go(AppRoute.VIEWER)
+                                }
+                            },
+                            onTimeRange = {
+                                if (trailMinDate != null && trailMaxDate != null) {
+                                    trailTimeRangeOpen = true
+                                } else {
+                                    toast("当前足迹没有拍摄时间")
+                                }
+                            },
+                            onExportGpx = { exportTrail(trailSourcePhotos, t.title) },
+                            onFixMissingGps = if (currentAlbum != null && unlocated > 0) {
+                                {
                                     MapCameraMemo.clear()
                                     back()
-                                },
-                                onOpenPhoto = { keys, idx ->
-                                    if (keys.isNotEmpty()) {
-                                        viewerPaths = keys
-                                        viewerIndex = idx.coerceIn(0, keys.lastIndex)
-                                        go(AppRoute.VIEWER)
-                                    }
-                                },
-                                onTimeRange = {
-                                    if (trailMinDate != null && trailMaxDate != null) {
-                                        trailTimeRangeOpen = true
-                                    } else {
-                                        toast("当前足迹没有拍摄时间")
-                                    }
-                                },
-                                onExportGpx = { exportTrail(trailSourcePhotos, t.title) },
-                                onFixMissingGps = if (currentAlbum != null && unlocated > 0) {
-                                    {
-                                        MapCameraMemo.clear()
-                                        back()
-                                        openGpsSheet()
-                                    }
-                                } else null,
-                                onToast = { toast(it) }
-                            )
-                        } else {
-                            LoadingPane()
-                        }
+                                    openGpsSheet()
+                                }
+                            } else null,
+                            onToast = { toast(it) }
+                        )
                     }
 
                     AppRoute.PICK -> {

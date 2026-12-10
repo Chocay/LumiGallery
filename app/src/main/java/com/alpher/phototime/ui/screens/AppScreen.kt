@@ -319,11 +319,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         gridState.scrollToItem(0)
     }
 
-    // 回到首页就把排序/更多菜单收掉：它们挂在相册顶栏上，相册都没了还展开着很怪
+    // 回到首页就把排序/更多菜单和筛选面板收掉：它们挂在相册顶栏上，相册都没了还展开着很怪
     LaunchedEffect(album?.path) {
         if (album == null) {
             sortMenuOpen = false
             albumMoreMenuOpen = false
+            filterPanelOpen = false
         }
     }
     LaunchedEffect(
@@ -429,8 +430,12 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 if (route != AppRoute.GALLERY) {
                     AppRouteViews(route, hasAccess, onRequestAccess)
                 } else {
-                        BackHandler(enabled = album != null || selectionMode) {
-                            if (selectionMode) exitSelection() else backToAlbums()
+                        BackHandler(enabled = album != null || selectionMode || filterPanelOpen) {
+                            when {
+                                selectionMode -> exitSelection()
+                                filterPanelOpen -> filterPanelOpen = false
+                                else -> backToAlbums()
+                            }
                         }
 
                         // ---- 相册列表 ⇄ 相册网格：和路由切换**同一套**转场容器 ----
@@ -614,6 +619,24 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                 }
                                             }
                                             if (album != null) {
+                                                val hasActiveFilter = pageFilters.isNotEmpty() || keyword.isNotEmpty()
+                                                AppTopBarIconButton(onClick = { filterPanelOpen = !filterPanelOpen }) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        FilterOutlineIcon(
+                                                            tint = if (filterPanelOpen || hasActiveFilter) appColors.primary else appColors.text1
+                                                        )
+                                                        if (hasActiveFilter) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .align(Alignment.TopEnd)
+                                                                    .offset(x = 1.dp, y = (-1).dp)
+                                                                    .size(6.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(appColors.primary)
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                                 Box {
                                                     AppTopBarIconButton(onClick = { sortMenuOpen = true }) {
                                                         SortDirectionIcon(
@@ -873,6 +896,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
                                                     albumPhotos.isEmpty() -> {
                                                         FilterBar(
+                                                            expanded = filterPanelOpen,
+                                                            onCollapse = { filterPanelOpen = false },
+                                                            onExpand = { filterPanelOpen = true },
                                                             filters = pageFilters,
                                                             onToggle = { f ->
                                                                 val next = if (f in pageFilters) pageFilters - f else pageFilters + f
@@ -881,7 +907,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                             onClear = { setAlbumFilters(key, emptySet()) },
                                                             counts = emptyMap(),
                                                             keyword = keyword,
-                                                            hits = 0,
+                                                            matched = 0,
                                                             total = 0,
                                                             onKeyword = { keyword = it }
                                                         )
@@ -890,6 +916,9 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
                                                     else -> {
                                                         FilterBar(
+                                                            expanded = filterPanelOpen,
+                                                            onCollapse = { filterPanelOpen = false },
+                                                            onExpand = { filterPanelOpen = true },
                                                             filters = pageFilters,
                                                             onToggle = { f ->
                                                                 val next = if (f in pageFilters) pageFilters - f else pageFilters + f
@@ -904,7 +933,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                             // 必须用 pageOrder.counts：离场动画期间外层 order 会因 currentAlbum=null 清零，用页面快照才不会闪成 0
                                                             counts = pageOrder.counts,
                                                             keyword = keyword,
-                                                            hits = keywordBase.size,
+                                                            matched = ordered.size,
                                                             total = pageTotal,
                                                             onKeyword = { keyword = it }
                                                         )

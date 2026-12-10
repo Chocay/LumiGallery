@@ -12,6 +12,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -73,6 +76,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -168,6 +172,7 @@ fun TrailMapScreen(
     sourcePhotos: List<PhotoItem>,
     unlocatedCount: Int,
     dateRangeText: String?,
+    settleMs: Long = 320L,
     overlayMs: Long = 320L,
     onClose: () -> Unit,
     onOpenPhoto: (keys: List<String>, index: Int) -> Unit,
@@ -204,6 +209,30 @@ fun TrailMapScreen(
         )
     }
 
+    // 转场期间暂缓挂载 TextureMapView（避免 MapCore.obtain + GL 同步吞掉 320ms 滑入动画帧）
+    var mapSettled by remember { mutableStateOf(settleMs <= 0L) }
+    var mapLoaded by remember { mutableStateOf(false) }
+    var mapCovered by remember { mutableStateOf(true) }
+    val mapCoverAlpha = remember { Animatable(1f) }
+    var amapReadyTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(settleMs) {
+        if (!mapSettled) {
+            delay(settleMs)
+            mapSettled = true
+        }
+    }
+    LaunchedEffect(mapSettled) {
+        if (!mapSettled) return@LaunchedEffect
+        var waited = 0L
+        val maxWaitMs = if (MapCore.loadedOnce) 60L else 140L
+        while (waited < maxWaitMs && !mapLoaded) {
+            delay(35L)
+            waited += 35L
+        }
+        mapCoverAlpha.animateTo(0f, tween(150, easing = LinearEasing))
+        mapCovered = false
+    }
+
     var overlayReady by remember { mutableStateOf(overlayMs <= 0L) }
     LaunchedEffect(overlayMs) {
         if (overlayMs > 0L) {
@@ -233,7 +262,6 @@ fun TrailMapScreen(
     var selectedClusterSnap by remember(activeTrack) { mutableStateOf<TrailPhotoCluster?>(null) }
     var stopsSheetOpen by remember { mutableStateOf(false) }
     var moreMenuOpen by remember { mutableStateOf(false) }
-    var nudgeDismissed by remember { mutableStateOf(false) }
 
     // ---- 外部 GPX 轨迹导入 ----
     var importedGpx by remember { mutableStateOf<GpxImporter.ImportedGpx?>(null) }
@@ -277,8 +305,8 @@ fun TrailMapScreen(
 
     // ---- 照片聚合气泡（视口裁剪 + 硬上限 38 个 + 后台线程计算，万张照片始终 O(1) 渲染） ----
     var clusters by remember(activeTrack) { mutableStateOf<List<TrailPhotoCluster>>(emptyList()) }
-    LaunchedEffect(overlayReady, activeTrack, viewportTick) {
-        if (!overlayReady) return@LaunchedEffect
+    LaunchedEffect(overlayReady, activeTrack, viewportTick, amapReadyTick) {
+        if (!overlayReady || amapReadyTick == 0) return@LaunchedEffect
         val map = amapRef[0]
         val zoomNow = runCatching { map?.cameraPosition?.zoom }.getOrNull() ?: mapZoom
         val paddedBoundsWgs: DoubleArray? = runCatching {
@@ -510,7 +538,7 @@ fun TrailMapScreen(
     val playbackLineRef = remember { arrayOfNulls<Polyline>(1) }
     val latestClusters by rememberUpdatedState(clusters)
 
-    LaunchedEffect(mapStyle, amapRef[0]) {
+    LaunchedEffect(mapStyle, amapReadyTick) {
         val map = amapRef[0] ?: return@LaunchedEffect
         runCatching {
             map.mapType = when (mapStyle) {
@@ -522,8 +550,8 @@ fun TrailMapScreen(
     }
 
     // 切换日期或首次加载完毕时自动缩放视野
-    LaunchedEffect(activeTrack, importedGpx, overlayReady) {
-        if (!overlayReady) return@LaunchedEffect
+    LaunchedEffect(activeTrack, importedGpx, overlayReady, amapReadyTick) {
+        if (!overlayReady || amapReadyTick == 0) return@LaunchedEffect
         fitAllBounds(animate = selectedDate != null || importedGpx != null)
     }
 
@@ -534,7 +562,8 @@ fun TrailMapScreen(
         lineMode,
         roadRoutes.size,
         importedGpx,
-        mapStyle
+        mapStyle,
+        amapReadyTick
     ) {
         val map = amapRef[0] ?: return@LaunchedEffect
         if (!overlayReady) return@LaunchedEffect
@@ -654,7 +683,7 @@ fun TrailMapScreen(
 
     // ---- 效果 2：当前视口照片气泡 Marker（上限 38 个；集合不变时跳过重建；主线程 0 位图绘制） ----
     val highlightedIdRef = remember { arrayOfNulls<String>(1) }
-    LaunchedEffect(overlayReady, clusters) {
+    LaunchedEffect(overlayReady, clusters, amapReadyTick) {
         val map = amapRef[0] ?: return@LaunchedEffect
         if (!overlayReady) return@LaunchedEffect
 
@@ -691,7 +720,7 @@ fun TrailMapScreen(
             )
             val opts = MarkerOptions()
                 .position(wgsToGcjLatLng(c.wgs))
-                .anchor(0.5f, 0.94f)
+                .anchor(0.5f, 0.5f)
                 .zIndex(if (isSel) 20f else 5f + c.stopIndex * 0.001f)
             initIcon?.let { opts.icon(it) }
             val marker = runCatching { map.addMarker(opts) }.getOrNull() ?: continue
@@ -908,75 +937,97 @@ fun TrailMapScreen(
                     Text(failure ?: "", color = appColors.danger, fontSize = AppText.Secondary)
                 }
             }
-            else -> {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { viewCtx ->
-                        val holder = FrameLayout(viewCtx)
-                        prefs.edit().putBoolean(TRAIL_KEY_INFLIGHT, true).apply()
-                        val mv = runCatching { MapCore.obtain(viewCtx, activity) }.getOrElse {
-                            failure = "地图初始化失败：${it.message}"
-                            null
-                        }
-                        prefs.edit().putBoolean(TRAIL_KEY_INFLIGHT, false).apply()
-                        if (mv != null) {
-                            MapCore.claim(ownerToken, activity)
-                            (mv.parent as? ViewGroup)?.removeView(mv)
-                            holder.addView(
-                                mv,
-                                FrameLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                            )
-                            val map = mv.map
-                            amapRef[0] = map
-                            runCatching {
-                                map.clear()
-                                map.uiSettings.isZoomControlsEnabled = false
-                                map.uiSettings.isCompassEnabled = false
-                                map.uiSettings.isScaleControlsEnabled = true
-                                map.uiSettings.isRotateGesturesEnabled = true
-                                map.uiSettings.isTiltGesturesEnabled = true
-                                map.mapType = when (mapStyle) {
-                                    TrailMapStyle.NORMAL -> AMap.MAP_TYPE_NORMAL
-                                    TrailMapStyle.SATELLITE -> AMap.MAP_TYPE_SATELLITE
-                                    TrailMapStyle.NIGHT -> AMap.MAP_TYPE_NIGHT
-                                }
-                                map.setOnMarkerClickListener { marker ->
-                                    val c = markerToCluster[marker]
-                                    if (c != null) {
-                                        playbackActive = false
-                                        playbackPlaying = false
-                                        stopsSheetOpen = false
-                                        selectedClusterSnap = c
-                                        selectedClusterId = c.id
-                                        focusPoint(c.wgs, minZoom = maxOf(mapZoom, 12.5f))
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                                map.setOnMapClickListener {
-                                    if (selectedClusterId != null) {
-                                        selectedClusterId = null
-                                        selectedClusterSnap = null
-                                    }
-                                }
-                                map.setOnCameraChangeListener(object : AMap.OnCameraChangeListener {
-                                    override fun onCameraChange(pos: CameraPosition?) = Unit
-                                    override fun onCameraChangeFinish(pos: CameraPosition?) {
-                                        val z = pos?.zoom ?: return
-                                        mapZoom = z
-                                        viewportTick++
-                                    }
-                                })
-                                fitAllBounds(animate = false)
-                            }
-                        }
-                        holder
-                    }
+            !mapSettled -> {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(appColors.surfaceChrome)
                 )
+            }
+            else -> {
+                Box(Modifier.fillMaxSize()) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { viewCtx ->
+                            val holder = FrameLayout(viewCtx)
+                            prefs.edit().putBoolean(TRAIL_KEY_INFLIGHT, true).apply()
+                            val mv = runCatching { MapCore.obtain(viewCtx, activity) }.getOrElse {
+                                failure = "地图初始化失败：${it.message}"
+                                null
+                            }
+                            prefs.edit().putBoolean(TRAIL_KEY_INFLIGHT, false).apply()
+                            if (mv != null) {
+                                MapCore.claim(ownerToken, activity)
+                                (mv.parent as? ViewGroup)?.removeView(mv)
+                                holder.addView(
+                                    mv,
+                                    FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                )
+                                val map = mv.map
+                                amapRef[0] = map
+                                runCatching {
+                                    map.clear()
+                                    map.uiSettings.isZoomControlsEnabled = false
+                                    map.uiSettings.isCompassEnabled = false
+                                    map.uiSettings.isScaleControlsEnabled = true
+                                    map.uiSettings.isRotateGesturesEnabled = true
+                                    map.uiSettings.isTiltGesturesEnabled = true
+                                    map.mapType = when (mapStyle) {
+                                        TrailMapStyle.NORMAL -> AMap.MAP_TYPE_NORMAL
+                                        TrailMapStyle.SATELLITE -> AMap.MAP_TYPE_SATELLITE
+                                        TrailMapStyle.NIGHT -> AMap.MAP_TYPE_NIGHT
+                                    }
+                                    map.setOnMapLoadedListener {
+                                        MapCore.loadedOnce = true
+                                        mapLoaded = true
+                                    }
+                                    map.setOnMarkerClickListener { marker ->
+                                        val c = markerToCluster[marker]
+                                        if (c != null) {
+                                            playbackActive = false
+                                            playbackPlaying = false
+                                            stopsSheetOpen = false
+                                            selectedClusterSnap = c
+                                            selectedClusterId = c.id
+                                            focusPoint(c.wgs, minZoom = maxOf(mapZoom, 12.5f))
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    map.setOnMapClickListener {
+                                        if (selectedClusterId != null) {
+                                            selectedClusterId = null
+                                            selectedClusterSnap = null
+                                        }
+                                    }
+                                    map.setOnCameraChangeListener(object : AMap.OnCameraChangeListener {
+                                        override fun onCameraChange(pos: CameraPosition?) = Unit
+                                        override fun onCameraChangeFinish(pos: CameraPosition?) {
+                                            val z = pos?.zoom ?: return
+                                            mapZoom = z
+                                            viewportTick++
+                                        }
+                                    })
+                                    fitAllBounds(animate = false)
+                                }
+                                amapReadyTick++
+                            }
+                            holder
+                        }
+                    )
+                    if (mapCovered) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = mapCoverAlpha.value }
+                                .background(appColors.surfaceChrome)
+                        )
+                    }
+                }
             }
         }
 
@@ -1216,48 +1267,6 @@ fun TrailMapScreen(
                                 }
                             )
                         }
-                    }
-                }
-            }
-
-            // 未定位照片补全引导条（联动本应用核心能力）
-            if (!playbackActive && selectedCluster == null && unlocatedCount > 0 && onFixMissingGps != null && !nudgeDismissed) {
-                Surface(
-                    shape = RoundedCornerShape(AppRadius.ctrl),
-                    color = appColors.surfaceCard.copy(alpha = 0.94f),
-                    shadowElevation = 3.dp,
-                    border = BorderStroke(0.5.dp, appColors.line),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clickable(onClick = onFixMissingGps)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "还有 $unlocatedCount 张照片无位置信息",
-                            fontSize = AppText.Secondary,
-                            lineHeight = AppText.SecondaryLine,
-                            color = appColors.text2,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "去补全 →",
-                            fontSize = AppText.Secondary,
-                            lineHeight = AppText.SecondaryLine,
-                            fontWeight = FontWeight.Medium,
-                            color = appColors.primary
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription = "关闭提示",
-                            tint = appColors.text4,
-                            modifier = Modifier
-                                .size(15.dp)
-                                .clickable { nudgeDismissed = true }
-                        )
                     }
                 }
             }

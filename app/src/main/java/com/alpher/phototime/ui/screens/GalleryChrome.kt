@@ -72,6 +72,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -106,9 +107,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -406,149 +411,384 @@ internal val DOT_FMT: java.time.format.DateTimeFormatter =
 // ------------------------------------------------------------------ 组件
 
 /**
- * 筛选条件与折叠式搜索框合二为一：
- * 常态只占两行筛选标签空间（搜索以轻量胶囊挂在第二行右侧），点击「搜索」才展开输入框，节省上方屏幕空间。
+ * 顶部条件筛选与搜索面板（由顶栏「筛选」按钮触发展开）：
+ * - 未展开且无激活条件时占 0dp 高度，把屏幕留给更多照片缩略图；
+ * - 未展开但有激活条件时，展示单行紧凑已选胶囊条（支持一键叉掉单条或清空）；
+ * - 展开后以精致紧凑卡片呈现胶囊搜索框与「时间 / 位置」分组轻胶囊。
  */
 @Composable
 internal fun FilterBar(
+    expanded: Boolean,
+    onCollapse: () -> Unit,
+    onExpand: () -> Unit,
     filters: Set<PhotoFilter>,
     onToggle: (PhotoFilter) -> Unit,
     onClear: () -> Unit,
     counts: Map<PhotoFilter, Int>,
     keyword: String,
-    hits: Int,
+    matched: Int,
     total: Int,
     onKeyword: (String) -> Unit
 ) {
     val colors = AppColor.colors
     val timeFilters = remember { PhotoFilter.entries.filter { it.group == PhotoFilterGroup.TIME } }
     val locFilters = remember { PhotoFilter.entries.filter { it.group == PhotoFilterGroup.LOCATION } }
-    var searchOpen by remember { mutableStateOf(keyword.isNotEmpty()) }
-    val searchFocus = remember { FocusRequester() }
-    LaunchedEffect(searchOpen) {
-        if (searchOpen) {
-            runCatching { searchFocus.requestFocus() }
-        }
-    }
+    val hasActive = filters.isNotEmpty() || keyword.isNotEmpty()
 
-    // 两排全量留在屏内，绝不把筛选项与激活态藏到横向滚动的屏幕外边
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = AppSize.pageMargin, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            timeFilters.forEach { f ->
-                AppChip(
-                    selected = f in filters,
-                    onClick = { onToggle(f) }
-                ) {
-                    Text("${f.label} ${counts[f] ?: 0}", maxLines = 1, softWrap = false)
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            val searchActive = searchOpen || keyword.isNotEmpty()
-            AppChip(
-                selected = searchActive,
-                onClick = {
-                    if (searchActive && keyword.isEmpty()) {
-                        searchOpen = false
-                    } else {
-                        searchOpen = !searchOpen
-                    }
-                }
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SearchOutlineIcon(
-                        tint = if (searchActive) colors.primary else colors.text2,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        if (keyword.isNotEmpty()) "$hits/$total" else "搜索",
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            locFilters.forEach { f ->
-                AppChip(
-                    selected = f in filters,
-                    onClick = { onToggle(f) }
-                ) {
-                    Text("${f.label} ${counts[f] ?: 0}", maxLines = 1, softWrap = false)
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            if (filters.isNotEmpty()) {
-                Text(
-                    "清空(${filters.size})",
-                    style = AppTnum.secondary,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.primary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onClear)
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                )
-            }
-        }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // 1) 展开态：统一精致筛选 + 搜索面板
         AnimatedVisibility(
-            visible = searchOpen || keyword.isNotEmpty(),
+            visible = expanded,
             enter = fadeIn(tween(150)) + expandVertically(tween(180)),
             exit = fadeOut(tween(120)) + shrinkVertically(tween(150))
         ) {
-            AppTextField(
-                value = keyword,
-                onValueChange = onKeyword,
-                placeholder = "按文件名搜索，空格分隔多个关键词",
-                textStyle = TextStyle(fontSize = AppText.Secondary, lineHeight = AppText.SecondaryLine),
-                focusRequester = searchFocus,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(40.dp),
-                trailing = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (keyword.isNotEmpty()) {
-                            Text(
-                                "$hits / $total",
-                                style = AppTnum.secondary,
-                                color = colors.text3
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Box(
-                            Modifier
-                                .size(24.dp)
+            Surface(
+                color = colors.surfaceCard,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppSize.pageMargin, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // 紧凑胶囊搜索框
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(36.dp)
                                 .clip(CircleShape)
-                                .clickable {
-                                    if (keyword.isNotEmpty()) onKeyword("")
-                                    searchOpen = false
-                                },
-                            contentAlignment = Alignment.Center
+                                .background(colors.surfaceChrome)
+                                .padding(horizontal = 12.dp)
                         ) {
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription = if (keyword.isNotEmpty()) "清空并收起" else "收起搜索",
+                            SearchOutlineIcon(
                                 tint = colors.text3,
                                 modifier = Modifier.size(15.dp)
                             )
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (keyword.isEmpty()) {
+                                    Text(
+                                        text = "搜索文件名，空格分隔关键词",
+                                        fontSize = AppText.Secondary,
+                                        lineHeight = AppText.SecondaryLine,
+                                        color = colors.text4,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = keyword,
+                                    onValueChange = onKeyword,
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        fontSize = AppText.Secondary,
+                                        lineHeight = AppText.SecondaryLine,
+                                        color = colors.text1
+                                    ),
+                                    cursorBrush = SolidColor(colors.primary),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (hasActive) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "$matched/$total",
+                                    style = AppTnum.micro,
+                                    color = colors.text3
+                                )
+                            }
+                            if (keyword.isNotEmpty()) {
+                                Spacer(Modifier.width(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onKeyword("") },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "清空搜索",
+                                        tint = colors.text3,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // 时间维度
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "时间",
+                                fontSize = AppText.Micro,
+                                lineHeight = AppText.MicroLine,
+                                color = colors.text3,
+                                modifier = Modifier.width(28.dp)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                timeFilters.forEach { f ->
+                                    CompactFilterPill(
+                                        label = f.label,
+                                        count = counts[f] ?: 0,
+                                        selected = f in filters,
+                                        onClick = { onToggle(f) }
+                                    )
+                                }
+                            }
+                        }
+
+                        // 位置维度 + 清空/收起
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "位置",
+                                fontSize = AppText.Micro,
+                                lineHeight = AppText.MicroLine,
+                                color = colors.text3,
+                                modifier = Modifier.width(28.dp)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                locFilters.forEach { f ->
+                                    CompactFilterPill(
+                                        label = f.label,
+                                        count = counts[f] ?: 0,
+                                        selected = f in filters,
+                                        onClick = { onToggle(f) }
+                                    )
+                                }
+                            }
+                            if (hasActive) {
+                                Text(
+                                    text = "清空",
+                                    fontSize = AppText.Secondary,
+                                    lineHeight = AppText.SecondaryLine,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            onClear()
+                                            if (keyword.isNotEmpty()) onKeyword("")
+                                        }
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text(
+                                text = "收起",
+                                fontSize = AppText.Secondary,
+                                lineHeight = AppText.SecondaryLine,
+                                color = colors.text3,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(onClick = onCollapse)
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
                         }
                     }
+                    AppDivider()
                 }
-            )
+            }
         }
+
+        // 2) 收起态但有激活筛选/关键词：单行 36dp 轻量摘要条，不遮挡照片且随时可删
+        AnimatedVisibility(
+            visible = !expanded && hasActive,
+            enter = fadeIn(tween(140)) + expandVertically(tween(160)),
+            exit = fadeOut(tween(100)) + shrinkVertically(tween(130))
+        ) {
+            Surface(
+                color = colors.surfaceChrome,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppSize.pageMargin, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (keyword.isNotEmpty()) {
+                                ActiveFilterTag(
+                                    text = "「$keyword」",
+                                    onClick = onExpand,
+                                    onRemove = { onKeyword("") }
+                                )
+                            }
+                            filters.forEach { f ->
+                                ActiveFilterTag(
+                                    text = f.label,
+                                    onClick = onExpand,
+                                    onRemove = { onToggle(f) }
+                                )
+                            }
+                        }
+                        Text(
+                            text = "$matched/$total",
+                            style = AppTnum.micro,
+                            color = colors.text3
+                        )
+                        Text(
+                            text = "清空",
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    onClear()
+                                    if (keyword.isNotEmpty()) onKeyword("")
+                                }
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                    AppDivider()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactFilterPill(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = AppColor.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .height(28.dp)
+            .clip(CircleShape)
+            .background(if (selected) colors.primarySoftBg else colors.surfaceChrome)
+            .then(
+                if (selected) Modifier.border(0.8.dp, colors.primarySoftBorder, CircleShape)
+                else Modifier
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = AppText.Secondary,
+            lineHeight = AppText.SecondaryLine,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            color = if (selected) colors.primary else colors.text2,
+            maxLines = 1,
+            softWrap = false
+        )
+        Text(
+            text = count.toString(),
+            style = AppTnum.micro,
+            color = if (selected) colors.primary.copy(alpha = 0.8f) else colors.text3,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun ActiveFilterTag(
+    text: String,
+    onClick: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val colors = AppColor.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = Modifier
+            .height(26.dp)
+            .clip(CircleShape)
+            .background(colors.primarySoftBg)
+            .border(0.8.dp, colors.primarySoftBorder, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(start = 9.dp, end = 6.dp)
+    ) {
+        Text(
+            text = text,
+            fontSize = AppText.Micro,
+            lineHeight = AppText.MicroLine,
+            fontWeight = FontWeight.Medium,
+            color = colors.primary,
+            maxLines = 1,
+            softWrap = false
+        )
+        Icon(
+            Icons.Filled.Close,
+            contentDescription = "移除条件",
+            tint = colors.primary.copy(alpha = 0.8f),
+            modifier = Modifier
+                .size(13.dp)
+                .clickable(onClick = onRemove)
+        )
+    }
+}
+
+/** 极简线性筛选图标：居中三横递减线条，用于相册顶栏展开/收起筛选面板 */
+@Composable
+internal fun FilterOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(AppSize.topBarIcon)) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = (size.minDimension * 0.082f).coerceAtLeast(1.6f)
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.16f, h * 0.28f),
+            end = Offset(w * 0.84f, h * 0.28f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.27f, h * 0.50f),
+            end = Offset(w * 0.73f, h * 0.50f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.39f, h * 0.72f),
+            end = Offset(w * 0.61f, h * 0.72f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
     }
 }
 
@@ -646,26 +886,143 @@ internal fun TrailMapOutlineIcon(tint: Color, modifier: Modifier = Modifier.size
     }
 }
 
-/** 浮层底栏的内容高度：常态和多选态用同一个值，进多选时不会突然长高 */
-internal val BAR_HEIGHT = 66.dp
+/** 浮层底栏的内容高度：容纳 22dp 极简图标 + Micro 文字标签 */
+internal val BAR_HEIGHT = 64.dp
 
 /** 底栏本体 + 它离手势条那条缝：网格底部要让出的总高度 */
-internal val BAR_SPACE = BAR_HEIGHT + 8.dp
+internal val BAR_SPACE = BAR_HEIGHT + 12.dp
 
+/** 极简线性删除图标（垃圾桶） */
+@Composable
+private fun DeleteOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = (size.minDimension * 0.082f).coerceAtLeast(1.6f)
+        // 顶盖横线
+        drawLine(tint, Offset(w * 0.18f, h * 0.27f), Offset(w * 0.82f, h * 0.27f), sw, cap = StrokeCap.Round)
+        // 顶盖小把手
+        val handle = Path().apply {
+            moveTo(w * 0.37f, h * 0.27f)
+            lineTo(w * 0.37f, h * 0.17f)
+            lineTo(w * 0.63f, h * 0.17f)
+            lineTo(w * 0.63f, h * 0.27f)
+        }
+        drawPath(handle, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        // 桶身
+        val body = Path().apply {
+            moveTo(w * 0.26f, h * 0.27f)
+            lineTo(w * 0.30f, h * 0.82f)
+            lineTo(w * 0.70f, h * 0.82f)
+            lineTo(w * 0.74f, h * 0.27f)
+        }
+        drawPath(body, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        // 内部两道竖线
+        drawLine(tint, Offset(w * 0.43f, h * 0.42f), Offset(w * 0.44f, h * 0.68f), sw, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.57f, h * 0.42f), Offset(w * 0.56f, h * 0.68f), sw, cap = StrokeCap.Round)
+    }
+}
+
+/** 极简线性移动图标（文件夹 + 右箭头） */
+@Composable
+private fun MoveAlbumOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = (size.minDimension * 0.082f).coerceAtLeast(1.6f)
+        val folder = Path().apply {
+            moveTo(w * 0.14f, h * 0.26f)
+            lineTo(w * 0.40f, h * 0.26f)
+            lineTo(w * 0.48f, h * 0.35f)
+            lineTo(w * 0.86f, h * 0.35f)
+            lineTo(w * 0.86f, h * 0.80f)
+            lineTo(w * 0.14f, h * 0.80f)
+            close()
+        }
+        drawPath(folder, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(tint, Offset(w * 0.36f, h * 0.58f), Offset(w * 0.64f, h * 0.58f), sw, cap = StrokeCap.Round)
+        val arrow = Path().apply {
+            moveTo(w * 0.54f, h * 0.48f)
+            lineTo(w * 0.65f, h * 0.58f)
+            lineTo(w * 0.54f, h * 0.68f)
+        }
+        drawPath(arrow, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+/** 极简线性复制图标（双圆角方框） */
+@Composable
+private fun CopyOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = (size.minDimension * 0.082f).coerceAtLeast(1.6f)
+        val r = CornerRadius(w * 0.11f, w * 0.11f)
+        // 前层卡片
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.33f, h * 0.33f),
+            size = Size(w * 0.51f, h * 0.51f),
+            cornerRadius = r,
+            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // 后层露出的左上边
+        val back = Path().apply {
+            moveTo(w * 0.33f, h * 0.66f)
+            lineTo(w * 0.22f, h * 0.66f)
+            quadraticTo(w * 0.16f, h * 0.66f, w * 0.16f, h * 0.60f)
+            lineTo(w * 0.16f, h * 0.22f)
+            quadraticTo(w * 0.16f, h * 0.16f, w * 0.22f, h * 0.16f)
+            lineTo(w * 0.60f, h * 0.16f)
+            quadraticTo(w * 0.66f, h * 0.16f, w * 0.66f, h * 0.22f)
+            lineTo(w * 0.66f, h * 0.33f)
+        }
+        drawPath(back, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+/** 极简线性重命名图标（斜笔 + 底横线） */
+@Composable
+private fun RenameOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = (size.minDimension * 0.082f).coerceAtLeast(1.6f)
+        val pen = Path().apply {
+            moveTo(w * 0.22f, h * 0.66f)
+            lineTo(w * 0.64f, h * 0.20f)
+            lineTo(w * 0.78f, h * 0.34f)
+            lineTo(w * 0.36f, h * 0.80f)
+            lineTo(w * 0.20f, h * 0.82f)
+            close()
+        }
+        drawPath(pen, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(tint, Offset(w * 0.52f, h * 0.82f), Offset(w * 0.84f, h * 0.82f), sw, cap = StrokeCap.Round)
+    }
+}
+
+/** 极简线性时间图标（表盘 + 指针） */
+@Composable
+private fun ClockOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val r = size.minDimension * 0.36f
+        val sw = (size.minDimension * 0.082f).coerceAtLeast(1.6f)
+        drawCircle(color = tint, radius = r, center = Offset(cx, cy), style = Stroke(width = sw))
+        val hands = Path().apply {
+            moveTo(cx, cy - r * 0.54f)
+            lineTo(cx, cy)
+            lineTo(cx + r * 0.44f, cy + r * 0.22f)
+        }
+        drawPath(hands, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
 
 /**
- * 底栏。
- *
- * 只有**选中状态**下才出现动作按钮：以前常态就有「批量 / 应用」两个，
- * 但那时候它们作用的是整个相册 —— 一个看起来像批量操作的按钮却会动全部文件，
- * 误触代价太大。现在想动文件必须先长按进选择，动作才出现，范围就是勾选的那些。
- *
- * 三个动作的排布按「改了什么」收敛：重命名（只改文件名）、删除（不可恢复，标红）、
- * 设置时间（最常用，主按钮）。
- *
- * 形态是**浮层卡片**：圆角、离手势条一条缝、四周留边。这样手势条浮在照片上，
- * 底栏浮在手势条上面一层 —— 不再是一条铺满屏宽的实色带子。
- * 高度写死 [BAR_HEIGHT]：常态和多选态一样高，进多选时下面这排不会突然长一截。
+ * 多选浮层底栏：5 个等宽图标 + Micro 标签动作位（删除 / 移动 / 复制 / 重命名 / 设置时间）。
  */
 @Composable
 internal fun GalleryBottomBar(
@@ -689,7 +1046,7 @@ internal fun GalleryBottomBar(
             .padding(horizontal = AppSize.pageMargin)
             .navigationBarsPadding()
             .padding(bottom = 10.dp),
-        shape = RoundedCornerShape(AppRadius.card),
+        shape = RoundedCornerShape(AppRadius.sheet),
         color = colors.surfaceCard,
         border = BorderStroke(0.5.dp, colors.line),
         shadowElevation = 6.dp
@@ -698,8 +1055,7 @@ internal fun GalleryBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(BAR_HEIGHT)
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val canAct = selectionMode && willApply > 0 && !applying
@@ -707,32 +1063,47 @@ internal fun GalleryBottomBar(
                 text = "删除",
                 color = colors.danger,
                 enabled = canAct,
-                onClick = onDelete
-            )
+                onClick = onDelete,
+                modifier = Modifier.weight(1f)
+            ) { tint -> DeleteOutlineIcon(tint = tint) }
             BottomBarAction(
                 text = "移动",
                 color = colors.text1,
                 enabled = canAct,
-                onClick = onMove
-            )
+                onClick = onMove,
+                modifier = Modifier.weight(1f)
+            ) { tint -> MoveAlbumOutlineIcon(tint = tint) }
             BottomBarAction(
                 text = "复制",
                 color = colors.text1,
                 enabled = canAct,
-                onClick = onCopy
-            )
+                onClick = onCopy,
+                modifier = Modifier.weight(1f)
+            ) { tint -> CopyOutlineIcon(tint = tint) }
             BottomBarAction(
                 text = "重命名",
                 color = colors.text1,
                 enabled = canAct && !renaming,
-                onClick = onRename
-            )
+                onClick = onRename,
+                modifier = Modifier.weight(1f)
+            ) { tint -> RenameOutlineIcon(tint = tint) }
             BottomBarAction(
                 text = if (applying) "处理中" else "设置时间",
                 color = colors.primary,
                 enabled = canAct,
-                onClick = onSetTime
-            )
+                onClick = onSetTime,
+                modifier = Modifier.weight(1f)
+            ) { tint ->
+                if (applying) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = tint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else {
+                    ClockOutlineIcon(tint = tint)
+                }
+            }
         }
     }
 }
@@ -742,15 +1113,18 @@ internal fun BottomBarAction(
     text: String,
     color: Color,
     enabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: @Composable (tint: Color) -> Unit
 ) {
     val colors = AppColor.colors
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(AppRadius.icon)
-    Box(
-        modifier = Modifier
-            .height(36.dp)
+    val shape = RoundedCornerShape(AppRadius.ctrl)
+    val fg = if (enabled) color else colors.text4
+    Column(
+        modifier = modifier
+            .height(52.dp)
             .clip(shape)
             .background(if (pressed && enabled) colors.surfacePressed else Color.Transparent)
             .clickable(
@@ -759,16 +1133,25 @@ internal fun BottomBarAction(
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 10.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
+        Box(
+            modifier = Modifier.size(22.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            icon(fg)
+        }
+        Spacer(Modifier.height(3.dp))
         Text(
             text = text,
-            fontSize = AppText.Primary,
-            lineHeight = AppText.PrimaryLine,
-            fontWeight = FontWeight.SemiBold,
-            color = if (enabled) color else colors.text4,
-            maxLines = 1
+            fontSize = AppText.Micro,
+            lineHeight = AppText.MicroLine,
+            fontWeight = FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

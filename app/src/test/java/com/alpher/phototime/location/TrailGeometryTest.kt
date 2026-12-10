@@ -45,10 +45,10 @@ class TrailGeometryTest {
 
         val buckets = TrailGeometry.buildDayBuckets(track)
         assertEquals(2, buckets.size)
-        assertEquals(LocalDate.of(2025, 5, 1), buckets[0].date)
-        assertEquals(2, buckets[0].photoCount)
-        assertEquals(LocalDate.of(2025, 5, 2), buckets[1].date)
-        assertEquals(1, buckets[1].photoCount)
+        assertEquals(LocalDate.of(2025, 5, 2), buckets[0].date)
+        assertEquals(1, buckets[0].photoCount)
+        assertEquals(LocalDate.of(2025, 5, 1), buckets[1].date)
+        assertEquals(2, buckets[1].photoCount)
 
         val day1 = TrailGeometry.filterByDate(track, LocalDate.of(2025, 5, 1))
         assertEquals(2, day1.photos.size)

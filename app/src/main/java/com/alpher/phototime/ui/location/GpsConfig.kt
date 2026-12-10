@@ -317,8 +317,8 @@ private fun ParamGroupCard(
         Spacer(Modifier.height(2.dp))
         Text(
             subtitle,
-            fontSize = AppText.Micro,
-            lineHeight = AppText.MicroLine,
+            fontSize = AppText.Secondary,
+            lineHeight = AppText.SecondaryLine,
             color = colors.text3
         )
         Spacer(Modifier.height(10.dp))
@@ -359,8 +359,8 @@ private fun ParamSliderRow(
             Spacer(Modifier.height(2.dp))
             Text(
                 hint,
-                fontSize = AppText.Micro,
-                lineHeight = AppText.MicroLine,
+                fontSize = AppText.Secondary,
+                lineHeight = AppText.SecondaryLine,
                 color = colors.text3
             )
         }

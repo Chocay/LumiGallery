@@ -1620,7 +1620,7 @@ fun MinimalDateRangeSheet(
                 Text(
                     text = if (matchedCount > 0) "该范围内共 $matchedCount 张带位置照片"
                     else "该范围内暂无带位置的照片",
-                    style = AppTnum.micro,
+                    style = AppTnum.secondary,
                     color = if (matchedCount > 0) colors.text3 else colors.danger,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
@@ -1629,8 +1629,8 @@ fun MinimalDateRangeSheet(
                 if (!isFullRange) {
                     AppTextLink(
                         text = "恢复全部",
-                        fontSize = AppText.Micro,
-                        lineHeight = AppText.MicroLine,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
                         onClick = {
                             startDate = minDate
                             endDate = maxDate

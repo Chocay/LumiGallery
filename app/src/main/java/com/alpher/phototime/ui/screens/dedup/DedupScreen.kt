@@ -238,7 +238,8 @@ internal fun DedupScreen(
                 ) {
                     Text(
                         text = sensitivity.desc,
-                        fontSize = AppText.Micro,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
                         color = colors.text3,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
@@ -383,7 +384,7 @@ private fun DedupGroupCard(
             Spacer(Modifier.width(8.dp))
             Text(
                 text = "已选 $groupSelectedCount 张 · 可省 ${PhotoDedup.formatBytes(group.reclaimableBytes)}",
-                style = AppTnum.micro,
+                style = AppTnum.secondary,
                 color = colors.text3,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
@@ -510,7 +511,7 @@ private fun DedupThumbTile(
         Spacer(Modifier.height(5.dp))
         Text(
             text = PhotoDedup.formatBytes(item.sizeBytes) + (resText?.let { " · $it" } ?: ""),
-            style = AppTnum.micro,
+            style = AppTnum.secondary,
             fontWeight = FontWeight.Medium,
             color = colors.text1,
             maxLines = 1,
@@ -518,7 +519,7 @@ private fun DedupThumbTile(
         )
         Text(
             text = item.displayTime?.format(DEDUP_TIME_FMT) ?: item.name,
-            style = AppTnum.micro,
+            style = AppTnum.secondary,
             color = colors.text3,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

@@ -308,7 +308,7 @@ internal fun BoxScope.MapStageMapOverlays(state: MapStageState) {
                                     if (pinBubbleSnippet.isNotEmpty()) {
                                         Text(
                                             text = pinBubbleSnippet,
-                                            style = AppTnum.micro,
+                                            style = AppTnum.secondary,
                                             color = appColors.text3,
                                             maxLines = 1
                                         )
@@ -404,7 +404,7 @@ internal fun MapStageState.MapStageBottomBar() {
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     trailDateRangeText ?: trail?.dateRangeText ?: "",
-                                    style = AppTnum.micro,
+                                    style = AppTnum.secondary,
                                     color = appColors.text3,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
@@ -483,8 +483,8 @@ internal fun MapStageState.MapStageBottomBar() {
                         Spacer(Modifier.height(2.dp))
                         Text(
                             "仅展示推算出的落点，点击标记可查看对应时段。",
-                            fontSize = AppText.Micro,
-                            lineHeight = AppText.MicroLine,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
                             color = appColors.text3
                         )
                     }
@@ -579,9 +579,7 @@ internal fun MapStageState.MapStageBottomBar() {
                                         pinNearbyClusters.isEmpty() -> "拍摄时间前后暂无邻近位置"
                                         else -> "拍摄时间前后邻近 ${pinNearbyClusters.size} 个位置"
                                     },
-                                    style = AppTnum.micro,
-                                    fontSize = AppText.Micro,
-                                    lineHeight = AppText.MicroLine,
+                                    style = AppTnum.secondary,
                                     color = appColors.text3,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -599,16 +597,14 @@ internal fun MapStageState.MapStageBottomBar() {
                         } else {
                             Text(
                                 ev.reason,
-                                style = AppTnum.micro,
-                                fontSize = AppText.Micro,
-                                lineHeight = AppText.MicroLine,
+                                style = AppTnum.secondary,
                                 color = appColors.text3
                             )
                             if (ev.refTruncated) {
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     "只显示前 ${ev.refs.size} 张",
-                                    style = AppTnum.micro,
+                                    style = AppTnum.secondary,
                                     color = appColors.text3
                                 )
                             }
@@ -705,9 +701,7 @@ internal fun MapStageState.MapStageBottomBar() {
                                         pinNearbyClusters.isEmpty() -> "拍摄时间前后暂无邻近位置"
                                         else -> "拍摄时间前后邻近 ${pinNearbyClusters.size} 个位置"
                                     },
-                                    style = AppTnum.micro,
-                                    fontSize = AppText.Micro,
-                                    lineHeight = AppText.MicroLine,
+                                    style = AppTnum.secondary,
                                     color = appColors.text3,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,

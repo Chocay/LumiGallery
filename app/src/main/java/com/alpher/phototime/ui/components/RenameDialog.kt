@@ -416,16 +416,16 @@ fun RenameDialog(
                         }
                         Text(
                             headerTitle,
-                            fontSize = AppText.Micro,
-                            lineHeight = AppText.MicroLine,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
                             fontWeight = FontWeight.Medium,
                             color = colors.text3,
                             modifier = Modifier.weight(1f)
                         )
                         Text(
                             if (orderEditorExpanded) "收起 ▴" else "展开 ▾",
-                            fontSize = AppText.Micro,
-                            lineHeight = AppText.MicroLine,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
                             fontWeight = FontWeight.Medium,
                             color = colors.primary,
                             modifier = Modifier
@@ -448,10 +448,8 @@ fun RenameDialog(
                                             if (displayBlocks.size > 1) {
                                                 Text(
                                                     block.timeLabel,
-                                                    fontSize = AppText.Micro,
-                                                    lineHeight = AppText.MicroLine,
                                                     color = colors.primary,
-                                                    style = AppTnum.micro
+                                                    style = AppTnum.secondary
                                                 )
                                             }
                                             DraggableThumbOrderGrid(
@@ -469,10 +467,8 @@ fun RenameDialog(
                                         is RenameDisplayBlock.FixedBlock -> {
                                             Text(
                                                 block.timeRangeLabel,
-                                                fontSize = AppText.Micro,
-                                                lineHeight = AppText.MicroLine,
                                                 color = colors.text3,
-                                                style = AppTnum.micro
+                                                style = AppTnum.secondary
                                             )
                                             DraggableThumbOrderGrid(
                                                 items = block.items,

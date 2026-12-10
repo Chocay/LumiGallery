@@ -1463,8 +1463,8 @@ fun TrailMapScreen(
                                         Spacer(Modifier.height(2.dp))
                                         Text(
                                             text = TrailTrack.caption(stop),
-                                            fontSize = AppText.Micro,
-                                            lineHeight = AppText.MicroLine,
+                                            fontSize = AppText.Secondary,
+                                            lineHeight = AppText.SecondaryLine,
                                             color = appColors.text3,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -1473,7 +1473,7 @@ fun TrailMapScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = "${stop.photos.size} 张",
-                                        style = AppTnum.micro,
+                                        style = AppTnum.secondary,
                                         color = appColors.text3
                                     )
                                 }
@@ -1888,8 +1888,8 @@ private fun TrailPlaybackCard(
                         )
                         Text(
                             text = currentPhoto.name,
-                            fontSize = AppText.Micro,
-                            lineHeight = AppText.MicroLine,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
                             color = appColors.text3,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

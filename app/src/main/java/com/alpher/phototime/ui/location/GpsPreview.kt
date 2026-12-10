@@ -596,14 +596,14 @@ fun GpsPreviewScreen(
                 ) {
                     Text(
                         "命中 ${shown.size} / ${rows.size} 条",
-                        style = AppTnum.micro,
+                        style = AppTnum.secondary,
                         color = colors.text3,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
                         "清空筛选",
-                        fontSize = AppText.Micro,
-                        lineHeight = AppText.MicroLine,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
                         fontWeight = FontWeight.Medium,
                         color = colors.primary,
                         modifier = Modifier
@@ -1080,7 +1080,7 @@ private fun PreviewRow(
                 }
             }
 
-            // 下半区（第三行解释说明文本）：统一用 12sp Micro + 6dp 间距，避免三行显散乱；多选时保留占位防跳动
+            // 下半区（第三行解释说明文本）：统一用 Secondary + 6dp 间距，避免三行显散乱；多选时保留占位防跳动
             val detail = fix.detail
             Spacer(Modifier.height(6.dp))
             Row(
@@ -1089,9 +1089,7 @@ private fun PreviewRow(
             ) {
                 Text(
                     detail.orEmpty(),
-                    style = AppTnum.micro,
-                    fontSize = AppText.Micro,
-                    lineHeight = AppText.MicroLine,
+                    style = AppTnum.secondary,
                     color = colors.text3,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -1112,8 +1110,8 @@ private fun PreviewRow(
                 ) {
                     Text(
                         text = "添加位置",
-                        fontSize = AppText.Micro,
-                        lineHeight = AppText.MicroLine,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
                         fontWeight = FontWeight.Medium,
                         color = colors.primary,
                         maxLines = 1,

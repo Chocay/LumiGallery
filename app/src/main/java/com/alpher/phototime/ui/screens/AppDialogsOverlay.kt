@@ -535,8 +535,8 @@ internal fun AppScreenState.AppDialogsOverlay() {
                     }
                     Text(
                         "将在 ${selectedParent.name} 下创建相册文件夹：",
-                        fontSize = AppText.Micro,
-                        lineHeight = AppText.MicroLine,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
                         color = appColors.text3
                     )
                     AppTextField(
@@ -623,8 +623,8 @@ internal fun AppScreenState.AppDialogsOverlay() {
                     ) {
                         Text(
                             "保留原照片修改时间",
-                            fontSize = AppText.Micro,
-                            lineHeight = AppText.MicroLine,
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
                             color = appColors.text3,
                             modifier = Modifier.weight(1f)
                         )
@@ -700,7 +700,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
                                         )
                                         Text(
                                             if (disabled) "当前所在相册" else "${target.photoCount} 项 · ${target.subPath}",
-                                            style = AppTnum.micro,
+                                            style = AppTnum.secondary,
                                             color = appColors.text3,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -790,8 +790,8 @@ internal fun AppScreenState.AppDialogsOverlay() {
                                     )
                                     Text(
                                         field.detail,
-                                        fontSize = AppText.Micro,
-                                        lineHeight = AppText.MicroLine,
+                                        fontSize = AppText.Secondary,
+                                        lineHeight = AppText.SecondaryLine,
                                         color = appColors.text3
                                     )
                                 }

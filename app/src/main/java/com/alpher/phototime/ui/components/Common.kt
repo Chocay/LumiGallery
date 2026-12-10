@@ -64,11 +64,14 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -107,6 +110,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -263,7 +267,8 @@ fun rememberFloatingBarMetrics(): FloatingBarMetrics {
 /**
  * 实时 GPU 背景采样模糊状态（Android 12+ API 31 使用 Compose GraphicsLayer + RenderEffect BlurEffect）：
  * - 零第三方依赖、零 CPU 像素回读，全在 GPU RenderNode 管线内实时高斯模糊背后画面；
- * - API 30 或 OpenGL TextureMapView 场景自动降级为高对比度磨砂玻璃，保证文字始终清晰可读。
+ * - 通过 [contentTick] 同步子级 LazyGrid / LazyColumn / HorizontalPager 滚动与翻页，避免模糊背板在滚动时滞后或冻结；
+ * - API 30 或 OpenGL TextureMapView 场景自动降级为同色系高一致度磨砂玻璃，保证全应用观感统一且文字锐利。
  */
 class BackdropBlurState(
     val layer: GraphicsLayer,
@@ -272,6 +277,11 @@ class BackdropBlurState(
     var enabled by mutableStateOf(enabled)
     var hostOriginInRoot by mutableStateOf(Offset.Zero)
     var hasRecorded by mutableStateOf(false)
+    var contentTick by mutableIntStateOf(0)
+
+    fun notifyContentChanged() {
+        contentTick++
+    }
 }
 
 val LocalBackdropBlurState = staticCompositionLocalOf<BackdropBlurState?> { null }
@@ -284,6 +294,36 @@ fun rememberBackdropBlurState(enabled: Boolean = true): BackdropBlurState {
     return state
 }
 
+/** 绑定 LazyGrid 滚动进度到背景模糊采样，仅在浮栏显示（enabled=true）时零开销同步刷新 */
+@Composable
+fun BindBackdropGridScroll(state: BackdropBlurState, gridState: LazyGridState) {
+    LaunchedEffect(state, state.enabled, gridState) {
+        if (!state.enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@LaunchedEffect
+        snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+            .collect { state.notifyContentChanged() }
+    }
+}
+
+/** 绑定 LazyColumn 滚动进度到背景模糊采样，仅在浮栏显示（enabled=true）时同步刷新 */
+@Composable
+fun BindBackdropListScroll(state: BackdropBlurState, listState: LazyListState) {
+    LaunchedEffect(state, state.enabled, listState) {
+        if (!state.enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { state.notifyContentChanged() }
+    }
+}
+
+/** 绑定 HorizontalPager 翻页偏移到背景模糊采样，仅在浮栏显示（enabled=true）时同步刷新 */
+@Composable
+fun BindBackdropPagerScroll(state: BackdropBlurState, pagerState: PagerState) {
+    LaunchedEffect(state, state.enabled, pagerState) {
+        if (!state.enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@LaunchedEffect
+        snapshotFlow { pagerState.currentPage to pagerState.currentPageOffsetFraction }
+            .collect { state.notifyContentChanged() }
+    }
+}
+
 /** 挂在背景内容容器（照片画布 / 网格 / 列表）上，供上层液态玻璃浮栏与顶栏实时采样背景做高斯模糊 */
 fun Modifier.backdropSource(state: BackdropBlurState): Modifier = this
     .onGloballyPositioned { coords ->
@@ -293,6 +333,8 @@ fun Modifier.backdropSource(state: BackdropBlurState): Modifier = this
         if (state.enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             size.width >= 1f && size.height >= 1f
         ) {
+            @Suppress("UNUSED_VARIABLE")
+            val tick = state.contentTick
             state.layer.record {
                 this@drawWithContent.drawContent()
             }
@@ -304,9 +346,9 @@ fun Modifier.backdropSource(state: BackdropBlurState): Modifier = this
     }
 
 /**
- * 苹果液态玻璃风格悬浮容器（Liquid Glass）：
- * - 当上层提供 [LocalBackdropBlurState] 且运行在 Android 12+ 时，自动在背后叠加 24dp GPU 实时高斯模糊；
- * - 无论是否开启实时背景模糊，均采用高可读性磨砂霜白 / 烟熏深色半透明底色，确保复杂照片/地图上文字清晰锐利；
+ * 全应用统一的高级磨砂白 / 深灰液态玻璃容器（方向 B）：
+ * - 有实时 GPU 背景模糊（Android 12+ 普通页，28dp 高斯模糊）与无模糊降级页（地图/视频/低版本）采用近乎一致的
+ *   高可读性磨砂底色（仅 2% 补偿差），跨页切换无通透度断层，且任何复杂背景下文字都清晰锐利；
  * - 顶部柔和弧面镜面高光 + 1dp 上亮下淡镜面渐变描边 + 柔和冷灰弥散阴影，支持 [glassFraction] 无缝形变。
  */
 @Composable
@@ -316,36 +358,37 @@ fun LiquidGlassSurface(
     shadowElevation: Dp = 12.dp,
     solidBackground: Color = AppColor.colors.surfaceChrome,
     glassFraction: Float = 1f,
-    blurRadius: Dp = 24.dp,
+    blurRadius: Dp = 28.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val colors = AppColor.colors
     val isDark = colors.isDark
     val gf = glassFraction.coerceIn(0f, 1f)
-    val backdrop = LocalBackdropBlurState.current
-    val realBlurActive = backdrop != null && backdrop.enabled &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && gf > 0.01f
+    val activeBackdrop = LocalBackdropBlurState.current?.takeIf {
+        it.enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && gf > 0.01f
+    }
+    val realBlurActive = activeBackdrop != null
     var surfaceOriginInRoot by remember { mutableStateOf(Offset.Zero) }
 
     val topFill = if (isDark) {
-        val alpha = if (realBlurActive) 0.80f else 0.92f
+        val alpha = if (realBlurActive) 0.89f else 0.91f
         lerp(solidBackground, Color(0xFF232833).copy(alpha = alpha), gf)
     } else {
-        val alpha = if (realBlurActive) 0.84f else 0.94f
+        val alpha = if (realBlurActive) 0.90f else 0.92f
         lerp(solidBackground, Color.White.copy(alpha = alpha), gf)
     }
     val midFill = if (isDark) {
-        val alpha = if (realBlurActive) 0.74f else 0.88f
+        val alpha = if (realBlurActive) 0.86f else 0.88f
         lerp(solidBackground, Color(0xFF171B24).copy(alpha = alpha), gf)
     } else {
-        val alpha = if (realBlurActive) 0.78f else 0.90f
+        val alpha = if (realBlurActive) 0.87f else 0.89f
         lerp(solidBackground, Color(0xFFF6F8FC).copy(alpha = alpha), gf)
     }
     val botFill = if (isDark) {
-        val alpha = if (realBlurActive) 0.78f else 0.91f
+        val alpha = if (realBlurActive) 0.88f else 0.90f
         lerp(solidBackground, Color(0xFF1E232E).copy(alpha = alpha), gf)
     } else {
-        val alpha = if (realBlurActive) 0.82f else 0.93f
+        val alpha = if (realBlurActive) 0.89f else 0.91f
         lerp(solidBackground, Color.White.copy(alpha = alpha), gf)
     }
 
@@ -357,12 +400,12 @@ fun LiquidGlassSurface(
     val rimMid = if (isDark) {
         lerp(Color.Transparent, Color.White.copy(alpha = 0.14f), gf)
     } else {
-        lerp(Color.Transparent, Color(0xFFD0DAE8).copy(alpha = 0.70f), gf)
+        lerp(Color.Transparent, Color(0xFFD0DAE8).copy(alpha = 0.72f), gf)
     }
     val rimBot = if (isDark) {
         lerp(Color.Transparent, Color.White.copy(alpha = 0.08f), gf)
     } else {
-        lerp(Color.Transparent, Color(0xFFBAC6D8).copy(alpha = 0.54f), gf)
+        lerp(Color.Transparent, Color(0xFFBAC6D8).copy(alpha = 0.56f), gf)
     }
 
     val shadowColor = Color(0xFF0F172A).copy(alpha = if (isDark) 0.50f else 0.15f)
@@ -390,7 +433,7 @@ fun LiquidGlassSurface(
             .clip(shape)
     ) {
         // 1. 真实 GPU 高斯模糊背板（Android 12+ 且有背景采样层时激活）
-        if (realBlurActive && backdrop != null) {
+        if (activeBackdrop != null) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -401,20 +444,22 @@ fun LiquidGlassSurface(
                         clip = true
                     }
                     .drawBehind {
-                        if (backdrop.hasRecorded &&
-                            !backdrop.layer.isReleased &&
-                            backdrop.layer.size.width > 0 &&
-                            backdrop.layer.size.height > 0
+                        @Suppress("UNUSED_VARIABLE")
+                        val tick = activeBackdrop.contentTick
+                        if (activeBackdrop.hasRecorded &&
+                            !activeBackdrop.layer.isReleased &&
+                            activeBackdrop.layer.size.width > 0 &&
+                            activeBackdrop.layer.size.height > 0
                         ) {
-                            val rel = surfaceOriginInRoot - backdrop.hostOriginInRoot
+                            val rel = surfaceOriginInRoot - activeBackdrop.hostOriginInRoot
                             translate(left = -rel.x, top = -rel.y) {
-                                drawLayer(backdrop.layer)
+                                drawLayer(activeBackdrop.layer)
                             }
                         }
                     }
             )
         }
-        // 2. 高可读性磨砂液态玻璃底色 + 顶部镜面高光 + 1dp 玻璃高光描边
+        // 2. 高级磨砂液态玻璃底色 + 顶部镜面高光 + 1dp 玻璃高光描边
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -445,7 +490,7 @@ fun LiquidGlassSurface(
                     .matchParentSize()
                     .background(
                         Brush.verticalGradient(
-                            0f to Color.White.copy(alpha = (if (isDark) 0.10f else 0.36f) * gf),
+                            0f to Color.White.copy(alpha = (if (isDark) 0.10f else 0.34f) * gf),
                             0.36f to Color.Transparent
                         )
                     )
@@ -457,7 +502,7 @@ fun LiquidGlassSurface(
 
 /**
  * 悬浮液态玻璃顶栏背板（供详情页全屏悬浮态等全宽顶栏使用）：
- * - 同样支持 Android 12+ 实时 GPU 背景模糊，并带高可读性顶部霜白/深灰渐变与极细底部高光线；
+ * - 与 [LiquidGlassSurface] 保持完全一致的高级磨砂白 / 深灰玻璃观感与 28dp 实时模糊；
  * - 通过 [glassFraction] 可与实色顶栏（[solidBackground]）平滑过渡。
  */
 @Composable
@@ -465,29 +510,30 @@ fun LiquidGlassTopBarContainer(
     modifier: Modifier = Modifier,
     solidBackground: Color = AppColor.colors.surfaceChrome,
     glassFraction: Float = 1f,
-    blurRadius: Dp = 24.dp,
+    blurRadius: Dp = 28.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val colors = AppColor.colors
     val isDark = colors.isDark
     val gf = glassFraction.coerceIn(0f, 1f)
-    val backdrop = LocalBackdropBlurState.current
-    val realBlurActive = backdrop != null && backdrop.enabled &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && gf > 0.01f
+    val activeBackdrop = LocalBackdropBlurState.current?.takeIf {
+        it.enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && gf > 0.01f
+    }
+    val realBlurActive = activeBackdrop != null
     var originInRoot by remember { mutableStateOf(Offset.Zero) }
 
     val topTint = if (isDark) {
-        val alpha = if (realBlurActive) 0.84f else 0.92f
-        lerp(solidBackground, Color(0xFF10131A).copy(alpha = alpha), gf)
+        val alpha = if (realBlurActive) 0.89f else 0.91f
+        lerp(solidBackground, Color(0xFF171B24).copy(alpha = alpha), gf)
     } else {
-        val alpha = if (realBlurActive) 0.88f else 0.95f
+        val alpha = if (realBlurActive) 0.90f else 0.92f
         lerp(solidBackground, Color.White.copy(alpha = alpha), gf)
     }
     val botTint = if (isDark) {
-        val alpha = if (realBlurActive) 0.76f else 0.86f
-        lerp(solidBackground, Color(0xFF141821).copy(alpha = alpha), gf)
+        val alpha = if (realBlurActive) 0.86f else 0.88f
+        lerp(solidBackground, Color(0xFF1C212C).copy(alpha = alpha), gf)
     } else {
-        val alpha = if (realBlurActive) 0.82f else 0.91f
+        val alpha = if (realBlurActive) 0.87f else 0.89f
         lerp(solidBackground, Color(0xFFF6F8FC).copy(alpha = alpha), gf)
     }
     val bottomEdge = if (isDark) {
@@ -506,7 +552,7 @@ fun LiquidGlassTopBarContainer(
                 } else Modifier
             )
     ) {
-        if (realBlurActive && backdrop != null) {
+        if (activeBackdrop != null) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -517,14 +563,16 @@ fun LiquidGlassTopBarContainer(
                         clip = true
                     }
                     .drawBehind {
-                        if (backdrop.hasRecorded &&
-                            !backdrop.layer.isReleased &&
-                            backdrop.layer.size.width > 0 &&
-                            backdrop.layer.size.height > 0
+                        @Suppress("UNUSED_VARIABLE")
+                        val tick = activeBackdrop.contentTick
+                        if (activeBackdrop.hasRecorded &&
+                            !activeBackdrop.layer.isReleased &&
+                            activeBackdrop.layer.size.width > 0 &&
+                            activeBackdrop.layer.size.height > 0
                         ) {
-                            val rel = originInRoot - backdrop.hostOriginInRoot
+                            val rel = originInRoot - activeBackdrop.hostOriginInRoot
                             translate(left = -rel.x, top = -rel.y) {
-                                drawLayer(backdrop.layer)
+                                drawLayer(activeBackdrop.layer)
                             }
                         }
                     }

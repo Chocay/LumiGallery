@@ -171,6 +171,7 @@ import com.alpher.phototime.ui.components.AppDropdownMenu
 import com.alpher.phototime.ui.components.AppDropdownMenuItem
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
+import com.alpher.phototime.ui.components.BindBackdropPagerScroll
 import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.LiquidGlassTopBarContainer
 import com.alpher.phototime.ui.components.LocalBackdropBlurState
@@ -637,6 +638,10 @@ fun PhotoViewer(
         }
 
         val backdropBlur = rememberBackdropBlurState(enabled = !current.isVideo && glassFraction > 0.01f && fsProgress < 0.999f)
+        BindBackdropPagerScroll(backdropBlur, pagerState)
+        LaunchedEffect(current.path, shownRotation, zoomed, glassFraction) {
+            if (backdropBlur.enabled) backdropBlur.notifyContentChanged()
+        }
         CompositionLocalProvider(LocalBackdropBlurState provides backdropBlur) {
         Box(Modifier.fillMaxSize().background(stageBg)) {
             // ---- 图 / 视频（底部悬浮态铺满全屏，拖至中部平滑收进 4:3 灯箱；抽屉上拉超中档不压缩画布）----

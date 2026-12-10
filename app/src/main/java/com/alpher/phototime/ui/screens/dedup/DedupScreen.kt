@@ -66,6 +66,7 @@ import com.alpher.phototime.ui.components.AppChip
 import com.alpher.phototime.ui.components.AppDivider
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
+import com.alpher.phototime.ui.components.BindBackdropListScroll
 import com.alpher.phototime.ui.components.FloatingGlassBar
 import com.alpher.phototime.ui.components.LocalBackdropBlurState
 import com.alpher.phototime.ui.components.backdropSource
@@ -167,6 +168,7 @@ internal fun DedupScreen(
     ) { innerPadding ->
         val showDedupBar = result.groups.isNotEmpty()
         val dedupBackdropBlur = rememberBackdropBlurState(enabled = showDedupBar)
+        BindBackdropListScroll(dedupBackdropBlur, listState)
         CompositionLocalProvider(LocalBackdropBlurState provides dedupBackdropBlur) {
         Box(
             modifier = Modifier

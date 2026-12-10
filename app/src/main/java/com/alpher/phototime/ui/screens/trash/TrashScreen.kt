@@ -195,6 +195,7 @@ import com.alpher.phototime.ui.components.AppToastHost
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.AppTopBarTextAction
+import com.alpher.phototime.ui.components.BindBackdropGridScroll
 import com.alpher.phototime.ui.components.FAST_SCROLL_DATE_FMT
 import com.alpher.phototime.ui.components.FastScrollBubbleInfo
 import com.alpher.phototime.ui.components.FloatingGlassBar
@@ -480,6 +481,7 @@ internal fun TrashScreen(
                     }
                 }
                 val trashBackdropBlur = rememberBackdropBlurState(enabled = multi)
+                BindBackdropGridScroll(trashBackdropBlur, state)
                 CompositionLocalProvider(LocalBackdropBlurState provides trashBackdropBlur) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         Box(

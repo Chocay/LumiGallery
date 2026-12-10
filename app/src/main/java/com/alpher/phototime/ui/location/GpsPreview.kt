@@ -73,6 +73,7 @@ import com.alpher.phototime.ui.components.AppDropdownMenuItem
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.AppTopBarTextAction
+import com.alpher.phototime.ui.components.BindBackdropListScroll
 import com.alpher.phototime.ui.components.FloatingGlassBar
 import com.alpher.phototime.ui.components.LocalBackdropBlurState
 import com.alpher.phototime.ui.components.backdropSource
@@ -622,6 +623,7 @@ fun GpsPreviewScreen(
 
         val showGpsBar = selecting && selected.isNotEmpty()
         val listBackdropBlur = rememberBackdropBlurState(enabled = showGpsBar)
+        BindBackdropListScroll(listBackdropBlur, listState)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             CompositionLocalProvider(LocalBackdropBlurState provides listBackdropBlur) {
                 Box(Modifier.fillMaxSize()) {

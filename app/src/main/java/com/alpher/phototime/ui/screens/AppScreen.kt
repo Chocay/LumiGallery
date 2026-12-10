@@ -194,6 +194,7 @@ import com.alpher.phototime.ui.components.AppToastHost
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.AppTopBarTextAction
+import com.alpher.phototime.ui.components.BindBackdropGridScroll
 import com.alpher.phototime.ui.components.FAST_SCROLL_DATE_FMT
 import com.alpher.phototime.ui.components.FastScrollBubbleInfo
 import com.alpher.phototime.ui.components.GalleryFastScroller
@@ -790,6 +791,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                             val showGalleryBar = selectionMode && album != null &&
                                 (albumPhotos.isNotEmpty() || lastOrder.value?.ordered?.isNotEmpty() == true)
                             val gridBackdropBlur = rememberBackdropBlurState(enabled = showGalleryBar)
+                            BindBackdropGridScroll(gridBackdropBlur, gridState)
                             CompositionLocalProvider(LocalBackdropBlurState provides gridBackdropBlur) {
                             Box(
                                 modifier = Modifier

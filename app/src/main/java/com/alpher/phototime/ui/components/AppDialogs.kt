@@ -571,162 +571,154 @@ fun AppBottomSheet(
         scope.launch { dragOffsetY.snapTo(next) }
     }
 
-    Dialog(
-        onDismissRequest = { dismissWithAnimation() },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = false,
-            dismissOnClickOutside = false
-        )
+    // 直接作为全屏沉浸式 Window 内浮层渲染（不创建单独的 floating Dialog 窗口）：
+    // - 彻底避免 floating Dialog 被系统向下偏移状态栏高度而裁切底部按钮的问题；
+    // - 全屏暗化遮罩从像素 y=0（状态栏与挖孔区）覆盖到屏幕最底端，与主页面无缝同步变暗；
+    // - WindowInsets.statusBars / navigationBars / ime 100% 精准生效，底部按钮始终完整可见。
+    BackHandler { dismissWithAnimation() }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(100f)
     ) {
-        val view = LocalView.current
-        val targetDim = if (colors.isDark) 0.62f else 0.42f
-        @Suppress("DEPRECATION")
-        SideEffect {
-            val w = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
-            WindowCompat.setDecorFitsSystemWindows(w, false)
-            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            w.setDimAmount(if (dismissing) 0f else targetDim)
-            w.statusBarColor = android.graphics.Color.TRANSPARENT
-            w.navigationBarColor = android.graphics.Color.TRANSPARENT
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                w.attributes = w.attributes.apply {
-                    layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-            }
+        val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+        val topBreathing = statusTop + if (imeBottom > 0.dp) 48.dp else 72.dp
+        val maxSheetHeight = (maxHeight - imeBottom - topBreathing)
+            .coerceAtMost(maxHeight * 0.84f)
+            .coerceAtLeast(260.dp)
+
+        val dragFrac = if (sheetHeightPx > 1f) {
+            (dragOffsetY.value / sheetHeightPx).coerceIn(0f, 1f)
+        } else 0f
+        val scrimProgress = (openProgress.value * (1f - dragFrac)).coerceIn(0f, 1f)
+        val scrimColor = if (colors.isDark) {
+            Color.Black.copy(alpha = 0.62f * scrimProgress)
+        } else {
+            Color(0xFF0C0E12).copy(alpha = 0.44f * scrimProgress)
         }
 
-        BackHandler { dismissWithAnimation() }
+        // 1) 全屏均匀暗化遮罩（覆盖状态栏与抽屉上方全部区域，点击空白关闭）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(scrimColor)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { dismissWithAnimation() }
+                )
+        )
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-            val topBreathing = statusTop + if (imeBottom > 0.dp) 48.dp else 72.dp
-            val maxSheetHeight = (maxHeight - imeBottom - topBreathing)
-                .coerceAtMost(maxHeight * 0.82f)
-                .coerceAtLeast(240.dp)
-
-            // 1) 全屏点击空白关闭热区（暗化由系统 Window FLAG_DIM_BEHIND 统一完成，连同状态栏一起均匀变暗）
-            Box(
+        // 2) 底部抽屉本体（顶部对齐手机物理 R 角、标题居中、内容区按剩余高度收缩不裁切底部按钮）
+        val sheetShape = RoundedCornerShape(
+            topStart = sheetCorner,
+            topEnd = sheetCorner,
+            bottomStart = 0.dp,
+            bottomEnd = 0.dp
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .imePadding()
+        ) {
+            Surface(
+                shape = sheetShape,
+                color = colors.surfaceChrome,
+                contentColor = colors.text1,
+                tonalElevation = 0.dp,
+                shadowElevation = 16.dp,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { dismissWithAnimation() }
-                    )
-            )
-
-            // 2) 底部抽屉本体（顶部对齐手机物理 R 角、高度平滑动画、严格限高保留顶部呼吸区）
-            val sheetShape = RoundedCornerShape(
-                topStart = sheetCorner,
-                topEnd = sheetCorner,
-                bottomStart = 0.dp,
-                bottomEnd = 0.dp
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .imePadding()
-            ) {
-                Surface(
-                    shape = sheetShape,
-                    color = colors.surfaceChrome,
-                    contentColor = colors.text1,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 16.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = maxSheetHeight)
-                        .onSizeChanged { sz -> sheetHeightPx = sz.height.toFloat() }
-                        .graphicsLayer {
-                            val slideFromBottom = (1f - openProgress.value) *
-                                (if (sheetHeightPx > 1f) sheetHeightPx else size.height)
-                            translationY = slideFromBottom + dragOffsetY.value
-                        }
-                        .nestedScroll(sheetNestedScroll)
-                        .pointerInput(dragGuard) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Main)
-                                    if (event.changes.any { it.pressed && !it.previousPressed }) {
-                                        dragGuard.clearCooldownIfIdle()
-                                    }
+                    .heightIn(max = maxSheetHeight)
+                    .onSizeChanged { sz -> sheetHeightPx = sz.height.toFloat() }
+                    .graphicsLayer {
+                        val slideFromBottom = (1f - openProgress.value) *
+                            (if (sheetHeightPx > 1f) sheetHeightPx else size.height)
+                        translationY = slideFromBottom + dragOffsetY.value
+                    }
+                    .nestedScroll(sheetNestedScroll)
+                    .pointerInput(dragGuard) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                if (event.changes.any { it.pressed && !it.previousPressed }) {
+                                    dragGuard.clearCooldownIfIdle()
                                 }
                             }
                         }
-                        .animateContentSize(
-                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 400f)
-                        )
-                ) {
-                    CompositionLocalProvider(LocalBottomSheetDragGuard provides dragGuard) {
+                    }
+            ) {
+                CompositionLocalProvider(LocalBottomSheetDragGuard provides dragGuard) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                    ) {
+                        // 顶部把手 + 居中标题栏（支持直接下拉关闭）
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .navigationBarsPadding()
+                                .draggable(
+                                    orientation = Orientation.Vertical,
+                                    state = headerDragState,
+                                    onDragStopped = { vel -> settleAfterDrag(vel) }
+                                )
                         ) {
-                            // 顶部把手 + 标题栏：支持直接下拉关闭
-                            Column(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .draggable(
-                                        orientation = Orientation.Vertical,
-                                        state = headerDragState,
-                                        onDragStopped = { vel -> settleAfterDrag(vel) }
-                                    )
+                                    .padding(top = 10.dp, bottom = 6.dp),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 10.dp, bottom = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .size(width = 36.dp, height = 4.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(colors.grabber)
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(44.dp)
-                                        .padding(start = 18.dp, end = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = title,
-                                        fontSize = AppText.Title,
-                                        lineHeight = AppText.TitleLine,
-                                        fontWeight = FontWeight.Medium,
-                                        color = colors.text1,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    AppTopBarIconButton(onClick = { dismissWithAnimation() }) {
-                                        Icon(
-                                            Icons.Filled.Close,
-                                            contentDescription = "关闭",
-                                            modifier = Modifier.size(AppSize.topBarIcon)
-                                        )
-                                    }
-                                }
+                                    Modifier
+                                        .size(width = 36.dp, height = 4.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(colors.grabber)
+                                )
                             }
-                            Spacer(Modifier.height(6.dp))
-                            Column(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .weight(1f, fill = false)
-                                    .padding(start = 16.dp, end = 16.dp, bottom = 18.dp),
-                                content = content
-                            )
+                                    .height(44.dp)
+                                    .padding(horizontal = 8.dp)
+                            ) {
+                                Text(
+                                    text = title,
+                                    fontSize = AppText.Title,
+                                    lineHeight = AppText.TitleLine,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.text1,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .padding(horizontal = 48.dp)
+                                )
+                                AppTopBarIconButton(
+                                    onClick = { dismissWithAnimation() },
+                                    modifier = Modifier.align(Alignment.CenterEnd)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "关闭",
+                                        modifier = Modifier.size(AppSize.topBarIcon)
+                                    )
+                                }
+                            }
                         }
+                        Spacer(Modifier.height(6.dp))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .padding(start = 16.dp, end = 16.dp, bottom = 18.dp),
+                            content = content
+                        )
                     }
                 }
             }
@@ -899,7 +891,7 @@ fun TimeEditorDialog(
                         label = if (field == TimePart.BOTH) "拍摄时间" else null,
                         text = if (shotModeDynamic) {
                             if (stepByOneSecond) {
-                                guessFill?.let { "最小 $it 起" } ?: "以最早推算时间起按序递进 1 秒"
+                                guessFill ?: "以最早推算时间起按序递进 1 秒"
                             } else {
                                 "使用各自对应的推算时间"
                             }
@@ -915,8 +907,8 @@ fun TimeEditorDialog(
                         softWarningText = if (!shotInvalid && !warning.isNullOrBlank()) warning else null,
                         infoNoticeText = when {
                             !isBatch -> "部分相册以拍摄时间作为照片排序的时间线"
-                            stepByOneSecond && useGuess -> "以所选照片中最早的推算时间为基准按序递进 1 秒"
-                            stepByOneSecond -> "以填写时间为基准按序递进 1 秒"
+                            stepByOneSecond && useGuess -> "以照片中推算时间最小的为基准按序递进"
+                            stepByOneSecond -> "以填写时间为基准按序递进"
                             else -> null
                         },
                         highlightInfoNotice = isBatch && stepByOneSecond,

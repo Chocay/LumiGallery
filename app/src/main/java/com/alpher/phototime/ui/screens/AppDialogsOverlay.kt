@@ -12,11 +12,13 @@ import android.os.SystemClock
 import android.view.RoundedCorner
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -656,6 +658,9 @@ internal fun AppScreenState.AppDialogsOverlay() {
                             .fillMaxWidth()
                             .weight(1f, fill = false)
                             .heightIn(max = 380.dp)
+                            .animateContentSize(
+                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 400f)
+                            )
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {

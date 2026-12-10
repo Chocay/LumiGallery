@@ -1110,7 +1110,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                     }
                 }
             AppCoverAndToastOverlay(state)
+            AppDialogsOverlay()
         }
-        AppDialogsOverlay()
     }
 }

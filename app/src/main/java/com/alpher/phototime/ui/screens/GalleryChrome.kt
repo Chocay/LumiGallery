@@ -201,6 +201,7 @@ import com.alpher.phototime.ui.components.AppTopBarTextAction
 import com.alpher.phototime.ui.components.FAST_SCROLL_DATE_FMT
 import com.alpher.phototime.ui.components.FastScrollBubbleInfo
 import com.alpher.phototime.ui.components.GalleryFastScroller
+import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.ProgressDialog
 import com.alpher.phototime.ui.components.RenameDialog
 import com.alpher.phototime.ui.components.RenameSample
@@ -1038,22 +1039,20 @@ internal fun GalleryBottomBar(
     onDelete: () -> Unit
 ) {
     val colors = AppColor.colors
-    Surface(
+    LiquidGlassSurface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = AppSize.pageMargin)
             .navigationBarsPadding()
             .padding(bottom = 10.dp),
-        shape = RoundedCornerShape(AppRadius.sheet),
-        color = colors.surfaceCard,
-        border = BorderStroke(0.5.dp, colors.line),
-        shadowElevation = 6.dp
+        shape = RoundedCornerShape(34.dp),
+        shadowElevation = 14.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(BAR_HEIGHT)
-                .padding(horizontal = 6.dp),
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val canAct = selectionMode && willApply > 0 && !applying

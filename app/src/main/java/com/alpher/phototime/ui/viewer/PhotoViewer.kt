@@ -135,6 +135,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
@@ -169,6 +170,7 @@ import com.alpher.phototime.ui.components.AppDropdownMenu
 import com.alpher.phototime.ui.components.AppDropdownMenuItem
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
+import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.MiddleTruncatedFilename
 import com.alpher.phototime.ui.components.SolidPlayIcon
 import com.alpher.phototime.ui.components.SolidStopIcon
@@ -389,33 +391,29 @@ fun PhotoViewer(
         val navBottomPx = with(density) { navBottom.toPx() }
         val topBarPx = with(density) { TOP_BAR_HEIGHT.toPx() } + cachedStatusBarPx
 
-        // 最低档（peek）：把手 + 仪表卡 + 底部安全区 —— 只露出光圈/快门那一栏，
-        // 下面那张卡片正好整张退出可见区。
-        // 初始档位在所有相册与详情页间共享并持久化：首次默认中部；若上次停在顶部则恢复默认中部。
+        // 最低档（BOTTOM 悬浮液态玻璃胶囊态）：紧凑 4 参数玻璃胶囊浮于导航条上方；
+        // 按当前字号缩放精确计算高度（不依赖拖拽中会变化的 gaugePx），避免拖拉时 minPx 漂移或首帧跳动。
         val initialDrawerTier = remember { ViewerDrawerPrefs.loadInitialTier(ctx) }
-        var gaugePx by remember { mutableStateOf(0) }
-        val handlePx = with(density) { SHEET_HANDLE_HEIGHT.toPx() }
-        val gaugeGapPx = with(density) { SHEET_GAP_TIGHT.toPx() }
-        val minPx = handlePx + gaugeGapPx + gaugePx + navBottomPx
+        val pillLiftDp = navBottom + 10.dp
+        val pillLiftPx = with(density) { pillLiftDp.toPx() }
+        val pillBodyPx = with(density) {
+            maxOf(
+                62.dp.toPx(),
+                (10.dp + 12.dp + 3.dp + 4.dp).toPx() + AppText.SecondaryLine.toPx() + AppText.MicroLine.toPx()
+            )
+        }
+        val minPx = pillBodyPx + pillLiftPx
         // 最高档（full）：抽屉顶边正好贴住顶栏底边 —— "和顶栏刚好闭合"，灯箱被压到 0 高。
         val maxPx = (fullPx - topBarPx).coerceAtLeast(minPx + 1f)
-        // 中档（默认）：照片区留成 3:2 满宽那么高
-        val photoBoxH = widthPx * 2f / 3f
+        // 中档（默认）：照片区留成横向 4:3 满宽那么高
+        val photoBoxH = widthPx * 3f / 4f
         val defaultPx = (fullPx - topBarPx - photoBoxH).coerceIn(minPx, maxPx)
-        var prevMinPx by remember { mutableFloatStateOf(minPx) }
         var sheetPx by remember {
             mutableFloatStateOf(
                 if (initialDrawerTier == ViewerDrawerTier.BOTTOM) minPx else defaultPx
             )
         }
         var sheetJob by remember { mutableStateOf<Job?>(null) }
-        // 首帧 gaugePx 尚未测完时，保持贴底的抽屉跟随 minPx 同步更新到真实仪表卡高度
-        if (minPx != prevMinPx) {
-            if (sheetPx <= prevMinPx + 2f) {
-                sheetPx = minPx
-            }
-            prevMinPx = minPx
-        }
         LaunchedEffect(minPx, maxPx) {
             sheetPx = sheetPx.coerceIn(minPx, maxPx)
         }
@@ -426,7 +424,14 @@ fun PhotoViewer(
             sheetJob?.cancel()
             sheetJob = scope.launch {
                 try {
-                    animate(sheetPx, goal) { v, _ -> sheetPx = v }
+                    animate(
+                        initialValue = sheetPx,
+                        targetValue = goal,
+                        animationSpec = spring(
+                            dampingRatio = 0.84f,
+                            stiffness = 400f
+                        )
+                    ) { v, _ -> sheetPx = v }
                 } finally {
                     sheetJob = null
                 }
@@ -573,25 +578,35 @@ fun PhotoViewer(
             }
         }
 
-        // 照片的**尺寸地板** = 中档时灯箱的高度。
-        // 抽屉往上收（灯箱变矮）时照片保持这个大小：需求是"往上拖拽闭合时图片不跟着缩小"；
-        // 只有从中档往下拖到最低档（灯箱变高）才让照片跟着放大。
+        // 抽屉连续形变进度：0f = 底部悬浮液态玻璃胶囊；1f = 中部 4:3 及以上满宽抽屉
+        val expandT = if (defaultPx > minPx + 1f) {
+            ((sheetPx - minPx) / (defaultPx - minPx)).coerceIn(0f, 1f)
+        } else 0f
+        val glassFraction = 1f - expandT
+
+        // 照片的**尺寸地板** = 中档时 4:3 灯箱的高度。
+        // 抽屉往上收（灯箱变矮）时照片保持这个大小；底部悬浮态下灯箱铺满全屏（方案 B），
+        // 竖向 16:9 照片 100% 满宽铺满，顶栏与液态玻璃胶囊轻浮于照片上方。
         val floorPx = (fullPx - topBarPx - defaultPx).toInt().coerceAtLeast(1)
         val atPeek = !draggingSheetViaScroll && sheetPx <= minPx + 2f
         val showVideoControls = fullscreen || sheetPx <= minPx + 12f
-        val videoControlsBottomPad = navBottom * fsProgress
+        val videoControlsBottomPad = if (fullscreen) {
+            navBottom
+        } else {
+            with(density) { minPx.toDp() } + 4.dp
+        }
 
-        // 正常档与放大档切换全屏（隐藏/恢复顶栏和底部抽屉）时均锁定基准画布高度与垂直中心补偿，
-        // 避免 padding 随 fsProgress 增减导致照片在黑底与常规底色间来回切换时轻微上下移动。
+        // 正常档与放大档切换全屏时均锁定基准画布高度与垂直中心补偿，
+        // 底部悬浮态（expandT = 0）原本已是全屏画布，单击切纯全屏零缩放零跳动。
         val lockNormalOrZoomedFrame = currentZoomTier != ViewerZoomTier.MIN
         var zoomRefFsProgress by remember { mutableFloatStateOf(fsProgress) }
         if (!lockNormalOrZoomedFrame) {
             zoomRefFsProgress = fsProgress
         }
-        val curStagePadTopPx = topBarPx * (1f - fsProgress)
-        val curStagePadBotPx = minOf(sheetPx, defaultPx) * (1f - fsProgress)
-        val refStagePadTopPx = topBarPx * (1f - zoomRefFsProgress)
-        val refStagePadBotPx = minOf(sheetPx, defaultPx) * (1f - zoomRefFsProgress)
+        val curStagePadTopPx = topBarPx * expandT * (1f - fsProgress)
+        val curStagePadBotPx = minOf(sheetPx, defaultPx) * expandT * (1f - fsProgress)
+        val refStagePadTopPx = topBarPx * expandT * (1f - zoomRefFsProgress)
+        val refStagePadBotPx = minOf(sheetPx, defaultPx) * expandT * (1f - zoomRefFsProgress)
         val zoomTranslationCompY = if (lockNormalOrZoomedFrame) {
             fullscreenCompensationY(refStagePadTopPx, refStagePadBotPx, curStagePadTopPx, curStagePadBotPx)
         } else 0f
@@ -616,13 +631,13 @@ fun PhotoViewer(
         }
 
         Box(Modifier.fillMaxSize().background(stageBg)) {
-            // ---- 图 / 视频（全屏时随 fsProgress 平滑铺满上下空间，抽屉向上超中档时不压缩画布避免缩放倍率剧变闪动）----
+            // ---- 图 / 视频（底部悬浮态铺满全屏，拖至中部平滑收进 4:3 灯箱；抽屉上拉超中档不压缩画布）----
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(
-                        top = with(density) { (topBarPx * (1f - fsProgress)).toDp() },
-                        bottom = with(density) { (minOf(sheetPx, defaultPx) * (1f - fsProgress)).toDp() }
+                        top = with(density) { curStagePadTopPx.toDp() },
+                        bottom = with(density) { curStagePadBotPx.toDp() }
                     )
                     .background(stageBg)
                     // 放大后的照片必须被裁在这块灯箱里，否则会画到顶栏和抽屉上
@@ -744,8 +759,13 @@ fun PhotoViewer(
                 }
             }
 
-            // ---- 顶栏与状态栏同色一体（单击照片进入全屏时向上滑出并淡出）----
+            // ---- 顶栏（底部悬浮态采用轻透磨砂浮于全屏照片上方，拖至中部平滑过渡为实色顶栏与分割线）----
             if (fsProgress < 0.999f) {
+                val topBarBg = lerp(
+                    if (appColors.isDark) Color(0xFF0F1115).copy(alpha = 0.58f) else Color.White.copy(alpha = 0.80f),
+                    pageBg,
+                    expandT
+                )
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -754,10 +774,12 @@ fun PhotoViewer(
                             translationY = -topBarPx * fsProgress
                             alpha = 1f - fsProgress
                         }
-                        .background(pageBg)
+                        .background(topBarBg)
                         .padding(top = with(density) { cachedStatusBarPx.toDp() })
                 ) {
                     AppTopBar(
+                        backgroundColor = Color.Transparent,
+                        showDivider = expandT > 0.5f,
                         navigationIcon = {
                         AppTopBarIconButton(onClick = onClose, enabled = !fullscreen) {
                             Icon(
@@ -1041,41 +1063,65 @@ fun PhotoViewer(
                 }
             }
 
-            // ---- 抽屉（单击照片进入全屏时向下滑出并淡出）----
+            // ---- 底部液态玻璃悬浮胶囊 ⇄ 满宽参数抽屉（一镜到底连续形变，单击进纯全屏时下滑淡出）----
             if (fsProgress < 0.999f) {
-                Surface(
+                val sideMargin = lerpDp(16.dp, 0.dp, expandT)
+                val bottomMargin = lerpDp(pillLiftDp, 0.dp, expandT)
+                val topCorner = lerpDp(28.dp, 20.dp, expandT)
+                val bottomCorner = lerpDp(28.dp, 0.dp, expandT)
+                val drawerShape = RoundedCornerShape(
+                    topStart = topCorner,
+                    topEnd = topCorner,
+                    bottomStart = bottomCorner,
+                    bottomEnd = bottomCorner
+                )
+                val drawerH = with(density) {
+                    (sheetPx - with(density) { bottomMargin.toPx() }).coerceAtLeast(pillBodyPx).toDp()
+                }
+                val handleH = lerpDp(10.dp, SHEET_HANDLE_HEIGHT, expandT)
+                val contentPadH = lerpDp(8.dp, SHEET_PAD, expandT)
+                val gaugeVertPad = lerpDp(6.dp, 12.dp, expandT)
+                val detailAlpha = ((expandT - 0.12f) / 0.50f).coerceIn(0f, 1f)
+
+                LiquidGlassSurface(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(with(density) { sheetPx.toDp() })
+                        .padding(start = sideMargin, end = sideMargin, bottom = bottomMargin)
+                        .height(drawerH)
                         .graphicsLayer {
                             translationY = sheetPx * fsProgress
                             alpha = 1f - fsProgress
                         },
-                    color = pageBg,
-                    shadowElevation = 6.dp
+                    shape = drawerShape,
+                    shadowElevation = lerpDp(14.dp, 6.dp, expandT),
+                    solidBackground = pageBg,
+                    glassFraction = glassFraction
                 ) {
                     Column(Modifier.fillMaxSize()) {
-                        AppDivider()
-                        // 拖拽把手：整条都是拖动区
+                        if (expandT > 0.5f) {
+                            AppDivider(
+                                color = appColors.line.copy(alpha = ((expandT - 0.5f) * 2f).coerceIn(0f, 1f))
+                            )
+                        }
+                        // 拖拽把手：悬浮胶囊态为精简微指示条，展开后过渡为 20dp 常规把手
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(SHEET_HANDLE_HEIGHT)
+                                .height(handleH)
                                 .draggable(
                                     orientation = Orientation.Vertical,
                                     state = dragState,
                                     enabled = !fullscreen,
                                     onDragStopped = { vel -> snapSheet(vel) }
                                 ),
-                            contentAlignment = Alignment.TopCenter
+                            contentAlignment = Alignment.Center
                         ) {
                             Box(
                                 Modifier
-                                    .padding(top = 6.dp)
-                                    .size(width = 36.dp, height = 4.dp)
+                                    .size(width = lerpDp(28.dp, 36.dp, expandT), height = 3.5.dp)
                                     .clip(CircleShape)
-                                    .background(appColors.grabber)
+                                    .background(appColors.grabber.copy(alpha = 0.65f + 0.35f * expandT))
                             )
                         }
 
@@ -1087,21 +1133,19 @@ fun PhotoViewer(
                                 // 否则 verticalScroll 无法把触顶后的余量事件冒泡给 sheetScroll！
                                 .nestedScroll(sheetScroll)
                                 .verticalScroll(paramScroll, enabled = !fullscreen && !atPeek)
-                                // 最低档时整块都能往上拖：20dp 的把手当唯一抓手太难按中
+                                // 底部胶囊态整块都能往上拖展开详细参数
                                 .draggable(
                                     orientation = Orientation.Vertical,
                                     state = dragState,
                                     enabled = !fullscreen && atPeek,
                                     onDragStopped = { vel -> snapSheet(vel) }
                                 )
-                                .padding(horizontal = SHEET_PAD)
+                                .padding(horizontal = contentPadH)
                         ) {
-                            // 仪表卡整块也能拖抽屉：把手只有 20dp，手指很难稳稳压在上面，
-                            // 而这一栏本来就是"抽屉的把手"的延伸，在它上面上下拖最顺手。
+                            // 仪表卡整块也能拖抽屉；底部态直接融入液态玻璃胶囊，展开时平滑显现纯白卡片底
                             Box(
                                 modifier = Modifier
-                                    .padding(top = SHEET_GAP_TIGHT)
-                                    .onSizeChanged { gaugePx = it.height }
+                                    .padding(top = lerpDp(0.dp, SHEET_GAP_TIGHT, expandT))
                                     .draggable(
                                         orientation = Orientation.Vertical,
                                         state = dragState,
@@ -1109,43 +1153,53 @@ fun PhotoViewer(
                                         onDragStopped = { vel -> snapSheet(vel) }
                                     )
                             ) {
-                            GaugeCard(params = current.params)
-                        }
-                        TimeCard(
-                            item = current,
-                            onEditShot = { onEditTime(current, TimePart.SHOT) },
-                            onEditModify = { onEditTime(current, TimePart.MODIFY) }
-                        )
-                        LocationCard(
-                            item = current,
-                            place = place,
-                            onShowMap = { onShowMap(current) },
-                            onSetLocation = { onSetLocation(current) },
-                            onModifyLocation = { onModifyLocation(current) }
-                        )
-                        GridCard(
-                            rows = paramGridRows(current.params),
-                            modifier = Modifier.padding(top = SHEET_GAP)
-                        )
-                        FileCard(
-                            item = current,
-                            onCopyPath = {
-                                clipboard.setText(AnnotatedString(current.path))
-                                onMessage("已复制此路径")
+                                GaugeCard(
+                                    params = current.params,
+                                    cardBgAlpha = expandT,
+                                    verticalPad = gaugeVertPad
+                                )
                             }
-                        )
-                        if (canComment) {
-                            CommentCard(
-                                comments = comments,
-                                onAdd = { commentEditorOpen = true },
-                                onDelete = { idx -> deleteCommentIndex = idx }
-                            )
+                            if (expandT > 0.04f) {
+                                Column(
+                                    modifier = Modifier.graphicsLayer { alpha = detailAlpha }
+                                ) {
+                                    TimeCard(
+                                        item = current,
+                                        onEditShot = { onEditTime(current, TimePart.SHOT) },
+                                        onEditModify = { onEditTime(current, TimePart.MODIFY) }
+                                    )
+                                    LocationCard(
+                                        item = current,
+                                        place = place,
+                                        onShowMap = { onShowMap(current) },
+                                        onSetLocation = { onSetLocation(current) },
+                                        onModifyLocation = { onModifyLocation(current) }
+                                    )
+                                    GridCard(
+                                        rows = paramGridRows(current.params),
+                                        modifier = Modifier.padding(top = SHEET_GAP)
+                                    )
+                                    FileCard(
+                                        item = current,
+                                        onCopyPath = {
+                                            clipboard.setText(AnnotatedString(current.path))
+                                            onMessage("已复制此路径")
+                                        }
+                                    )
+                                    if (canComment) {
+                                        CommentCard(
+                                            comments = comments,
+                                            onAdd = { commentEditorOpen = true },
+                                            onDelete = { idx -> deleteCommentIndex = idx }
+                                        )
+                                    }
+                                    Spacer(Modifier.height(26.dp + navBottom))
+                                }
+                            }
                         }
-                        Spacer(Modifier.height(26.dp + navBottom))
                     }
                 }
             }
-        }
     }
 }
 

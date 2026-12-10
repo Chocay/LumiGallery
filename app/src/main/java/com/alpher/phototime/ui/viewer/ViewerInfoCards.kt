@@ -267,17 +267,22 @@ internal fun gaugeCells(p: ShootingParams): List<GaugeCell> {
     }
 }
 
-/** 光圈 / 快门 / 感光度 / 焦距 —— 抽屉收到最低档时，露出来的就是这一张 */
+/** 光圈 / 快门 / 感光度 / 焦距 —— 底部悬浮液态玻璃胶囊及抽屉首卡共用 */
 @Composable
-internal fun GaugeCard(params: ShootingParams, modifier: Modifier = Modifier) {
+internal fun GaugeCard(
+    params: ShootingParams,
+    modifier: Modifier = Modifier,
+    cardBgAlpha: Float = 1f,
+    verticalPad: androidx.compose.ui.unit.Dp = 12.dp
+) {
     val colors = AppColor.colors
     val cells = gaugeCells(params)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(SHEET_CARD_CORNER))
-            .background(colors.surfaceCard)
-            .padding(horizontal = 6.dp, vertical = 12.dp),
+            .background(colors.surfaceCard.copy(alpha = cardBgAlpha.coerceIn(0f, 1f)))
+            .padding(horizontal = 6.dp, vertical = verticalPad),
         verticalAlignment = Alignment.CenterVertically
     ) {
         cells.forEach { cell ->
@@ -501,8 +506,8 @@ internal fun LocationCard(
                     text = if (!known) "无位置信息"
                     else if (place.first) "查询中…"
                     else place.second ?: "未知地点",
-                    fontSize = AppText.Primary,
-                    lineHeight = AppText.PrimaryLine,
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
                     fontWeight = FontWeight.Medium,
                     color = if (known) colors.text1 else colors.text3,
                     maxLines = 1,

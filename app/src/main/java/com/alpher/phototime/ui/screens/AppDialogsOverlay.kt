@@ -738,15 +738,16 @@ internal fun AppScreenState.AppDialogsOverlay() {
                     }
                 }
             },
-            confirmButton = if (selectedTarget != null) {
-                {
-                    AppButton(
-                        text = "确认",
-                        onClick = { runTransfer(itemsToTransfer, selectedTarget, activeMode) },
-                        fillWidth = true
-                    )
-                }
-            } else null,
+            confirmButton = {
+                AppButton(
+                    text = "确认",
+                    enabled = selectedTarget != null,
+                    onClick = {
+                        selectedTarget?.let { runTransfer(itemsToTransfer, it, activeMode) }
+                    },
+                    fillWidth = true
+                )
+            },
             dismissButton = {
                 AppButton(
                     text = "取消",

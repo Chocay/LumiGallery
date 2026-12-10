@@ -51,14 +51,15 @@ fun AppTopBar(
     title: @Composable () -> Unit,
     actions: @Composable RowScope.() -> Unit = {},
     navIconSpace: Boolean = true,
-    showDivider: Boolean = true
+    showDivider: Boolean = true,
+    backgroundColor: Color = AppColor.colors.surfaceChrome
 ) {
     val colors = AppColor.colors
     CompositionLocalProvider(LocalContentColor provides colors.text1) {
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .background(colors.surfaceChrome)
+                .background(backgroundColor)
         ) {
             Row(
                 modifier = Modifier

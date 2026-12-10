@@ -72,6 +72,7 @@ import com.alpher.phototime.ui.components.AppDropdownMenuItem
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.AppTopBarTextAction
+import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.BadgeKind
 import com.alpher.phototime.ui.components.SelectionBadge
 import com.alpher.phototime.ui.components.SortDirectionIcon
@@ -683,16 +684,14 @@ fun GpsPreviewScreen(
                 val ownCount = chosenRows.count { (item, fix) ->
                     !item.isVideo && fix.source.isInferred && fix.geo?.isValid == true
                 }
-                Surface(
+                LiquidGlassSurface(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .padding(horizontal = AppSize.pageMargin, vertical = 10.dp),
-                    shape = RoundedCornerShape(AppRadius.card),
-                    color = colors.surfaceCard,
-                    border = BorderStroke(0.5.dp, colors.line),
-                    shadowElevation = 6.dp
+                    shape = RoundedCornerShape(24.dp),
+                    shadowElevation = 14.dp
                 ) {
                     Column(
                         Modifier.padding(horizontal = 14.dp, vertical = 12.dp)

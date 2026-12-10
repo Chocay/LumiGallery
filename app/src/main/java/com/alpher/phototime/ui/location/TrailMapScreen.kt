@@ -107,6 +107,7 @@ import com.alpher.phototime.ui.components.AppDivider
 import com.alpher.phototime.ui.components.AppDropdownDivider
 import com.alpher.phototime.ui.components.AppDropdownMenu
 import com.alpher.phototime.ui.components.AppDropdownMenuItem
+import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.SolidPlayIcon
 import com.alpher.phototime.ui.components.SolidStopIcon
 import com.alpher.phototime.ui.theme.AppColor
@@ -1650,11 +1651,9 @@ private fun TrailOverviewCard(
     onOpenStopsList: () -> Unit
 ) {
     val appColors = AppColor.colors
-    Surface(
-        shape = RoundedCornerShape(AppRadius.sheet),
-        color = appColors.surfaceCard.copy(alpha = 0.96f),
-        shadowElevation = 6.dp,
-        border = BorderStroke(0.5.dp, appColors.line),
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(24.dp),
+        shadowElevation = 12.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
@@ -1762,11 +1761,9 @@ private fun StopPhotoPreviewCard(
     onOpenPhoto: (index: Int) -> Unit
 ) {
     val appColors = AppColor.colors
-    Surface(
-        shape = RoundedCornerShape(AppRadius.sheet),
-        color = appColors.surfaceCard.copy(alpha = 0.97f),
-        shadowElevation = 8.dp,
-        border = BorderStroke(0.5.dp, appColors.line),
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(24.dp),
+        shadowElevation = 14.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(vertical = 12.dp)) {
@@ -1873,11 +1870,9 @@ private fun TrailPlaybackCard(
     onExit: () -> Unit
 ) {
     val appColors = AppColor.colors
-    Surface(
-        shape = RoundedCornerShape(AppRadius.sheet),
-        color = appColors.surfaceCard.copy(alpha = 0.97f),
-        shadowElevation = 8.dp,
-        border = BorderStroke(0.5.dp, appColors.line),
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(24.dp),
+        shadowElevation = 14.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {

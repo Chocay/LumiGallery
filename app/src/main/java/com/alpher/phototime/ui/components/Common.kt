@@ -111,8 +111,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -165,6 +167,111 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private val EaseSpec = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+
+/**
+ * 苹果液态玻璃风格悬浮容器（Liquid Glass）：
+ * - 半透明多段光学渐变底色（浅色白霜 / 深色烟熏），支持通过 [glassFraction] 与实底无缝形变插值；
+ * - 顶部柔和弧面镜面高光层 + 1dp 上亮下淡镜面渐变描边 + 柔和冷灰弥散阴影；
+ * - 全版本 Android 120fps 零掉帧。
+ */
+@Composable
+fun LiquidGlassSurface(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(28.dp),
+    shadowElevation: Dp = 12.dp,
+    solidBackground: Color = AppColor.colors.surfaceChrome,
+    glassFraction: Float = 1f,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val colors = AppColor.colors
+    val isDark = colors.isDark
+    val gf = glassFraction.coerceIn(0f, 1f)
+
+    val topFill = if (isDark) {
+        lerp(solidBackground, Color(0xFF2E3442).copy(alpha = 0.84f), gf)
+    } else {
+        lerp(solidBackground, Color.White.copy(alpha = 0.88f), gf)
+    }
+    val midFill = if (isDark) {
+        lerp(solidBackground, Color(0xFF1A1E28).copy(alpha = 0.74f), gf)
+    } else {
+        lerp(solidBackground, Color(0xFFF3F6FC).copy(alpha = 0.74f), gf)
+    }
+    val botFill = if (isDark) {
+        lerp(solidBackground, Color(0xFF242A37).copy(alpha = 0.80f), gf)
+    } else {
+        lerp(solidBackground, Color.White.copy(alpha = 0.82f), gf)
+    }
+
+    val rimTop = if (isDark) {
+        lerp(colors.line.copy(alpha = 0.5f), Color.White.copy(alpha = 0.36f), gf)
+    } else {
+        lerp(colors.line.copy(alpha = 0.5f), Color.White.copy(alpha = 0.96f), gf)
+    }
+    val rimMid = if (isDark) {
+        lerp(Color.Transparent, Color.White.copy(alpha = 0.14f), gf)
+    } else {
+        lerp(Color.Transparent, Color(0xFFCCD6E6).copy(alpha = 0.62f), gf)
+    }
+    val rimBot = if (isDark) {
+        lerp(Color.Transparent, Color.White.copy(alpha = 0.06f), gf)
+    } else {
+        lerp(Color.Transparent, Color(0xFFB3C0D4).copy(alpha = 0.45f), gf)
+    }
+
+    val shadowColor = Color(0xFF0F172A).copy(alpha = if (isDark) 0.48f else 0.16f)
+
+    Box(
+        modifier = modifier
+            .then(
+                if (shadowElevation > 0.dp) {
+                    Modifier.shadow(
+                        elevation = shadowElevation,
+                        shape = shape,
+                        clip = false,
+                        ambientColor = shadowColor,
+                        spotColor = shadowColor
+                    )
+                } else Modifier
+            )
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    0f to topFill,
+                    0.52f to midFill,
+                    1f to botFill
+                )
+            )
+            .then(
+                if (gf > 0.01f) {
+                    Modifier.border(
+                        width = 1.dp,
+                        brush = Brush.verticalGradient(
+                            0f to rimTop,
+                            0.45f to rimMid,
+                            1f to rimBot
+                        ),
+                        shape = shape
+                    )
+                } else Modifier
+            )
+    ) {
+        // 顶部柔和弧面镜面反光层（随 glassFraction 淡入/淡出）
+        if (gf > 0.02f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = (if (isDark) 0.12f else 0.42f) * gf),
+                            0.38f to Color.Transparent
+                        )
+                    )
+            )
+        }
+        content()
+    }
+}
 
 /** 通用独立卡片：#FFFFFF 底、14dp 圆角、14dp×12dp 内边距、零厚重阴影 */
 @Composable

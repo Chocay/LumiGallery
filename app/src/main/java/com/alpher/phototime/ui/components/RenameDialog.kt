@@ -361,17 +361,6 @@ fun RenameDialog(
                     textStyle = AppTnum.primary,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "重名自动加 _001，扩展名不变",
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
-                    color = colors.text3
-                )
-                if (err != null) {
-                    Spacer(Modifier.height(6.dp))
-                    ValidationMsgRow(text = err, isSoftWarning = false)
-                }
 
                 Spacer(Modifier.height(12.dp))
                 Text(

@@ -704,8 +704,8 @@ private fun CompactFilterPill(
     ) {
         Text(
             text = label,
-            fontSize = AppText.Secondary,
-            lineHeight = AppText.SecondaryLine,
+            fontSize = AppText.Micro,
+            lineHeight = AppText.MicroLine,
             fontWeight = FontWeight.Normal,
             color = if (selected) colors.primary else colors.text2,
             maxLines = 1,
@@ -884,65 +884,65 @@ internal fun TrailMapOutlineIcon(tint: Color, modifier: Modifier = Modifier.size
     }
 }
 
-/** 浮层底栏的内容高度：容纳 22dp 极简图标 + Micro 文字标签 */
-internal val BAR_HEIGHT = 64.dp
+/** 浮层底栏的内容高度：容纳 26dp 极简图标 + Micro 文字标签 */
+internal val BAR_HEIGHT = 68.dp
 
 /** 底栏本体 + 它离手势条那条缝：网格底部要让出的总高度 */
 internal val BAR_SPACE = BAR_HEIGHT + 12.dp
 
 /** 极简线性删除图标（垃圾桶） */
 @Composable
-private fun DeleteOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
+private fun DeleteOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(26.dp)) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val sw = (size.minDimension * 0.082f).coerceAtLeast(1.6f)
+        val sw = (size.minDimension * 0.075f).coerceAtLeast(1.75f)
         // 顶盖横线
-        drawLine(tint, Offset(w * 0.18f, h * 0.27f), Offset(w * 0.82f, h * 0.27f), sw, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.14f, h * 0.24f), Offset(w * 0.86f, h * 0.24f), sw, cap = StrokeCap.Round)
         // 顶盖小把手
         val handle = Path().apply {
-            moveTo(w * 0.37f, h * 0.27f)
-            lineTo(w * 0.37f, h * 0.17f)
-            lineTo(w * 0.63f, h * 0.17f)
-            lineTo(w * 0.63f, h * 0.27f)
+            moveTo(w * 0.35f, h * 0.24f)
+            lineTo(w * 0.35f, h * 0.13f)
+            lineTo(w * 0.65f, h * 0.13f)
+            lineTo(w * 0.65f, h * 0.24f)
         }
         drawPath(handle, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
         // 桶身
         val body = Path().apply {
-            moveTo(w * 0.26f, h * 0.27f)
-            lineTo(w * 0.30f, h * 0.82f)
-            lineTo(w * 0.70f, h * 0.82f)
-            lineTo(w * 0.74f, h * 0.27f)
+            moveTo(w * 0.23f, h * 0.24f)
+            lineTo(w * 0.28f, h * 0.86f)
+            lineTo(w * 0.72f, h * 0.86f)
+            lineTo(w * 0.77f, h * 0.24f)
         }
         drawPath(body, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
         // 内部两道竖线
-        drawLine(tint, Offset(w * 0.43f, h * 0.42f), Offset(w * 0.44f, h * 0.68f), sw, cap = StrokeCap.Round)
-        drawLine(tint, Offset(w * 0.57f, h * 0.42f), Offset(w * 0.56f, h * 0.68f), sw, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.42f, h * 0.41f), Offset(w * 0.43f, h * 0.70f), sw, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.58f, h * 0.41f), Offset(w * 0.57f, h * 0.70f), sw, cap = StrokeCap.Round)
     }
 }
 
 /** 极简线性移动图标（文件夹 + 右箭头） */
 @Composable
-private fun MoveAlbumOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
+private fun MoveAlbumOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(26.dp)) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val sw = (size.minDimension * 0.082f).coerceAtLeast(1.6f)
+        val sw = (size.minDimension * 0.075f).coerceAtLeast(1.75f)
         val folder = Path().apply {
-            moveTo(w * 0.14f, h * 0.26f)
-            lineTo(w * 0.40f, h * 0.26f)
-            lineTo(w * 0.48f, h * 0.35f)
-            lineTo(w * 0.86f, h * 0.35f)
-            lineTo(w * 0.86f, h * 0.80f)
-            lineTo(w * 0.14f, h * 0.80f)
+            moveTo(w * 0.10f, h * 0.22f)
+            lineTo(w * 0.39f, h * 0.22f)
+            lineTo(w * 0.48f, h * 0.33f)
+            lineTo(w * 0.90f, h * 0.33f)
+            lineTo(w * 0.90f, h * 0.84f)
+            lineTo(w * 0.10f, h * 0.84f)
             close()
         }
         drawPath(folder, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawLine(tint, Offset(w * 0.36f, h * 0.58f), Offset(w * 0.64f, h * 0.58f), sw, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.34f, h * 0.59f), Offset(w * 0.66f, h * 0.59f), sw, cap = StrokeCap.Round)
         val arrow = Path().apply {
-            moveTo(w * 0.54f, h * 0.48f)
-            lineTo(w * 0.65f, h * 0.58f)
-            lineTo(w * 0.54f, h * 0.68f)
+            moveTo(w * 0.55f, h * 0.47f)
+            lineTo(w * 0.67f, h * 0.59f)
+            lineTo(w * 0.55f, h * 0.71f)
         }
         drawPath(arrow, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
@@ -950,30 +950,30 @@ private fun MoveAlbumOutlineIcon(tint: Color, modifier: Modifier = Modifier.size
 
 /** 极简线性复制图标（双圆角方框） */
 @Composable
-private fun CopyOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
+private fun CopyOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(26.dp)) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val sw = (size.minDimension * 0.082f).coerceAtLeast(1.6f)
+        val sw = (size.minDimension * 0.075f).coerceAtLeast(1.75f)
         val r = CornerRadius(w * 0.11f, w * 0.11f)
         // 前层卡片
         drawRoundRect(
             color = tint,
-            topLeft = Offset(w * 0.33f, h * 0.33f),
-            size = Size(w * 0.51f, h * 0.51f),
+            topLeft = Offset(w * 0.31f, h * 0.31f),
+            size = Size(w * 0.57f, h * 0.57f),
             cornerRadius = r,
             style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
         // 后层露出的左上边
         val back = Path().apply {
-            moveTo(w * 0.33f, h * 0.66f)
-            lineTo(w * 0.22f, h * 0.66f)
-            quadraticTo(w * 0.16f, h * 0.66f, w * 0.16f, h * 0.60f)
-            lineTo(w * 0.16f, h * 0.22f)
-            quadraticTo(w * 0.16f, h * 0.16f, w * 0.22f, h * 0.16f)
-            lineTo(w * 0.60f, h * 0.16f)
-            quadraticTo(w * 0.66f, h * 0.16f, w * 0.66f, h * 0.22f)
-            lineTo(w * 0.66f, h * 0.33f)
+            moveTo(w * 0.31f, h * 0.68f)
+            lineTo(w * 0.19f, h * 0.68f)
+            quadraticTo(w * 0.12f, h * 0.68f, w * 0.12f, h * 0.61f)
+            lineTo(w * 0.12f, h * 0.19f)
+            quadraticTo(w * 0.12f, h * 0.12f, w * 0.19f, h * 0.12f)
+            lineTo(w * 0.61f, h * 0.12f)
+            quadraticTo(w * 0.68f, h * 0.12f, w * 0.68f, h * 0.19f)
+            lineTo(w * 0.68f, h * 0.31f)
         }
         drawPath(back, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
@@ -981,34 +981,34 @@ private fun CopyOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.d
 
 /** 极简线性重命名图标（斜笔 + 底横线） */
 @Composable
-private fun RenameOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
+private fun RenameOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(26.dp)) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val sw = (size.minDimension * 0.082f).coerceAtLeast(1.6f)
+        val sw = (size.minDimension * 0.075f).coerceAtLeast(1.75f)
         val pen = Path().apply {
-            moveTo(w * 0.22f, h * 0.66f)
-            lineTo(w * 0.64f, h * 0.20f)
-            lineTo(w * 0.78f, h * 0.34f)
-            lineTo(w * 0.36f, h * 0.80f)
-            lineTo(w * 0.20f, h * 0.82f)
+            moveTo(w * 0.19f, h * 0.68f)
+            lineTo(w * 0.66f, h * 0.16f)
+            lineTo(w * 0.82f, h * 0.32f)
+            lineTo(w * 0.35f, h * 0.84f)
+            lineTo(w * 0.16f, h * 0.86f)
             close()
         }
         drawPath(pen, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawLine(tint, Offset(w * 0.52f, h * 0.82f), Offset(w * 0.84f, h * 0.82f), sw, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.50f, h * 0.86f), Offset(w * 0.88f, h * 0.86f), sw, cap = StrokeCap.Round)
     }
 }
 
 /** 极简线性时间图标（表盘 + 指针） */
 @Composable
-private fun ClockOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
+private fun ClockOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(26.dp)) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
         val cx = w * 0.5f
         val cy = h * 0.5f
-        val r = size.minDimension * 0.36f
-        val sw = (size.minDimension * 0.082f).coerceAtLeast(1.6f)
+        val r = size.minDimension * 0.40f
+        val sw = (size.minDimension * 0.075f).coerceAtLeast(1.75f)
         drawCircle(color = tint, radius = r, center = Offset(cx, cy), style = Stroke(width = sw))
         val hands = Path().apply {
             moveTo(cx, cy - r * 0.54f)
@@ -1096,7 +1096,7 @@ internal fun GalleryBottomBar(
                     CircularProgressIndicator(
                         strokeWidth = 2.dp,
                         color = tint,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 } else {
                     ClockOutlineIcon(tint = tint)
@@ -1122,7 +1122,7 @@ internal fun BottomBarAction(
     val fg = if (enabled) color else colors.text4
     Column(
         modifier = modifier
-            .height(52.dp)
+            .height(56.dp)
             .clip(shape)
             .background(if (pressed && enabled) colors.surfacePressed else Color.Transparent)
             .clickable(
@@ -1136,12 +1136,12 @@ internal fun BottomBarAction(
         verticalArrangement = Arrangement.Center
     ) {
         Box(
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(26.dp),
             contentAlignment = Alignment.Center
         ) {
             icon(fg)
         }
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(2.dp))
         Text(
             text = text,
             fontSize = AppText.Micro,

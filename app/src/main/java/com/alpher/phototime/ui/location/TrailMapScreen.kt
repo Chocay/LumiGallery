@@ -1100,7 +1100,7 @@ fun TrailMapScreen(
                     )
                     Text(
                         text = dateRangeText ?: track.dateRangeText,
-                        style = AppTnum.secondary,
+                        style = AppTnum.micro,
                         color = appColors.text3,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

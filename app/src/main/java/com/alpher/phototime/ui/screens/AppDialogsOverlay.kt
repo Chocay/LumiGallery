@@ -575,8 +575,14 @@ internal fun AppScreenState.AppDialogsOverlay() {
 
     transferPending?.let { (itemsToTransfer, initialMode) ->
         var activeMode by remember(transferPending) { mutableStateOf(initialMode) }
+        var selectedTargetPath by remember(transferPending) { mutableStateOf<String?>(null) }
         val realAlbums = albums.filterNot { it.isAll }
         val sourceDirs = remember(itemsToTransfer) { itemsToTransfer.mapTo(HashSet()) { it.dirPath } }
+        val selectedTarget = realAlbums.firstOrNull { target ->
+            val allInTarget = sourceDirs.size == 1 && target.path in sourceDirs
+            val disabled = activeMode == MediaTransfer.Mode.MOVE && allInTarget
+            !disabled && target.path == selectedTargetPath
+        }
         AppAlertDialog(
             onDismissRequest = { transferPending = null },
             title = {
@@ -656,13 +662,25 @@ internal fun AppScreenState.AppDialogsOverlay() {
                             realAlbums.forEach { target ->
                                 val allInTarget = sourceDirs.size == 1 && target.path in sourceDirs
                                 val disabled = activeMode == MediaTransfer.Mode.MOVE && allInTarget
+                                val isSelected = !disabled && target.path == selectedTargetPath
+                                val rowShape = RoundedCornerShape(AppRadius.icon)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(AppRadius.icon))
-                                        .background(appColors.surfaceChrome.copy(alpha = if (disabled) 0.45f else 0.75f))
+                                        .clip(rowShape)
+                                        .background(
+                                            when {
+                                                isSelected -> appColors.primarySoftBg
+                                                disabled -> appColors.surfaceChrome.copy(alpha = 0.45f)
+                                                else -> appColors.surfaceChrome.copy(alpha = 0.75f)
+                                            }
+                                        )
+                                        .then(
+                                            if (isSelected) Modifier.border(1.dp, appColors.primarySoftBorder, rowShape)
+                                            else Modifier
+                                        )
                                         .clickable(enabled = !disabled) {
-                                            runTransfer(itemsToTransfer, target, activeMode)
+                                            selectedTargetPath = if (isSelected) null else target.path
                                         }
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -694,7 +712,11 @@ internal fun AppScreenState.AppDialogsOverlay() {
                                             fontSize = AppText.Primary,
                                             lineHeight = AppText.PrimaryLine,
                                             fontWeight = FontWeight.Medium,
-                                            color = if (disabled) appColors.text4 else appColors.text1,
+                                            color = when {
+                                                disabled -> appColors.text4
+                                                isSelected -> appColors.primary
+                                                else -> appColors.text1
+                                            },
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -706,13 +728,25 @@ internal fun AppScreenState.AppDialogsOverlay() {
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    if (isSelected) {
+                                        Spacer(Modifier.width(8.dp))
+                                        SelectionBadge(selected = true)
+                                    }
                                 }
                             }
                         }
                     }
                 }
             },
-            confirmButton = {},
+            confirmButton = if (selectedTarget != null) {
+                {
+                    AppButton(
+                        text = "确认",
+                        onClick = { runTransfer(itemsToTransfer, selectedTarget, activeMode) },
+                        fillWidth = true
+                    )
+                }
+            } else null,
             dismissButton = {
                 AppButton(
                     text = "取消",

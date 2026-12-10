@@ -232,7 +232,7 @@ fun AppAlertDialog(
     onDismissRequest: () -> Unit,
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
-    confirmButton: @Composable () -> Unit,
+    confirmButton: (@Composable () -> Unit)? = null,
     dismissButton: (@Composable () -> Unit)? = null
 ) {
     val colors = AppColor.colors
@@ -281,8 +281,10 @@ fun AppAlertDialog(
                             dismissButton()
                         }
                     }
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        confirmButton()
+                    if (confirmButton != null) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            confirmButton()
+                        }
                     }
                 }
             }

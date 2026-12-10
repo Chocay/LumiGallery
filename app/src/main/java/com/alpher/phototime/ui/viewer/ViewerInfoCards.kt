@@ -299,8 +299,8 @@ internal fun GaugeCard(params: ShootingParams, modifier: Modifier = Modifier) {
                     }
                     Text(
                         cell.value,
-                        fontSize = AppText.Primary,
-                        lineHeight = AppText.PrimaryLine,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
                         fontWeight = FontWeight.Bold,
                         style = AppTnum.style,
                         color = colors.text1,
@@ -956,8 +956,8 @@ internal fun CellContent(
         Spacer(Modifier.height(3.dp))
         Text(
             value,
-            fontSize = AppText.Primary,
-            lineHeight = AppText.PrimaryLine,
+            fontSize = AppText.Secondary,
+            lineHeight = AppText.SecondaryLine,
             style = AppTnum.style,
             color = colors.text1,
             maxLines = 1,

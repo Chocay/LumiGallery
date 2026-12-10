@@ -438,7 +438,7 @@ fun RenameDialog(
                                                 Text(
                                                     block.timeLabel,
                                                     color = colors.primary,
-                                                    style = AppTnum.secondary
+                                                    style = AppTnum.micro
                                                 )
                                             }
                                             DraggableThumbOrderGrid(
@@ -457,7 +457,7 @@ fun RenameDialog(
                                             Text(
                                                 block.timeRangeLabel,
                                                 color = colors.text3,
-                                                style = AppTnum.secondary
+                                                style = AppTnum.micro
                                             )
                                             DraggableThumbOrderGrid(
                                                 items = block.items,

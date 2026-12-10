@@ -52,6 +52,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -155,6 +156,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -357,6 +359,9 @@ internal class BottomSheetDragGuard {
 
 internal val LocalBottomSheetDragGuard = staticCompositionLocalOf<BottomSheetDragGuard?> { null }
 
+/** 抽屉当前是否处于向上展开 / 吸附顶部态（为 true 时内容区填满剩余高度，底部按钮始终钉在最底部） */
+val LocalSheetExpanded = staticCompositionLocalOf { false }
+
 /**
  * 保护「日历/时间选择器卡片」整块区域：
  * - 追踪起手落在卡片内部的触摸点并联动抽屉的 `confirmValueChange`；
@@ -453,10 +458,10 @@ internal fun Modifier.blockSheetDismissInNestedArea(): Modifier {
 /**
  * 全应用统一的底部抽屉（Bottom Sheet）：
  * - 顶部圆角自动对齐手机物理屏幕 R 角（API 31+ `Display.getRoundedCorner`，兜底 `30.dp`）；
- * - 采用全屏沉浸式 Dialog + 自绘平滑遮罩，确保抽屉背后（含状态栏与顶部留白）始终均匀变暗，不随内容展开丢失暗化；
- * - 严格限制最大高度（≤ 82% 屏高且顶部至少留出状态栏 + 72dp 呼吸空间），绝不覆盖全屏；
- * - 内置 `animateContentSize` 弹簧动画，内容展开/收起或新增条目时抽屉高度平滑过渡；
- * - 支持把手/标题/内容滚顶下拉关闭，同时完整联动 [BottomSheetDragGuard] 防止日历/滚轮/重命名拖拽误关。
+ * - 标题严格居中，右侧复用多选顶栏关闭图标；
+ * - 支持两档交互：默认紧凑态（按内容自适应，上限 78% 屏高）⇄ 上滑吸附顶部态（紧贴状态栏下方 16dp，
+ *   内部相册列表/重命名缩略图等滚动区随面板同步放大，底部操作按钮始终固定在最底部）；
+ * - 全屏沉浸式浮层渲染（含状态栏均匀暗化），完整联动 [BottomSheetDragGuard] 防止日历/滚轮/重命名拖拽误关。
  */
 @Composable
 fun AppBottomSheet(
@@ -472,8 +477,12 @@ fun AppBottomSheet(
     val latestDismiss by rememberUpdatedState(onDismissRequest)
 
     val openProgress = remember { Animatable(0f) }
+    val expandFraction = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
     var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    var naturalCompactPx by remember { mutableFloatStateOf(0f) }
+    var compactMaxPx by remember { mutableFloatStateOf(0f) }
+    var topSnappedPx by remember { mutableFloatStateOf(0f) }
     var dismissing by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -482,6 +491,13 @@ fun AppBottomSheet(
             animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f)
         )
     }
+
+    fun currentExpandSpanPx(): Float {
+        val base = if (naturalCompactPx > 1f) minOf(naturalCompactPx, compactMaxPx) else compactMaxPx
+        return (topSnappedPx - base).coerceAtLeast(1f)
+    }
+
+    fun canExpandMore(): Boolean = currentExpandSpanPx() > with(density) { 24.dp.toPx() }
 
     fun dismissWithAnimation() {
         if (dismissing) return
@@ -495,25 +511,74 @@ fun AppBottomSheet(
         }
     }
 
+    fun applyVerticalDrag(deltaY: Float) {
+        if (dismissing || dragGuard.isLocked()) return
+        val span = currentExpandSpanPx()
+        if (deltaY < 0f) {
+            // 向上拖：先收回任何下拉位移，再平滑展开至吸附顶部
+            var rem = -deltaY
+            if (dragOffsetY.value > 0f) {
+                val reduce = minOf(rem, dragOffsetY.value)
+                val nextDrag = (dragOffsetY.value - reduce).coerceAtLeast(0f)
+                scope.launch { dragOffsetY.snapTo(nextDrag) }
+                rem -= reduce
+            }
+            if (rem > 0f && canExpandMore() && expandFraction.value < 1f) {
+                val nextExp = (expandFraction.value + rem / span).coerceIn(0f, 1f)
+                scope.launch { expandFraction.snapTo(nextExp) }
+            }
+        } else if (deltaY > 0f) {
+            // 向下拖：先从吸附顶部退回默认紧凑态，再继续下拉关闭
+            var rem = deltaY
+            if (expandFraction.value > 0f) {
+                val expPx = expandFraction.value * span
+                val reduce = minOf(rem, expPx)
+                val nextExp = ((expPx - reduce) / span).coerceIn(0f, 1f)
+                scope.launch { expandFraction.snapTo(nextExp) }
+                rem -= reduce
+            }
+            if (rem > 0f) {
+                val nextDrag = (dragOffsetY.value + rem).coerceAtLeast(0f)
+                scope.launch { dragOffsetY.snapTo(nextDrag) }
+            }
+        }
+    }
+
     fun settleAfterDrag(velocityY: Float) {
         if (dismissing) return
         val h = sheetHeightPx.coerceAtLeast(with(density) { 260.dp.toPx() })
-        val shouldDismiss = !dragGuard.isLocked() && (dragOffsetY.value > h * 0.22f || velocityY > 900f)
-        if (shouldDismiss) {
-            dismissing = true
-            scope.launch {
-                val targetY = (h - dragOffsetY.value).coerceAtLeast(0f) + dragOffsetY.value
-                dragOffsetY.animateTo(
-                    targetValue = targetY,
-                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
-                )
-                latestDismiss()
+        if (dragOffsetY.value > 0f) {
+            val shouldDismiss = !dragGuard.isLocked() && (dragOffsetY.value > h * 0.22f || velocityY > 900f)
+            if (shouldDismiss) {
+                dismissing = true
+                scope.launch {
+                    val targetY = (h - dragOffsetY.value).coerceAtLeast(0f) + dragOffsetY.value
+                    dragOffsetY.animateTo(
+                        targetValue = targetY,
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                    )
+                    latestDismiss()
+                }
+            } else {
+                scope.launch {
+                    dragOffsetY.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f)
+                    )
+                }
             }
-        } else {
+            return
+        }
+        if (canExpandMore()) {
+            val targetExpand = when {
+                velocityY < -650f -> 1f
+                velocityY > 650f -> 0f
+                else -> if (expandFraction.value >= 0.38f) 1f else 0f
+            }
             scope.launch {
-                dragOffsetY.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f)
+                expandFraction.animateTo(
+                    targetValue = targetExpand,
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f)
                 )
             }
         }
@@ -523,12 +588,25 @@ fun AppBottomSheet(
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (dismissing || dragGuard.isLocked()) return Offset.Zero
-                // 抽屉已被拉离底位时，向上回推优先恢复抽屉位置
-                if (available.y < 0f && dragOffsetY.value > 0f) {
-                    val next = (dragOffsetY.value + available.y).coerceAtLeast(0f)
-                    val consumedY = next - dragOffsetY.value
-                    scope.launch { dragOffsetY.snapTo(next) }
-                    return Offset(0f, consumedY)
+                if (source == NestedScrollSource.UserInput && available.y < 0f) {
+                    if (dragOffsetY.value > 0f) {
+                        val reduce = minOf(-available.y, dragOffsetY.value)
+                        val next = (dragOffsetY.value - reduce).coerceAtLeast(0f)
+                        scope.launch { dragOffsetY.snapTo(next) }
+                        return Offset(0f, -reduce)
+                    }
+                    // 内容已触及紧凑上限或正处于展开途中时，上滑优先把抽屉丝滑吸附到顶部
+                    val nearCompactCap = compactMaxPx > 1f && naturalCompactPx >= compactMaxPx - 12f
+                    if (canExpandMore() && expandFraction.value < 0.999f &&
+                        (expandFraction.value > 0.001f || nearCompactCap)
+                    ) {
+                        val span = currentExpandSpanPx()
+                        val remainingPx = (1f - expandFraction.value) * span
+                        val take = minOf(-available.y, remainingPx)
+                        val nextExp = (expandFraction.value + take / span).coerceIn(0f, 1f)
+                        scope.launch { expandFraction.snapTo(nextExp) }
+                        return Offset(0f, -take)
+                    }
                 }
                 return Offset.Zero
             }
@@ -540,15 +618,14 @@ fun AppBottomSheet(
             ): Offset {
                 if (dismissing || dragGuard.isLocked()) return Offset.Zero
                 if (source == NestedScrollSource.UserInput && available.y > 0f) {
-                    val next = (dragOffsetY.value + available.y).coerceAtLeast(0f)
-                    scope.launch { dragOffsetY.snapTo(next) }
+                    applyVerticalDrag(available.y)
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (dragOffsetY.value > 0f) {
+                if (dragOffsetY.value > 0f || (expandFraction.value > 0.001f && expandFraction.value < 0.999f)) {
                     settleAfterDrag(available.y)
                     return available
                 }
@@ -556,7 +633,7 @@ fun AppBottomSheet(
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (dragOffsetY.value > 0f) {
+                if (dragOffsetY.value > 0f || (expandFraction.value > 0.001f && expandFraction.value < 0.999f)) {
                     settleAfterDrag(available.y)
                     return available
                 }
@@ -566,9 +643,7 @@ fun AppBottomSheet(
     }
 
     val headerDragState = rememberDraggableState { delta ->
-        if (dismissing || dragGuard.isLocked()) return@rememberDraggableState
-        val next = (dragOffsetY.value + delta).coerceAtLeast(0f)
-        scope.launch { dragOffsetY.snapTo(next) }
+        applyVerticalDrag(delta)
     }
 
     // 直接作为全屏沉浸式 Window 内浮层渲染（不创建单独的 floating Dialog 窗口）：
@@ -584,10 +659,23 @@ fun AppBottomSheet(
     ) {
         val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-        val topBreathing = statusTop + if (imeBottom > 0.dp) 48.dp else 72.dp
-        val maxSheetHeight = (maxHeight - imeBottom - topBreathing)
-            .coerceAtMost(maxHeight * 0.84f)
+        val compactMaxH = (maxHeight - imeBottom - statusTop - 72.dp)
+            .coerceAtMost(maxHeight * 0.78f)
             .coerceAtLeast(260.dp)
+        val topSnappedH = (maxHeight - imeBottom - statusTop - 16.dp)
+            .coerceAtLeast(compactMaxH)
+
+        compactMaxPx = with(density) { compactMaxH.toPx() }
+        topSnappedPx = with(density) { topSnappedH.toPx() }
+
+        val expFrac = expandFraction.value.coerceIn(0f, 1f)
+        val sheetExpanded = expFrac > 0.001f
+        val baseCompactDp = if (naturalCompactPx > 1f) {
+            with(density) { naturalCompactPx.toDp() }.coerceAtMost(compactMaxH)
+        } else {
+            compactMaxH
+        }
+        val expandedHeightDp = lerpDp(baseCompactDp, topSnappedH, expFrac)
 
         val dragFrac = if (sheetHeightPx > 1f) {
             (dragOffsetY.value / sheetHeightPx).coerceIn(0f, 1f)
@@ -611,7 +699,7 @@ fun AppBottomSheet(
                 )
         )
 
-        // 2) 底部抽屉本体（顶部对齐手机物理 R 角、标题居中、内容区按剩余高度收缩不裁切底部按钮）
+        // 2) 底部抽屉本体（顶部对齐手机物理 R 角、标题居中、支持上滑吸附顶部且底部按钮始终固定在最底）
         val sheetShape = RoundedCornerShape(
             topStart = sheetCorner,
             topEnd = sheetCorner,
@@ -632,8 +720,16 @@ fun AppBottomSheet(
                 shadowElevation = 16.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = maxSheetHeight)
-                    .onSizeChanged { sz -> sheetHeightPx = sz.height.toFloat() }
+                    .then(
+                        if (sheetExpanded) Modifier.height(expandedHeightDp)
+                        else Modifier.heightIn(max = compactMaxH)
+                    )
+                    .onSizeChanged { sz ->
+                        sheetHeightPx = sz.height.toFloat()
+                        if (!sheetExpanded && !dismissing) {
+                            naturalCompactPx = sz.height.toFloat()
+                        }
+                    }
                     .graphicsLayer {
                         val slideFromBottom = (1f - openProgress.value) *
                             (if (sheetHeightPx > 1f) sheetHeightPx else size.height)
@@ -651,13 +747,16 @@ fun AppBottomSheet(
                         }
                     }
             ) {
-                CompositionLocalProvider(LocalBottomSheetDragGuard provides dragGuard) {
+                CompositionLocalProvider(
+                    LocalBottomSheetDragGuard provides dragGuard,
+                    LocalSheetExpanded provides sheetExpanded
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
                     ) {
-                        // 顶部把手 + 居中标题栏（支持直接下拉关闭）
+                        // 顶部把手 + 居中标题栏（支持上拉吸附顶部 / 下拉收起关闭）
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -715,7 +814,7 @@ fun AppBottomSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f, fill = false)
+                                .weight(1f, fill = sheetExpanded)
                                 .padding(start = 16.dp, end = 16.dp, bottom = 18.dp),
                             content = content
                         )
@@ -846,49 +945,49 @@ fun TimeEditorDialog(
         onDismissRequest = onDismiss,
         title = title
     ) {
-        Column(Modifier.fillMaxWidth()) {
+        val sheetExpanded = LocalSheetExpanded.current
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (sheetExpanded) Modifier.fillMaxHeight() else Modifier)
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
+                    .weight(1f, fill = sheetExpanded)
                     .verticalScroll(rememberScrollState())
             ) {
-                if (subject.isNotBlank() || isBatch) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            subject,
-                            fontSize = AppText.Secondary,
-                            lineHeight = AppText.SecondaryLine,
-                            color = colors.text3,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (isBatch) {
-                            AppChip(
-                                selected = stepByOneSecond,
-                                onClick = { stepByOneSecond = !stepByOneSecond }
-                            ) {
-                                Text(
-                                    text = "按序递进1秒",
-                                    fontSize = AppText.Secondary,
-                                    lineHeight = AppText.SecondaryLine,
-                                    fontWeight = FontWeight.Normal,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
+                if (subject.isNotBlank()) {
+                    Text(
+                        subject,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = colors.text3,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Spacer(Modifier.height(10.dp))
                 }
 
                 if (showShot) {
                     DateTimePickerField(
                         label = if (field == TimePart.BOTH) "拍摄时间" else null,
+                        labelTrailing = if (isBatch) {
+                            {
+                                AppChip(
+                                    selected = stepByOneSecond,
+                                    onClick = { stepByOneSecond = !stepByOneSecond }
+                                ) {
+                                    Text(
+                                        text = "按序递进1秒",
+                                        fontSize = AppText.Secondary,
+                                        lineHeight = AppText.SecondaryLine,
+                                        fontWeight = FontWeight.Normal,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        } else null,
                         text = if (shotModeDynamic) {
                             if (stepByOneSecond) {
                                 guessFill ?: "以最早推算时间起按序递进 1 秒"

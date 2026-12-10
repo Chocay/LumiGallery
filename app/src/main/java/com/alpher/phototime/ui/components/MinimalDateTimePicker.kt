@@ -1,6 +1,8 @@
 package com.alpher.phototime.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -416,6 +418,7 @@ internal fun DateTimePickerField(
     onToggleExpanded: () -> Unit,
     modifier: Modifier = Modifier,
     label: String? = null,
+    labelTrailing: (@Composable () -> Unit)? = null,
     errorText: String? = null,
     softWarningText: String? = null,
     infoNoticeText: String? = null,
@@ -456,14 +459,27 @@ internal fun DateTimePickerField(
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        if (label != null) {
-            Text(
-                text = label,
-                fontSize = AppText.Micro,
-                lineHeight = AppText.MicroLine,
-                fontWeight = FontWeight.Medium,
-                color = colors.text3
-            )
+        if (label != null || labelTrailing != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (label != null) {
+                    Text(
+                        text = label,
+                        fontSize = AppText.Micro,
+                        lineHeight = AppText.MicroLine,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.text3,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (labelTrailing != null) {
+                    labelTrailing()
+                }
+            }
             Spacer(Modifier.height(6.dp))
         }
 
@@ -569,24 +585,36 @@ internal fun DateTimePickerField(
             }
         }
 
-        // ---- 2. 输入框下方联动说明（选中辅助按钮后替换默认说明文案）----
+        // ---- 2. 输入框下方联动说明（选中辅助按钮后替换默认说明文案，展开/收起均带平滑动画）----
         val showQuickExplanation =
             quickActionSelected && quickAction != null && quickAction.explanation.isNotBlank()
         val belowNoticeText = if (showQuickExplanation) quickAction!!.explanation else infoNoticeText
+        var cachedNoticeText by remember { mutableStateOf("") }
+        var cachedNoticeHighlight by remember { mutableStateOf(false) }
         if (!belowNoticeText.isNullOrBlank()) {
-            Spacer(Modifier.height(7.dp))
-            Row(verticalAlignment = Alignment.Top) {
+            cachedNoticeText = belowNoticeText
+            cachedNoticeHighlight = showQuickExplanation || highlightInfoNotice
+        }
+        AnimatedVisibility(
+            visible = !belowNoticeText.isNullOrBlank(),
+            enter = fadeIn(tween(150)) + expandVertically(spring(dampingRatio = 0.88f, stiffness = 420f)),
+            exit = fadeOut(tween(120)) + shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 420f))
+        ) {
+            Row(
+                modifier = Modifier.padding(top = 7.dp),
+                verticalAlignment = Alignment.Top
+            ) {
                 Icon(
                     imageVector = Icons.Outlined.Info,
                     contentDescription = null,
-                    tint = if (showQuickExplanation || highlightInfoNotice) colors.primary else colors.text3,
+                    tint = if (cachedNoticeHighlight) colors.primary else colors.text3,
                     modifier = Modifier
                         .padding(top = 2.dp)
                         .size(14.dp)
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = belowNoticeText,
+                    text = cachedNoticeText,
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
                     color = colors.text3
@@ -594,12 +622,24 @@ internal fun DateTimePickerField(
             }
         }
 
+        val validationVisible = (isError && !errorText.isNullOrBlank()) || !softWarningText.isNullOrBlank()
+        var cachedValidationText by remember { mutableStateOf("") }
+        var cachedValidationSoft by remember { mutableStateOf(false) }
         if (isError && !errorText.isNullOrBlank()) {
-            Spacer(Modifier.height(7.dp))
-            ValidationMsgRow(text = errorText, isSoftWarning = false)
+            cachedValidationText = errorText
+            cachedValidationSoft = false
         } else if (!softWarningText.isNullOrBlank()) {
-            Spacer(Modifier.height(7.dp))
-            ValidationMsgRow(text = softWarningText, isSoftWarning = true)
+            cachedValidationText = softWarningText
+            cachedValidationSoft = true
+        }
+        AnimatedVisibility(
+            visible = validationVisible,
+            enter = fadeIn(tween(150)) + expandVertically(spring(dampingRatio = 0.88f, stiffness = 420f)),
+            exit = fadeOut(tween(120)) + shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 420f))
+        ) {
+            Box(modifier = Modifier.padding(top = 7.dp)) {
+                ValidationMsgRow(text = cachedValidationText, isSoftWarning = cachedValidationSoft)
+            }
         }
 
         // ---- 3. 可折叠选择面板（日历 & 滚轮切换严格锁死 292.dp 等高）----

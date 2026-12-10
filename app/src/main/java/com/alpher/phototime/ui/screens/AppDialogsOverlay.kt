@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -183,6 +184,7 @@ import com.alpher.phototime.time.WriteDecider
 import com.alpher.phototime.ui.components.AppAlertDialog
 import com.alpher.phototime.ui.components.AppBottomSheet
 import com.alpher.phototime.ui.components.AppButton
+import com.alpher.phototime.ui.components.LocalSheetExpanded
 import com.alpher.phototime.ui.components.AppButtonStyle
 import com.alpher.phototime.ui.components.AppChip
 import com.alpher.phototime.ui.components.AppDivider
@@ -590,8 +592,11 @@ internal fun AppScreenState.AppDialogsOverlay() {
             onDismissRequest = { transferPending = null },
             title = "${activeMode.label}（${itemsToTransfer.size} 项）"
         ) {
+            val sheetExpanded = LocalSheetExpanded.current
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (sheetExpanded) Modifier.fillMaxHeight() else Modifier),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -656,8 +661,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .heightIn(max = 380.dp)
+                            .weight(1f, fill = sheetExpanded)
                             .animateContentSize(
                                 animationSpec = spring(dampingRatio = 0.88f, stiffness = 400f)
                             )
@@ -985,9 +989,9 @@ internal fun AppScreenState.AppDialogsOverlay() {
         val anchors = scope.count { it.exifTime != null || it.guessTime != null }
         val minGuess = scope.mapNotNull { it.guessTime }.minOrNull()
         TimeEditorDialog(
-            title = "批量设置时间",
+            title = "批量设置时间（$count 项）",
             isBatch = true,
-            subject = if (selectionMode) "将应用到已选的 $count 项" else "将应用到当前相册的 $count 项",
+            subject = "",
             guessFill = minGuess?.format(FMT_FULL),
             hint = buildString {
                 if (anchors < count) {

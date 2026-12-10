@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -91,6 +92,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -344,24 +346,18 @@ fun RenameDialog(
 
     AppBottomSheet(
         onDismissRequest = onDismiss,
-        title = "按拍摄时间重命名"
+        title = "按拍摄时间重命名（${orderedItems.size} 项）"
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            if (subject.isNotBlank()) {
-                Text(
-                    text = subject,
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
-                    color = colors.text3,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(10.dp))
-            }
+        val sheetExpanded = LocalSheetExpanded.current
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (sheetExpanded) Modifier.fillMaxHeight() else Modifier)
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
+                    .weight(1f, fill = sheetExpanded)
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
@@ -697,20 +693,32 @@ private fun DraggableThumbOrderGrid(
         }
     }
 
+    val dragGuard = LocalBottomSheetDragGuard.current
+    val sheetExpanded = LocalSheetExpanded.current
+    DisposableEffect(draggingKey, dragGuard) {
+        if (draggingKey != null && dragGuard != null) {
+            dragGuard.onProtectedPointerDown()
+            onDispose { dragGuard.onProtectedPointerEnd() }
+        } else {
+            onDispose { }
+        }
+    }
+
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val visibleRows = rowsTotal.coerceIn(1, 3)
+        val maxVisibleRows = if (sheetExpanded) 4 else 3
+        val visibleRows = rowsTotal.coerceIn(1, maxVisibleRows)
         val cellSide = ((maxWidth - 32.dp) / cols).coerceAtLeast(40.dp)
         val gridHeight = cellSide * visibleRows + 5.dp * (visibleRows - 1) + 12.dp
         LazyVerticalGrid(
             columns = GridCells.Fixed(cols),
             state = gridState,
+            userScrollEnabled = rowsTotal > visibleRows,
             contentPadding = PaddingValues(6.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(gridHeight)
-                .blockSheetDismissInNestedArea()
                 .clip(RoundedCornerShape(10.dp))
                 .background(colors.surfaceCard)
                 .border(0.5.dp, colors.line, RoundedCornerShape(10.dp))

@@ -179,6 +179,7 @@ internal fun DedupScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .backdropSource(dedupBackdropBlur)
+                .background(colors.surfaceChrome)
         ) {
             // 灵敏度切换与快捷选择栏
             Column(

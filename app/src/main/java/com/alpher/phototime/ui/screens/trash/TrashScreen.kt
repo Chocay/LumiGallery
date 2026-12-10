@@ -488,6 +488,7 @@ internal fun TrashScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .backdropSource(trashBackdropBlur)
+                                .background(colors.surfaceChrome)
                         ) {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(4),

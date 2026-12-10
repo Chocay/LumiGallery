@@ -358,7 +358,7 @@ fun LiquidGlassSurface(
     shadowElevation: Dp = 12.dp,
     solidBackground: Color = AppColor.colors.surfaceChrome,
     glassFraction: Float = 1f,
-    blurRadius: Dp = 28.dp,
+    blurRadius: Dp = 32.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val colors = AppColor.colors
@@ -371,24 +371,24 @@ fun LiquidGlassSurface(
     var surfaceOriginInRoot by remember { mutableStateOf(Offset.Zero) }
 
     val topFill = if (isDark) {
-        val alpha = if (realBlurActive) 0.89f else 0.91f
+        val alpha = if (realBlurActive) 0.91f else 0.96f
         lerp(solidBackground, Color(0xFF232833).copy(alpha = alpha), gf)
     } else {
-        val alpha = if (realBlurActive) 0.90f else 0.92f
+        val alpha = if (realBlurActive) 0.92f else 0.97f
         lerp(solidBackground, Color.White.copy(alpha = alpha), gf)
     }
     val midFill = if (isDark) {
-        val alpha = if (realBlurActive) 0.86f else 0.88f
+        val alpha = if (realBlurActive) 0.88f else 0.94f
         lerp(solidBackground, Color(0xFF171B24).copy(alpha = alpha), gf)
     } else {
-        val alpha = if (realBlurActive) 0.87f else 0.89f
+        val alpha = if (realBlurActive) 0.89f else 0.95f
         lerp(solidBackground, Color(0xFFF6F8FC).copy(alpha = alpha), gf)
     }
     val botFill = if (isDark) {
-        val alpha = if (realBlurActive) 0.88f else 0.90f
+        val alpha = if (realBlurActive) 0.90f else 0.95f
         lerp(solidBackground, Color(0xFF1E232E).copy(alpha = alpha), gf)
     } else {
-        val alpha = if (realBlurActive) 0.89f else 0.91f
+        val alpha = if (realBlurActive) 0.91f else 0.96f
         lerp(solidBackground, Color.White.copy(alpha = alpha), gf)
     }
 
@@ -510,7 +510,7 @@ fun LiquidGlassTopBarContainer(
     modifier: Modifier = Modifier,
     solidBackground: Color = AppColor.colors.surfaceChrome,
     glassFraction: Float = 1f,
-    blurRadius: Dp = 28.dp,
+    blurRadius: Dp = 32.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val colors = AppColor.colors
@@ -523,17 +523,17 @@ fun LiquidGlassTopBarContainer(
     var originInRoot by remember { mutableStateOf(Offset.Zero) }
 
     val topTint = if (isDark) {
-        val alpha = if (realBlurActive) 0.89f else 0.91f
+        val alpha = if (realBlurActive) 0.91f else 0.96f
         lerp(solidBackground, Color(0xFF171B24).copy(alpha = alpha), gf)
     } else {
-        val alpha = if (realBlurActive) 0.90f else 0.92f
+        val alpha = if (realBlurActive) 0.92f else 0.97f
         lerp(solidBackground, Color.White.copy(alpha = alpha), gf)
     }
     val botTint = if (isDark) {
-        val alpha = if (realBlurActive) 0.86f else 0.88f
+        val alpha = if (realBlurActive) 0.88f else 0.94f
         lerp(solidBackground, Color(0xFF1C212C).copy(alpha = alpha), gf)
     } else {
-        val alpha = if (realBlurActive) 0.87f else 0.89f
+        val alpha = if (realBlurActive) 0.89f else 0.95f
         lerp(solidBackground, Color(0xFFF6F8FC).copy(alpha = alpha), gf)
     }
     val bottomEdge = if (isDark) {

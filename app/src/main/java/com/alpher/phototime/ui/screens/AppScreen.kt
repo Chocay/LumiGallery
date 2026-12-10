@@ -812,6 +812,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                     Modifier
                                         .fillMaxSize()
                                         .backdropSource(gridBackdropBlur)
+                                        .background(MaterialTheme.colorScheme.background)
                                 ) {
                                     // 固定 3dp 的进度槽：首页有任意后台任务即显示；相册内仅当前相册（或「全部照片」包含的任意相册）加载时才显示
                                     Box(

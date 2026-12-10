@@ -637,11 +637,16 @@ fun GpsPreviewScreen(
                     )
                 }
             } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .backdropSource(listBackdropBlur)
+                        .background(colors.surfaceChrome)
+                ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .backdropSource(listBackdropBlur)
                         .padding(horizontal = AppSize.pageMargin),
                     contentPadding = PaddingValues(bottom = if (selecting) 132.dp else 24.dp)
                 ) {
@@ -685,6 +690,7 @@ fun GpsPreviewScreen(
                             }
                         }
                     }
+                }
                 }
             }
 

@@ -109,6 +109,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
@@ -1140,6 +1141,16 @@ fun PhotoViewer(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
+                                // 每次新手指落屏时同步判定是否已滚到顶部：
+                                // 避免上一次惯性滚动被手指打断导致 onPostFling/LaunchedEffect 未复位 scrolledContentInGesture，
+                                // 进而出现「已停在首行却再次下滑拖不动抽屉」的问题。
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        scrolledContentInGesture = paramScroll.value > 0
+                                        draggingSheetViaScroll = false
+                                    }
+                                }
                                 // nestedScroll 必须挂在 verticalScroll 外层（Modifier 链前面），
                                 // 否则 verticalScroll 无法把触顶后的余量事件冒泡给 sheetScroll！
                                 .nestedScroll(sheetScroll)

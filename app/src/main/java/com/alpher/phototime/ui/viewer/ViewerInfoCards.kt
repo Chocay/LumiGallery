@@ -506,8 +506,8 @@ internal fun LocationCard(
                     text = if (!known) "无位置信息"
                     else if (place.first) "查询中…"
                     else place.second ?: "未知地点",
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
+                    fontSize = if (!known) AppText.Primary else AppText.Secondary,
+                    lineHeight = if (!known) AppText.PrimaryLine else AppText.SecondaryLine,
                     fontWeight = FontWeight.Medium,
                     color = if (known) colors.text1 else colors.text3,
                     maxLines = 1,
@@ -1138,7 +1138,7 @@ internal fun FileCard(item: PhotoItem, onCopyPath: () -> Unit) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         displayStoragePath(item.path),
-                        style = AppTnum.secondary,
+                        style = AppTnum.micro,
                         color = colors.text2
                     )
                 }

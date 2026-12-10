@@ -581,13 +581,14 @@ fun AppBottomSheet(
         )
     ) {
         val view = LocalView.current
+        val targetDim = if (colors.isDark) 0.62f else 0.42f
         @Suppress("DEPRECATION")
         SideEffect {
             val w = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
             WindowCompat.setDecorFitsSystemWindows(w, false)
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-            w.setDimAmount(0f)
-            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            w.setDimAmount(if (dismissing) 0f else targetDim)
             w.statusBarColor = android.graphics.Color.TRANSPARENT
             w.navigationBarColor = android.graphics.Color.TRANSPARENT
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -608,21 +609,10 @@ fun AppBottomSheet(
                 .coerceAtMost(maxHeight * 0.82f)
                 .coerceAtLeast(240.dp)
 
-            val dragFrac = if (sheetHeightPx > 1f) {
-                (dragOffsetY.value / sheetHeightPx).coerceIn(0f, 1f)
-            } else 0f
-            val scrimProgress = (openProgress.value * (1f - dragFrac)).coerceIn(0f, 1f)
-            val scrimColor = if (colors.isDark) {
-                Color.Black.copy(alpha = 0.62f * scrimProgress)
-            } else {
-                Color(0xFF0C0E12).copy(alpha = 0.42f * scrimProgress)
-            }
-
-            // 1) 全屏均匀暗化遮罩（覆盖状态栏与抽屉上方全部区域，点击关闭）
+            // 1) 全屏点击空白关闭热区（暗化由系统 Window FLAG_DIM_BEHIND 统一完成，连同状态栏一起均匀变暗）
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(scrimColor)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -705,8 +695,8 @@ fun AppBottomSheet(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(42.dp)
-                                        .padding(horizontal = 18.dp),
+                                        .height(44.dp)
+                                        .padding(start = 18.dp, end = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
@@ -719,18 +709,11 @@ fun AppBottomSheet(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(RoundedCornerShape(AppRadius.ctrl))
-                                            .clickable(onClick = { dismissWithAnimation() }),
-                                        contentAlignment = Alignment.Center
-                                    ) {
+                                    AppTopBarIconButton(onClick = { dismissWithAnimation() }) {
                                         Icon(
                                             Icons.Filled.Close,
                                             contentDescription = "关闭",
-                                            tint = colors.text2,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(AppSize.topBarIcon)
                                         )
                                     }
                                 }
@@ -739,6 +722,7 @@ fun AppBottomSheet(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .weight(1f, fill = false)
                                     .padding(start = 16.dp, end = 16.dp, bottom = 18.dp),
                                 content = content
                             )

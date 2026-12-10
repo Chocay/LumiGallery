@@ -26,8 +26,8 @@ import androidx.compose.ui.unit.dp
 import com.alpher.phototime.location.GpsCluster
 import com.alpher.phototime.ui.components.AppButton
 import com.alpher.phototime.ui.components.AppButtonStyle
-import com.alpher.phototime.ui.components.AppChip
 import com.alpher.phototime.ui.components.AppSelectSurface
+import com.alpher.phototime.ui.components.AppSegmentedControl
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -153,17 +153,22 @@ fun GpsSheet(
                 color = colors.text1
             )
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppChip(
-                    selected = scope == GpsScope.ALBUM,
-                    onClick = { onScope(GpsScope.ALBUM) },
-                    surface = AppSelectSurface.OnCard
-                ) { Text("当前相册 $albumCount") }
-                AppChip(
-                    selected = scope == GpsScope.ALL,
-                    onClick = { onScope(GpsScope.ALL) },
-                    surface = AppSelectSurface.OnCard
-                ) { Text("全部相册 $allCount") }
+            AppSegmentedControl(
+                items = listOf(GpsScope.ALBUM, GpsScope.ALL),
+                selected = scope,
+                onSelect = onScope,
+                modifier = Modifier.fillMaxWidth(),
+                height = AppSize.chip,
+                surface = AppSelectSurface.OnCard,
+                textStyle = AppTnum.secondary
+            ) { s, _ ->
+                val count = if (s == GpsScope.ALBUM) albumCount else allCount
+                Text(
+                    text = "${s.label} $count",
+                    style = AppTnum.secondary,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
             Spacer(Modifier.height(8.dp))
             Text(

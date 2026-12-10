@@ -350,25 +350,22 @@ fun RenameDialog(
                     color = colors.text3
                 )
                 Spacer(Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    RenameTemplate.PRESETS.forEach { p ->
-                        AppChip(
-                            selected = text == p,
-                            onClick = { text = p; onTemplate(p) },
-                            surface = AppSelectSurface.OnChrome
-                        ) {
-                            Text(
-                                p,
-                                style = AppTnum.secondary,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                AppSegmentedControl(
+                    items = RenameTemplate.PRESETS,
+                    selected = RenameTemplate.PRESETS.firstOrNull { it == text },
+                    onSelect = { p -> text = p; onTemplate(p) },
+                    modifier = Modifier.fillMaxWidth(),
+                    height = AppSize.chip,
+                    surface = AppSelectSurface.OnChrome,
+                    textStyle = AppTnum.micro
+                ) { p, _ ->
+                    Text(
+                        text = p,
+                        style = AppTnum.micro,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 if (allowReorder && hasDraggableGroup) {

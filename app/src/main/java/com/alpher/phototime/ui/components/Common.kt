@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -750,10 +751,10 @@ enum class AppSelectSurface {
 }
 
 /**
- * 全应用统一的高质感可选中按钮 / 筛选标签基座：
- * - 去除生硬廉价的 1px 浅蓝/细灰边框（Web/小程序风）；
- * - 未选中态：柔和无描边实体冷灰面 + 清晰主文字；
- * - 选中态：浅色模式为带微弱顶光的曜石深墨色 + 纯白字 + 柔和悬浮影，深色模式为柔光陶瓷白 + 深墨字；
+ * 全应用统一的高质感可选中按钮 / 标签基座：
+ * - 去除廉价的浅蓝描边/细灰边框（Web/小程序风），与冷灰+纯白+主题蓝体系保持和谐；
+ * - 未选中态：柔和无描边冷灰实体面 + 清晰深灰字；
+ * - 选中态：带微弱顶光的立体主题蓝 + 纯白字 + 柔和蓝影；
  * - 全状态自带按压缩放微动效（0.96x 弹簧反馈）与平滑色彩/阴影过渡。
  */
 @Composable
@@ -786,21 +787,21 @@ fun AppSelectablePill(
     )
 
     val idleBg = when (surface) {
-        AppSelectSurface.OnChrome -> if (isDark) Color(0xFF222632) else Color(0xFFE7EBF2)
-        AppSelectSurface.OnCard -> if (isDark) Color(0xFF252A36) else Color(0xFFF0F2F7)
+        AppSelectSurface.OnChrome -> if (isDark) Color(0xFF222734) else Color(0xFFE7ECF4)
+        AppSelectSurface.OnCard -> if (isDark) Color(0xFF252A36) else Color(0xFFEEF1F6)
         AppSelectSurface.Floating -> colors.surfaceCard.copy(alpha = 0.95f)
     }
     val pressedIdleBg = when (surface) {
-        AppSelectSurface.OnChrome -> if (isDark) Color(0xFF2C3140) else Color(0xFFDBE0EA)
-        AppSelectSurface.OnCard -> if (isDark) Color(0xFF303646) else Color(0xFFE3E7F0)
+        AppSelectSurface.OnChrome -> if (isDark) Color(0xFF2C3242) else Color(0xFFDAE1EE)
+        AppSelectSurface.OnCard -> if (isDark) Color(0xFF303646) else Color(0xFFE2E7F0)
         AppSelectSurface.Floating -> colors.surfacePressed
     }
     val disabledBg = if (isDark) Color(0xFF1C2029) else Color(0xFFECEFF4).copy(alpha = 0.75f)
 
-    val selectedTop = if (isDark) Color(0xFFF6F8FC) else Color(0xFF272C37)
-    val selectedBot = if (isDark) Color(0xFFE4E9F2) else Color(0xFF151821)
-    val selectedTopPressed = if (isDark) Color(0xFFE8EDF6) else Color(0xFF1E222C)
-    val selectedBotPressed = if (isDark) Color(0xFFD8DFEC) else Color(0xFF10131A)
+    val selectedTop = if (isDark) Color(0xFF5A8CFF) else Color(0xFF3E78FF)
+    val selectedBot = if (isDark) Color(0xFF3F73F5) else Color(0xFF2862F2)
+    val selectedTopPressed = if (isDark) Color(0xFF4C7FF2) else Color(0xFF316BE8)
+    val selectedBotPressed = if (isDark) Color(0xFF3567E3) else Color(0xFF2155D9)
 
     val targetTop = when {
         !enabled -> disabledBg
@@ -829,8 +830,8 @@ fun AppSelectablePill(
     val fgColor by animateColorAsState(
         targetValue = when {
             !enabled -> colors.text4
-            selected -> if (isDark) Color(0xFF11141B) else Color.White
-            else -> if (isDark) Color(0xFFDCE1EC) else Color(0xFF232833)
+            selected -> Color.White
+            else -> if (isDark) Color(0xFFDCE2EE) else Color(0xFF2B313D)
         },
         animationSpec = tween(durationMillis = 160),
         label = "selectPillFg"
@@ -845,10 +846,14 @@ fun AppSelectablePill(
         animationSpec = tween(durationMillis = 160),
         label = "selectPillElev"
     )
-    val shadowTint = Color(0xFF0F172A).copy(alpha = if (isDark) 0.44f else 0.20f)
+    val shadowTint = if (selected) {
+        if (isDark) Color.Black.copy(alpha = 0.42f) else colors.primary.copy(alpha = 0.30f)
+    } else {
+        Color(0xFF0F172A).copy(alpha = if (isDark) 0.40f else 0.14f)
+    }
     val rimBrush = when {
         enabled && selected -> Brush.verticalGradient(
-            0f to Color.White.copy(alpha = if (isDark) 0.72f else 0.22f),
+            0f to Color.White.copy(alpha = if (isDark) 0.24f else 0.28f),
             0.55f to Color.Transparent
         )
         surface == AppSelectSurface.Floating && enabled -> Brush.verticalGradient(
@@ -896,6 +901,139 @@ fun AppSelectablePill(
             LocalTextStyle provides textStyle.copy(color = fgColor)
         ) {
             content()
+        }
+    }
+}
+
+/**
+ * 统一的多选一 / 二选一组合标签（原生分段控件风格）：
+ * - 柔和无边框冷灰凹槽底 + 选中项抬升为纯白/深灰立体卡片并配主题蓝文字，未选中相邻项间以极淡短竖线分隔；
+ * - 支持全不选状态（如补全位置可再次点击取消筛选、重命名手动输入自定义模板）。
+ */
+@Composable
+fun <T> AppSegmentedControl(
+    items: List<T>,
+    selected: T?,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = AppSize.chip,
+    surface: AppSelectSurface = AppSelectSurface.OnCard,
+    textStyle: TextStyle = AppTnum.micro,
+    itemContent: @Composable (item: T, isSelected: Boolean) -> Unit
+) {
+    val colors = AppColor.colors
+    val isDark = colors.isDark
+    val trackShape = RoundedCornerShape(10.dp)
+    val itemShape = RoundedCornerShape(7.5.dp)
+    val trackBg = when (surface) {
+        AppSelectSurface.OnChrome -> if (isDark) Color(0xFF181C25) else Color(0xFFE6EBF3)
+        AppSelectSurface.OnCard -> if (isDark) Color(0xFF13161D) else Color(0xFFEEF1F6)
+        AppSelectSurface.Floating -> if (isDark) Color(0xFF1A1E28) else Color(0xFFE9EEF5)
+    }
+    val selectedCardBg = if (isDark) Color(0xFF2C3242) else Color.White
+    val selectedFg = if (isDark) Color(0xFF6B9BFF) else colors.primary
+    val idleFg = if (isDark) Color(0xFFB5BDCB) else colors.text2
+    val shadowTint = Color(0xFF0F172A).copy(alpha = if (isDark) 0.42f else 0.11f)
+    val dividerTint = if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFF0F172A).copy(alpha = 0.10f)
+
+    Row(
+        modifier = modifier
+            .height(height)
+            .clip(trackShape)
+            .background(trackBg)
+            .padding(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        items.forEachIndexed { idx, entry ->
+            val isSelected = selected == entry
+            val interaction = remember { MutableInteractionSource() }
+            val pressed by interaction.collectIsPressedAsState()
+            val scale by animateFloatAsState(
+                targetValue = if (pressed) 0.97f else 1f,
+                animationSpec = spring(dampingRatio = 0.75f, stiffness = 750f),
+                label = "segItemScale"
+            )
+            val cardBg by animateColorAsState(
+                targetValue = when {
+                    isSelected -> selectedCardBg
+                    pressed -> if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
+                    else -> Color.Transparent
+                },
+                animationSpec = tween(durationMillis = 150),
+                label = "segItemBg"
+            )
+            val fgColor by animateColorAsState(
+                targetValue = if (isSelected) selectedFg else idleFg,
+                animationSpec = tween(durationMillis = 150),
+                label = "segItemFg"
+            )
+            val elev by animateDpAsState(
+                targetValue = if (isSelected) 2.dp else 0.dp,
+                animationSpec = tween(durationMillis = 150),
+                label = "segItemElev"
+            )
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .then(
+                        if (elev > 0.dp) {
+                            Modifier.shadow(
+                                elevation = elev,
+                                shape = itemShape,
+                                clip = false,
+                                ambientColor = shadowTint,
+                                spotColor = shadowTint
+                            )
+                        } else Modifier
+                    )
+                    .clip(itemShape)
+                    .background(cardBg)
+                    .then(
+                        if (isSelected) {
+                            Modifier.border(
+                                width = 0.5.dp,
+                                color = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.04f),
+                                shape = itemShape
+                            )
+                        } else Modifier
+                    )
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        onClick = { onSelect(entry) }
+                    )
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CompositionLocalProvider(
+                    LocalContentColor provides fgColor,
+                    LocalTextStyle provides textStyle.copy(color = fgColor)
+                ) {
+                    itemContent(entry, isSelected)
+                }
+            }
+
+            if (idx < items.lastIndex) {
+                val nextSelected = selected == items[idx + 1]
+                val divAlpha by animateFloatAsState(
+                    targetValue = if (isSelected || nextSelected) 0f else 1f,
+                    animationSpec = tween(durationMillis = 140),
+                    label = "segDivAlpha"
+                )
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(14.dp)
+                        .graphicsLayer { alpha = divAlpha }
+                        .background(dividerTint)
+                )
+            }
         }
     }
 }

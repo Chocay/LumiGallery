@@ -71,7 +71,7 @@ import com.alpher.phototime.ui.components.AppDivider
 import com.alpher.phototime.ui.components.AppDropdownMenu
 import com.alpher.phototime.ui.components.AppDropdownMenuItem
 import com.alpher.phototime.ui.components.AppSelectSurface
-import com.alpher.phototime.ui.components.AppSelectablePill
+import com.alpher.phototime.ui.components.AppSegmentedControl
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.AppTopBarTextAction
@@ -914,45 +914,35 @@ private fun <T> PreviewSegmentTrack(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    AppSegmentedControl(
+        items = items,
+        selected = selected,
+        onSelect = onSelect,
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        items.forEach { entry ->
-            val isSelected = selected == entry
-            AppSelectablePill(
-                selected = isSelected,
-                onClick = { onSelect(entry) },
-                modifier = Modifier.weight(1f),
-                height = AppSize.chip,
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 6.dp),
-                surface = AppSelectSurface.OnCard,
-                textStyle = AppTnum.micro
-            ) {
-                val baseColor = androidx.compose.material3.LocalContentColor.current
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Text(
-                        text = labelOf(entry),
-                        style = AppTnum.micro,
-                        color = baseColor,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = countOf(entry).toString(),
-                        style = AppTnum.micro,
-                        color = baseColor.copy(alpha = if (isSelected) 0.78f else 0.58f),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
+        height = AppSize.chip,
+        surface = AppSelectSurface.OnCard,
+        textStyle = AppTnum.micro
+    ) { entry, isSelected ->
+        val baseColor = androidx.compose.material3.LocalContentColor.current
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = labelOf(entry),
+                style = AppTnum.micro,
+                color = baseColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = countOf(entry).toString(),
+                style = AppTnum.micro,
+                color = baseColor.copy(alpha = if (isSelected) 0.78f else 0.62f),
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

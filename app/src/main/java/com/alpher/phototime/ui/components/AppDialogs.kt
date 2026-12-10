@@ -973,17 +973,24 @@ fun TimeEditorDialog(
                     DateTimePickerField(
                         label = if (field == TimePart.BOTH) "拍摄时间" else null,
                         labelTrailing = if (isBatch) {
-                            {
-                                AppChip(
+                            { widthMod ->
+                                AppSelectablePill(
                                     selected = stepByOneSecond,
-                                    onClick = { stepByOneSecond = !stepByOneSecond }
+                                    onClick = { stepByOneSecond = !stepByOneSecond },
+                                    modifier = widthMod,
+                                    height = 30.dp,
+                                    shape = RoundedCornerShape(9.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    surface = AppSelectSurface.OnChrome,
+                                    textStyle = AppTnum.micro
                                 ) {
                                     Text(
                                         text = "按序递进1秒",
-                                        fontSize = AppText.Secondary,
-                                        lineHeight = AppText.SecondaryLine,
+                                        fontSize = AppText.Micro,
+                                        lineHeight = AppText.MicroLine,
                                         fontWeight = FontWeight.Normal,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }

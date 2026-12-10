@@ -70,6 +70,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -419,7 +421,7 @@ internal fun DateTimePickerField(
     onToggleExpanded: () -> Unit,
     modifier: Modifier = Modifier,
     label: String? = null,
-    labelTrailing: (@Composable () -> Unit)? = null,
+    labelTrailing: (@Composable (Modifier) -> Unit)? = null,
     errorText: String? = null,
     softWarningText: String? = null,
     infoNoticeText: String? = null,
@@ -435,11 +437,13 @@ internal fun DateTimePickerField(
     onPickedDateTime: (LocalDateTime) -> Unit
 ) {
     val colors = AppColor.colors
+    val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
     var wasFocused by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(PickerTab.CALENDAR) }
     var showYearMonthGrid by remember { mutableStateOf(false) }
+    var quickActionWidthPx by remember { mutableIntStateOf(0) }
 
     val displayDt = parsedDateTime ?: fallbackDateTime
     var displayedMonth by remember { mutableStateOf(YearMonth.from(displayDt)) }
@@ -478,7 +482,10 @@ internal fun DateTimePickerField(
                     Spacer(Modifier.weight(1f))
                 }
                 if (labelTrailing != null) {
-                    labelTrailing()
+                    val trailingWidthMod = if (quickActionWidthPx > 0) {
+                        Modifier.width(with(density) { quickActionWidthPx.toDp() })
+                    } else Modifier
+                    labelTrailing(trailingWidthMod)
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -581,7 +588,8 @@ internal fun DateTimePickerField(
                     label = quickAction.label,
                     enabled = quickActionEnabled,
                     selected = quickActionSelected,
-                    onClick = onQuickActionClick
+                    onClick = onQuickActionClick,
+                    modifier = Modifier.onSizeChanged { quickActionWidthPx = it.width }
                 )
             }
         }
@@ -740,11 +748,13 @@ private fun QuickActionButton(
     label: String,
     enabled: Boolean,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     AppSelectablePill(
         selected = selected,
         onClick = onClick,
+        modifier = modifier,
         enabled = enabled,
         height = AppSize.field,
         shape = RoundedCornerShape(AppRadius.ctrl),

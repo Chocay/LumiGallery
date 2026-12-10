@@ -61,8 +61,8 @@ import com.alpher.phototime.model.PhotoDedup
 import com.alpher.phototime.model.PhotoItem
 import com.alpher.phototime.ui.components.AppButton
 import com.alpher.phototime.ui.components.AppButtonStyle
-import com.alpher.phototime.ui.components.AppChip
 import com.alpher.phototime.ui.components.AppSelectSurface
+import com.alpher.phototime.ui.components.AppSegmentedControl
 import com.alpher.phototime.ui.components.AppDivider
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
@@ -213,25 +213,25 @@ internal fun DedupScreen(
                     .background(colors.surfaceCard)
                     .padding(horizontal = AppSize.pageMargin, vertical = 10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DedupSensitivity.entries.forEach { level ->
-                        val active = level == sensitivity
-                        AppChip(
-                            selected = active,
-                            onClick = {
-                                if (level != sensitivity) {
-                                    onSensitivityChange(level)
-                                    onSelectedPathsChange(emptySet())
-                                }
-                            },
-                            surface = AppSelectSurface.OnCard
-                        ) {
-                            Text(level.label, maxLines = 1, softWrap = false)
+                AppSegmentedControl(
+                    items = DedupSensitivity.entries,
+                    selected = sensitivity,
+                    onSelect = { level ->
+                        if (level != sensitivity) {
+                            onSensitivityChange(level)
+                            onSelectedPathsChange(emptySet())
                         }
-                    }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    height = AppSize.chip,
+                    surface = AppSelectSurface.OnCard,
+                    textStyle = AppTnum.secondary
+                ) { level, _ ->
+                    Text(
+                        text = level.label,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(

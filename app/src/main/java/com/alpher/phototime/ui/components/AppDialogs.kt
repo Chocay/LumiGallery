@@ -401,6 +401,44 @@ internal fun Modifier.blockSheetDragInsideCard(): Modifier {
 }
 
 /**
+ * 保护底部抽屉内的可拖拽/可滚动子区域（如重命名缩略图排序网格）：
+ * - 不抢占内部 LazyVerticalGrid 滚动与长按拖拽手势（不消费 Main pass）；
+ * - 通过 [LocalBottomSheetDragGuard] 与 [BlockParentVerticalDrag] 防止拖动照片或滚顶时误触关闭整个抽屉。
+ */
+@Composable
+internal fun Modifier.blockSheetDismissInNestedArea(): Modifier {
+    val guard = LocalBottomSheetDragGuard.current
+    return this
+        .pointerInput(guard) {
+            val activeIds = HashSet<PointerId>()
+            try {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        var downCount = 0
+                        var upCount = 0
+                        for (change in event.changes) {
+                            if (change.pressed && activeIds.add(change.id)) {
+                                downCount++
+                            } else if (!change.pressed && activeIds.remove(change.id)) {
+                                upCount++
+                            }
+                        }
+                        repeat(downCount) { guard?.onProtectedPointerDown() }
+                        repeat(upCount) { guard?.onProtectedPointerEnd() }
+                    }
+                }
+            } finally {
+                if (activeIds.isNotEmpty()) {
+                    repeat(activeIds.size) { guard?.onProtectedPointerEnd() }
+                    activeIds.clear()
+                }
+            }
+        }
+        .nestedScroll(BlockParentVerticalDrag)
+}
+
+/**
  * 半屏底部抽屉（Bottom Sheet）：#F4F5F7 背景，顶部 16dp 圆角，居中 36dp × 4dp 浅灰把手（#D8DCE2），
  * 18sp Medium 标题 + 关闭按钮，底部预留系统导航栏安全区（navigationBarsPadding）。
  *

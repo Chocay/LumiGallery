@@ -340,11 +340,32 @@ fun RenameDialog(
     val parsed = remember(text) { RenameTemplate.parse(text) }
     val err = parsed.exceptionOrNull()?.message
 
-    AppAlertDialog(
+    AppBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("按拍摄时间重命名") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+        title = "按拍摄时间重命名"
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+        ) {
+            if (subject.isNotBlank()) {
+                Text(
+                    text = subject,
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = colors.text3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     "文件名模板",
                     fontSize = AppText.Micro,
@@ -361,6 +382,15 @@ fun RenameDialog(
                     textStyle = AppTnum.primary,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (err != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = err,
+                        fontSize = AppText.Micro,
+                        lineHeight = AppText.MicroLine,
+                        color = colors.danger
+                    )
+                }
 
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -493,24 +523,27 @@ fun RenameDialog(
                     )
                 }
             }
-        },
-        confirmButton = {
-            AppButton(
-                text = "重命名",
-                onClick = { onConfirm(text, orderedItems.map { it.path }) },
-                enabled = err == null && orderedItems.isNotEmpty(),
-                fillWidth = true
-            )
-        },
-        dismissButton = {
-            AppButton(
-                text = "取消",
-                onClick = onDismiss,
-                style = AppButtonStyle.Secondary,
-                fillWidth = true
-            )
+            Spacer(Modifier.height(14.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                AppButton(
+                    text = "取消",
+                    onClick = onDismiss,
+                    style = AppButtonStyle.Secondary,
+                    modifier = Modifier.weight(1f)
+                )
+                AppButton(
+                    text = "重命名",
+                    onClick = { onConfirm(text, orderedItems.map { it.path }) },
+                    enabled = err == null && orderedItems.isNotEmpty(),
+                    style = AppButtonStyle.Primary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
-    )
+    }
 }
 
 internal fun <T> moveReorderItem(items: List<T>, fromIndex: Int, toIndex: Int): List<T> {
@@ -669,8 +702,9 @@ private fun DraggableThumbOrderGrid(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(gridHeight)
+                .blockSheetDismissInNestedArea()
                 .clip(RoundedCornerShape(10.dp))
-                .background(colors.surfaceChrome)
+                .background(colors.surfaceCard)
                 .border(0.5.dp, colors.line, RoundedCornerShape(10.dp))
                 .then(
                     if (!dragEnabled) Modifier

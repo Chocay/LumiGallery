@@ -179,6 +179,7 @@ import com.alpher.phototime.time.PhotoSync
 import com.alpher.phototime.time.TimeResolver
 import com.alpher.phototime.time.WriteDecider
 import com.alpher.phototime.ui.components.AppAlertDialog
+import com.alpher.phototime.ui.components.AppBottomSheet
 import com.alpher.phototime.ui.components.AppButton
 import com.alpher.phototime.ui.components.AppButtonStyle
 import com.alpher.phototime.ui.components.AppChip
@@ -583,180 +584,182 @@ internal fun AppScreenState.AppDialogsOverlay() {
             val disabled = activeMode == MediaTransfer.Mode.MOVE && allInTarget
             !disabled && target.path == selectedTargetPath
         }
-        AppAlertDialog(
+        AppBottomSheet(
             onDismissRequest = { transferPending = null },
-            title = {
-                Text("${activeMode.label}（${itemsToTransfer.size} 项）")
-            },
-            text = {
-                Column(
-                    Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            title = "${activeMode.label}（${itemsToTransfer.size} 项）"
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(AppRadius.ctrl))
+                        .background(appColors.surfacePressed)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(AppRadius.ctrl))
-                            .background(appColors.surfaceChrome)
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        MediaTransfer.Mode.entries.forEach { m ->
-                            val active = m == activeMode
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(AppRadius.icon))
-                                    .background(if (active) appColors.surfaceCard else Color.Transparent)
-                                    .clickable { activeMode = m },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (m == MediaTransfer.Mode.MOVE) "移动" else "复制",
-                                    fontSize = AppText.Secondary,
-                                    lineHeight = AppText.SecondaryLine,
-                                    fontWeight = FontWeight.Normal,
-                                    color = if (active) appColors.primary else appColors.text2
-                                )
-                            }
+                    MediaTransfer.Mode.entries.forEach { m ->
+                        val active = m == activeMode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(AppRadius.icon))
+                                .background(if (active) appColors.surfaceCard else Color.Transparent)
+                                .clickable { activeMode = m },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (m == MediaTransfer.Mode.MOVE) "移动" else "复制",
+                                fontSize = AppText.Secondary,
+                                lineHeight = AppText.SecondaryLine,
+                                fontWeight = FontWeight.Normal,
+                                color = if (active) appColors.primary else appColors.text2
+                            )
                         }
                     }
+                }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "保留原照片修改时间",
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = appColors.text3,
+                        modifier = Modifier.weight(1f)
+                    )
+                    AppTextLink(
+                        text = "+ 新建相册",
+                        onClick = {
+                            createAlbumName = ""
+                            createAlbumOpen = true
+                        }
+                    )
+                }
+
+                if (realAlbums.isEmpty()) {
+                    Text(
+                        "暂无可选相册，请先新建相册",
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = appColors.text3,
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .heightIn(max = 380.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            "保留原照片修改时间",
-                            fontSize = AppText.Secondary,
-                            lineHeight = AppText.SecondaryLine,
-                            color = appColors.text3,
-                            modifier = Modifier.weight(1f)
-                        )
-                        AppTextLink(
-                            text = "+ 新建相册",
-                            onClick = {
-                                createAlbumName = ""
-                                createAlbumOpen = true
-                            }
-                        )
-                    }
-
-                    if (realAlbums.isEmpty()) {
-                        Text(
-                            "暂无可选相册，请先新建相册",
-                            fontSize = AppText.Secondary,
-                            lineHeight = AppText.SecondaryLine,
-                            color = appColors.text3,
-                            modifier = Modifier.padding(vertical = 12.dp)
-                        )
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 300.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            realAlbums.forEach { target ->
-                                val allInTarget = sourceDirs.size == 1 && target.path in sourceDirs
-                                val disabled = activeMode == MediaTransfer.Mode.MOVE && allInTarget
-                                val isSelected = !disabled && target.path == selectedTargetPath
-                                val rowShape = RoundedCornerShape(AppRadius.icon)
-                                Row(
+                        realAlbums.forEach { target ->
+                            val allInTarget = sourceDirs.size == 1 && target.path in sourceDirs
+                            val disabled = activeMode == MediaTransfer.Mode.MOVE && allInTarget
+                            val isSelected = !disabled && target.path == selectedTargetPath
+                            val rowShape = RoundedCornerShape(AppRadius.card)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(rowShape)
+                                    .background(
+                                        when {
+                                            isSelected -> appColors.primarySoftBg
+                                            disabled -> appColors.surfaceCard.copy(alpha = 0.55f)
+                                            else -> appColors.surfaceCard
+                                        }
+                                    )
+                                    .then(
+                                        if (isSelected) Modifier.border(1.dp, appColors.primarySoftBorder, rowShape)
+                                        else Modifier.border(0.5.dp, appColors.line, rowShape)
+                                    )
+                                    .clickable(enabled = !disabled) {
+                                        selectedTargetPath = if (isSelected) null else target.path
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(rowShape)
-                                        .background(
-                                            when {
-                                                isSelected -> appColors.primarySoftBg
-                                                disabled -> appColors.surfaceChrome.copy(alpha = 0.45f)
-                                                else -> appColors.surfaceChrome.copy(alpha = 0.75f)
-                                            }
-                                        )
-                                        .then(
-                                            if (isSelected) Modifier.border(1.dp, appColors.primarySoftBorder, rowShape)
-                                            else Modifier
-                                        )
-                                        .clickable(enabled = !disabled) {
-                                            selectedTargetPath = if (isSelected) null else target.path
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(appColors.surfacePressed),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(appColors.surfacePressed),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        val cover = target.coverPath
-                                        if (cover != null) {
-                                            val bmp = rememberImage(cover, ImageLoader.THUMB_PX)
-                                            if (bmp != null) {
-                                                Image(
-                                                    bitmap = bmp,
-                                                    contentDescription = null,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
+                                    val cover = target.coverPath
+                                    if (cover != null) {
+                                        val bmp = rememberImage(cover, ImageLoader.THUMB_PX)
+                                        if (bmp != null) {
+                                            Image(
+                                                bitmap = bmp,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
                                         }
                                     }
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            target.name,
-                                            fontSize = AppText.Primary,
-                                            lineHeight = AppText.PrimaryLine,
-                                            fontWeight = FontWeight.Medium,
-                                            color = when {
-                                                disabled -> appColors.text4
-                                                isSelected -> appColors.primary
-                                                else -> appColors.text1
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            if (disabled) "当前所在相册" else "${target.photoCount} 项 · ${target.subPath}",
-                                            style = AppTnum.secondary,
-                                            color = appColors.text3,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (isSelected) {
-                                        Spacer(Modifier.width(8.dp))
-                                        SelectionBadge(selected = true)
-                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        target.name,
+                                        fontSize = AppText.Primary,
+                                        lineHeight = AppText.PrimaryLine,
+                                        fontWeight = FontWeight.Medium,
+                                        color = when {
+                                            disabled -> appColors.text4
+                                            isSelected -> appColors.primary
+                                            else -> appColors.text1
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        if (disabled) "当前所在相册" else "${target.photoCount} 项 · ${target.subPath}",
+                                        style = AppTnum.secondary,
+                                        color = appColors.text3,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (isSelected) {
+                                    Spacer(Modifier.width(8.dp))
+                                    SelectionBadge(selected = true)
                                 }
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                AppButton(
-                    text = "确认",
-                    enabled = selectedTarget != null,
-                    onClick = {
-                        selectedTarget?.let { runTransfer(itemsToTransfer, it, activeMode) }
-                    },
-                    fillWidth = true
-                )
-            },
-            dismissButton = {
-                AppButton(
-                    text = "取消",
-                    onClick = { transferPending = null },
-                    style = AppButtonStyle.Secondary,
-                    fillWidth = true
-                )
+
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AppButton(
+                        text = "取消",
+                        onClick = { transferPending = null },
+                        style = AppButtonStyle.Secondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    AppButton(
+                        text = "确认",
+                        enabled = selectedTarget != null,
+                        onClick = {
+                            selectedTarget?.let { runTransfer(itemsToTransfer, it, activeMode) }
+                        },
+                        style = AppButtonStyle.Primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
-        )
+        }
     }
 
     if (exportFieldsDialogOpen) {

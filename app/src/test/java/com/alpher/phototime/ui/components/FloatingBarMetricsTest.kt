@@ -47,4 +47,12 @@ class FloatingBarMetricsTest {
         assertEquals(24f, small.cornerRadius.value, 0.01f)
         assertEquals(30f, large.cornerRadius.value, 0.01f)
     }
+
+    @Test
+    fun sheetCornerMatchesPhysicalScreenCornerWithSafeBounds() {
+        assertEquals(30f, computeSheetCornerRadiusDp(0f).value, 0.01f)
+        assertEquals(24f, computeSheetCornerRadiusDp(16f).value, 0.01f)
+        assertEquals(38f, computeSheetCornerRadiusDp(38f).value, 0.01f)
+        assertEquals(44f, computeSheetCornerRadiusDp(56f).value, 0.01f)
+    }
 }

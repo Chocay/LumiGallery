@@ -240,12 +240,14 @@ internal fun computeFloatingBarMetrics(
     )
 }
 
+internal fun computeSheetCornerRadiusDp(screenCornerDp: Float): Dp =
+    if (screenCornerDp > 0f) screenCornerDp.coerceIn(24f, 44f).dp else 30.dp
+
 @Composable
-fun rememberFloatingBarMetrics(): FloatingBarMetrics {
+fun rememberScreenCornerDp(): Float {
     val ctx = LocalContext.current
     val density = LocalDensity.current
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val screenBottomCornerDp = remember(ctx, density) {
+    return remember(ctx, density) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             0f
         } else {
@@ -253,12 +255,26 @@ fun rememberFloatingBarMetrics(): FloatingBarMetrics {
                 val d = ctx.findHostActivity()?.display ?: return@runCatching 0f
                 val px = maxOf(
                     d.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius ?: 0,
-                    d.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius ?: 0
+                    d.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius ?: 0,
+                    d.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0,
+                    d.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius ?: 0
                 )
                 with(density) { px.toDp().value }
             }.getOrDefault(0f)
         }
     }
+}
+
+@Composable
+fun rememberSheetCornerRadius(): Dp {
+    val screenCornerDp = rememberScreenCornerDp()
+    return remember(screenCornerDp) { computeSheetCornerRadiusDp(screenCornerDp) }
+}
+
+@Composable
+fun rememberFloatingBarMetrics(): FloatingBarMetrics {
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val screenBottomCornerDp = rememberScreenCornerDp()
     return remember(navBottom, screenBottomCornerDp) {
         computeFloatingBarMetrics(navBottom.value, screenBottomCornerDp)
     }

@@ -16,8 +16,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -344,11 +346,7 @@ fun RenameDialog(
         onDismissRequest = onDismiss,
         title = "按拍摄时间重命名"
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             if (subject.isNotBlank()) {
                 Text(
                     text = subject,
@@ -453,9 +451,19 @@ fun RenameDialog(
                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                         )
                     }
-                    if (orderEditorExpanded) {
-                        Spacer(Modifier.height(6.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AnimatedVisibility(
+                        visible = orderEditorExpanded,
+                        enter = fadeIn(tween(150)) + expandVertically(
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 400f)
+                        ),
+                        exit = fadeOut(tween(120)) + shrinkVertically(
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 400f)
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(top = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             displayBlocks.forEachIndexed { blockIdx, block ->
                                 val blockKey = when (block) {
                                     is RenameDisplayBlock.DraggableGroup -> "d_${block.groupIndex}_${block.timeLabel}"

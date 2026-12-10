@@ -1,8 +1,12 @@
 package com.alpher.phototime.ui.components
 
+import android.os.Build
 import android.os.SystemClock
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -44,17 +48,21 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
@@ -90,6 +98,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -132,6 +141,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -148,7 +158,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.zIndex
+import androidx.core.view.WindowCompat
 import com.alpher.phototime.media.ImageLoader
 import com.alpher.phototime.media.PhotoRotation
 import com.alpher.phototime.media.rememberImage
@@ -439,12 +451,13 @@ internal fun Modifier.blockSheetDismissInNestedArea(): Modifier {
 }
 
 /**
- * 半屏底部抽屉（Bottom Sheet）：#F4F5F7 背景，顶部 16dp 圆角，居中 36dp × 4dp 浅灰把手（#D8DCE2），
- * 18sp Medium 标题 + 关闭按钮，底部预留系统导航栏安全区（navigationBarsPadding）。
- *
- * 拖拽日历/时间选择器卡片之外的区域可下拉关闭抽屉；选择器卡片内部通过 [blockSheetDragInsideCard] 禁止拖拽关闭。
+ * 全应用统一的底部抽屉（Bottom Sheet）：
+ * - 顶部圆角自动对齐手机物理屏幕 R 角（API 31+ `Display.getRoundedCorner`，兜底 `30.dp`）；
+ * - 采用全屏沉浸式 Dialog + 自绘平滑遮罩，确保抽屉背后（含状态栏与顶部留白）始终均匀变暗，不随内容展开丢失暗化；
+ * - 严格限制最大高度（≤ 82% 屏高且顶部至少留出状态栏 + 72dp 呼吸空间），绝不覆盖全屏；
+ * - 内置 `animateContentSize` 弹簧动画，内容展开/收起或新增条目时抽屉高度平滑过渡；
+ * - 支持把手/标题/内容滚顶下拉关闭，同时完整联动 [BottomSheetDragGuard] 防止日历/滚轮/重命名拖拽误关。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppBottomSheet(
     onDismissRequest: () -> Unit,
@@ -452,96 +465,286 @@ fun AppBottomSheet(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = AppColor.colors
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val sheetCorner = rememberSheetCornerRadius()
     val dragGuard = remember { BottomSheetDragGuard() }
-    // 必须用 remember(dragGuard) 固定 lambda 实例：rememberModalBottomSheetState 内部以 confirmValueChange
-    // 作为 rememberSaveable 的 key，若每次重组都新建 lambda，拨动时分秒更新文本时会重建 SheetState 并重启展开动画，
-    // 导致 ModalBottomSheet 的 startDragImmediately 变 true，下一次触摸卡片直接误拖关闭抽屉。
-    val confirmChange = remember(dragGuard) {
-        { target: SheetValue -> target != SheetValue.Hidden || !dragGuard.isLocked() }
+    val latestDismiss by rememberUpdatedState(onDismissRequest)
+
+    val openProgress = remember { Animatable(0f) }
+    val dragOffsetY = remember { Animatable(0f) }
+    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    var dismissing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        openProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f)
+        )
     }
-    val sheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
-        confirmValueChange = confirmChange
-    )
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = AppRadius.sheet, topEnd = AppRadius.sheet),
-        containerColor = colors.surfaceChrome,
-        contentColor = colors.text1,
-        scrimColor = colors.scrim,
-        tonalElevation = 0.dp,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    Modifier
-                        .size(width = 36.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(colors.grabber)
+
+    fun dismissWithAnimation() {
+        if (dismissing) return
+        dismissing = true
+        scope.launch {
+            openProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+            )
+            latestDismiss()
+        }
+    }
+
+    fun settleAfterDrag(velocityY: Float) {
+        if (dismissing) return
+        val h = sheetHeightPx.coerceAtLeast(with(density) { 260.dp.toPx() })
+        val shouldDismiss = !dragGuard.isLocked() && (dragOffsetY.value > h * 0.22f || velocityY > 900f)
+        if (shouldDismiss) {
+            dismissing = true
+            scope.launch {
+                val targetY = (h - dragOffsetY.value).coerceAtLeast(0f) + dragOffsetY.value
+                dragOffsetY.animateTo(
+                    targetValue = targetY,
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                )
+                latestDismiss()
+            }
+        } else {
+            scope.launch {
+                dragOffsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f)
                 )
             }
         }
+    }
+
+    val sheetNestedScroll = remember(dragGuard) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (dismissing || dragGuard.isLocked()) return Offset.Zero
+                // 抽屉已被拉离底位时，向上回推优先恢复抽屉位置
+                if (available.y < 0f && dragOffsetY.value > 0f) {
+                    val next = (dragOffsetY.value + available.y).coerceAtLeast(0f)
+                    val consumedY = next - dragOffsetY.value
+                    scope.launch { dragOffsetY.snapTo(next) }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (dismissing || dragGuard.isLocked()) return Offset.Zero
+                if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                    val next = (dragOffsetY.value + available.y).coerceAtLeast(0f)
+                    scope.launch { dragOffsetY.snapTo(next) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dragOffsetY.value > 0f) {
+                    settleAfterDrag(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (dragOffsetY.value > 0f) {
+                    settleAfterDrag(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    val headerDragState = rememberDraggableState { delta ->
+        if (dismissing || dragGuard.isLocked()) return@rememberDraggableState
+        val next = (dragOffsetY.value + delta).coerceAtLeast(0f)
+        scope.launch { dragOffsetY.snapTo(next) }
+    }
+
+    Dialog(
+        onDismissRequest = { dismissWithAnimation() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        )
     ) {
-        CompositionLocalProvider(LocalBottomSheetDragGuard provides dragGuard) {
-            Column(
+        val view = LocalView.current
+        @Suppress("DEPRECATION")
+        SideEffect {
+            val w = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+            WindowCompat.setDecorFitsSystemWindows(w, false)
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            w.setDimAmount(0f)
+            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            w.statusBarColor = android.graphics.Color.TRANSPARENT
+            w.navigationBarColor = android.graphics.Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                w.attributes = w.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        }
+
+        BackHandler { dismissWithAnimation() }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+            val topBreathing = statusTop + if (imeBottom > 0.dp) 48.dp else 72.dp
+            val maxSheetHeight = (maxHeight - imeBottom - topBreathing)
+                .coerceAtMost(maxHeight * 0.82f)
+                .coerceAtLeast(240.dp)
+
+            val dragFrac = if (sheetHeightPx > 1f) {
+                (dragOffsetY.value / sheetHeightPx).coerceIn(0f, 1f)
+            } else 0f
+            val scrimProgress = (openProgress.value * (1f - dragFrac)).coerceIn(0f, 1f)
+            val scrimColor = if (colors.isDark) {
+                Color.Black.copy(alpha = 0.62f * scrimProgress)
+            } else {
+                Color(0xFF0C0E12).copy(alpha = 0.42f * scrimProgress)
+            }
+
+            // 1) 全屏均匀暗化遮罩（覆盖状态栏与抽屉上方全部区域，点击关闭）
+            Box(
                 modifier = Modifier
+                    .fillMaxSize()
+                    .background(scrimColor)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { dismissWithAnimation() }
+                    )
+            )
+
+            // 2) 底部抽屉本体（顶部对齐手机物理 R 角、高度平滑动画、严格限高保留顶部呼吸区）
+            val sheetShape = RoundedCornerShape(
+                topStart = sheetCorner,
+                topEnd = sheetCorner,
+                bottomStart = 0.dp,
+                bottomEnd = 0.dp
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .pointerInput(dragGuard) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Main)
-                                if (event.changes.any { it.pressed && !it.previousPressed }) {
-                                    dragGuard.clearCooldownIfIdle()
+                    .imePadding()
+            ) {
+                Surface(
+                    shape = sheetShape,
+                    color = colors.surfaceChrome,
+                    contentColor = colors.text1,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 16.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxSheetHeight)
+                        .onSizeChanged { sz -> sheetHeightPx = sz.height.toFloat() }
+                        .graphicsLayer {
+                            val slideFromBottom = (1f - openProgress.value) *
+                                (if (sheetHeightPx > 1f) sheetHeightPx else size.height)
+                            translationY = slideFromBottom + dragOffsetY.value
+                        }
+                        .nestedScroll(sheetNestedScroll)
+                        .pointerInput(dragGuard) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    if (event.changes.any { it.pressed && !it.previousPressed }) {
+                                        dragGuard.clearCooldownIfIdle()
+                                    }
                                 }
                             }
                         }
-                    }
-                    .navigationBarsPadding()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = title,
-                        fontSize = AppText.Title,
-                        lineHeight = AppText.TitleLine,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.text1,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(AppRadius.ctrl))
-                            .clickable(onClick = onDismissRequest),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription = "关闭",
-                            tint = colors.text2,
-                            modifier = Modifier.size(18.dp)
+                        .animateContentSize(
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 400f)
                         )
+                ) {
+                    CompositionLocalProvider(LocalBottomSheetDragGuard provides dragGuard) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                        ) {
+                            // 顶部把手 + 标题栏：支持直接下拉关闭
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .draggable(
+                                        orientation = Orientation.Vertical,
+                                        state = headerDragState,
+                                        onDragStopped = { vel -> settleAfterDrag(vel) }
+                                    )
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 10.dp, bottom = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(width = 36.dp, height = 4.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(colors.grabber)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(42.dp)
+                                        .padding(horizontal = 18.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = title,
+                                        fontSize = AppText.Title,
+                                        lineHeight = AppText.TitleLine,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colors.text1,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(AppRadius.ctrl))
+                                            .clickable(onClick = { dismissWithAnimation() }),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Close,
+                                            contentDescription = "关闭",
+                                            tint = colors.text2,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, bottom = 18.dp),
+                                content = content
+                            )
+                        }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 20.dp),
-                    content = content
-                )
             }
         }
     }

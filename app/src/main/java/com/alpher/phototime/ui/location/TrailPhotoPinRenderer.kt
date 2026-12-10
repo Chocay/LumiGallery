@@ -126,7 +126,7 @@ internal object TrailPhotoPinRenderer {
         val borderColor = when {
             selected -> Color.parseColor("#2F6BFF")
             isStart -> Color.parseColor("#16794B")
-            isEnd -> Color.parseColor("#C42B2B")
+            isEnd -> Color.parseColor("#EF4444")
             else -> Color.WHITE
         }
         val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

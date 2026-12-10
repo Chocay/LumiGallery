@@ -69,9 +69,9 @@ private val LightAppColors = AppColors(
     primary = Color(0xFF2F6BFF),
     primarySoftBg = Color(0xFFEDF3FF),
     primarySoftBorder = Color(0xFFC5D8FF),
-    danger = Color(0xFFC42B2B),
+    danger = Color(0xFFEF4444),
     dangerSoftBg = Color(0xFFFEF2F2),
-    dangerSoftBorder = Color(0xFFF5C2C2),
+    dangerSoftBorder = Color(0xFFFECACA),
     badgeSuccessBg = Color(0xFFE8F7EF),
     badgeSuccessFg = Color(0xFF16794B),
     badgeWarnBg = Color(0xFFFFF4E5),
@@ -196,11 +196,11 @@ object AppRadius {
 object AppSize {
     val button = 46.dp
     val field = 46.dp
-    val chip = 32.dp
+    val chip = 34.dp
     val iconButton = 44.dp
-    /** 顶栏图标视觉尺寸：与 18sp 顶栏标题匹配，避免 24dp/22dp/20dp 混用 */
-    val topBarIcon = 20.dp
-    val menuItem = 42.dp
+    /** 顶栏图标视觉尺寸：与 19sp 顶栏标题和 56dp 顶栏高度协调统一 */
+    val topBarIcon = 24.dp
+    val menuItem = 46.dp
     val pageMargin = 12.dp
     val cardGap = 10.dp
     val cardPadH = 14.dp

@@ -1026,8 +1026,8 @@ fun TrailMapScreen(
                 ) {
                     Text(
                         text = track.title.ifBlank { "地图足迹" },
-                        fontSize = AppText.Primary,
-                        lineHeight = AppText.PrimaryLine,
+                        fontSize = AppText.Title,
+                        lineHeight = AppText.TitleLine,
                         fontWeight = FontWeight.Medium,
                         color = appColors.text1,
                         maxLines = 1,
@@ -1117,7 +1117,7 @@ fun TrailMapScreen(
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.width(50.dp)
+                modifier = Modifier.width(54.dp)
             ) {
                 MapToolPillItem(
                     label = when (mapStyle) {
@@ -1524,7 +1524,7 @@ private fun FloatingCircleButton(
         shadowElevation = 4.dp,
         border = BorderStroke(0.5.dp, appColors.line),
         modifier = Modifier
-            .size(40.dp)
+            .size(AppSize.iconButton)
             .clickable(onClick = onClick)
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {

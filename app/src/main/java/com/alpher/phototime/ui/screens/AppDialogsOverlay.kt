@@ -377,7 +377,7 @@ internal fun BoxScope.AppCoverAndToastOverlay(state: AppScreenState) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(52.dp)
+                                    .height(TOP_BAR_HEIGHT)
                                     .padding(horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {

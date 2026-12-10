@@ -34,8 +34,8 @@ import com.alpher.phototime.ui.theme.AppSize
 import com.alpher.phototime.ui.theme.AppText
 import com.alpher.phototime.ui.theme.AppTnum
 
-/** 所有页面顶栏统一的内容高度（不含状态栏）：52dp */
-val TOP_BAR_HEIGHT = 52.dp
+/** 所有页面顶栏统一的内容高度（不含状态栏）：56dp */
+val TOP_BAR_HEIGHT = 56.dp
 
 /**
  * 全 App 共用的极简冷灰顶栏（52dp 高，底色 #F4F5F7 / #0F1115 与状态栏融为一体，底部 0.5dp 极细分割线）。
@@ -177,7 +177,7 @@ fun AppTopBarTextAction(
 }
 
 /**
- * 详情页中段截断文件名（15sp Medium，tnum）：
+ * 详情页中段截断文件名（与全局顶栏标题统一为 Title 19sp Medium，tnum）：
  * 保留尾段字符与扩展名，扩展名降级为 42% 透明度。
  */
 @Composable
@@ -202,8 +202,8 @@ fun MiddleTruncatedFilename(
     ) {
         Text(
             text = head,
-            fontSize = AppText.Primary,
-            lineHeight = AppText.PrimaryLine,
+            fontSize = AppText.Title,
+            lineHeight = AppText.TitleLine,
             fontWeight = FontWeight.Medium,
             style = AppTnum.style,
             color = color,
@@ -214,8 +214,8 @@ fun MiddleTruncatedFilename(
         if (tail.isNotEmpty()) {
             Text(
                 text = tail,
-                fontSize = AppText.Primary,
-                lineHeight = AppText.PrimaryLine,
+                fontSize = AppText.Title,
+                lineHeight = AppText.TitleLine,
                 fontWeight = FontWeight.Medium,
                 style = AppTnum.style,
                 color = color,
@@ -226,8 +226,8 @@ fun MiddleTruncatedFilename(
         if (ext.isNotEmpty()) {
             Text(
                 text = ext,
-                fontSize = AppText.Primary,
-                lineHeight = AppText.PrimaryLine,
+                fontSize = AppText.Title,
+                lineHeight = AppText.TitleLine,
                 fontWeight = FontWeight.Medium,
                 style = AppTnum.style,
                 color = color.copy(alpha = 0.42f),

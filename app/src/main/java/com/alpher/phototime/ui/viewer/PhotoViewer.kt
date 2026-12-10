@@ -782,7 +782,7 @@ fun PhotoViewer(
                                 enabled = !fullscreen
                             ) {
                                 if (motionPlaying) {
-                                    Canvas(Modifier.size(20.dp)) {
+                                    Canvas(Modifier.size(AppSize.topBarIcon)) {
                                         val s = size.minDimension
                                         drawCircle(
                                             color = appColors.primary,
@@ -802,7 +802,7 @@ fun PhotoViewer(
                                         painter = painterResource(R.drawable.ic_badge_video),
                                         contentDescription = "播放动态照片",
                                         tint = appColors.text1,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(AppSize.topBarIcon)
                                     )
                                 }
                             }

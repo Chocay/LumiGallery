@@ -627,7 +627,7 @@ fun AppDropdownMenuItem(
             text = text,
             fontSize = AppText.Primary,
             lineHeight = AppText.PrimaryLine,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Normal,
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -676,7 +676,7 @@ fun AppTextLink(
             text = text,
             fontSize = fontSize,
             lineHeight = lineHeight,
-            fontWeight = if (fontSize == AppText.Primary) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = FontWeight.Normal,
             color = if (pressed) color.copy(alpha = 0.6f) else color,
             maxLines = 1
         )

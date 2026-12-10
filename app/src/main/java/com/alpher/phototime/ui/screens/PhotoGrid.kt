@@ -981,7 +981,7 @@ private fun GroupHeader(
             text = title,
             fontSize = AppText.Title,
             lineHeight = AppText.TitleLine,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Normal,
             style = AppTnum.style,
             color = AppColor.colors.text1,
             maxLines = 1,

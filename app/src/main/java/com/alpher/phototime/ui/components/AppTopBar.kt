@@ -168,7 +168,7 @@ fun AppTopBarTextAction(
             text = text,
             fontSize = AppText.Primary,
             lineHeight = AppText.PrimaryLine,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Normal,
             color = fg,
             maxLines = 1,
             softWrap = false

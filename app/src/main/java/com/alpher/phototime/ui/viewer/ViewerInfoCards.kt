@@ -408,8 +408,8 @@ internal fun TimeTile(
         if (old == null) {
             Text(
                 "-",
-                fontSize = AppText.Primary,
-                lineHeight = AppText.PrimaryLine,
+                fontSize = AppText.Secondary,
+                lineHeight = AppText.SecondaryLine,
                 style = AppTnum.style,
                 color = colors.text4
             )
@@ -417,8 +417,8 @@ internal fun TimeTile(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     old.format(DATE_FMT),
-                    fontSize = AppText.Primary,
-                    lineHeight = AppText.PrimaryLine,
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.2).sp,
                     style = AppTnum.style,
@@ -430,7 +430,7 @@ internal fun TimeTile(
                     text = buildAnnotatedString {
                         withStyle(
                             SpanStyle(
-                                fontSize = AppText.Primary,
+                                fontSize = AppText.Secondary,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = (-0.2).sp,
                                 color = colors.text3
@@ -440,7 +440,7 @@ internal fun TimeTile(
                         }
                         withStyle(
                             SpanStyle(
-                                fontSize = AppText.Secondary,
+                                fontSize = AppText.Micro,
                                 fontWeight = FontWeight.Normal,
                                 letterSpacing = (-0.2).sp,
                                 color = colors.text3
@@ -449,7 +449,7 @@ internal fun TimeTile(
                             append(old.format(CLOCK_SEC_FMT))
                         }
                     },
-                    lineHeight = AppText.PrimaryLine,
+                    lineHeight = AppText.SecondaryLine,
                     style = AppTnum.style,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -514,7 +514,7 @@ internal fun LocationCard(
                         text = if (item.isVideo) "视频不支持添加" else "添加位置",
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Normal,
                         color = if (item.isVideo) colors.text4 else colors.primary
                     )
                 }
@@ -639,7 +639,7 @@ internal fun CommentCard(
                     text = "+ 添加评论",
                     fontSize = AppText.Primary,
                     lineHeight = AppText.PrimaryLine,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Normal,
                     color = colors.primary
                 )
                 if (!hasComments) {
@@ -736,15 +736,6 @@ internal fun CommentEditorDialog(
         title = { Text("添加评论") },
         text = {
             Column {
-                Text(
-                    subject,
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
-                    color = colors.text3,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(10.dp))
                 val shape = RoundedCornerShape(AppRadius.ctrl)
                 Box(
                     modifier = Modifier

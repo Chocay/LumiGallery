@@ -124,9 +124,9 @@ internal object TrailPhotoPinRenderer {
 
         // 1. 外框 + 底部尖角
         val borderColor = when {
-            selected -> Color.parseColor("#2563EB")
-            isStart -> Color.parseColor("#10B981")
-            isEnd -> Color.parseColor("#EF4444")
+            selected -> Color.parseColor("#2F6BFF")
+            isStart -> Color.parseColor("#16794B")
+            isEnd -> Color.parseColor("#C42B2B")
             else -> Color.WHITE
         }
         val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -201,7 +201,7 @@ internal object TrailPhotoPinRenderer {
                 style = Paint.Style.FILL
             }
             val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (selected) Color.parseColor("#2563EB") else Color.parseColor("#0F172A")
+                color = if (selected) Color.parseColor("#2F6BFF") else Color.parseColor("#14161A")
                 style = Paint.Style.FILL
             }
             val pad = 1.5f * density
@@ -229,7 +229,7 @@ internal object TrailPhotoPinRenderer {
         val cy = size * 0.5f
 
         val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(72, 37, 99, 235)
+            color = Color.argb(72, 47, 107, 255)
         }
         canvas.drawCircle(cx, cy, size * 0.46f, halo)
 
@@ -239,7 +239,7 @@ internal object TrailPhotoPinRenderer {
         canvas.drawCircle(cx, cy, size * 0.30f, ring)
 
         val core = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#2563EB")
+            color = Color.parseColor("#2F6BFF")
         }
         canvas.drawCircle(cx, cy, size * 0.20f, core)
 

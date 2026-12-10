@@ -489,9 +489,8 @@ internal fun DateTimePickerField(
                     enabled = enabled,
                     singleLine = true,
                     textStyle = AppTnum.primary.copy(
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.3).sp,
-                        color = when {
+                        fontWeight = FontWeight.Medium,
+                                    color = when {
                             enabled -> colors.text1
                             text.isNotEmpty() -> colors.text2
                             else -> colors.text4
@@ -523,8 +522,7 @@ internal fun DateTimePickerField(
                                     text = placeholder,
                                     fontSize = AppText.Primary,
                                     lineHeight = AppText.PrimaryLine,
-                                    letterSpacing = (-0.3).sp,
-                                    color = colors.text4,
+                                                            color = colors.text4,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -745,7 +743,7 @@ private fun QuickActionButton(
             text = label,
             fontSize = AppText.Secondary,
             lineHeight = AppText.SecondaryLine,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             color = fg,
             maxLines = 1,
             softWrap = false
@@ -899,7 +897,7 @@ private fun CalendarMonthView(
                                 text = day.dayOfMonth.toString(),
                                 style = AppTnum.secondary.copy(
                                     fontWeight = when {
-                                        isSelected -> FontWeight.SemiBold
+                                        isSelected -> FontWeight.Medium
                                         isToday -> FontWeight.Medium
                                         else -> FontWeight.Normal
                                     },
@@ -1363,7 +1361,7 @@ private fun WheelColumn(
                 Text(
                     text = WHEEL_PAD_FMT.format(modVal),
                     style = AppTnum.primary.copy(
-                        fontWeight = if (isCentered) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (isCentered) FontWeight.Medium else FontWeight.Normal,
                         color = when {
                             isCentered -> colors.primary
                             dist == 1 -> colors.text2
@@ -1815,7 +1813,7 @@ private fun RangeCalendarMonthView(
                             Text(
                                 text = day.dayOfMonth.toString(),
                                 style = AppTnum.secondary.copy(
-                                    fontWeight = if (isEndpoint) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontWeight = if (isEndpoint) FontWeight.Medium else FontWeight.Normal,
                                     color = when {
                                         isEndpoint -> Color.White
                                         !inBounds -> colors.text4.copy(alpha = 0.5f)

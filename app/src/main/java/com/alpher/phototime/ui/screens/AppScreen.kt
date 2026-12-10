@@ -515,14 +515,16 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                             selectionMode -> AppTopBarIconButton(onClick = { exitSelection() }) {
                                                 Icon(
                                                     Icons.Filled.Close,
-                                                    contentDescription = "退出多选"
+                                                    contentDescription = "退出多选",
+                                                    modifier = Modifier.size(AppSize.topBarIcon)
                                                 )
                                             }
 
                                             album != null -> AppTopBarIconButton(onClick = { backToAlbums() }) {
                                                 Icon(
                                                     Icons.AutoMirrored.Filled.ArrowBack,
-                                                    contentDescription = "返回相册"
+                                                    contentDescription = "返回相册",
+                                                    modifier = Modifier.size(AppSize.topBarIcon)
                                                 )
                                             }
 
@@ -653,7 +655,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         Icon(
                                                             Icons.Filled.MoreVert,
                                                             contentDescription = "更多选项",
-                                                            tint = appColors.text1
+                                                            tint = appColors.text1,
+                                                            modifier = Modifier.size(AppSize.topBarIcon)
                                                         )
                                                     }
                                                     AppDropdownMenu(
@@ -727,7 +730,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         Icon(
                                                             Icons.Filled.Add,
                                                             contentDescription = "新建相册",
-                                                            tint = appColors.text1
+                                                            tint = appColors.text1,
+                                                            modifier = Modifier.size(AppSize.topBarIcon)
                                                         )
                                                     }
                                                     AppTopBarIconButton(onClick = {

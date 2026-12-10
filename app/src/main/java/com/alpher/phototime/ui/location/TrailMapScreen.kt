@@ -614,9 +614,9 @@ fun TrailMapScreen(
         drawnPolylines.clear()
 
         val isDarkMap = mapStyle != TrailMapStyle.NORMAL
-        val solidColor = if (isDarkMap) AndroidColor.parseColor("#60A5FA") else AndroidColor.parseColor("#2563EB")
-        val arcColor = if (isDarkMap) AndroidColor.parseColor("#93C5FD") else AndroidColor.parseColor("#3B82F6")
-        val gpxColor = AndroidColor.parseColor("#10B981")
+        val solidColor = if (isDarkMap) AndroidColor.parseColor("#4D82FF") else AndroidColor.parseColor("#2F6BFF")
+        val arcColor = if (isDarkMap) AndroidColor.parseColor("#8FB4FF") else AndroidColor.parseColor("#5B8CFF")
+        val gpxColor = AndroidColor.parseColor("#16794B")
         val solidWidthPx = with(density) { 4.dp.toPx() }
         val arcWidthPx = with(density) { 3.dp.toPx() }
         val gpxWidthPx = with(density) { 4.5.dp.toPx() }
@@ -796,7 +796,7 @@ fun TrailMapScreen(
                 map.addPolyline(
                     PolylineOptions()
                         .addAll(subPts)
-                        .color(AndroidColor.parseColor("#2563EB"))
+                        .color(AndroidColor.parseColor("#2F6BFF"))
                         .width(with(density) { 5.dp.toPx() })
                         .lineCapType(PolylineOptions.LineCapType.LineCapRound)
                         .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
@@ -867,7 +867,7 @@ fun TrailMapScreen(
                         modifier = Modifier.padding(24.dp)
                     ) {
                         Column(Modifier.padding(20.dp)) {
-                            Text("地图隐私授权", fontSize = AppText.Title, fontWeight = FontWeight.SemiBold, color = appColors.text1)
+                            Text("地图隐私授权", fontSize = AppText.Title, fontWeight = FontWeight.Medium, color = appColors.text1)
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 "地图足迹使用高德地图 SDK 渲染底图与路线规划，仅在您查看地图时使用。",
@@ -1007,12 +1007,12 @@ fun TrailMapScreen(
                     Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "返回",
                     tint = appColors.text1,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(AppSize.topBarIcon)
                 )
             }
             Spacer(Modifier.width(10.dp))
             Surface(
-                shape = RoundedCornerShape(22.dp),
+                shape = CircleShape,
                 color = appColors.surfaceCard.copy(alpha = 0.94f),
                 shadowElevation = 4.dp,
                 border = BorderStroke(0.5.dp, appColors.line),
@@ -1028,7 +1028,7 @@ fun TrailMapScreen(
                         text = track.title.ifBlank { "地图足迹" },
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         color = appColors.text1,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1050,7 +1050,7 @@ fun TrailMapScreen(
                         Icons.Filled.MoreVert,
                         contentDescription = "更多",
                         tint = appColors.text1,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(AppSize.topBarIcon)
                     )
                 }
                 AppDropdownMenu(
@@ -1106,7 +1106,7 @@ fun TrailMapScreen(
 
         // 4. 右侧悬浮竖排地图控制工具条（底图 / 连线模式 / 全景复位）
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(AppRadius.card),
             color = appColors.surfaceCard.copy(alpha = 0.94f),
             shadowElevation = 4.dp,
             border = BorderStroke(0.5.dp, appColors.line),
@@ -1183,8 +1183,8 @@ fun TrailMapScreen(
             importedGpx?.let { gpx ->
                 if (!playbackActive && selectedCluster == null) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFF065F46).copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(AppRadius.ctrl),
+                        color = appColors.badgeSuccessFg.copy(alpha = 0.94f),
                         shadowElevation = 3.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1223,7 +1223,7 @@ fun TrailMapScreen(
             // 未定位照片补全引导条（联动本应用核心能力）
             if (!playbackActive && selectedCluster == null && unlocatedCount > 0 && onFixMissingGps != null && !nudgeDismissed) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(AppRadius.ctrl),
                     color = appColors.surfaceCard.copy(alpha = 0.94f),
                     shadowElevation = 3.dp,
                     border = BorderStroke(0.5.dp, appColors.line),
@@ -1246,7 +1246,7 @@ fun TrailMapScreen(
                             text = "去补全 →",
                             fontSize = AppText.Micro,
                             lineHeight = AppText.MicroLine,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             color = appColors.primary
                         )
                         Spacer(Modifier.width(8.dp))
@@ -1378,7 +1378,7 @@ fun TrailMapScreen(
                     .clickable { stopsSheetOpen = false }
             ) {
                 Surface(
-                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                    shape = RoundedCornerShape(topStart = AppRadius.sheet, topEnd = AppRadius.sheet),
                     color = appColors.surfaceCard,
                     shadowElevation = 12.dp,
                     modifier = Modifier
@@ -1397,7 +1397,7 @@ fun TrailMapScreen(
                             Text(
                                 text = "足迹地点（${activeTrack.stops.size} 处）",
                                 fontSize = AppText.Primary,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                                 color = appColors.text1,
                                 modifier = Modifier.weight(1f)
                             )
@@ -1436,7 +1436,7 @@ fun TrailMapScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(50.dp)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(AppRadius.icon))
                                             .background(appColors.surfaceChrome)
                                     ) {
                                         val bmp = rememberImage(cover.key, ImageLoader.THUMB_PX)
@@ -1559,7 +1559,7 @@ private fun MapToolPillItem(
                 text = label,
                 fontSize = AppText.Micro,
                 lineHeight = AppText.MicroLine,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                 color = if (active) appColors.primary else appColors.text2
             )
         }
@@ -1602,7 +1602,7 @@ private fun DayPill(
 ) {
     val appColors = AppColor.colors
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(AppRadius.sheet),
         color = if (selected) appColors.primary else appColors.surfaceCard.copy(alpha = 0.94f),
         shadowElevation = 2.dp,
         border = if (selected) null else BorderStroke(0.5.dp, appColors.line),
@@ -1612,7 +1612,7 @@ private fun DayPill(
             text = text,
             fontSize = AppText.Micro,
             lineHeight = AppText.MicroLine,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             color = if (selected) Color.White else appColors.text2,
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
         )
@@ -1628,7 +1628,7 @@ private fun TrailOverviewCard(
 ) {
     val appColors = AppColor.colors
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(AppRadius.sheet),
         color = appColors.surfaceCard.copy(alpha = 0.96f),
         shadowElevation = 6.dp,
         border = BorderStroke(0.5.dp, appColors.line),
@@ -1693,7 +1693,7 @@ private fun TrailOverviewCard(
                             Text(
                                 text = "播放足迹",
                                 fontSize = AppText.Secondary,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                                 color = Color.White
                             )
                         }
@@ -1711,7 +1711,7 @@ private fun MetricCell(value: String, label: String, modifier: Modifier = Modifi
         Text(
             text = value,
             style = AppTnum.primary,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             color = appColors.text1,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1738,7 +1738,7 @@ private fun StopPhotoPreviewCard(
 ) {
     val appColors = AppColor.colors
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(AppRadius.sheet),
         color = appColors.surfaceCard.copy(alpha = 0.97f),
         shadowElevation = 8.dp,
         border = BorderStroke(0.5.dp, appColors.line),
@@ -1756,7 +1756,7 @@ private fun StopPhotoPreviewCard(
                         text = placeName ?: Geo.formatHemi(cluster.wgs),
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         color = appColors.text1,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1778,7 +1778,7 @@ private fun StopPhotoPreviewCard(
                             color = if (hasPrev) appColors.primary else appColors.text4,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(AppRadius.badge))
                                 .clickable(enabled = hasPrev, onClick = onPrev)
                                 .padding(horizontal = 6.dp, vertical = 4.dp)
                         )
@@ -1788,7 +1788,7 @@ private fun StopPhotoPreviewCard(
                             color = if (hasNext) appColors.primary else appColors.text4,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(AppRadius.badge))
                                 .clickable(enabled = hasNext, onClick = onNext)
                                 .padding(horizontal = 6.dp, vertical = 4.dp)
                         )
@@ -1813,7 +1813,7 @@ private fun StopPhotoPreviewCard(
                     Box(
                         modifier = Modifier
                             .size(72.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(AppRadius.icon))
                             .background(appColors.surfaceChrome)
                             .clickable { onOpenPhoto(idx) }
                     ) {
@@ -1847,7 +1847,7 @@ private fun TrailPlaybackCard(
 ) {
     val appColors = AppColor.colors
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(AppRadius.sheet),
         color = appColors.surfaceCard.copy(alpha = 0.97f),
         shadowElevation = 8.dp,
         border = BorderStroke(0.5.dp, appColors.line),
@@ -1859,7 +1859,7 @@ private fun TrailPlaybackCard(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(AppRadius.icon))
                             .background(appColors.surfaceChrome)
                             .clickable { onOpenPhoto(currentPhoto.key) }
                     ) {
@@ -1878,7 +1878,7 @@ private fun TrailPlaybackCard(
                         Text(
                             text = currentPhoto.time?.format(PLAYBACK_TIME_FMT) ?: "足迹回放",
                             style = AppTnum.primary,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             color = appColors.text1,
                             maxLines = 1
                         )
@@ -1897,10 +1897,10 @@ private fun TrailPlaybackCard(
                 Text(
                     text = "${speed.toInt()}x",
                     style = AppTnum.micro,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     color = appColors.primary,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(AppRadius.icon))
                         .background(appColors.surfaceChrome)
                         .clickable(onClick = onCycleSpeed)
                         .padding(horizontal = 8.dp, vertical = 4.dp)

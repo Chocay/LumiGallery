@@ -300,7 +300,7 @@ internal fun BoxScope.MapStageMapOverlays(state: MapStageState) {
                                             text = pinBubbleTitle,
                                             fontSize = AppText.Secondary,
                                             lineHeight = AppText.SecondaryLine,
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontWeight = FontWeight.Medium,
                                             color = appColors.text1,
                                             maxLines = 1
                                         )
@@ -396,7 +396,7 @@ internal fun MapStageState.MapStageBottomBar() {
                                 Text(
                                     trail?.let { "${it.photos.size} 张照片，其中 ${it.stops.size} 处位置" } ?: "",
                                     style = AppTnum.primary,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Medium,
                                     color = appColors.text1,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
@@ -529,7 +529,7 @@ internal fun MapStageState.MapStageBottomBar() {
                                     mainTime,
                                     fontSize = AppText.Primary,
                                     lineHeight = AppText.PrimaryLine,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Medium,
                                     style = AppTnum.style,
                                     color = appColors.text1,
                                     maxLines = 1,
@@ -669,7 +669,7 @@ internal fun MapStageState.MapStageBottomBar() {
                                             it,
                                             fontSize = AppText.Primary,
                                             lineHeight = AppText.PrimaryLine,
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontWeight = FontWeight.Medium,
                                             style = AppTnum.style,
                                             color = appColors.text1,
                                             maxLines = 1,

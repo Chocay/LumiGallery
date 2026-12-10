@@ -458,13 +458,18 @@ fun GpsPreviewScreen(
             navigationIcon = {
                 if (selecting) {
                     AppTopBarIconButton(onClick = { exitSelection() }) {
-                        Icon(Icons.Filled.Close, contentDescription = "退出多选")
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "退出多选",
+                            modifier = Modifier.size(AppSize.topBarIcon)
+                        )
                     }
                 } else {
                     AppTopBarIconButton(onClick = onClose) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "返回"
+                            contentDescription = "返回",
+                            modifier = Modifier.size(AppSize.topBarIcon)
                         )
                     }
                 }
@@ -1025,7 +1030,7 @@ private fun PreviewRow(
                                 clock,
                                 fontSize = AppText.Primary,
                                 lineHeight = AppText.PrimaryLine,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                                 style = AppTnum.style,
                                 maxLines = 1,
                                 softWrap = false,
@@ -1036,7 +1041,7 @@ private fun PreviewRow(
                                 dateStr,
                                 fontSize = AppText.Primary,
                                 lineHeight = AppText.PrimaryLine,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                                 style = AppTnum.style,
                                 color = colors.text2,
                                 maxLines = 1,
@@ -1047,7 +1052,7 @@ private fun PreviewRow(
                                 item.name,
                                 fontSize = AppText.Primary,
                                 lineHeight = AppText.PrimaryLine,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                                 style = AppTnum.style,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

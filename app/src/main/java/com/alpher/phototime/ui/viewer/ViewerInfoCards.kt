@@ -1142,9 +1142,7 @@ internal fun FileCard(item: PhotoItem, onCopyPath: () -> Unit) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         displayStoragePath(item.path),
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
-                        fontFamily = FontFamily.Monospace,
+                        style = AppTnum.secondary,
                         color = colors.text2
                     )
                 }

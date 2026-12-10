@@ -358,11 +358,7 @@ fun RenameDialog(
                     onValueChange = { text = it; onTemplate(it) },
                     isError = err != null,
                     placeholder = "IMG_yyyyMMdd_HHmmss",
-                    textStyle = TextStyle(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = AppText.Primary,
-                        lineHeight = AppText.PrimaryLine
-                    ),
+                    textStyle = AppTnum.primary,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(6.dp))
@@ -397,9 +393,7 @@ fun RenameDialog(
                         ) {
                             Text(
                                 p,
-                                fontSize = AppText.Micro,
-                                lineHeight = AppText.MicroLine,
-                                fontFamily = FontFamily.Monospace,
+                                style = AppTnum.micro,
                                 maxLines = 1
                             )
                         }
@@ -832,7 +826,7 @@ private fun RenameThumbTile(
                     text = badgeText,
                     color = Color.White,
                     fontSize = if (badgeText.length == 1) 9.5.sp else 8.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
                     style = TextStyle(fontFeatureSettings = "tnum")

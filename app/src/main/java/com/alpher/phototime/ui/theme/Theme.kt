@@ -198,6 +198,8 @@ object AppSize {
     val field = 46.dp
     val chip = 32.dp
     val iconButton = 44.dp
+    /** 顶栏图标视觉尺寸：与 18sp 顶栏标题匹配，避免 24dp/22dp/20dp 混用 */
+    val topBarIcon = 20.dp
     val menuItem = 42.dp
     val pageMargin = 12.dp
     val cardGap = 10.dp

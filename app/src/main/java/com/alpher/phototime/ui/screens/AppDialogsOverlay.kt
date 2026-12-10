@@ -385,7 +385,8 @@ internal fun BoxScope.AppCoverAndToastOverlay(state: AppScreenState) {
                                     Icon(
                                         Icons.Filled.Close,
                                         contentDescription = "关闭",
-                                        tint = appColors.text1
+                                        tint = appColors.text1,
+                                        modifier = Modifier.size(AppSize.topBarIcon)
                                     )
                                 }
                                 Spacer(Modifier.width(4.dp))
@@ -609,7 +610,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
                                     text = if (m == MediaTransfer.Mode.MOVE) "移动" else "复制",
                                     fontSize = AppText.Secondary,
                                     lineHeight = AppText.SecondaryLine,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                                     color = if (active) appColors.primary else appColors.text2
                                 )
                             }

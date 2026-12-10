@@ -696,8 +696,7 @@ internal fun TrashAlbumHeader(
             Spacer(Modifier.width(8.dp))
             Text(
                 text = "$count 项",
-                fontSize = AppText.Secondary,
-                lineHeight = AppText.SecondaryLine,
+                style = AppTnum.micro,
                 color = colors.text3
             )
         }

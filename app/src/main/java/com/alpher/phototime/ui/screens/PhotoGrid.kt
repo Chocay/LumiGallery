@@ -979,9 +979,10 @@ private fun GroupHeader(
     ) {
         Text(
             text = title,
-            fontSize = if (isYearHeader) 17.sp else if (isMonthHeader) 14.sp else AppText.Primary,
-            lineHeight = if (isYearHeader) 22.sp else AppText.PrimaryLine,
-            fontWeight = if (isYearHeader) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = if (isYearHeader) AppText.Title else AppText.Primary,
+            lineHeight = if (isYearHeader) AppText.TitleLine else AppText.PrimaryLine,
+            fontWeight = FontWeight.Medium,
+            style = AppTnum.style,
             color = AppColor.colors.text1,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1146,7 +1147,7 @@ internal fun MediaGridTile(
                             text = badgeText,
                             color = Color.White,
                             fontSize = if (badgeText.length == 1) 11.sp else 9.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             softWrap = false,
                             style = TextStyle(fontFeatureSettings = "tnum")

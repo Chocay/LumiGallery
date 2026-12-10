@@ -63,11 +63,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.alpher.phototime.location.GeoCoder
 import com.alpher.phototime.model.GeoPoint
 import com.alpher.phototime.model.PhotoItem
 import com.alpher.phototime.ui.theme.AppColor
+import com.alpher.phototime.ui.theme.AppRadius
+import com.alpher.phototime.ui.theme.AppText
+import com.alpher.phototime.ui.theme.AppTnum
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -438,10 +440,8 @@ fun GalleryFastScroller(
                         ) {
                             Text(
                                 text = anchor.year.toString(),
-                                fontSize = 12.sp,
-                                lineHeight = 14.sp,
+                                style = AppTnum.micro,
                                 fontWeight = FontWeight.Medium,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
                                 color = pillFg,
                                 maxLines = 1
                             )
@@ -523,13 +523,13 @@ fun GalleryFastScroller(
         ) {
             val loc = activeInfo.locationText?.takeIf { it.isNotBlank() }
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(AppRadius.card),
                 color = bubbleBg,
                 shadowElevation = 6.dp,
                 tonalElevation = 0.dp,
                 modifier = Modifier
                     .onSizeChanged { bubbleHeightPx = it.height }
-                    .border(0.5.dp, railBorder, RoundedCornerShape(14.dp))
+                    .border(0.5.dp, railBorder, RoundedCornerShape(AppRadius.card))
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
@@ -538,10 +538,8 @@ fun GalleryFastScroller(
                 ) {
                     Text(
                         text = activeInfo.dateText,
-                        fontSize = 15.sp,
-                        lineHeight = 20.sp,
+                        style = AppTnum.primary,
                         fontWeight = FontWeight.Medium,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
                         color = bubbleDateColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -549,8 +547,8 @@ fun GalleryFastScroller(
                     if (loc != null) {
                         Text(
                             text = loc,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
+                            fontSize = AppText.Micro,
+                            lineHeight = AppText.MicroLine,
                             color = bubbleLocColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

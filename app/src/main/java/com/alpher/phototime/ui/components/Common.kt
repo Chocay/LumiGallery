@@ -458,7 +458,7 @@ fun SelectionBadge(
                     text = badgeText,
                     color = Color.White,
                     fontSize = if (badgeText.length == 1) 11.sp else 9.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
                     style = TextStyle(fontFeatureSettings = "tnum")
@@ -845,7 +845,7 @@ fun AppButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val shape = RoundedCornerShape(AppRadius.ctrl)
-    val dangerFill = if (colors.isDark) colors.danger else Color(0xFFEF4444)
+    val dangerFill = colors.danger
     val baseBg = when {
         !enabled -> colors.line
         style == AppButtonStyle.Primary -> colors.primary
@@ -1101,7 +1101,7 @@ fun SortDirectionIcon(
     desc: Boolean,
     tint: Color,
     contentDescription: String? = null,
-    modifier: Modifier = Modifier.size(20.dp)
+    modifier: Modifier = Modifier.size(AppSize.topBarIcon)
 ) {
     val semMod = if (contentDescription != null) {
         modifier.semantics { this.contentDescription = contentDescription }

@@ -36,7 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.alpher.phototime.ui.theme.AppText
 import com.amap.api.maps.Projection
 import com.amap.api.maps.model.LatLng
 import kotlin.math.PI
@@ -734,7 +734,7 @@ fun DirectedTrackDemo(
                         .background(Color(0xFF2B313B)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text(label, color = Color.White, fontSize = AppText.Micro, lineHeight = AppText.MicroLine, fontWeight = FontWeight.Medium)
                 }
             }
         }

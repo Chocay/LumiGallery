@@ -575,7 +575,7 @@ internal fun SearchOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(1
 
 /** 极简线性设置图标：圆润六齿极简轮廓，替换厚重实心齿轮 */
 @Composable
-internal fun SettingsOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
+internal fun SettingsOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(AppSize.topBarIcon)) {
     Canvas(modifier) {
         val s = size.minDimension
         val cx = size.width / 2f
@@ -604,7 +604,7 @@ internal fun SettingsOutlineIcon(tint: Color, modifier: Modifier = Modifier.size
 
 /** 极简线性地图足迹图标：三折地图轮廓 + 折痕线 */
 @Composable
-internal fun TrailMapOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(22.dp)) {
+internal fun TrailMapOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(AppSize.topBarIcon)) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height

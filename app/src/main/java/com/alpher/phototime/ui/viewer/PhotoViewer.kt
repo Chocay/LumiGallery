@@ -755,7 +755,11 @@ fun PhotoViewer(
                     AppTopBar(
                         navigationIcon = {
                         AppTopBarIconButton(onClick = onClose, enabled = !fullscreen) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "返回",
+                                modifier = Modifier.size(AppSize.topBarIcon)
+                            )
                         }
                     },
                     title = {
@@ -808,7 +812,11 @@ fun PhotoViewer(
                                 onClick = { menuOpen = true },
                                 enabled = !fullscreen
                             ) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = "更多")
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = "更多",
+                                    modifier = Modifier.size(AppSize.topBarIcon)
+                                )
                             }
                             AppDropdownMenu(
                                 expanded = menuOpen,

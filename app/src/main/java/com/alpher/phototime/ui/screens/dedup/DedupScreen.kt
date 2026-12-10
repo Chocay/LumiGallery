@@ -152,7 +152,8 @@ internal fun DedupScreen(
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "返回",
-                            tint = colors.text1
+                            tint = colors.text1,
+                            modifier = Modifier.size(AppSize.topBarIcon)
                         )
                     }
                 }
@@ -177,7 +178,7 @@ internal fun DedupScreen(
                                 Text(
                                     "已选 ${selectedItems.size} 张待清理",
                                     style = AppTnum.primary,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Medium,
                                     color = colors.text1
                                 )
                                 Spacer(Modifier.height(2.dp))
@@ -377,7 +378,7 @@ private fun DedupGroupCard(
             Text(
                 text = "第 ${index + 1} 组 · ${group.items.size} 张",
                 style = AppTnum.primary,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 color = colors.text1
             )
             Spacer(Modifier.width(8.dp))

@@ -571,7 +571,7 @@ internal fun NearbyLimitStepper(
             Text(
                 value.toString(),
                 style = AppTnum.secondary,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 color = if (enabled) colors.text1 else colors.text4
             )
         }

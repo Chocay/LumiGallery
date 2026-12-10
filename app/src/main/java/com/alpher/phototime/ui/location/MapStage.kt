@@ -570,6 +570,7 @@ fun MapStage(
                 AppTopBarIconButton(onClick = onClose) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
+                        modifier = Modifier.size(AppSize.topBarIcon),
                         contentDescription = "返回"
                     )
                 }

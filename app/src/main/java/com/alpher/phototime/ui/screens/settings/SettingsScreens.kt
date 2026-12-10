@@ -268,7 +268,8 @@ internal fun PanelScaffold(
                 AppTopBarIconButton(onClick = onBack) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "返回"
+                        contentDescription = "返回",
+                        modifier = Modifier.size(AppSize.topBarIcon)
                     )
                 }
             },

@@ -6,47 +6,78 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- 主题蓝对角通透渐变底板 -->
+    <!--
+        「光影时光」满版通透蓝天与层叠山影底板（去除多余嵌套白框，画面直接铺满图标四角）：
+        - 上半区：通透主题蓝天与太阳微光晕
+        - 下半区：远景柔雾山峦 + 前景深邃钴蓝主峰，在正中自然托起上层「时光」表盘
+    -->
+
+    <!-- 1. 满版主题蓝天空渐变 -->
     <path android:pathData="M 0,0 L 108,0 L 108,108 L 0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:startX="10"
-                android:startY="6"
-                android:endX="98"
-                android:endY="102"
+                android:startX="54"
+                android:startY="4"
+                android:endX="54"
+                android:endY="104"
                 android:type="linear">
-                <item android:color="#FF5E96FF" android:offset="0.0" />
-                <item android:color="#FF2F6BFF" android:offset="0.52" />
-                <item android:color="#FF1946CF" android:offset="1.0" />
+                <item android:color="#FF68A1FF" android:offset="0.0" />
+                <item android:color="#FF3472FF" android:offset="0.48" />
+                <item android:color="#FF1B4BD6" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- 左上柔和光晕（呼应「光影」意象） -->
+    <!-- 2. 天空中上部柔和天光漫射 -->
     <path android:pathData="M 0,0 L 108,0 L 108,108 L 0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:centerX="24"
-                android:centerY="20"
-                android:gradientRadius="68"
+                android:centerX="54"
+                android:centerY="45"
+                android:gradientRadius="46"
                 android:type="radial">
-                <item android:color="#5CA6CBFF" android:offset="0.0" />
-                <item android:color="#005E96FF" android:offset="1.0" />
+                <item android:color="#66C2DDFF" android:offset="0.0" />
+                <item android:color="#003472FF" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- 右下柔和深蓝景深阴影 -->
-    <path android:pathData="M 0,0 L 108,0 L 108,108 L 0,108 Z">
+    <!-- 3. 远景柔雾山峦（右后方舒缓抬起，拉开空间景深） -->
+    <path android:pathData="M 28,108 L 28,84 C 45,74 61,56.5 74,57.5 C 84.5,58.3 96,68 108,76 L 108,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:centerX="90"
-                android:centerY="92"
-                android:gradientRadius="58"
-                android:type="radial">
-                <item android:color="#470C278C" android:offset="0.0" />
-                <item android:color="#001946CF" android:offset="1.0" />
+                android:startX="74"
+                android:startY="57"
+                android:endX="74"
+                android:endY="96"
+                android:type="linear">
+                <item android:color="#8AAFD4FF" android:offset="0.0" />
+                <item android:color="#CC295FE0" android:offset="0.62" />
+                <item android:color="#FF1B48C9" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
+
+    <!-- 4. 前景深蓝主峰山影（左峰流畅起伏，中谷正好承托上层时光表盘） -->
+    <path android:pathData="M 0,108 L 0,75.5 C 12,68.5 23.5,59 33,60 C 42,61 48,71 57,71.5 C 67,72 76,65.5 86,66.5 C 94,67.3 102,72 108,76 L 108,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="36"
+                android:startY="60"
+                android:endX="58"
+                android:endY="108"
+                android:type="linear">
+                <item android:color="#FF2255DC" android:offset="0.0" />
+                <item android:color="#FF153EB8" android:offset="0.48" />
+                <item android:color="#FF0C2782" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 5. 主峰迎光山脊极细高光带 -->
+    <path
+        android:pathData="M 0,75.5 C 12,68.5 23.5,59 33,60 C 42,61 48,71 57,71.5 C 67,72 76,65.5 86,66.5 C 94,67.3 102,72 108,76"
+        android:strokeWidth="1.2"
+        android:strokeColor="#5CAAD0FF"
+        android:strokeLineCap="round" />
 </vector>

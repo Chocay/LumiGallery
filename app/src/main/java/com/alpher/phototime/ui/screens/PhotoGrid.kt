@@ -1103,13 +1103,13 @@ internal fun MediaGridTile(
             }
         }
 
-        // 动图（GIF / 动态 WebP）：左下角放 GIF 矢量线框小图标（与视频/动态照片角标同风格、带柔和阴影）
+        // 动图（GIF / 动态 WebP）：左下角放 GIF 矢量线框小图标（与实况图/视频角标同风格、视觉体量对齐）
         if (!isVideo && !isMotionPhoto && isAnimated && showTags) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 4.dp, bottom = 4.dp)
-                    .size(width = 22.dp, height = 16.dp)
+                    .size(width = 18.dp, height = 13.dp)
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_badge_gif),

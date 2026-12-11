@@ -5,26 +5,25 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Android 13+ 主题单色图标：时光表盘与山影轮廓（无多余套框） -->
-    <path
-        android:pathData="M 37,44 a 17,17 0 1,0 34,0 a 17,17 0 1,0 -34,0"
-        android:strokeWidth="3.6"
-        android:strokeColor="#FFFFFF" />
-
-    <path
-        android:pathData="M 54,44 L 47.0,39.9 M 54,44 L 63.6,38.4"
-        android:strokeWidth="3.2"
-        android:strokeColor="#FFFFFF"
-        android:strokeLineCap="round" />
-
+    <!-- Android 13+ 单色主题图标：左上旭日 + 舒展山峰主体 + 右下小巧时光圆徽 -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M 51.4,44 a 2.6,2.6 0 1,0 5.2,0 a 2.6,2.6 0 1,0 -5.2,0" />
+        android:pathData="M 30.5,38 a 7.5,7.5 0 1,0 15,0 a 7.5,7.5 0 1,0 -15,0" />
 
     <path
-        android:pathData="M 27,73 C 33,67 38,63 44,64 C 49,64.8 53,70 59,70.2 C 65,70.4 71,65.5 81,73"
-        android:strokeWidth="3.8"
+        android:pathData="M 24,71 C 32,62 39,50 47,51 C 54,51.8 60,59 67,63 C 71,57.5 76,54 84,59"
+        android:strokeWidth="4.2"
         android:strokeColor="#FFFFFF"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
+
+    <path
+        android:pathData="M 62.5,72 a 8.5,8.5 0 1,0 17,0 a 8.5,8.5 0 1,0 -17,0"
+        android:strokeWidth="2.4"
+        android:strokeColor="#FFFFFF" />
+    <path
+        android:pathData="M 71,72 L 71,67.4 M 71,72 L 74.4,73.7"
+        android:strokeWidth="2.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
 </vector>

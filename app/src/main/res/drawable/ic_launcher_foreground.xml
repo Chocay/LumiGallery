@@ -7,96 +7,108 @@
     android:viewportHeight="108">
 
     <!--
-        「光影时光」前景主视觉：悬于山谷蓝天之上的磨砂液态玻璃「时光旭日表盘」（cx=54, cy=45, r=18）
-        - 既像升起于群山间的柔光旭日（「光影」），又是清晰可辨的极简 10:10 指针表盘（「时光」）
-        - 与底层满版蓝天山景无多余嵌套白框，桌面拖动时还自带 Android 自适应图标视差层次
+        「光影空白」满版风景照片主体 + 右下克制磨砂玻璃时光小徽章：
+        - 视觉主体（>90%）：左上暖金旭日 + 两层平滑舒展的主题蓝山峰，整幅画面直铺图标边缘，无重复白边框
+        - 视觉点缀（<6%）：右下深蓝山影处斜向呼应一枚精致小巧的磨砂玻璃时钟徽章，一眼是相册、细看含时光
     -->
 
-    <!-- 1. 表盘外圈柔和暖日光晕 -->
-    <path android:pathData="M 28,45 a 26,26 0 1,0 52,0 a 26,26 0 1,0 -52,0">
+    <!-- 1. 左上暖金旭日外层微光 -->
+    <path android:pathData="M 25.5,38 a 12.5,12.5 0 1,0 25,0 a 12.5,12.5 0 1,0 -25,0">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:centerX="54"
-                android:centerY="45"
-                android:gradientRadius="26"
+                android:centerX="38"
+                android:centerY="38"
+                android:gradientRadius="12.5"
                 android:type="radial">
-                <item android:color="#40FFF0C2" android:offset="0.0" />
-                <item android:color="#1AFFE099" android:offset="0.62" />
-                <item android:color="#00FFE099" android:offset="1.0" />
+                <item android:color="#4DFFE6A3" android:offset="0.0" />
+                <item android:color="#00FFE6A3" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- 2. 表盘环柔和投影 -->
-    <path
-        android:pathData="M 36,46.8 a 18,18 0 1,0 36,0 a 18,18 0 1,0 -36,0"
-        android:strokeWidth="3.8"
-        android:strokeColor="#24091F6B" />
-
-    <!-- 3. 磨砂半透玻璃表盘底面（隐约透出背后蓝天光感） -->
-    <path android:pathData="M 36,45 a 18,18 0 1,0 36,0 a 18,18 0 1,0 -36,0">
+    <!-- 2. 左上暖金旭日主圆（cx=38, cy=38, r=8.2） -->
+    <path android:pathData="M 29.8,38 a 8.2,8.2 0 1,0 16.4,0 a 8.2,8.2 0 1,0 -16.4,0">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:startX="54"
-                android:startY="27"
-                android:endX="54"
-                android:endY="63"
+                android:startX="33.5"
+                android:startY="30.5"
+                android:endX="43"
+                android:endY="45.5"
                 android:type="linear">
-                <item android:color="#3DFFFFFF" android:offset="0.0" />
-                <item android:color="#18FFFFFF" android:offset="1.0" />
+                <item android:color="#FFFFEEAD" android:offset="0.0" />
+                <item android:color="#FFFFBC54" android:offset="0.56" />
+                <item android:color="#FFFF9338" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- 4. 纯白精致表盘外环 -->
-    <path
-        android:pathData="M 36,45 a 18,18 0 1,0 36,0 a 18,18 0 1,0 -36,0"
-        android:strokeWidth="3.3"
-        android:strokeColor="#F8FFFFFF" />
+    <!-- 3. 远景柔雾蓝山峰（右侧层次） -->
+    <path android:pathData="M 32,108 L 32,76 C 46,62 60,46.5 72,47.5 C 83,48.5 95,58.5 108,68 L 108,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="72"
+                android:startY="47"
+                android:endX="74"
+                android:endY="94"
+                android:type="linear">
+                <item android:color="#FF82B1FF" android:offset="0.0" />
+                <item android:color="#FF4C86FF" android:offset="0.65" />
+                <item android:color="#FF2F6BFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 
-    <!-- 5. 极简四方位刻度（12 / 3 / 6 / 9 点） -->
+    <!-- 4. 前景主峰主题蓝山影（平滑流畅贝塞尔曲线，照片构图核心主体） -->
+    <path android:pathData="M 0,108 L 0,68 C 14,60 29.5,46.5 43,48 C 55,49.5 64,62 78,68.5 C 89,73.5 99,75.5 108,76.5 L 108,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="42"
+                android:startY="48"
+                android:endX="58"
+                android:endY="106"
+                android:type="linear">
+                <item android:color="#FF3D7BFF" android:offset="0.0" />
+                <item android:color="#FF255EEB" android:offset="0.46" />
+                <item android:color="#FF1540C2" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 5. 前景主峰迎光山脊极细亮边 -->
     <path
-        android:pathData="M 54,30.6 L 54,33.0 M 68.4,45 L 66.0,45 M 54,59.4 L 54,57.0 M 39.6,45 L 42.0,45"
-        android:strokeWidth="1.9"
-        android:strokeColor="#BDFFFFFF"
+        android:pathData="M 0,68 C 14,60 29.5,46.5 43,48 C 55,49.5 64,62 78,68.5 C 89,73.5 99,75.5 108,76.5"
+        android:strokeWidth="1.3"
+        android:strokeColor="#6EB8D6FF"
         android:strokeLineCap="round" />
 
-    <!-- 6. 10:10 指针投影 -->
+    <!-- 6. 右下克制磨砂玻璃「时光」小徽章（cx=71, cy=71, r=8.8，与左上旭日对角平衡） -->
     <path
-        android:pathData="M 54,46.0 L 46.6,41.7 M 54,46.0 L 64.2,40.1"
-        android:strokeWidth="3.3"
-        android:strokeColor="#290A2273"
-        android:strokeLineCap="round" />
-
-    <!-- 7. 10:10 优雅圆头时针与分针（对称舒展、呼应下方山谷） -->
+        android:fillColor="#30091E63"
+        android:pathData="M 62.2,72.2 a 8.8,8.8 0 1,0 17.6,0 a 8.8,8.8 0 1,0 -17.6,0" />
+    <path android:pathData="M 62.2,71 a 8.8,8.8 0 1,0 17.6,0 a 8.8,8.8 0 1,0 -17.6,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="71"
+                android:startY="62.2"
+                android:endX="71"
+                android:endY="79.8"
+                android:type="linear">
+                <item android:color="#4AFFFFFF" android:offset="0.0" />
+                <item android:color="#24FFFFFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
     <path
-        android:pathData="M 54,45 L 46.6,40.7"
-        android:strokeWidth="3.1"
+        android:pathData="M 62.2,71 a 8.8,8.8 0 1,0 17.6,0 a 8.8,8.8 0 1,0 -17.6,0"
+        android:strokeWidth="1.7"
+        android:strokeColor="#F2FFFFFF" />
+    <!-- 极简小指针（12:00 + 3:30）与圆心点 -->
+    <path
+        android:pathData="M 71,71 L 71,66.2 M 71,71 L 74.6,72.8"
+        android:strokeWidth="1.8"
         android:strokeColor="#FFFFFFFF"
         android:strokeLineCap="round" />
     <path
-        android:pathData="M 54,45 L 64.2,39.1"
-        android:strokeWidth="2.7"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round" />
-
-    <!-- 8. 暖金日光表芯圆点（点亮「光影」与「时光」交汇点） -->
-    <path android:pathData="M 50.9,45 a 3.1,3.1 0 1,0 6.2,0 a 3.1,3.1 0 1,0 -6.2,0">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:startX="52"
-                android:startY="42.2"
-                android:endX="56"
-                android:endY="47.8"
-                android:type="linear">
-                <item android:color="#FFFFF2B8" android:offset="0.0" />
-                <item android:color="#FFFFBA52" android:offset="0.55" />
-                <item android:color="#FFFF9538" android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path
-        android:pathData="M 50.9,45 a 3.1,3.1 0 1,0 6.2,0 a 3.1,3.1 0 1,0 -6.2,0"
-        android:strokeWidth="0.9"
-        android:strokeColor="#EBFFFFFF" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M 69.9,71 a 1.1,1.1 0 1,0 2.2,0 a 1.1,1.1 0 1,0 -2.2,0" />
 </vector>

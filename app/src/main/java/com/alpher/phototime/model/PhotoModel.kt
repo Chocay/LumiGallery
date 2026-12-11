@@ -90,6 +90,8 @@ data class PhotoItem(
     val isVideo: Boolean = false,
     /** 是动态照片（JPEG 末尾内嵌短 MP4）：缩略图左下角标记并在详情页支持播放 */
     val isMotionPhoto: Boolean = false,
+    /** 是动图（GIF / 动态 WebP）：缩略图左下角显示 GIF 图标角标，详情页自动循环播放 */
+    val isAnimated: Boolean = false,
     /** 轻量视觉指纹（dHash + 色彩签名），按需提取并随索引缓存持久化 */
     val visualSig: VisualSig? = null
 ) {

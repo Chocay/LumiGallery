@@ -472,6 +472,7 @@ fun PhotoGrid(
                                     isVideo = e.item.isVideo,
                                     durationMs = e.item.durationMs,
                                     isMotionPhoto = e.item.isMotionPhoto,
+                                    isAnimated = e.item.isAnimated,
                                     hasGps = e.item.hasGps,
                                     showTags = cols < MAX_COLUMNS,
                                     selectionMode = selectionMode,
@@ -1003,6 +1004,7 @@ internal fun MediaGridTile(
     isVideo: Boolean = false,
     durationMs: Long = 0L,
     isMotionPhoto: Boolean = false,
+    isAnimated: Boolean = false,
     hasGps: Boolean = false,
     showTags: Boolean = true,
     selectionMode: Boolean = false,
@@ -1095,6 +1097,29 @@ internal fun MediaGridTile(
                 Icon(
                     painter = painterResource(R.drawable.ic_badge_motion),
                     contentDescription = "动态照片",
+                    tint = Color.White.copy(alpha = 0.96f),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        // 动图（GIF / 动态 WebP）：左下角放 GIF 矢量线框小图标（与视频/动态照片角标同风格、带柔和阴影）
+        if (!isVideo && !isMotionPhoto && isAnimated && showTags) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 4.dp, bottom = 4.dp)
+                    .size(width = 22.dp, height = 16.dp)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_badge_gif),
+                    contentDescription = null,
+                    tint = Color.Black.copy(alpha = 0.42f),
+                    modifier = Modifier.fillMaxSize().offset(y = 0.6.dp)
+                )
+                Icon(
+                    painter = painterResource(R.drawable.ic_badge_gif),
+                    contentDescription = "GIF 动图",
                     tint = Color.White.copy(alpha = 0.96f),
                     modifier = Modifier.fillMaxSize()
                 )

@@ -467,6 +467,8 @@ internal fun BoxScope.AppCoverAndToastOverlay(state: AppScreenState) {
                                                 thumbPx = ImageLoader.THUMB_PX,
                                                 isVideo = photo.isVideo,
                                                 durationMs = photo.durationMs,
+                                                isMotionPhoto = photo.isMotionPhoto,
+                                                isAnimated = photo.isAnimated,
                                                 showTags = true,
                                                 selectionMode = isCurCover,
                                                 selected = isCurCover,

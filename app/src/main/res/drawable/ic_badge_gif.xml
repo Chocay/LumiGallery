@@ -1,0 +1,37 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="20dp"
+    android:viewportWidth="28"
+    android:viewportHeight="20">
+    <!-- 外圆角矩形框，与视频/动态照片角标保持统一白色线框风格 -->
+    <path
+        android:pathData="M 5.5,1.6 L 22.5,1.6 A 3.9,3.9 0 0,1 26.4,5.5 L 26.4,14.5 A 3.9,3.9 0 0,1 22.5,18.4 L 5.5,18.4 A 3.9,3.9 0 0,1 1.6,14.5 L 1.6,5.5 A 3.9,3.9 0 0,1 5.5,1.6 Z"
+        android:strokeWidth="2.0"
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.95"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- 字母 G -->
+    <path
+        android:pathData="M 11.4,7.6 C 10.9,6.6 9.9,6.0 8.8,6.0 C 7.0,6.0 5.8,7.5 5.8,10.0 C 5.8,12.5 7.0,14.0 8.8,14.0 C 10.6,14.0 11.6,12.7 11.6,10.9 L 11.6,10.2 L 9.2,10.2"
+        android:strokeWidth="1.9"
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.98"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- 字母 I -->
+    <path
+        android:pathData="M 14.6,6.1 L 14.6,13.9"
+        android:strokeWidth="1.9"
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.98"
+        android:strokeLineCap="round" />
+    <!-- 字母 F -->
+    <path
+        android:pathData="M 21.8,6.1 L 17.6,6.1 L 17.6,13.9 M 17.6,10.0 L 21.0,10.0"
+        android:strokeWidth="1.9"
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.98"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

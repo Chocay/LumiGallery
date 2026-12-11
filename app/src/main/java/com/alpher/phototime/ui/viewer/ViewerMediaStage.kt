@@ -2,11 +2,14 @@ package com.alpher.phototime.ui.viewer
 
 import android.app.Activity
 import android.content.ContextWrapper
+import android.graphics.ImageDecoder
 import android.graphics.SurfaceTexture
+import android.graphics.drawable.AnimatedImageDrawable
 import android.media.MediaPlayer
 import android.os.ParcelFileDescriptor
 import android.view.Surface
 import android.view.TextureView
+import android.widget.ImageView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -142,12 +145,16 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.alpher.phototime.R
 import com.alpher.phototime.backup.PtBackup
 import com.alpher.phototime.file.FileOpen
 import com.alpher.phototime.file.MediaTransfer
 import com.alpher.phototime.file.formatDuration
 import com.alpher.phototime.location.GeoCoder
+import com.alpher.phototime.media.AnimatedImage
 import com.alpher.phototime.media.ImageLoader
 import com.alpher.phototime.media.MediaRefresh
 import com.alpher.phototime.media.MotionPhoto
@@ -179,6 +186,7 @@ import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
 import com.alpher.phototime.ui.theme.AppText
 import com.alpher.phototime.ui.theme.AppTnum
+import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
@@ -239,6 +247,41 @@ internal fun PhotoPage(
         mutableStateOf(if (isCurrentPage) ImageLoader.peek(path, ImageLoader.DETAIL_PX) else null)
     }
     var regionTile by remember(path, ver) { mutableStateOf<ImageLoader.RegionTile?>(null) }
+    val mayBeAnimated = remember(path) { AnimatedImage.mayBeAnimatedPath(path) }
+    var animatedDrawable by remember(path, ver) { mutableStateOf<AnimatedImageDrawable?>(null) }
+
+    LaunchedEffect(path, ver, isCurrentPage, mayBeAnimated) {
+        if (!isCurrentPage || !mayBeAnimated) {
+            animatedDrawable?.stop()
+            animatedDrawable = null
+            return@LaunchedEffect
+        }
+        val decoded = withContext(Dispatchers.IO) { decodeAnimatedDrawable(path) }
+        animatedDrawable = decoded
+        decoded?.start()
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(animatedDrawable, isCurrentPage, lifecycleOwner) {
+        val d = animatedDrawable
+        if (d == null) {
+            onDispose { }
+        } else {
+            if (isCurrentPage) d.start() else d.stop()
+            val obs = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> if (isCurrentPage) d.start()
+                    Lifecycle.Event.ON_PAUSE -> d.stop()
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(obs)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(obs)
+                d.stop()
+            }
+        }
+    }
 
     LaunchedEffect(path, ver, fastBmp, previewBmp) {
         if (fastBmp == null && previewBmp == null) {
@@ -248,8 +291,8 @@ internal fun PhotoPage(
         }
     }
 
-    LaunchedEffect(path, ver, isCurrentPage, fastBmp, previewBmp) {
-        if (!isCurrentPage) {
+    LaunchedEffect(path, ver, isCurrentPage, fastBmp, previewBmp, animatedDrawable) {
+        if (!isCurrentPage || animatedDrawable != null) {
             detailBmp = null
             regionTile = null
             return@LaunchedEffect
@@ -435,7 +478,9 @@ internal fun PhotoPage(
         animating
     ) {
         val meta = imageMeta
-        if (!isCurrentPage || meta == null || maxOf(meta.uprightWidth, meta.uprightHeight) <= ImageLoader.DETAIL_PX) {
+        if (!isCurrentPage || animatedDrawable != null || meta == null ||
+            maxOf(meta.uprightWidth, meta.uprightHeight) <= ImageLoader.DETAIL_PX
+        ) {
             regionTile = null
             return@LaunchedEffect
         }
@@ -720,62 +765,119 @@ internal fun PhotoPage(
                     filterQuality = FilterQuality.High,
                     modifier = Modifier.fillMaxSize()
                 )
-                if (previewBmp != null && previewBmp !== bmp) {
-                    Image(
-                        bitmap = previewBmp,
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        alignment = Alignment.Center,
-                        filterQuality = FilterQuality.High,
+                val activeAnim = animatedDrawable
+                if (activeAnim != null) {
+                    AndroidView(
+                        factory = { context ->
+                            ImageView(context).apply {
+                                scaleType = ImageView.ScaleType.FIT_CENTER
+                                isClickable = false
+                                isFocusable = false
+                                setImageDrawable(activeAnim)
+                                if (isCurrentPage && !activeAnim.isRunning) activeAnim.start()
+                            }
+                        },
+                        update = { iv ->
+                            if (iv.drawable !== activeAnim) {
+                                iv.setImageDrawable(activeAnim)
+                            }
+                            if (isCurrentPage) {
+                                if (!activeAnim.isRunning) activeAnim.start()
+                            } else {
+                                if (activeAnim.isRunning) activeAnim.stop()
+                            }
+                        },
+                        onRelease = { iv ->
+                            (iv.drawable as? AnimatedImageDrawable)?.stop()
+                            iv.setImageDrawable(null)
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
-                }
-                val hdBmp = detailBmp
-                if (hdBmp != null && hdBmp !== bmp && hdBmp !== previewBmp) {
-                    Image(
-                        bitmap = hdBmp,
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        alignment = Alignment.Center,
-                        filterQuality = FilterQuality.High,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                val activeTile = regionTile
-                val activeMeta = imageMeta
-                if (activeTile != null && activeMeta != null && bw > 0 && bh > 0) {
-                    Canvas(Modifier.fillMaxSize()) {
-                        val w = size.width
-                        val h = size.height
-                        val cNode = containRotated(bw, bh, 0f, w.toInt(), h.toInt())
-                        val dispW = bw * cNode
-                        val dispH = bh * cNode
-                        val imgLeft = (w - dispW) / 2f
-                        val imgTop = (h - dispH) / 2f
-                        val uw = activeMeta.uprightWidth.toFloat().coerceAtLeast(1f)
-                        val uh = activeMeta.uprightHeight.toFloat().coerceAtLeast(1f)
-                        val dstLeft = imgLeft + (activeTile.l / uw) * dispW
-                        val dstTop = imgTop + (activeTile.t / uh) * dispH
-                        val dstW = ((activeTile.r - activeTile.l) / uw) * dispW
-                        val dstH = ((activeTile.b - activeTile.t) / uh) * dispH
-                        drawImage(
-                            image = activeTile.bitmap,
-                            dstOffset = IntOffset(
-                                kotlin.math.round(dstLeft).toInt(),
-                                kotlin.math.round(dstTop).toInt()
-                            ),
-                            dstSize = IntSize(
-                                kotlin.math.round(dstW).toInt().coerceAtLeast(1),
-                                kotlin.math.round(dstH).toInt().coerceAtLeast(1)
-                            ),
-                            filterQuality = FilterQuality.High
+                } else {
+                    if (previewBmp != null && previewBmp !== bmp) {
+                        Image(
+                            bitmap = previewBmp,
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.Center,
+                            filterQuality = FilterQuality.High,
+                            modifier = Modifier.fillMaxSize()
                         )
+                    }
+                    val hdBmp = detailBmp
+                    if (hdBmp != null && hdBmp !== bmp && hdBmp !== previewBmp) {
+                        Image(
+                            bitmap = hdBmp,
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.Center,
+                            filterQuality = FilterQuality.High,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    val activeTile = regionTile
+                    val activeMeta = imageMeta
+                    if (activeTile != null && activeMeta != null && bw > 0 && bh > 0) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val w = size.width
+                            val h = size.height
+                            val cNode = containRotated(bw, bh, 0f, w.toInt(), h.toInt())
+                            val dispW = bw * cNode
+                            val dispH = bh * cNode
+                            val imgLeft = (w - dispW) / 2f
+                            val imgTop = (h - dispH) / 2f
+                            val uw = activeMeta.uprightWidth.toFloat().coerceAtLeast(1f)
+                            val uh = activeMeta.uprightHeight.toFloat().coerceAtLeast(1f)
+                            val dstLeft = imgLeft + (activeTile.l / uw) * dispW
+                            val dstTop = imgTop + (activeTile.t / uh) * dispH
+                            val dstW = ((activeTile.r - activeTile.l) / uw) * dispW
+                            val dstH = ((activeTile.b - activeTile.t) / uh) * dispH
+                            drawImage(
+                                image = activeTile.bitmap,
+                                dstOffset = IntOffset(
+                                    kotlin.math.round(dstLeft).toInt(),
+                                    kotlin.math.round(dstTop).toInt()
+                                ),
+                                dstSize = IntSize(
+                                    kotlin.math.round(dstW).toInt().coerceAtLeast(1),
+                                    kotlin.math.round(dstH).toInt().coerceAtLeast(1)
+                                ),
+                                filterQuality = FilterQuality.High
+                            )
+                        }
                     }
                 }
             }
         }
     }
 }
+
+private const val ANIMATED_MAX_SIDE_PX = 1440
+
+/**
+ * 使用 Android 11+ 原生 `ImageDecoder.decodeDrawable` 解码动图（GIF / 动态 WebP）。
+ * 若文件实为静态单帧，返回 null 并自动沿用常规静态大图与区域解码管线。
+ */
+private fun decodeAnimatedDrawable(path: String): AnimatedImageDrawable? = runCatching {
+    val f = File(path)
+    if (!f.isFile || !AnimatedImage.isAnimatedImage(f)) return null
+    val source = ImageDecoder.createSource(f)
+    val drawable = ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
+        val w = info.size.width
+        val h = info.size.height
+        val maxSide = maxOf(w, h)
+        if (maxSide > ANIMATED_MAX_SIDE_PX) {
+            val ratio = ANIMATED_MAX_SIDE_PX.toFloat() / maxSide.toFloat()
+            decoder.setTargetSize(
+                (w * ratio).toInt().coerceAtLeast(1),
+                (h * ratio).toInt().coerceAtLeast(1)
+            )
+        }
+    }
+    (drawable as? AnimatedImageDrawable)?.apply {
+        repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+    }
+}.getOrNull()
 
 internal data class UprightRegionRect(val l: Int, val t: Int, val r: Int, val b: Int)
 

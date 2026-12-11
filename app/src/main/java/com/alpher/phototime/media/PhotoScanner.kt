@@ -363,7 +363,8 @@ object PhotoScanner {
             sizeBytes = f.length(),
             params = params,
             isVideo = video,
-            isMotionPhoto = !video && MotionPhoto.isMotionPhoto(f)
+            isMotionPhoto = !video && MotionPhoto.isMotionPhoto(f),
+            isAnimated = !video && AnimatedImage.isAnimatedImage(f)
         )
     }
 }

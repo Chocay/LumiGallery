@@ -116,10 +116,11 @@ object PhotoCache {
             d(q.lat); d(q.lon); s(q.altitude); s(q.gpsSource)
             s(q.format); l(q.fileSize); l(q.durationMs)
             n(if (p.isMotionPhoto) 1 else 0)
-            // 尾部可选列（向后兼容旧缓存，不废掉已扫描的 EXIF 索引）：16 进制视觉指纹
+            // 尾部可选列（向后兼容旧缓存，不废掉已扫描的 EXIF 索引）：16 进制视觉指纹 + 动图标记
             val vs = p.visualSig
             s(vs?.dHash?.toULong()?.toString(16))
             s(vs?.colorSig?.toULong()?.toString(16))
+            n(if (p.isAnimated) 1 else 0)
 
             append(cols.joinToString("\t") { esc(it) }).append('\n')
         }
@@ -168,6 +169,12 @@ object PhotoCache {
                 val cs = runCatching { colorSigHex.toULong(16).toLong() }.getOrNull()
                 if (dh != null && cs != null) VisualSig(dh, cs) else null
             } else null
+            val animCol = r.str()
+            val animated = when (animCol) {
+                "1" -> true
+                "0" -> false
+                else -> !video && AnimatedImage.isGifPath(path)
+            }
             val item = PhotoItem(
                 file = File(path),
                 exifTime = exif,
@@ -182,6 +189,7 @@ object PhotoCache {
                 params = params,
                 isVideo = video,
                 isMotionPhoto = motionPhoto,
+                isAnimated = animated,
                 visualSig = visualSig
             )
             out.add(Cached(item, mtime))

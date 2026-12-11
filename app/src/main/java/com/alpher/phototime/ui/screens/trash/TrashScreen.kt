@@ -732,6 +732,7 @@ internal fun TrashTile(
         contentDescription = e.name,
         thumbPx = ImageLoader.THUMB_PX,
         isVideo = e.isVideo,
+        isAnimated = !e.isVideo && com.alpher.phototime.media.AnimatedImage.isGifPath(e.name),
         selectionMode = multi,
         selected = selected,
         onClick = onClick

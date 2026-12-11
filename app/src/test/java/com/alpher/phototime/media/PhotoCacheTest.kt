@@ -160,4 +160,17 @@ class PhotoCacheTest {
         val decoded = PhotoCache.decode(PhotoCache.encode(listOf(src))).single().item
         assertEquals(sig, decoded.visualSig)
     }
+
+    @Test
+    fun 动图标记往返保留且旧缓存自动识别Gif() {
+        val animWebp = item(tempFile("sticker.webp")).copy(isMotionPhoto = false, isAnimated = true)
+        val decoded = PhotoCache.decode(PhotoCache.encode(listOf(animWebp))).single().item
+        assertTrue(decoded.isAnimated)
+
+        // 旧缓存行缺少尾部 isAnimated 列时，.gif 文件自动兜底识别为动图
+        val legacyGif = PhotoCache.decode("photoindex5\nfunny.gif\t123\t\n").single().item
+        assertTrue(legacyGif.isAnimated)
+        val legacyJpg = PhotoCache.decode("photoindex5\nstill.jpg\t123\t\n").single().item
+        assertFalse(legacyJpg.isAnimated)
+    }
 }

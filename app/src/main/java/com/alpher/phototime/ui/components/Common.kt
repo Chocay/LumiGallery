@@ -1293,6 +1293,7 @@ fun AppTextField(
                             placeholder,
                             fontSize = AppText.Primary,
                             lineHeight = AppText.PrimaryLine,
+                            fontWeight = FontWeight.Normal,
                             color = colors.text4,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

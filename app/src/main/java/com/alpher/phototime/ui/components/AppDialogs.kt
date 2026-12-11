@@ -467,6 +467,7 @@ internal fun Modifier.blockSheetDismissInNestedArea(): Modifier {
 fun AppBottomSheet(
     onDismissRequest: () -> Unit,
     title: String,
+    allowTallCompact: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = AppColor.colors
@@ -659,11 +660,16 @@ fun AppBottomSheet(
     ) {
         val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-        val compactMaxH = (maxHeight - imeBottom - statusTop - 72.dp)
+        val defaultCompactMaxH = (maxHeight - imeBottom - statusTop - 72.dp)
             .coerceAtMost(maxHeight * 0.78f)
             .coerceAtLeast(260.dp)
         val topSnappedH = (maxHeight - imeBottom - statusTop - 16.dp)
-            .coerceAtLeast(compactMaxH)
+            .coerceAtLeast(defaultCompactMaxH)
+        val compactMaxH by animateDpAsState(
+            targetValue = if (allowTallCompact) topSnappedH else defaultCompactMaxH,
+            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+            label = "sheetCompactMaxH"
+        )
 
         compactMaxPx = with(density) { compactMaxH.toPx() }
         topSnappedPx = with(density) { topSnappedH.toPx() }
@@ -829,6 +835,17 @@ fun AppBottomSheet(
 enum class TimePart { BOTH, SHOT, MODIFY }
 
 /**
+ * 当用户勾选「使用推算时间」或填写/选择了拍摄时间时，决定是否自动帮用户勾上「跟随拍摄时间」：
+ * - 仅在同时显示修改时间、尚未开启跟随、用户未主动取消跟随且未手动填过修改时间时自动勾选。
+ */
+internal fun shouldAutoEnableFollowShot(
+    showModify: Boolean,
+    currentlyFollowing: Boolean,
+    userDismissedFollow: Boolean,
+    modifyText: String
+): Boolean = showModify && !currentlyFollowing && !userDismissedFollow && modifyText.isBlank()
+
+/**
  * 时间编辑半屏面板（Bottom Sheet）：
  * - 复用 [DateTimePickerField] 提供手动输入、智能粘贴、内嵌日历图标展开/收起及 292.dp 严格等高日历/滚轮
  * - 支持单张设置拍摄/修改时间，以及批量设置双栏时间（含「使用推算时间」「跟随拍摄时间」快捷按钮）
@@ -854,6 +871,7 @@ fun TimeEditorDialog(
     var shotText by remember { mutableStateOf(initialShot) }
     var modifyText by remember { mutableStateOf(initialModify) }
     var followShot by remember { mutableStateOf(false) }
+    var userDismissedFollowShot by remember { mutableStateOf(false) }
     var useGuess by remember { mutableStateOf(false) }
     var stepByOneSecond by remember(isBatch) { mutableStateOf(false) }
 
@@ -941,11 +959,37 @@ fun TimeEditorDialog(
         }
     }
 
+    fun maybeAutoFollowShot(explicitShotStr: String? = null) {
+        if (!shouldAutoEnableFollowShot(showModify, followShot, userDismissedFollowShot, modifyText)) return
+        if (isBatch) {
+            followShot = true
+            modifyText = ""
+            modifyExpanded = false
+        } else {
+            val targetStr = explicitShotStr
+                ?: parsedShot?.let { DateTimeSmartParser.format(it) }
+                ?: followFill
+            if (!targetStr.isNullOrBlank()) {
+                followShot = true
+                modifyText = targetStr
+                modifyExpanded = false
+            }
+        }
+    }
+
     AppBottomSheet(
         onDismissRequest = onDismiss,
-        title = title
+        title = title,
+        allowTallCompact = shotExpanded || modifyExpanded
     ) {
         val sheetExpanded = LocalSheetExpanded.current
+        val bodyScrollState = rememberScrollState()
+        LaunchedEffect(modifyExpanded) {
+            if (modifyExpanded) {
+                delay(140L)
+                bodyScrollState.animateScrollTo(bodyScrollState.maxValue)
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -955,7 +999,7 @@ fun TimeEditorDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = sheetExpanded)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(bodyScrollState)
             ) {
                 if (subject.isNotBlank()) {
                     Text(
@@ -1005,6 +1049,12 @@ fun TimeEditorDialog(
                         onTextChange = { next ->
                             shotText = next
                             if (!isBatch && useGuess && next != guessFill) useGuess = false
+                            if (next.isNotBlank()) {
+                                val parsedStr = DateTimeSmartParser.parse(next)?.let { DateTimeSmartParser.format(it) }
+                                if (isBatch || parsedStr != null) {
+                                    maybeAutoFollowShot(parsedStr)
+                                }
+                            }
                         },
                         parsedDateTime = parsedShot,
                         fallbackDateTime = shotFallback,
@@ -1034,15 +1084,19 @@ fun TimeEditorDialog(
                                 if (useGuess) {
                                     shotText = ""
                                     shotExpanded = false
+                                    maybeAutoFollowShot()
                                 }
                             } else if (guessFill != null) {
                                 useGuess = !useGuess
                                 shotText = if (useGuess) guessFill else initialShot
+                                if (useGuess) maybeAutoFollowShot(guessFill)
                             }
                         },
                         onPickedDateTime = { dt ->
-                            shotText = DateTimeSmartParser.format(dt)
+                            val formatted = DateTimeSmartParser.format(dt)
+                            shotText = formatted
                             if (!isBatch && useGuess) useGuess = false
+                            maybeAutoFollowShot(formatted)
                         }
                     )
                 }
@@ -1055,6 +1109,7 @@ fun TimeEditorDialog(
                         text = if (modifyModeDynamic) "跟随各自对应的拍摄时间" else modifyText,
                         onTextChange = { next ->
                             modifyText = next
+                            if (next.isNotBlank()) userDismissedFollowShot = true
                             if (!isBatch && followShot && next != followFill) followShot = false
                         },
                         parsedDateTime = parsedModify,
@@ -1077,21 +1132,33 @@ fun TimeEditorDialog(
                         quickActionSelected = followShot,
                         onQuickActionClick = {
                             if (isBatch) {
-                                followShot = !followShot
-                                if (followShot) {
+                                val next = !followShot
+                                followShot = next
+                                if (next) {
+                                    userDismissedFollowShot = false
                                     modifyText = ""
                                     modifyExpanded = false
+                                } else {
+                                    userDismissedFollowShot = true
                                 }
                             } else {
                                 val targetStr = parsedShot?.let { DateTimeSmartParser.format(it) } ?: followFill
                                 if (targetStr != null) {
-                                    followShot = !followShot
-                                    modifyText = if (followShot) targetStr else initialModify
+                                    val next = !followShot
+                                    followShot = next
+                                    if (next) {
+                                        userDismissedFollowShot = false
+                                        modifyText = targetStr
+                                    } else {
+                                        userDismissedFollowShot = true
+                                        modifyText = initialModify
+                                    }
                                 }
                             }
                         },
                         onPickedDateTime = { dt ->
                             modifyText = DateTimeSmartParser.format(dt)
+                            userDismissedFollowShot = true
                             if (!isBatch && followShot) followShot = false
                         }
                     )

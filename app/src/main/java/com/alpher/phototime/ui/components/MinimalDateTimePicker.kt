@@ -258,9 +258,9 @@ private val PRESETS_TIME = listOf(
     QuickTimePreset("20:00", 20, 0, 0)
 )
 
-private val PICKER_PANEL_HEIGHT = 292.dp
-private val WHEEL_ROW_HEIGHT = 42.dp
-private val WHEEL_STAGE_HEIGHT = 210.dp
+private val PICKER_PANEL_HEIGHT = 256.dp
+private val WHEEL_ROW_HEIGHT = 38.dp
+private val WHEEL_STAGE_HEIGHT = 190.dp
 
 /**
  * 页面内联形态：极简冷灰与纯白卡片体系的「年月日时分秒选择器」。
@@ -513,8 +513,8 @@ internal fun DateTimePickerField(
                     enabled = enabled,
                     singleLine = true,
                     textStyle = AppTnum.primary.copy(
-                        fontWeight = FontWeight.Medium,
-                                    color = when {
+                        fontWeight = if (enabled) FontWeight.Medium else FontWeight.Normal,
+                        color = when {
                             enabled -> colors.text1
                             text.isNotEmpty() -> colors.text2
                             else -> colors.text4
@@ -546,7 +546,8 @@ internal fun DateTimePickerField(
                                     text = placeholder,
                                     fontSize = AppText.Primary,
                                     lineHeight = AppText.PrimaryLine,
-                                                            color = colors.text4,
+                                    fontWeight = FontWeight.Normal,
+                                    color = colors.text4,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -660,12 +661,12 @@ internal fun DateTimePickerField(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 10.dp)
+                    .padding(top = 8.dp)
                     .blockSheetDragInsideCard()
                     .clip(RoundedCornerShape(AppRadius.card))
                     .background(colors.surfaceCard)
                     .border(1.dp, colors.line, RoundedCornerShape(AppRadius.card))
-                    .padding(12.dp)
+                    .padding(10.dp)
             ) {
                 SegmentedDateTimeTabs(
                     activeTab = activeTab,
@@ -677,7 +678,7 @@ internal fun DateTimePickerField(
                         if (nextTab == PickerTab.TIME) showYearMonthGrid = false
                     }
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -785,7 +786,7 @@ private fun SegmentedDateTimeTabs(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(36.dp)
             .clip(trackShape)
             .background(colors.surfaceChrome)
             .padding(3.dp),
@@ -836,14 +837,14 @@ private fun CalendarMonthView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(36.dp),
+                .height(32.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(AppRadius.icon))
                     .clickable(onClick = onToggleYearMonthGrid)
-                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -867,12 +868,12 @@ private fun CalendarMonthView(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(22.dp),
+                .height(20.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             listOf("日", "一", "二", "三", "四", "五", "六").forEach { w ->
@@ -888,7 +889,7 @@ private fun CalendarMonthView(
             }
         }
 
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(3.dp))
 
         Column(
             modifier = Modifier
@@ -897,17 +898,21 @@ private fun CalendarMonthView(
             verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             for (row in 0 until 6) {
-                Row(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
                     for (col in 0 until 7) {
                         val day = days[row * 7 + col]
                         val inMonth = day.year == displayedMonth.year && day.monthValue == displayedMonth.monthValue
                         val isSelected = day == selectedDate
                         val isToday = day == today
-                        val cellShape = RoundedCornerShape(9.dp)
+                        val cellShape = RoundedCornerShape(8.dp)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(36.dp)
+                                .fillMaxHeight()
                                 .padding(horizontal = 1.dp)
                                 .clip(cellShape)
                                 .background(if (isSelected) colors.primary else Color.Transparent)
@@ -935,8 +940,8 @@ private fun CalendarMonthView(
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
-                                        .padding(bottom = 3.dp)
-                                        .size(4.dp)
+                                        .padding(bottom = 2.dp)
+                                        .size(3.5.dp)
                                         .clip(CircleShape)
                                         .background(colors.primary)
                                 )

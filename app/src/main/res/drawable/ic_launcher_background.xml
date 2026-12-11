@@ -6,36 +6,46 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!--
-        「光影空白」满版清透天空底板（取消多余白边框，整张正方形图标就是一张极简光影风景照）：
-        - 上方留白通透浅蓝白天空 + 左上柔金日光晕
-    -->
+    <!-- 主题蓝对角通透渐变底板 -->
     <path android:pathData="M 0,0 L 108,0 L 108,108 L 0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:startX="54"
+                android:startX="10"
                 android:startY="6"
-                android:endX="54"
-                android:endY="94"
+                android:endX="98"
+                android:endY="102"
                 android:type="linear">
-                <item android:color="#FFF2F7FF" android:offset="0.0" />
-                <item android:color="#FFD6E7FF" android:offset="0.52" />
-                <item android:color="#FFB3D0FF" android:offset="1.0" />
+                <item android:color="#FF5E96FF" android:offset="0.0" />
+                <item android:color="#FF2F6BFF" android:offset="0.52" />
+                <item android:color="#FF1946CF" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- 左上柔金日光漫射光晕 -->
+    <!-- 左上柔和光晕（呼应「光影」意象） -->
     <path android:pathData="M 0,0 L 108,0 L 108,108 L 0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:centerX="38"
-                android:centerY="38"
-                android:gradientRadius="34"
+                android:centerX="24"
+                android:centerY="20"
+                android:gradientRadius="68"
                 android:type="radial">
-                <item android:color="#85FFF4D1" android:offset="0.0" />
-                <item android:color="#2EFFDF94" android:offset="0.55" />
-                <item android:color="#00FFDF94" android:offset="1.0" />
+                <item android:color="#5CA6CBFF" android:offset="0.0" />
+                <item android:color="#005E96FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 右下柔和深蓝景深阴影 -->
+    <path android:pathData="M 0,0 L 108,0 L 108,108 L 0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="90"
+                android:centerY="92"
+                android:gradientRadius="58"
+                android:type="radial">
+                <item android:color="#470C278C" android:offset="0.0" />
+                <item android:color="#001946CF" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>

@@ -511,18 +511,22 @@ fun PhotoGrid(
     )
 }
 
-private fun buildGridEntries(groupedItems: List<Pair<String, List<PhotoItem>>>): List<GridEntry> =
+internal fun buildGridEntries(groupedItems: List<Pair<String, List<PhotoItem>>>): List<GridEntry> =
     buildList {
+        val seenHeaders = HashSet<String>(groupedItems.size * 2)
+        val seenPaths = HashSet<String>()
         groupedItems.forEach { (key, list) ->
-            if (key.isNotEmpty()) {
-                val firstGeo = list.firstNotNullOfOrNull { item ->
+            val uniqueCells = list.filter { seenPaths.add(it.path) }
+            if (uniqueCells.isEmpty()) return@forEach
+            if (key.isNotEmpty() && seenHeaders.add(key)) {
+                val firstGeo = uniqueCells.firstNotNullOfOrNull { item ->
                     val lat = item.params.lat
                     val lon = item.params.lon
                     if (lat != null && lon != null) GeoPoint(lat, lon).takeIf { it.isValid } else null
                 }
-                add(GridEntry.Header(key, list.size, firstGeo))
+                add(GridEntry.Header(key, uniqueCells.size, firstGeo))
             }
-            list.forEach { p -> add(GridEntry.Cell(p)) }
+            uniqueCells.forEach { p -> add(GridEntry.Cell(p)) }
         }
     }
 
@@ -921,7 +925,7 @@ internal fun normalizeColumns(n: Int): Int =
 /**
  * 网格里的两类条目：分组标题 / 媒体格子。
  */
-private sealed class GridEntry {
+internal sealed class GridEntry {
     abstract val key: String
     abstract val type: String
 

@@ -55,11 +55,12 @@ object PhotoSync {
         onHasWork: (Int) -> Unit = {}
     ): AlbumSyncResult {
         if (shouldStop()) {
+            val dedupedExisting = albumExisting.distinctBy { it.path }
             return AlbumSyncResult(
-                items = albumExisting,
-                mtimes = mtimes.filterKeys { path -> albumExisting.any { it.path == path } },
+                items = dedupedExisting,
+                mtimes = mtimes.filterKeys { path -> dedupedExisting.any { it.path == path } },
                 readCount = 0,
-                keptCount = albumExisting.size,
+                keptCount = dedupedExisting.size,
                 completed = false
             )
         }

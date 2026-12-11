@@ -173,4 +173,23 @@ class PhotoCacheTest {
         val legacyJpg = PhotoCache.decode("photoindex5\nstill.jpg\t123\t\n").single().item
         assertFalse(legacyJpg.isAnimated)
     }
+
+    @Test
+    fun 编解码自动按路径去重防止重复Key闪退() {
+        val f = tempFile("IMG_20261201_120018.jpg")
+        val first = item(f, note = "旧记录")
+        val second = item(f, note = "新记录")
+        val encoded = PhotoCache.encode(listOf(first, second))
+        assertEquals(2, encoded.trimEnd('\n').lines().size)
+        val decoded = PhotoCache.decode(encoded)
+        assertEquals(1, decoded.size)
+        assertEquals("新记录", decoded.single().item.guessNote)
+
+        // 即使磁盘上已有历史重复行，decode 也能自愈去重并保留最后一条
+        val dupPath = "/storage/emulated/0/Pictures/QQ/IMG_20261201_120018.jpg"
+        val dupRaw = "photoindex5\n$dupPath\t100\t\n$dupPath\t200\t\n"
+        val healed = PhotoCache.decode(dupRaw)
+        assertEquals(1, healed.size)
+        assertEquals(200L, healed.single().mtimeMs)
+    }
 }

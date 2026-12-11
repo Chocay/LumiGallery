@@ -397,18 +397,18 @@ internal fun AppScreenState.mergeAlbumSlice(
     newMtimes: Map<String, Long>,
     completed: Boolean
 ) {
-    val byNewPath = newItems.associateBy { it.path }
-    val seenPaths = HashSet<String>(newItems.size * 2)
+    val byNewPath = LinkedHashMap<String, PhotoItem>(newItems.size * 2)
+    newItems.forEach { byNewPath[it.path] = it }
+    val seenPaths = HashSet<String>(byNewPath.size * 2)
     val it = photos.listIterator()
     while (it.hasNext()) {
         val p = it.next()
         if (p.dirPath == dirPath) {
             val updated = byNewPath[p.path]
-            if (updated == null) {
-                cacheMtime.remove(p.path)
+            if (updated == null || !seenPaths.add(p.path)) {
+                if (updated == null) cacheMtime.remove(p.path)
                 it.remove()
             } else {
-                seenPaths.add(p.path)
                 val mtimeUnchanged = newMtimes[p.path] == cacheMtime[p.path] &&
                     updated.sizeBytes == p.sizeBytes
                 val merged = if (updated.visualSig == null && p.visualSig != null && mtimeUnchanged) {
@@ -422,7 +422,7 @@ internal fun AppScreenState.mergeAlbumSlice(
             }
         }
     }
-    val missing = newItems.filter { it.path !in seenPaths }
+    val missing = byNewPath.values.filter { it.path !in seenPaths }
     if (missing.isNotEmpty()) photos.addAll(missing)
     cacheMtime.putAll(newMtimes)
     if (completed) {
@@ -562,11 +562,11 @@ internal fun AppScreenState.syncAlbums(
                             if (itemsToPost.isEmpty() || stale()) return
                             mainHandler.post {
                                 if (stale()) return@post
-                                val curHave = HashSet<String>()
+                                val curHave = HashSet<String>(photos.size * 2)
                                 for (p in photos) {
-                                    if (p.dirPath == dir) curHave.add(p.path)
+                                    curHave.add(p.path)
                                 }
-                                val add = itemsToPost.filter { it.path !in curHave }
+                                val add = itemsToPost.filter { curHave.add(it.path) }
                                 if (add.isNotEmpty()) {
                                     photos.addAll(add)
                                     add.forEach { item ->
@@ -1324,12 +1324,21 @@ internal fun AppScreenState.runRename(template: String, orderedPaths: List<Strin
             withContext(Dispatchers.IO) {
                 ImageLoader.clearDiskForPaths(touchedPaths)
             }
-            // 同一事务内更新路径并递增图片版本号，防止 LazyGrid 同名槽位（互换/前移顶替）沿用旧位图
+            // 同一事务内更新路径并递增图片版本号，同时去重防止与并发后台同步产生重复 path 导致 LazyGrid 闪退
             Snapshot.withMutableSnapshot {
                 ImageLoader.invalidateMemoryAndVersions(touchedPaths)
+                val deduped = LinkedHashMap<String, PhotoItem>(photos.size * 2)
+                var hasDup = false
                 for (i in photos.indices) {
-                    val np = oldToNew[photos[i].path] ?: continue
-                    photos[i] = photos[i].copy(file = File(np))
+                    val cur = photos[i]
+                    val np = oldToNew[cur.path]
+                    val next = if (np != null) cur.copy(file = File(np)) else cur
+                    if (deduped.put(next.path, next) != null) hasDup = true
+                    if (!hasDup && np != null) photos[i] = next
+                }
+                if (hasDup) {
+                    photos.clear()
+                    photos.addAll(deduped.values)
                 }
             }
             val movedMtimes = HashMap<String, Long>(oldToNew.size * 2)
@@ -1678,15 +1687,15 @@ internal fun AppScreenState.runTransfer(items: List<PhotoItem>, targetAlbum: Alb
             val okByOld = succeeded.associateBy { it.oldPath }
             val targetLoaded = targetAlbum.path in completedAlbums || photos.any { it.dirPath == targetAlbum.path }
             if (mode == MediaTransfer.Mode.MOVE) {
-                val nextPhotos = ArrayList<PhotoItem>(photos.size)
+                val nextByPath = LinkedHashMap<String, PhotoItem>(photos.size * 2)
                 for (p in photos) {
                     val hit = okByOld[p.path]
                     if (hit == null) {
-                        nextPhotos.add(p)
+                        nextByPath.putIfAbsent(p.path, p)
                     } else {
                         val np = hit.newPath
                         if (np != null && targetLoaded) {
-                            nextPhotos.add(p.copy(file = File(np)))
+                            nextByPath[np] = p.copy(file = File(np))
                             val mt = hit.mtimeMs ?: cacheMtime[p.path]
                             if (mt != null) cacheMtime[np] = mt
                         }
@@ -1696,7 +1705,7 @@ internal fun AppScreenState.runTransfer(items: List<PhotoItem>, targetAlbum: Alb
                 }
                 Snapshot.withMutableSnapshot {
                     photos.clear()
-                    photos.addAll(nextPhotos)
+                    photos.addAll(nextByPath.values)
                 }
                 if (currentRoute == AppRoute.VIEWER) {
                     viewerPaths = viewerPaths?.map { p -> okByOld[p]?.newPath ?: p }
@@ -1708,17 +1717,29 @@ internal fun AppScreenState.runTransfer(items: List<PhotoItem>, targetAlbum: Alb
             } else {
                 if (targetLoaded) {
                     val srcByPath = items.associateBy { it.path }
-                    val added = ArrayList<PhotoItem>(succeeded.size)
+                    val existingIdx = HashMap<String, Int>(photos.size * 2)
+                    photos.forEachIndexed { idx, p -> existingIdx[p.path] = idx }
+                    val addedByPath = LinkedHashMap<String, PhotoItem>(succeeded.size * 2)
+                    val replaced = HashMap<Int, PhotoItem>()
                     succeeded.forEach { entry ->
                         val srcItem = srcByPath[entry.oldPath] ?: return@forEach
                         val np = entry.newPath ?: return@forEach
-                        added.add(srcItem.copy(file = File(np), plan = TimePlan.AUTO))
+                        val copied = srcItem.copy(file = File(np), plan = TimePlan.AUTO)
+                        val curIdx = existingIdx[np]
+                        if (curIdx != null) {
+                            replaced[curIdx] = copied
+                        } else {
+                            addedByPath[np] = copied
+                        }
                         val mt = entry.mtimeMs ?: cacheMtime[entry.oldPath]
                         if (mt != null) cacheMtime[np] = mt
                     }
-                    if (added.isNotEmpty()) {
+                    if (replaced.isNotEmpty() || addedByPath.isNotEmpty()) {
                         Snapshot.withMutableSnapshot {
-                            photos.addAll(added)
+                            replaced.forEach { (idx, item) ->
+                                if (idx in photos.indices) photos[idx] = item
+                            }
+                            if (addedByPath.isNotEmpty()) photos.addAll(addedByPath.values)
                         }
                     }
                 }

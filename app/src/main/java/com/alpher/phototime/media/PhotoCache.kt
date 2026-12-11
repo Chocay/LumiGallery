@@ -82,7 +82,9 @@ object PhotoCache {
 
     fun encode(items: List<PhotoItem>): String = buildString {
         append(HEADER).append('\n')
-        items.forEach { p ->
+        val deduped = LinkedHashMap<String, PhotoItem>(items.size * 2)
+        items.forEach { p -> deduped[p.path] = p }
+        deduped.values.forEach { p ->
             val q = p.params
             val cols = ArrayList<String>(48)
             fun s(v: String?) = cols.add(v ?: NULL)
@@ -129,7 +131,7 @@ object PhotoCache {
     fun decode(text: String): List<Cached> {
         val lines = text.lineSequence().filter { it.isNotEmpty() }.toList()
         if (lines.isEmpty() || lines.first() != HEADER) return emptyList()
-        val out = ArrayList<Cached>(lines.size)
+        val byPath = LinkedHashMap<String, Cached>(lines.size)
         for (i in 1 until lines.size) {
             val r = Row(lines[i])
             val path = r.str() ?: continue
@@ -192,9 +194,9 @@ object PhotoCache {
                 isAnimated = animated,
                 visualSig = visualSig
             )
-            out.add(Cached(item, mtime))
+            byPath[path] = Cached(item, mtime)
         }
-        return out
+        return ArrayList(byPath.values)
     }
 
     // ------------------------------------------------------------ 行解析

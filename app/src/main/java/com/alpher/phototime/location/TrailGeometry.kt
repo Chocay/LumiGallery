@@ -340,17 +340,23 @@ object TrailGeometry {
         }
     }
 
-    private val REGION_CITY_RE = Regex("(?:^|省|自治区)([^省市区县旗盟州]{1,10}(?:市|自治州|地区|盟))")
+    private val REGION_CITY_RE = Regex("(?:^|省|自治区)([^省市区县旗盟州]{1,12}(?:市|自治州|地区|盟))")
     private val REGION_ADMIN_RE = Regex("^([^省市区县旗盟州]{1,10}(?:省|市|自治区|特别行政区))")
+    private val REGION_DISTRICT_RE = Regex("([^省市区县旗盟州街道镇乡]{1,8}(?:新区|区|县|旗))")
 
-    /** 从完整逆地理地名中提取城市/区域归属（如「重庆市渝北区… · 某公园」→「重庆市」，「四川省成都市武侯区…」→「成都市」） */
+    /**
+     * 从完整逆地理地名中提取规整的城市/行政区归属：
+     * - 优先提取「市 / 自治州 / 地区 / 盟」（如「四川省成都市武侯区…」→「成都市」、「重庆市两江新区…」→「重庆市」）；
+     * - 无市级前缀时提取直辖市/省/特区，或干净的区县级（如「两江新区」），绝不混入街道或具体景点名。
+     */
     fun extractRegionLabel(fullPlaceName: String?): String? {
         val raw = fullPlaceName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val area = raw.substringBefore(" · ").trim()
+        val area = raw.substringBefore(" · ").trim().removePrefix("中国").trim()
         if (area.isEmpty()) return null
         REGION_CITY_RE.find(area)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }?.let { return it }
         REGION_ADMIN_RE.find(area)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }?.let { return it }
-        return area.take(8)
+        REGION_DISTRICT_RE.find(area)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }?.let { return it }
+        return null
     }
 
     /** 按已解析的地名将足迹停留点聚合为城市/区域筛选桶（按照片数降序） */
@@ -686,6 +692,36 @@ object TrailGeometry {
     fun shouldPlanRoadLeg(from: GeoPoint, to: GeoPoint): Boolean {
         val m = Geo.distanceMeters(from, to)
         return m in ROAD_SNAP_MIN_METERS..ROAD_SNAP_MAX_METERS
+    }
+
+    /** 在 [stops] 中定位当前气泡对应的停留点索引，供底栏「上一处 / 下一处」跨视口稳定切换 */
+    fun findClusterStopIndex(
+        stops: List<TrailTrack.Stop>,
+        cluster: TrailPhotoCluster
+    ): Int {
+        if (stops.isEmpty()) return -1
+        val coverKey = cluster.coverPhoto.key
+        val byKey = stops.indexOfFirst { st -> st.photos.any { it.key == coverKey } }
+        if (byKey >= 0) return byKey
+        return cluster.stopIndex.takeIf { it in stops.indices } ?: -1
+    }
+
+    /** 将指定索引的停留点封装为底部预览卡片可用的 [TrailPhotoCluster] */
+    fun stopToCluster(
+        stops: List<TrailTrack.Stop>,
+        index: Int
+    ): TrailPhotoCluster? {
+        val stop = stops.getOrNull(index) ?: return null
+        val cover = stop.photos.firstOrNull() ?: return null
+        return TrailPhotoCluster(
+            id = "stop_${index}_${cover.key}",
+            stopIndex = index,
+            wgs = stop.wgs,
+            photos = stop.photos,
+            stopCount = 1,
+            isStart = index == 0,
+            isEnd = stops.size > 1 && index == stops.lastIndex
+        )
     }
 
     /** 判断一段坐标点是否大致相等，避免重复线段 */

@@ -227,6 +227,8 @@ class TrailGeometryTest {
         assertEquals("重庆市", TrailGeometry.extractRegionLabel("重庆市两江新区鸳鸯街道 · 重庆园博园"))
         assertEquals("成都市", TrailGeometry.extractRegionLabel("四川省成都市武侯区望江路街道 · 锦里"))
         assertEquals("北京市", TrailGeometry.extractRegionLabel("北京市东城区东华门街道"))
+        assertEquals("两江新区", TrailGeometry.extractRegionLabel("两江新区鸳鸯街道 · 重庆园博园"))
+        assertNull(TrailGeometry.extractRegionLabel("未知具体地名"))
         assertNull(TrailGeometry.extractRegionLabel("  "))
 
         val pCq1 = TrailTrack.Photo("cq1", "cq1.jpg", GeoPoint(29.60, 106.55), LocalDateTime.of(2026, 5, 1, 10, 0))

@@ -208,17 +208,20 @@ fun TrailMapScreen(
     var timeFilter by remember(track) { mutableStateOf<TrailTimeFilter>(TrailTimeFilter.All) }
     var spaceFilter by remember(track) { mutableStateOf<TrailSpaceFilter>(TrailSpaceFilter.All) }
     var activeTrack by remember(track) { mutableStateOf(track) }
+    // 精确坐标 -> 完整地名（绝不跨坐标覆盖，保证底部卡片与地点列表 100% 准确）
     val placeNames = remember { mutableStateMapOf<String, String>() }
+    // 仅用于「按空间」城市/区域聚合的地名映射
+    val regionPlaceNames = remember { mutableStateMapOf<String, String>() }
     var regionResolving by remember { mutableStateOf(false) }
 
-    val regionNamesVersion = if (spaceFilter is TrailSpaceFilter.Region) placeNames.size else 0
+    val regionNamesVersion = if (spaceFilter is TrailSpaceFilter.Region) regionPlaceNames.size else 0
     LaunchedEffect(track, timeFilter, spaceFilter, regionNamesVersion) {
         val tf = timeFilter
         val sf = spaceFilter
         if (tf == TrailTimeFilter.All && sf == TrailSpaceFilter.All) {
             activeTrack = track
         } else {
-            val namesSnap = if (sf is TrailSpaceFilter.Region) HashMap(placeNames) else emptyMap()
+            val namesSnap = if (sf is TrailSpaceFilter.Region) HashMap(regionPlaceNames) else emptyMap()
             activeTrack = withContext(Dispatchers.Default) {
                 val byTime = TrailGeometry.filterByTime(track, tf)
                 TrailGeometry.filterBySpace(byTime, sf, namesSnap)
@@ -340,7 +343,10 @@ fun TrailMapScreen(
             }
             out
         }
-        cached.forEach { (k, v) -> if (k !in placeNames) placeNames[k] = v }
+        cached.forEach { (k, v) ->
+            if (k !in placeNames) placeNames[k] = v
+            if (k !in regionPlaceNames) regionPlaceNames[k] = v
+        }
     }
     LaunchedEffect(selectedCluster?.id) {
         val c = selectedCluster ?: return@LaunchedEffect
@@ -348,10 +354,14 @@ fun TrailMapScreen(
         if (key in placeNames) return@LaunchedEffect
         GeoCoder.peek(ctx, c.wgs)?.let {
             placeNames[key] = it
+            if (key !in regionPlaceNames) regionPlaceNames[key] = it
             return@LaunchedEffect
         }
         val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, c.wgs) }
-        if (!resolved.isNullOrBlank()) placeNames[key] = resolved
+        if (!resolved.isNullOrBlank()) {
+            placeNames[key] = resolved
+            if (key !in regionPlaceNames) regionPlaceNames[key] = resolved
+        }
     }
     LaunchedEffect(stopsSheetOpen, activeTrack) {
         if (!stopsSheetOpen) return@LaunchedEffect
@@ -362,13 +372,17 @@ fun TrailMapScreen(
             val peek = GeoCoder.peek(ctx, st.wgs)
             if (!peek.isNullOrBlank()) {
                 placeNames[key] = peek
+                if (key !in regionPlaceNames) regionPlaceNames[key] = peek
                 continue
             }
             val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, st.wgs) }
-            if (!resolved.isNullOrBlank()) placeNames[key] = resolved
+            if (!resolved.isNullOrBlank()) {
+                placeNames[key] = resolved
+                if (key !in regionPlaceNames) regionPlaceNames[key] = resolved
+            }
         }
     }
-    // 打开筛选抽屉时按 ~5km 空间网格挑代表停留点解析城市，快速补齐空间筛选列表
+    // 打开筛选抽屉时按 ~5km 空间网格挑代表停留点解析城市，仅写入 regionPlaceNames 而不污染精确 placeNames
     LaunchedEffect(filterSheetOpen, track) {
         if (!filterSheetOpen) {
             regionResolving = false
@@ -378,7 +392,7 @@ fun TrailMapScreen(
         val seenCells = HashSet<String>()
         for (st in track.stops) {
             val key = "${st.wgs.lat},${st.wgs.lon}"
-            if (key in placeNames) continue
+            if (key in regionPlaceNames) continue
             val cell = "${(st.wgs.lat * 20).toInt()},${(st.wgs.lon * 20).toInt()}"
             if (seenCells.add(cell)) {
                 unresolved.add(st)
@@ -394,20 +408,20 @@ fun TrailMapScreen(
             for (st in unresolved) {
                 if (!isActive) break
                 val key = "${st.wgs.lat},${st.wgs.lon}"
-                if (key in placeNames) continue
+                if (key in regionPlaceNames) continue
                 val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, st.wgs) }
                 if (!resolved.isNullOrBlank()) {
                     placeNames[key] = resolved
-                    // 将同一 ~5km 网格内未缓存地名的临近停留点同步归入同一区域，避免重复请求
+                    regionPlaceNames[key] = resolved
                     val cellLat = (st.wgs.lat * 20).toInt()
                     val cellLon = (st.wgs.lon * 20).toInt()
                     for (other in track.stops) {
                         val oKey = "${other.wgs.lat},${other.wgs.lon}"
-                        if (oKey !in placeNames &&
+                        if (oKey !in regionPlaceNames &&
                             (other.wgs.lat * 20).toInt() == cellLat &&
                             (other.wgs.lon * 20).toInt() == cellLon
                         ) {
-                            placeNames[oKey] = resolved
+                            regionPlaceNames[oKey] = resolved
                         }
                     }
                 }
@@ -1155,8 +1169,8 @@ fun TrailMapScreen(
             )
         }
         val isAnyFiltered = timeFilter != TrailTimeFilter.All || spaceFilter != TrailSpaceFilter.All
-        val regionBuckets = remember(track, placeNames.size) {
-            TrailGeometry.buildRegionBuckets(track, placeNames)
+        val regionBuckets = remember(track, regionPlaceNames.size) {
+            TrailGeometry.buildRegionBuckets(track, regionPlaceNames)
         }
         val olderStepFilter = remember(timeFilter, dayBuckets, monthBuckets) {
             TrailGeometry.stepTimeFilter(timeFilter, older = true, dayBuckets = dayBuckets, monthBuckets = monthBuckets)
@@ -1278,21 +1292,23 @@ fun TrailMapScreen(
                         )
                     }
                     selectedCluster != null -> {
-                        val idxInClusters = clusters.indexOfFirst { it.id == selectedCluster.id }
+                        val stopIdx = TrailGeometry.findClusterStopIndex(activeTrack.stops, selectedCluster)
                         val placeKey = "${selectedCluster.wgs.lat},${selectedCluster.wgs.lon}"
                         StopPhotoPreviewCard(
                             cluster = selectedCluster,
                             placeName = placeNames[placeKey],
-                            hasPrev = idxInClusters > 0,
-                            hasNext = idxInClusters in 0 until clusters.lastIndex,
+                            hasPrev = stopIdx > 0,
+                            hasNext = stopIdx in 0 until activeTrack.stops.lastIndex,
                             onPrev = {
-                                val prev = clusters.getOrNull(idxInClusters - 1) ?: return@StopPhotoPreviewCard
+                                val prev = TrailGeometry.stopToCluster(activeTrack.stops, stopIdx - 1)
+                                    ?: return@StopPhotoPreviewCard
                                 selectedClusterSnap = prev
                                 selectedClusterId = prev.id
                                 focusPoint(prev.wgs)
                             },
                             onNext = {
-                                val next = clusters.getOrNull(idxInClusters + 1) ?: return@StopPhotoPreviewCard
+                                val next = TrailGeometry.stopToCluster(activeTrack.stops, stopIdx + 1)
+                                    ?: return@StopPhotoPreviewCard
                                 selectedClusterSnap = next
                                 selectedClusterId = next.id
                                 focusPoint(next.wgs)

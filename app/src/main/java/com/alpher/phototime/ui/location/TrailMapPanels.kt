@@ -1259,7 +1259,7 @@ internal fun TrailFilterSheet(
                                             row.forEach { b ->
                                                 val sel = (currentTimeFilter as? TrailTimeFilter.Month)?.yearMonth == b.yearMonth
                                                 TimeBucketCard(
-                                                    title = if (multiYear) b.shortLabel else b.label,
+                                                    title = b.label,
                                                     subtitle = formatBucketMeta(b.photoCount, b.stopCount),
                                                     selected = sel,
                                                     onClick = {
@@ -1504,15 +1504,16 @@ private fun TimeBucketCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 11.dp, vertical = 10.dp),
+                .padding(horizontal = 9.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.Start
         ) {
             Text(
                 text = title,
-                style = AppTnum.primary,
+                style = AppTnum.primary.copy(letterSpacing = (-0.4).sp),
                 fontWeight = FontWeight.Medium,
                 color = if (selected) appColors.primary else appColors.text1,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {

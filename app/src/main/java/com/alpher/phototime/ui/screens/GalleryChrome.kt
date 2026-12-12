@@ -591,6 +591,7 @@ internal fun FilterBar(
                                     text = "清空",
                                     fontSize = AppText.Secondary,
                                     lineHeight = AppText.SecondaryLine,
+                                    fontWeight = FontWeight.Medium,
                                     color = colors.primary,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
@@ -605,6 +606,7 @@ internal fun FilterBar(
                                 text = "收起",
                                 fontSize = AppText.Secondary,
                                 lineHeight = AppText.SecondaryLine,
+                                fontWeight = FontWeight.Medium,
                                 color = colors.text3,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
@@ -667,6 +669,7 @@ internal fun FilterBar(
                             text = "清空",
                             fontSize = AppText.Secondary,
                             lineHeight = AppText.SecondaryLine,
+                            fontWeight = FontWeight.Medium,
                             color = colors.primary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -716,7 +719,6 @@ private fun CompactFilterPill(
             )
             Text(
                 text = count.toString(),
-                style = AppTnum.micro,
                 color = baseColor.copy(alpha = if (selected) 0.78f else 0.58f),
                 maxLines = 1,
                 softWrap = false

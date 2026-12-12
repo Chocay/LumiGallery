@@ -442,7 +442,7 @@ internal fun TimeTile(
                         withStyle(
                             SpanStyle(
                                 fontSize = AppText.Secondary,
-                                fontWeight = FontWeight.Normal,
+                                fontWeight = FontWeight.Medium,
                                 letterSpacing = (-0.2).sp,
                                 color = colors.text2
                             )
@@ -527,7 +527,7 @@ internal fun LocationCard(
                                 text = detail,
                                 fontSize = AppText.Secondary,
                                 lineHeight = AppText.SecondaryLine,
-                                fontWeight = FontWeight.Normal,
+                                fontWeight = FontWeight.Medium,
                                 color = colors.text2,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis

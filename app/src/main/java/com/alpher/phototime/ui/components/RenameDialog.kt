@@ -361,7 +361,6 @@ fun RenameDialog(
                 ) { p, _ ->
                     Text(
                         text = p,
-                        style = AppTnum.micro,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis

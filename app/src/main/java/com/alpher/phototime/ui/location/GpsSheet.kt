@@ -165,7 +165,6 @@ fun GpsSheet(
                 val count = if (s == GpsScope.ALBUM) albumCount else allCount
                 Text(
                     text = "${s.label} $count",
-                    style = AppTnum.secondary,
                     maxLines = 1,
                     softWrap = false
                 )

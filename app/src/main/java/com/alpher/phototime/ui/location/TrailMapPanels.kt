@@ -855,12 +855,13 @@ internal fun TrailPlaybackCard(
                     surface = AppSelectSurface.OnCard,
                     textStyle = AppTnum.micro
                 ) {
-                    Text(text = "跟随", style = AppTnum.micro, maxLines = 1)
+                    Text(text = "跟随", maxLines = 1)
                 }
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = "${speed.toInt()}x",
                     style = AppTnum.micro,
+                    fontWeight = FontWeight.Medium,
                     color = appColors.primary,
                     modifier = Modifier
                         .clip(CircleShape)
@@ -1022,7 +1023,6 @@ internal fun TrailLayersSheet(
                             TrailLineMode.ROAD_SNAP -> "贴合道路"
                             TrailLineMode.OFF -> "仅看照片"
                         },
-                        style = AppTnum.micro,
                         maxLines = 1
                     )
                 }
@@ -1258,7 +1258,6 @@ internal fun TrailTimeFilterSheet(
                         TrailTimeFilterTab.DAY -> "按天（${dayBuckets.size}）"
                         TrailTimeFilterTab.CUSTOM -> "自定义"
                     },
-                    style = AppTnum.micro,
                     maxLines = 1
                 )
             }

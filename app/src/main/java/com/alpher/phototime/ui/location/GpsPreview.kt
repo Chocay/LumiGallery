@@ -930,7 +930,6 @@ private fun <T> PreviewSegmentTrack(
         ) {
             Text(
                 text = labelOf(entry),
-                style = AppTnum.micro,
                 color = baseColor,
                 maxLines = 1,
                 softWrap = false,
@@ -938,7 +937,6 @@ private fun <T> PreviewSegmentTrack(
             )
             Text(
                 text = countOf(entry).toString(),
-                style = AppTnum.micro,
                 color = baseColor.copy(alpha = if (isSelected) 0.78f else 0.62f),
                 maxLines = 1,
                 softWrap = false

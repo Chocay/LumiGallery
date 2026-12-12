@@ -100,6 +100,9 @@ object MapCore {
         detach()
     }
 
+    /** 仅判断当前页面是否仍持有 MapView 使用权 */
+    fun isOwner(token: Any): Boolean = owner === token
+
     /**
      * 取出唯一实例，没有就创建。
      *

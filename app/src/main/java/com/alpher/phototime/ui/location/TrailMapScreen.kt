@@ -63,10 +63,12 @@ import com.alpher.phototime.location.GpxImporter
 import com.alpher.phototime.location.MapConfig
 import com.alpher.phototime.location.MapCore
 import com.alpher.phototime.location.RoadRoutePlanner
+import com.alpher.phototime.location.TrailFilterDimension
 import com.alpher.phototime.location.TrailGeometry
 import com.alpher.phototime.location.TrailLineMode
 import com.alpher.phototime.location.TrailMapStyle
 import com.alpher.phototime.location.TrailPhotoCluster
+import com.alpher.phototime.location.TrailSpaceFilter
 import com.alpher.phototime.location.TrailTimeFilter
 import com.alpher.phototime.location.TrailTrack
 import com.alpher.phototime.media.ImageLoader
@@ -200,28 +202,41 @@ fun TrailMapScreen(
         }
     }
 
-    // ---- 分层时间筛选（按月 / 按天 / 自定义区间；后台线程过滤，万张照片零阻塞） ----
+    // ---- 分层时间 + 空间双维度筛选（后台线程过滤，万张照片零阻塞） ----
     val dayBuckets = remember(track) { TrailGeometry.buildDayBuckets(track) }
     val monthBuckets = remember(track) { TrailGeometry.buildMonthBuckets(track) }
     var timeFilter by remember(track) { mutableStateOf<TrailTimeFilter>(TrailTimeFilter.All) }
+    var spaceFilter by remember(track) { mutableStateOf<TrailSpaceFilter>(TrailSpaceFilter.All) }
     var activeTrack by remember(track) { mutableStateOf(track) }
-    LaunchedEffect(track, timeFilter) {
-        val f = timeFilter
-        activeTrack = if (f == TrailTimeFilter.All) track else withContext(Dispatchers.Default) {
-            TrailGeometry.filterByTime(track, f)
+    val placeNames = remember { mutableStateMapOf<String, String>() }
+    var regionResolving by remember { mutableStateOf(false) }
+
+    LaunchedEffect(track, timeFilter, spaceFilter, placeNames.size) {
+        val tf = timeFilter
+        val sf = spaceFilter
+        if (tf == TrailTimeFilter.All && sf == TrailSpaceFilter.All) {
+            activeTrack = track
+        } else {
+            val namesSnap = if (sf is TrailSpaceFilter.Region) HashMap(placeNames) else emptyMap()
+            activeTrack = withContext(Dispatchers.Default) {
+                val byTime = TrailGeometry.filterByTime(track, tf)
+                TrailGeometry.filterBySpace(byTime, sf, namesSnap)
+            }
         }
     }
     val stats = remember(activeTrack) { TrailGeometry.computeStats(activeTrack) }
 
     // ---- 地图与交互状态 ----
     val amapRef = remember { arrayOfNulls<AMap>(1) }
+    val mapHolderRef = remember { arrayOfNulls<FrameLayout>(1) }
     val ownerToken = remember { Any() }
     var mapZoom by remember { mutableFloatStateOf(11f) }
     var viewportTick by remember { mutableIntStateOf(0) }
     var selectedClusterId by remember(activeTrack) { mutableStateOf<String?>(null) }
     var selectedClusterSnap by remember(activeTrack) { mutableStateOf<TrailPhotoCluster?>(null) }
     var stopsSheetOpen by remember { mutableStateOf(false) }
-    var timeSheetOpen by remember { mutableStateOf(false) }
+    var filterSheetOpen by remember { mutableStateOf(false) }
+    var filterSheetDimension by remember { mutableStateOf(TrailFilterDimension.TIME) }
     var layersSheetOpen by remember { mutableStateOf(false) }
     var moreMenuOpen by remember { mutableStateOf(false) }
 
@@ -306,8 +321,20 @@ fun TrailMapScreen(
         clusters.firstOrNull { it.id == id } ?: selectedClusterSnap
     }
 
-    // ---- 地名异步解析缓存（供停留点卡片和足迹列表复用） ----
-    val placeNames = remember { mutableStateMapOf<String, String>() }
+    // ---- 地名异步解析缓存（供停留点卡片、足迹列表与空间筛选复用） ----
+    // 进入页面时零网络成本同步预热本地已缓存的地名
+    LaunchedEffect(track) {
+        val cached = withContext(Dispatchers.IO) {
+            val out = LinkedHashMap<String, String>()
+            for (st in track.stops) {
+                val key = "${st.wgs.lat},${st.wgs.lon}"
+                if (key in out) continue
+                GeoCoder.peek(ctx, st.wgs)?.let { out[key] = it }
+            }
+            out
+        }
+        cached.forEach { (k, v) -> if (k !in placeNames) placeNames[k] = v }
+    }
     LaunchedEffect(selectedCluster?.id) {
         val c = selectedCluster ?: return@LaunchedEffect
         val key = "${c.wgs.lat},${c.wgs.lon}"
@@ -332,6 +359,54 @@ fun TrailMapScreen(
             }
             val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, st.wgs) }
             if (!resolved.isNullOrBlank()) placeNames[key] = resolved
+        }
+    }
+    // 打开筛选抽屉时按 ~5km 空间网格挑代表停留点解析城市，快速补齐空间筛选列表
+    LaunchedEffect(filterSheetOpen, track) {
+        if (!filterSheetOpen) {
+            regionResolving = false
+            return@LaunchedEffect
+        }
+        val unresolved = ArrayList<TrailTrack.Stop>()
+        val seenCells = HashSet<String>()
+        for (st in track.stops) {
+            val key = "${st.wgs.lat},${st.wgs.lon}"
+            if (key in placeNames) continue
+            val cell = "${(st.wgs.lat * 20).toInt()},${(st.wgs.lon * 20).toInt()}"
+            if (seenCells.add(cell)) {
+                unresolved.add(st)
+                if (unresolved.size >= 24) break
+            }
+        }
+        if (unresolved.isEmpty()) {
+            regionResolving = false
+            return@LaunchedEffect
+        }
+        regionResolving = true
+        try {
+            for (st in unresolved) {
+                if (!isActive) break
+                val key = "${st.wgs.lat},${st.wgs.lon}"
+                if (key in placeNames) continue
+                val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, st.wgs) }
+                if (!resolved.isNullOrBlank()) {
+                    placeNames[key] = resolved
+                    // 将同一 ~5km 网格内未缓存地名的临近停留点同步归入同一区域，避免重复请求
+                    val cellLat = (st.wgs.lat * 20).toInt()
+                    val cellLon = (st.wgs.lon * 20).toInt()
+                    for (other in track.stops) {
+                        val oKey = "${other.wgs.lat},${other.wgs.lon}"
+                        if (oKey !in placeNames &&
+                            (other.wgs.lat * 20).toInt() == cellLat &&
+                            (other.wgs.lon * 20).toInt() == cellLon
+                        ) {
+                            placeNames[oKey] = resolved
+                        }
+                    }
+                }
+            }
+        } finally {
+            regionResolving = false
         }
     }
 
@@ -410,7 +485,7 @@ fun TrailMapScreen(
     // ---- 退出层级返回处理 ----
     BackHandler {
         when {
-            timeSheetOpen -> timeSheetOpen = false
+            filterSheetOpen -> filterSheetOpen = false
             layersSheetOpen -> layersSheetOpen = false
             stopsSheetOpen -> stopsSheetOpen = false
             playbackActive -> {
@@ -482,12 +557,111 @@ fun TrailMapScreen(
         }
     }
 
-    // ---- 生命周期管理（复用 MapCore 单例，绝不调用 onDestroy） ----
+    // ---- 地图图层同步（底图样式、路线、导入 GPX、照片聚合气泡） ----
+    val markerToCluster = remember { IdentityHashMap<Marker, TrailPhotoCluster>() }
+    val clusterMarkers = remember { LinkedHashMap<String, Marker>() }
+    val drawnPolylines = remember { ArrayList<Polyline>() }
+    val playbackCursorRef = remember { arrayOfNulls<Marker>(1) }
+    val playbackLineRef = remember { arrayOfNulls<Polyline>(1) }
+    val latestClusters by rememberUpdatedState(clusters)
+
+    fun attachMapViewToHolder(holder: FrameLayout, fitInitial: Boolean) {
+        prefs.edit().putBoolean(TRAIL_KEY_INFLIGHT, true).apply()
+        val mv = runCatching { MapCore.obtain(holder.context, activity) }.getOrElse {
+            failure = "地图初始化失败：${it.message}"
+            null
+        }
+        prefs.edit().putBoolean(TRAIL_KEY_INFLIGHT, false).apply()
+        if (mv == null) return
+        if (mv.parent !== holder) {
+            (mv.parent as? ViewGroup)?.removeView(mv)
+            holder.removeAllViews()
+            holder.addView(
+                mv,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        MapCore.claim(ownerToken, activity)
+        val map = mv.map
+        amapRef[0] = map
+        // 重新绑定地图时清掉旧引用，强制重绘全部折线与照片气泡
+        clusterMarkers.clear()
+        markerToCluster.clear()
+        drawnPolylines.clear()
+        playbackCursorRef[0] = null
+        playbackLineRef[0] = null
+        runCatching {
+            map.clear()
+            map.uiSettings.isZoomControlsEnabled = false
+            map.uiSettings.isCompassEnabled = false
+            map.uiSettings.isScaleControlsEnabled = true
+            map.uiSettings.isRotateGesturesEnabled = true
+            map.uiSettings.isTiltGesturesEnabled = true
+            map.mapType = when (mapStyle) {
+                TrailMapStyle.NORMAL -> AMap.MAP_TYPE_NORMAL
+                TrailMapStyle.SATELLITE -> AMap.MAP_TYPE_SATELLITE
+                TrailMapStyle.NIGHT -> AMap.MAP_TYPE_NIGHT
+            }
+            map.setOnMapLoadedListener {
+                MapCore.loadedOnce = true
+                mapLoaded = true
+            }
+            map.setOnMarkerClickListener { marker ->
+                val c = markerToCluster[marker]
+                if (c != null) {
+                    playbackActive = false
+                    playbackPlaying = false
+                    stopsSheetOpen = false
+                    selectedClusterSnap = c
+                    selectedClusterId = c.id
+                    focusPoint(c.wgs, minZoom = maxOf(mapZoom, 12.5f))
+                    true
+                } else {
+                    false
+                }
+            }
+            map.setOnMapClickListener {
+                if (selectedClusterId != null) {
+                    selectedClusterId = null
+                    selectedClusterSnap = null
+                }
+            }
+            map.setOnCameraChangeListener(object : AMap.OnCameraChangeListener {
+                override fun onCameraChange(pos: CameraPosition?) = Unit
+                override fun onCameraChangeFinish(pos: CameraPosition?) {
+                    val z = pos?.zoom ?: return
+                    mapZoom = z
+                    viewportTick++
+                }
+            })
+            if (fitInitial) fitAllBounds(animate = false)
+        }
+        amapReadyTick++
+    }
+
+    // ---- 生命周期管理（切后台仅 pause 不 detach，跨页返回若 MapView 被借走则自动重新挂载） ----
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, ev ->
             when (ev) {
-                Lifecycle.Event.ON_RESUME -> if (consented && !crashedBefore) MapCore.claim(ownerToken, activity)
-                Lifecycle.Event.ON_PAUSE -> MapCore.releaseIfOwner(ownerToken)
+                Lifecycle.Event.ON_RESUME -> {
+                    if (consented && !crashedBefore && mapSettled) {
+                        val holder = mapHolderRef[0]
+                        val cur = MapCore.current
+                        if (holder != null && (cur == null || cur.parent !== holder)) {
+                            attachMapViewToHolder(holder, fitInitial = false)
+                        } else {
+                            MapCore.claim(ownerToken, activity)
+                        }
+                    }
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (MapCore.isOwner(ownerToken)) {
+                        MapCore.pause()
+                    }
+                }
                 else -> Unit
             }
         }
@@ -497,14 +671,6 @@ fun TrailMapScreen(
             MapCore.releaseIfOwner(ownerToken)
         }
     }
-
-    // ---- 地图图层同步（底图样式、路线、导入 GPX、照片聚合气泡） ----
-    val markerToCluster = remember { IdentityHashMap<Marker, TrailPhotoCluster>() }
-    val clusterMarkers = remember { LinkedHashMap<String, Marker>() }
-    val drawnPolylines = remember { ArrayList<Polyline>() }
-    val playbackCursorRef = remember { arrayOfNulls<Marker>(1) }
-    val playbackLineRef = remember { arrayOfNulls<Polyline>(1) }
-    val latestClusters by rememberUpdatedState(clusters)
 
     LaunchedEffect(mapStyle, amapReadyTick) {
         val map = amapRef[0] ?: return@LaunchedEffect
@@ -517,10 +683,14 @@ fun TrailMapScreen(
         }
     }
 
-    // 切换时间筛选或首次加载完毕时自动缩放视野
+    // 切换时间/空间筛选或首次加载完毕时自动缩放视野
     LaunchedEffect(activeTrack, importedGpx, overlayReady, amapReadyTick) {
         if (!overlayReady || amapReadyTick == 0) return@LaunchedEffect
-        fitAllBounds(animate = timeFilter != TrailTimeFilter.All || importedGpx != null)
+        fitAllBounds(
+            animate = timeFilter != TrailTimeFilter.All ||
+                spaceFilter != TrailSpaceFilter.All ||
+                importedGpx != null
+        )
     }
 
     // ---- 效果 1：路线与外部 GPX 图层（与缩放/选中完全解耦，后台线程合并连续段为极少数 Polyline） ----
@@ -935,73 +1105,16 @@ fun TrailMapScreen(
                         modifier = Modifier.fillMaxSize(),
                         factory = { viewCtx ->
                             val holder = FrameLayout(viewCtx)
-                            prefs.edit().putBoolean(TRAIL_KEY_INFLIGHT, true).apply()
-                            val mv = runCatching { MapCore.obtain(viewCtx, activity) }.getOrElse {
-                                failure = "地图初始化失败：${it.message}"
-                                null
-                            }
-                            prefs.edit().putBoolean(TRAIL_KEY_INFLIGHT, false).apply()
-                            if (mv != null) {
-                                MapCore.claim(ownerToken, activity)
-                                (mv.parent as? ViewGroup)?.removeView(mv)
-                                holder.addView(
-                                    mv,
-                                    FrameLayout.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                )
-                                val map = mv.map
-                                amapRef[0] = map
-                                runCatching {
-                                    map.clear()
-                                    map.uiSettings.isZoomControlsEnabled = false
-                                    map.uiSettings.isCompassEnabled = false
-                                    map.uiSettings.isScaleControlsEnabled = true
-                                    map.uiSettings.isRotateGesturesEnabled = true
-                                    map.uiSettings.isTiltGesturesEnabled = true
-                                    map.mapType = when (mapStyle) {
-                                        TrailMapStyle.NORMAL -> AMap.MAP_TYPE_NORMAL
-                                        TrailMapStyle.SATELLITE -> AMap.MAP_TYPE_SATELLITE
-                                        TrailMapStyle.NIGHT -> AMap.MAP_TYPE_NIGHT
-                                    }
-                                    map.setOnMapLoadedListener {
-                                        MapCore.loadedOnce = true
-                                        mapLoaded = true
-                                    }
-                                    map.setOnMarkerClickListener { marker ->
-                                        val c = markerToCluster[marker]
-                                        if (c != null) {
-                                            playbackActive = false
-                                            playbackPlaying = false
-                                            stopsSheetOpen = false
-                                            selectedClusterSnap = c
-                                            selectedClusterId = c.id
-                                            focusPoint(c.wgs, minZoom = maxOf(mapZoom, 12.5f))
-                                            true
-                                        } else {
-                                            false
-                                        }
-                                    }
-                                    map.setOnMapClickListener {
-                                        if (selectedClusterId != null) {
-                                            selectedClusterId = null
-                                            selectedClusterSnap = null
-                                        }
-                                    }
-                                    map.setOnCameraChangeListener(object : AMap.OnCameraChangeListener {
-                                        override fun onCameraChange(pos: CameraPosition?) = Unit
-                                        override fun onCameraChangeFinish(pos: CameraPosition?) {
-                                            val z = pos?.zoom ?: return
-                                            mapZoom = z
-                                            viewportTick++
-                                        }
-                                    })
-                                    fitAllBounds(animate = false)
-                                }
-                                amapReadyTick++
-                            }
+                            mapHolderRef[0] = holder
+                            attachMapViewToHolder(holder, fitInitial = true)
                             holder
+                        },
+                        update = { holder ->
+                            mapHolderRef[0] = holder
+                            val cur = MapCore.current
+                            if (cur == null || cur.parent !== holder) {
+                                attachMapViewToHolder(holder, fitInitial = false)
+                            }
                         }
                     )
                     if (mapCovered) {
@@ -1022,6 +1135,17 @@ fun TrailMapScreen(
                 fallbackDateRange = dateRangeText ?: track.dateRangeText
             )
         }
+        val combinedFilterLabel = remember(timeFilter, spaceFilter, dateRangeText, track.dateRangeText) {
+            TrailGeometry.formatCombinedFilterLabel(
+                timeFilter = timeFilter,
+                spaceFilter = spaceFilter,
+                fallbackDateRange = dateRangeText ?: track.dateRangeText
+            )
+        }
+        val isAnyFiltered = timeFilter != TrailTimeFilter.All || spaceFilter != TrailSpaceFilter.All
+        val regionBuckets = remember(track, placeNames.size) {
+            TrailGeometry.buildRegionBuckets(track, placeNames)
+        }
         val olderStepFilter = remember(timeFilter, dayBuckets, monthBuckets) {
             TrailGeometry.stepTimeFilter(timeFilter, older = true, dayBuckets = dayBuckets, monthBuckets = monthBuckets)
         }
@@ -1029,19 +1153,26 @@ fun TrailMapScreen(
             TrailGeometry.stepTimeFilter(timeFilter, older = false, dayBuckets = dayBuckets, monthBuckets = monthBuckets)
         }
 
-        // 2. 方案 A 顶栏：通透悬浮三段（左圆返回 + 中间紧凑标题时段胶囊 + 右圆更多），去灰暗遮罩
+        // 2. 方案 A 顶栏：通透悬浮三段（左圆返回 + 中间紧凑筛选胶囊 + 右圆更多），不显示相册名
         TrailTopFloatingBar(
-            title = track.title.ifBlank { "地图足迹" },
-            timeLabel = timeFilterLabel,
-            isTimeFiltered = timeFilter != TrailTimeFilter.All,
+            filterLabel = combinedFilterLabel,
+            isFiltered = isAnyFiltered,
             moreMenuOpen = moreMenuOpen,
             hasImportedGpx = importedGpx != null,
             unlocatedCount = unlocatedCount,
             hasFixMissingGps = onFixMissingGps != null,
             onClose = onClose,
-            onOpenTimeFilter = { timeSheetOpen = true },
-            onClearTimeFilter = {
+            onOpenFilter = {
+                filterSheetDimension = if (spaceFilter != TrailSpaceFilter.All && timeFilter == TrailTimeFilter.All) {
+                    TrailFilterDimension.SPACE
+                } else {
+                    TrailFilterDimension.TIME
+                }
+                filterSheetOpen = true
+            },
+            onClearFilter = {
                 timeFilter = TrailTimeFilter.All
+                spaceFilter = TrailSpaceFilter.All
                 selectedClusterId = null
                 selectedClusterSnap = null
             },
@@ -1080,8 +1211,8 @@ fun TrailMapScreen(
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .padding(
-                    start = barMetrics.horizontalMargin,
-                    end = barMetrics.horizontalMargin,
+                    start = 12.dp,
+                    end = 12.dp,
                     top = 8.dp,
                     bottom = barMetrics.bottomMargin
                 )
@@ -1168,6 +1299,7 @@ fun TrailMapScreen(
                             stats = stats,
                             timeFilter = timeFilter,
                             timeFilterLabel = timeFilterLabel,
+                            spaceFilter = spaceFilter,
                             hasOlderStep = olderStepFilter != null,
                             hasNewerStep = newerStepFilter != null,
                             importedGpx = importedGpx,
@@ -1187,9 +1319,17 @@ fun TrailMapScreen(
                                     selectedClusterSnap = null
                                 }
                             },
-                            onOpenTimeFilter = { timeSheetOpen = true },
-                            onClearTimeFilter = {
+                            onOpenTimeFilter = {
+                                filterSheetDimension = TrailFilterDimension.TIME
+                                filterSheetOpen = true
+                            },
+                            onOpenSpaceFilter = {
+                                filterSheetDimension = TrailFilterDimension.SPACE
+                                filterSheetOpen = true
+                            },
+                            onClearAllFilters = {
                                 timeFilter = TrailTimeFilter.All
+                                spaceFilter = TrailSpaceFilter.All
                                 selectedClusterId = null
                                 selectedClusterSnap = null
                             },
@@ -1208,23 +1348,63 @@ fun TrailMapScreen(
             }
         }
 
-        // 5. 统一抽屉：分层时间筛选（按月 / 按天 / 自定义）
-        if (timeSheetOpen) {
-            TrailTimeFilterSheet(
+        // 5. 统一抽屉：时间 + 空间双维度筛选
+        if (filterSheetOpen) {
+            val currentViewportBoundsWgs = remember(viewportTick, amapReadyTick, filterSheetOpen) {
+                runCatching {
+                    val b = amapRef[0]?.projection?.visibleRegion?.latLngBounds ?: return@runCatching null
+                    val sw = Geo.gcj02ToWgs84(GeoPoint(b.southwest.latitude, b.southwest.longitude))
+                    val ne = Geo.gcj02ToWgs84(GeoPoint(b.northeast.latitude, b.northeast.longitude))
+                    TrailSpaceFilter.Bounds(
+                        minLat = minOf(sw.lat, ne.lat),
+                        maxLat = maxOf(sw.lat, ne.lat),
+                        minLon = minOf(sw.lon, ne.lon),
+                        maxLon = maxOf(sw.lon, ne.lon),
+                        label = "当前视野"
+                    )
+                }.getOrNull()
+            }
+            val viewportPhotoCount = remember(currentViewportBoundsWgs, track) {
+                val b = currentViewportBoundsWgs ?: return@remember 0
+                track.photos.count { p ->
+                    p.wgs.lat in b.minLat..b.maxLat && p.wgs.lon in b.minLon..b.maxLon
+                }
+            }
+            TrailFilterSheet(
+                initialDimension = filterSheetDimension,
                 totalPhotos = track.photos.size,
                 totalStops = track.stops.size,
                 dayBuckets = dayBuckets,
                 monthBuckets = monthBuckets,
-                currentFilter = timeFilter,
+                regionBuckets = regionBuckets,
+                regionResolving = regionResolving,
+                viewportPhotoCount = viewportPhotoCount,
+                currentTimeFilter = timeFilter,
+                currentSpaceFilter = spaceFilter,
                 customRangeText = dateRangeText,
                 fallbackRangeText = track.dateRangeText,
-                onSelectFilter = { next ->
+                onSelectTimeFilter = { next ->
                     timeFilter = next
                     selectedClusterId = null
                     selectedClusterSnap = null
                 },
+                onSelectSpaceFilter = { next ->
+                    spaceFilter = next
+                    selectedClusterId = null
+                    selectedClusterSnap = null
+                },
+                onApplyViewportFilter = {
+                    val b = currentViewportBoundsWgs
+                    if (b == null || viewportPhotoCount == 0) {
+                        onToast("当前地图视野内没有足迹照片")
+                    } else {
+                        spaceFilter = b
+                        selectedClusterId = null
+                        selectedClusterSnap = null
+                    }
+                },
                 onOpenCustomRange = onTimeRange,
-                onDismiss = { timeSheetOpen = false }
+                onDismiss = { filterSheetOpen = false }
             )
         }
 

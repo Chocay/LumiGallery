@@ -191,5 +191,11 @@ class GeoCoderTest {
         assertEquals("重庆市两江新区", GeoCoder.formatCityDistrict(areaOnly))
         assertEquals("杭州市西湖区", GeoCoder.formatCityDistrict("浙江省杭州市西湖区西湖街道 · 断桥"))
         assertNull(GeoCoder.formatCityDistrict(null))
+
+        // 照片缩略图分组标题：仅保留市区街道（剥离省前缀与具体 POI 地名）
+        assertEquals("重庆市两江新区鸳鸯街道", GeoCoder.formatAreaOnly(full))
+        assertEquals("重庆市两江新区鸳鸯街道", GeoCoder.formatAreaOnly(areaOnly))
+        assertEquals("杭州市西湖区西湖街道", GeoCoder.formatAreaOnly("浙江省杭州市西湖区西湖街道 · 断桥"))
+        assertNull(GeoCoder.formatAreaOnly(null))
     }
 }

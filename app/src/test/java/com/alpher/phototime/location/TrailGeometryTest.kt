@@ -221,4 +221,50 @@ class TrailGeometryTest {
         }
         assertEquals(TrailTimeFilterTab.MONTH, TrailGeometry.defaultTimeFilterTab(manyDays, months))
     }
+
+    @Test
+    fun spaceFilter_extractsRegionBuildsBucketsAndFiltersByRegionOrBounds() {
+        assertEquals("重庆市", TrailGeometry.extractRegionLabel("重庆市两江新区鸳鸯街道 · 重庆园博园"))
+        assertEquals("成都市", TrailGeometry.extractRegionLabel("四川省成都市武侯区望江路街道 · 锦里"))
+        assertEquals("北京市", TrailGeometry.extractRegionLabel("北京市东城区东华门街道"))
+        assertNull(TrailGeometry.extractRegionLabel("  "))
+
+        val pCq1 = TrailTrack.Photo("cq1", "cq1.jpg", GeoPoint(29.60, 106.55), LocalDateTime.of(2026, 5, 1, 10, 0))
+        val pCq2 = TrailTrack.Photo("cq2", "cq2.jpg", GeoPoint(29.60, 106.55), LocalDateTime.of(2026, 5, 1, 10, 5))
+        val pCd = TrailTrack.Photo("cd1", "cd1.jpg", GeoPoint(30.65, 104.06), LocalDateTime.of(2026, 5, 2, 11, 0))
+        val track = TrailTrack.of(listOf(pCq1, pCq2, pCd), "川渝行程")
+        val names = mapOf(
+            "${track.stops[0].wgs.lat},${track.stops[0].wgs.lon}" to "重庆市渝北区龙溪街道 · 某公园",
+            "${track.stops[1].wgs.lat},${track.stops[1].wgs.lon}" to "四川省成都市武侯区望江路街道 · 锦里"
+        )
+
+        val buckets = TrailGeometry.buildRegionBuckets(track, names)
+        assertEquals(listOf("重庆市", "成都市"), buckets.map { it.label })
+        assertEquals(2, buckets[0].photoCount)
+        assertEquals(1, buckets[1].photoCount)
+
+        val cdOnly = TrailGeometry.filterBySpace(track, TrailSpaceFilter.Region("成都市", "成都市"), names)
+        assertEquals(listOf("cd1"), cdOnly.photos.map { it.key })
+
+        val cqBounds = TrailSpaceFilter.Bounds(29.0, 30.0, 106.0, 107.0)
+        val cqOnly = TrailGeometry.filterBySpace(track, cqBounds, names)
+        assertEquals(listOf("cq1", "cq2"), cqOnly.photos.map { it.key })
+
+        assertEquals(
+            "2026年5月 · 成都市",
+            TrailGeometry.formatCombinedFilterLabel(
+                TrailTimeFilter.Month(YearMonth.of(2026, 5)),
+                TrailSpaceFilter.Region("成都市", "成都市"),
+                "2026年5月"
+            )
+        )
+        assertEquals(
+            "当前视野",
+            TrailGeometry.formatCombinedFilterLabel(
+                TrailTimeFilter.All,
+                cqBounds,
+                "2026年5月"
+            )
+        )
+    }
 }

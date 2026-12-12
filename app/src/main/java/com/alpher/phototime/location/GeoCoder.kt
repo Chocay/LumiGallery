@@ -232,6 +232,16 @@ object GeoCoder {
     }
 
     /**
+     * 照片缩略图分组标题地名：只保留「市 + 区/县 + 街道/乡镇」（去掉省前缀与具体 POI 地名）。
+     */
+    fun formatAreaOnly(fullName: String?): String? {
+        val parts = splitAreaAndDetail(fullName) ?: return null
+        val area = parts.first
+        val cityArea = PROVINCE_BEFORE_CITY_RE.replace(area, "").trim()
+        return cityArea.ifEmpty { area }
+    }
+
+    /**
      * 拍摄位置界面顶栏副标题：只显示具体地名；无具体地名时回退显示市区街道。
      */
     fun formatLandmarkOnly(fullName: String?): String? {

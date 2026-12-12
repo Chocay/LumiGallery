@@ -275,6 +275,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
     var loadedAll by remember { mutableStateOf(false) }
     /** 轻量重扫相册目录（只为了首页的封面/张数）在跑，别和 startIndex 抢着写 albums */
     var albumScanBusy by remember { mutableStateOf(false) }
+    var refreshAlbumConfirmOpen by remember { mutableStateOf(false) }
 
     /**
      * 所有**已加载**相册的照片都放这一个列表里。
@@ -743,7 +744,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                             enabled = !applying && !renaming && !gpsWorking && !transferring && !deleting && !notifyingMedia,
                                                             onClick = {
                                                                 albumMoreMenuOpen = false
-                                                                notifySystemAlbumRefresh()
+                                                                refreshAlbumConfirmOpen = true
                                                             }
                                                         )
                                                     }
@@ -1111,6 +1112,37 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                 }
             AppCoverAndToastOverlay(state)
             AppDialogsOverlay()
+            if (refreshAlbumConfirmOpen) {
+                com.alpher.phototime.ui.components.AppAlertDialog(
+                    onDismissRequest = { refreshAlbumConfirmOpen = false },
+                    title = { Text("刷新系统相册") },
+                    text = {
+                        Text(
+                            "将重新扫描当前相册内的媒体文件并清理已失效记录，同步更新系统相册显示。照片较多时可能需要几秒，是否继续？",
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
+                            color = appColors.text2
+                        )
+                    },
+                    confirmButton = {
+                        com.alpher.phototime.ui.components.AppButton(
+                            text = "立即刷新",
+                            style = com.alpher.phototime.ui.components.AppButtonStyle.Primary,
+                            onClick = {
+                                refreshAlbumConfirmOpen = false
+                                notifySystemAlbumRefresh()
+                            }
+                        )
+                    },
+                    dismissButton = {
+                        com.alpher.phototime.ui.components.AppButton(
+                            text = "取消",
+                            style = com.alpher.phototime.ui.components.AppButtonStyle.Secondary,
+                            onClick = { refreshAlbumConfirmOpen = false }
+                        )
+                    }
+                )
+            }
         }
     }
 }

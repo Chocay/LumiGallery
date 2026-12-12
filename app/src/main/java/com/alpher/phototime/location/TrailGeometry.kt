@@ -63,11 +63,38 @@ enum class TrailTimeFilterTab {
     CUSTOM
 }
 
+/** 地图足迹筛选抽屉的一级维度（时间 / 空间） */
+enum class TrailFilterDimension {
+    TIME,
+    SPACE
+}
+
 /** 地图足迹内置时间筛选状态（与外部自定义时间区间解耦） */
 sealed interface TrailTimeFilter {
     data object All : TrailTimeFilter
     data class Month(val yearMonth: YearMonth) : TrailTimeFilter
     data class Day(val date: LocalDate) : TrailTimeFilter
+}
+
+/** 按空间城市/区域分组的筛选桶 */
+data class TrailRegionBucket(
+    val key: String,
+    val label: String,
+    val photoCount: Int,
+    val stopCount: Int
+)
+
+/** 地图足迹空间筛选状态（支持按城市/区域或按当前地图视野裁剪） */
+sealed interface TrailSpaceFilter {
+    data object All : TrailSpaceFilter
+    data class Region(val key: String, val label: String) : TrailSpaceFilter
+    data class Bounds(
+        val minLat: Double,
+        val maxLat: Double,
+        val minLon: Double,
+        val maxLon: Double,
+        val label: String = "当前视野"
+    ) : TrailSpaceFilter
 }
 
 /** 地图上的照片聚合气泡模型（保留簇内全部照片，点击可展开底部停留点卡片） */
@@ -285,6 +312,94 @@ object TrailGeometry {
         TrailTimeFilter.All -> fallbackDateRange.ifBlank { "全部时间" }
         is TrailTimeFilter.Month -> "${filter.yearMonth.year}年${filter.yearMonth.monthValue}月"
         is TrailTimeFilter.Day -> filter.date.format(DAY_FULL_FMT)
+    }
+
+    private val REGION_CITY_RE = Regex("(?:^|省|自治区)([^省市区县旗盟州]{1,10}(?:市|自治州|地区|盟))")
+    private val REGION_ADMIN_RE = Regex("^([^省市区县旗盟州]{1,10}(?:省|市|自治区|特别行政区))")
+
+    /** 从完整逆地理地名中提取城市/区域归属（如「重庆市渝北区… · 某公园」→「重庆市」，「四川省成都市武侯区…」→「成都市」） */
+    fun extractRegionLabel(fullPlaceName: String?): String? {
+        val raw = fullPlaceName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val area = raw.substringBefore(" · ").trim()
+        if (area.isEmpty()) return null
+        REGION_CITY_RE.find(area)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }?.let { return it }
+        REGION_ADMIN_RE.find(area)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }?.let { return it }
+        return area.take(8)
+    }
+
+    /** 按已解析的地名将足迹停留点聚合为城市/区域筛选桶（按照片数降序） */
+    fun buildRegionBuckets(
+        track: TrailTrack.Track,
+        placeNames: Map<String, String>
+    ): List<TrailRegionBucket> {
+        if (track.stops.isEmpty() || placeNames.isEmpty()) return emptyList()
+        val photoCounts = LinkedHashMap<String, Int>()
+        val stopCounts = HashMap<String, Int>()
+        for (st in track.stops) {
+            val key = "${st.wgs.lat},${st.wgs.lon}"
+            val region = extractRegionLabel(placeNames[key]) ?: continue
+            photoCounts[region] = (photoCounts[region] ?: 0) + st.photos.size
+            stopCounts[region] = (stopCounts[region] ?: 0) + 1
+        }
+        return photoCounts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .map { (label, photos) ->
+                TrailRegionBucket(
+                    key = label,
+                    label = label,
+                    photoCount = photos,
+                    stopCount = stopCounts[label] ?: 0
+                )
+            }
+    }
+
+    /** 按 [TrailSpaceFilter] 过滤足迹；若筛选后为空则返回原轨迹 */
+    fun filterBySpace(
+        track: TrailTrack.Track,
+        filter: TrailSpaceFilter,
+        placeNames: Map<String, String>
+    ): TrailTrack.Track = when (filter) {
+        TrailSpaceFilter.All -> track
+        is TrailSpaceFilter.Bounds -> {
+            val filtered = track.photos.filter { p ->
+                p.wgs.lat in filter.minLat..filter.maxLat && p.wgs.lon in filter.minLon..filter.maxLon
+            }
+            if (filtered.isEmpty()) track else TrailTrack.of(filtered, track.title)
+        }
+        is TrailSpaceFilter.Region -> {
+            val matchedPhotos = ArrayList<TrailTrack.Photo>()
+            for (st in track.stops) {
+                val key = "${st.wgs.lat},${st.wgs.lon}"
+                if (extractRegionLabel(placeNames[key]) == filter.key) {
+                    matchedPhotos.addAll(st.photos)
+                }
+            }
+            if (matchedPhotos.isEmpty()) track else TrailTrack.of(matchedPhotos, track.title)
+        }
+    }
+
+    /** 空间筛选精简标签（未筛选时返回 null） */
+    fun formatSpaceFilterLabel(filter: TrailSpaceFilter): String? = when (filter) {
+        TrailSpaceFilter.All -> null
+        is TrailSpaceFilter.Region -> filter.label
+        is TrailSpaceFilter.Bounds -> filter.label
+    }
+
+    /** 顶栏单行筛选胶囊组合文案（无相册名，直接呈现时间/空间筛选状态） */
+    fun formatCombinedFilterLabel(
+        timeFilter: TrailTimeFilter,
+        spaceFilter: TrailSpaceFilter,
+        fallbackDateRange: String
+    ): String {
+        val timeText = if (timeFilter == TrailTimeFilter.All) null
+        else formatTimeFilterLabel(timeFilter, fallbackDateRange)
+        val spaceText = formatSpaceFilterLabel(spaceFilter)
+        return when {
+            timeText != null && spaceText != null -> "$timeText · $spaceText"
+            timeText != null -> timeText
+            spaceText != null -> spaceText
+            else -> fallbackDateRange.ifBlank { "全部足迹" }
+        }
     }
 
     /**

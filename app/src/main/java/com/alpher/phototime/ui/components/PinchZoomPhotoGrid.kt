@@ -1036,7 +1036,7 @@ private fun buildGalleryEntriesForTier(
         }
         if (gKey != lastGroupKey) {
             lastGroupKey = gKey
-            val loc = if (cols < 8) p.location else null
+            val loc = if (cols < 8) com.alpher.phototime.location.GeoCoder.formatAreaOnly(p.location) else null
             out.add(
                 PinchGridEntry.Header(
                     groupKey = gKey,
@@ -1129,9 +1129,9 @@ fun PinchZoomPhotoGrid(
                             ) {
                                 Text(
                                     text = entry.title,
-                                    fontSize = AppText.Title,
-                                    lineHeight = AppText.TitleLine,
-                                    fontWeight = FontWeight.Normal,
+                                    fontSize = AppText.Primary,
+                                    lineHeight = AppText.PrimaryLine,
+                                    fontWeight = FontWeight.Medium,
                                     style = AppTnum.style,
                                     color = AppColor.colors.text1,
                                     maxLines = 1,

@@ -963,7 +963,8 @@ private fun GroupHeader(
         }
     }
     val title = remember(key, resolvedLoc, cols) {
-        formatTierGroupHeaderTitle(key, if (cols < MAX_COLUMNS) resolvedLoc else null)
+        val areaOnly = if (cols < MAX_COLUMNS) GeoCoder.formatAreaOnly(resolvedLoc) else null
+        formatTierGroupHeaderTitle(key, areaOnly)
     }
     val headerHeight = tierHeaderHeightFor(cols)
     val isYearHeader = cols >= TINY_COLUMNS
@@ -984,9 +985,9 @@ private fun GroupHeader(
     ) {
         Text(
             text = title,
-            fontSize = AppText.Title,
-            lineHeight = AppText.TitleLine,
-            fontWeight = FontWeight.Normal,
+            fontSize = AppText.Primary,
+            lineHeight = AppText.PrimaryLine,
+            fontWeight = FontWeight.Medium,
             style = AppTnum.style,
             color = AppColor.colors.text1,
             maxLines = 1,

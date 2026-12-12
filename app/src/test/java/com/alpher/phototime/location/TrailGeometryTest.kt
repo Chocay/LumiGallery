@@ -266,5 +266,9 @@ class TrailGeometryTest {
                 "2026年5月"
             )
         )
+        // 日期范围紧凑化：跨年 / 同年 / 同日均单行无截断
+        assertEquals("2025.03.01 – 2026.12.09", TrailGeometry.compactDateRangeText("2025年03月01日 ~ 2026年12月09日"))
+        assertEquals("2026.05.01 – 12.09", TrailGeometry.compactDateRangeText("2026年05月01日 ~ 2026年12月09日"))
+        assertEquals("2026.12.09", TrailGeometry.compactDateRangeText("2026年12月09日 ~ 2026年12月09日"))
     }
 }

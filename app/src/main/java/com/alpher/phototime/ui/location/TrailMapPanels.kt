@@ -189,7 +189,7 @@ internal fun TrailTopFloatingBar(
         Box(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             LiquidGlassSurface(
@@ -197,7 +197,7 @@ internal fun TrailTopFloatingBar(
                 shadowElevation = 5.dp,
                 modifier = Modifier
                     .height(TRAIL_FAB_SIZE)
-                    .widthIn(min = 120.dp, max = 264.dp)
+                    .widthIn(min = 120.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -205,8 +205,8 @@ internal fun TrailTopFloatingBar(
                         .clip(CircleShape)
                         .clickable(onClick = onOpenFilter)
                         .padding(
-                            start = 15.dp,
-                            end = if (isFiltered) 8.dp else 13.dp
+                            start = 13.dp,
+                            end = if (isFiltered) 8.dp else 11.dp
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -216,6 +216,7 @@ internal fun TrailTopFloatingBar(
                         fontWeight = FontWeight.Medium,
                         color = if (isFiltered) appColors.primary else appColors.text1,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
@@ -962,16 +963,16 @@ internal fun TrailLayersSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(top = 6.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "底图样式",
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
+                    fontSize = AppText.Primary,
+                    lineHeight = AppText.PrimaryLine,
                     fontWeight = FontWeight.Medium,
-                    color = appColors.text2
+                    color = appColors.text1
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1005,10 +1006,10 @@ internal fun TrailLayersSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "轨迹连线",
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine,
                         fontWeight = FontWeight.Medium,
-                        color = appColors.text2,
+                        color = appColors.text1,
                         modifier = Modifier.weight(1f)
                     )
                     if (roadLoading) {
@@ -1063,10 +1064,10 @@ internal fun TrailLayersSheet(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "外部 GPX 轨迹",
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
+                    fontSize = AppText.Primary,
+                    lineHeight = AppText.PrimaryLine,
                     fontWeight = FontWeight.Medium,
-                    color = appColors.text2
+                    color = appColors.text1
                 )
                 Surface(
                     shape = RoundedCornerShape(AppRadius.card),
@@ -1269,7 +1270,7 @@ internal fun TrailFilterSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(top = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // 一级切换：时间筛选 / 空间筛选
@@ -1329,20 +1330,20 @@ internal fun TrailFilterSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "全部时间",
-                            fontSize = AppText.Secondary,
-                            lineHeight = AppText.SecondaryLine,
+                            fontSize = AppText.Primary,
+                            lineHeight = AppText.PrimaryLine,
                             fontWeight = FontWeight.Medium,
                             color = if (isAll) appColors.primary else appColors.text1,
                             modifier = Modifier.weight(1f)
                         )
                         Text(
                             text = "$totalPhotos 张 · $totalStops 处",
-                            style = AppTnum.micro,
+                            style = AppTnum.secondary,
                             color = if (isAll) appColors.primary else appColors.text3
                         )
                     }
@@ -1461,6 +1462,9 @@ internal fun TrailFilterSheet(
                     }
 
                     TrailTimeFilterTab.CUSTOM -> {
+                        val rangeDisplay = TrailGeometry.compactDateRangeText(
+                            customRangeText ?: fallbackRangeText
+                        ).ifBlank { "全部时间" }
                         Surface(
                             shape = RoundedCornerShape(AppRadius.card),
                             color = appColors.surfaceChrome,
@@ -1471,12 +1475,23 @@ internal fun TrailFilterSheet(
                                 modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = "当前范围：${customRangeText ?: fallbackRangeText.ifBlank { "全部时间" }}",
-                                    style = AppTnum.secondary,
-                                    fontWeight = FontWeight.Medium,
-                                    color = appColors.text1
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = "当前时间范围",
+                                        fontSize = AppText.Micro,
+                                        lineHeight = AppText.MicroLine,
+                                        color = appColors.text3
+                                    )
+                                    Text(
+                                        text = rangeDisplay,
+                                        style = AppTnum.primary,
+                                        fontWeight = FontWeight.Medium,
+                                        color = appColors.text1,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 Text(
                                     text = "适合跨月旅行或自由指定起止日期，精确聚焦某段完整行程。",
                                     fontSize = AppText.Micro,
@@ -1514,20 +1529,20 @@ internal fun TrailFilterSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "全部地点",
-                            fontSize = AppText.Secondary,
-                            lineHeight = AppText.SecondaryLine,
+                            fontSize = AppText.Primary,
+                            lineHeight = AppText.PrimaryLine,
                             fontWeight = FontWeight.Medium,
                             color = if (isAllSpace) appColors.primary else appColors.text1,
                             modifier = Modifier.weight(1f)
                         )
                         Text(
                             text = "$totalPhotos 张 · $totalStops 处",
-                            style = AppTnum.micro,
+                            style = AppTnum.secondary,
                             color = if (isAllSpace) appColors.primary else appColors.text3
                         )
                     }
@@ -1549,19 +1564,20 @@ internal fun TrailFilterSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(
                                 text = "仅看当前地图视野",
-                                fontSize = AppText.Secondary,
-                                lineHeight = AppText.SecondaryLine,
+                                fontSize = AppText.Primary,
+                                lineHeight = AppText.PrimaryLine,
                                 fontWeight = FontWeight.Medium,
                                 color = if (isBounds) appColors.primary else appColors.text1
                             )
+                            Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "先在地图上缩放定位到目标区域，再一键锁定范围",
+                                text = "缩放定位到目标区域后一键锁定",
                                 fontSize = AppText.Micro,
                                 lineHeight = AppText.MicroLine,
                                 color = appColors.text3
@@ -1570,7 +1586,7 @@ internal fun TrailFilterSheet(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = if (viewportPhotoCount > 0) "视野内 $viewportPhotoCount 张" else "按视野",
-                            style = AppTnum.micro,
+                            style = AppTnum.secondary,
                             fontWeight = FontWeight.Medium,
                             color = appColors.primary
                         )
@@ -1583,10 +1599,10 @@ internal fun TrailFilterSheet(
                 ) {
                     Text(
                         text = "按城市 / 区域（${regionBuckets.size}）",
-                        fontSize = AppText.Micro,
-                        lineHeight = AppText.MicroLine,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
                         fontWeight = FontWeight.Medium,
-                        color = appColors.text3,
+                        color = appColors.text2,
                         modifier = Modifier.weight(1f)
                     )
                     if (regionResolving) {
@@ -1698,16 +1714,16 @@ private fun TimeBucketCard(
         ),
         modifier = modifier
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text(
                 text = title,
-                style = AppTnum.secondary,
+                style = AppTnum.primary,
                 fontWeight = FontWeight.Medium,
                 color = if (selected) appColors.primary else appColors.text1,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(3.dp))
             Text(
                 text = subtitle,
                 style = AppTnum.micro,
@@ -1750,17 +1766,18 @@ internal fun TrailStopsSheet(
         }
         LazyColumn(
             modifier = listMod,
-            contentPadding = PaddingValues(vertical = 8.dp)
+            contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             grouped.forEach { (date, entries) ->
                 if (showDateHeaders && date != null) {
                     item(key = "stop_date_$date") {
                         Text(
                             text = date.format(STOP_DATE_HEADER_FMT),
-                            style = AppTnum.micro,
+                            style = AppTnum.secondary,
                             fontWeight = FontWeight.Medium,
-                            color = appColors.text3,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
+                            color = appColors.text2,
+                            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
                         )
                     }
                 }
@@ -1768,18 +1785,20 @@ internal fun TrailStopsSheet(
                     val key = "${stop.wgs.lat},${stop.wgs.lon}"
                     val place = placeNames[key]
                     val cover = stop.photos.first()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectStop(index, stop) }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        onClick = { onSelectStop(index, stop) },
+                        shape = RoundedCornerShape(AppRadius.card),
+                        color = appColors.surfaceChrome,
+                        border = BorderStroke(0.5.dp, appColors.line),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        // 极简时间线序点
-                        Box(
-                            modifier = Modifier.width(18.dp),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            // 极简时间线序点
                             Box(
                                 modifier = Modifier
                                     .size(7.dp)
@@ -1792,51 +1811,52 @@ internal fun TrailStopsSheet(
                                         }
                                     )
                             )
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(AppRadius.icon))
-                                .background(appColors.surfaceChrome)
-                        ) {
-                            val bmp = rememberImage(cover.key, ImageLoader.THUMB_PX)
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp,
-                                    contentDescription = cover.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                            Spacer(Modifier.width(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(AppRadius.icon))
+                                    .background(appColors.surfaceCard)
+                            ) {
+                                val bmp = rememberImage(cover.key, ImageLoader.THUMB_PX)
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp,
+                                        contentDescription = cover.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = place ?: Geo.formatHemi(stop.wgs),
+                                    fontSize = AppText.Primary,
+                                    lineHeight = AppText.PrimaryLine,
+                                    fontWeight = FontWeight.Medium,
+                                    color = appColors.text1,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = TrailTrack.caption(stop),
+                                    fontSize = AppText.Micro,
+                                    lineHeight = AppText.MicroLine,
+                                    color = appColors.text3,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                text = place ?: Geo.formatHemi(stop.wgs),
-                                fontSize = AppText.Primary,
-                                lineHeight = AppText.PrimaryLine,
+                                text = "${stop.photos.size} 张",
+                                style = AppTnum.secondary,
                                 fontWeight = FontWeight.Medium,
-                                color = appColors.text1,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = TrailTrack.caption(stop),
-                                fontSize = AppText.Secondary,
-                                lineHeight = AppText.SecondaryLine,
-                                color = appColors.text3,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = appColors.text2
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "${stop.photos.size} 张",
-                            style = AppTnum.secondary,
-                            color = appColors.text3
-                        )
                     }
                 }
             }

@@ -385,6 +385,32 @@ object TrailGeometry {
         is TrailSpaceFilter.Bounds -> filter.label
     }
 
+    private val CN_DATE_RANGE_RE = Regex("^(\\d{4})年(\\d{2})月(\\d{2})日\\s*[~～\\-–—→]\\s*(\\d{4})年(\\d{2})月(\\d{2})日$")
+
+    /**
+     * 将冗长的中文日期范围（如 `2025年03月01日 ~ 2026年12月09日`）压缩为紧凑等宽数字范围，
+     * 保证在顶栏悬浮胶囊与自定义筛选卡内单行完整显示、不截断不换行：
+     * - 同日：`2026.12.09`
+     * - 同年：`2026.05.01 – 12.09`
+     * - 跨年：`2025.03.01 – 2026.12.09`
+     */
+    fun compactDateRangeText(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val m = CN_DATE_RANGE_RE.matchEntire(trimmed) ?: return trimmed
+        val y1 = m.groupValues[1]
+        val m1 = m.groupValues[2]
+        val d1 = m.groupValues[3]
+        val y2 = m.groupValues[4]
+        val m2 = m.groupValues[5]
+        val d2 = m.groupValues[6]
+        return when {
+            y1 == y2 && m1 == m2 && d1 == d2 -> "$y1.$m1.$d1"
+            y1 == y2 -> "$y1.$m1.$d1 – $m2.$d2"
+            else -> "$y1.$m1.$d1 – $y2.$m2.$d2"
+        }
+    }
+
     /** 顶栏单行筛选胶囊组合文案（无相册名，直接呈现时间/空间筛选状态） */
     fun formatCombinedFilterLabel(
         timeFilter: TrailTimeFilter,
@@ -398,7 +424,7 @@ object TrailGeometry {
             timeText != null && spaceText != null -> "$timeText · $spaceText"
             timeText != null -> timeText
             spaceText != null -> spaceText
-            else -> fallbackDateRange.ifBlank { "全部足迹" }
+            else -> compactDateRangeText(fallbackDateRange).ifBlank { "全部足迹" }
         }
     }
 

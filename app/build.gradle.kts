@@ -78,8 +78,8 @@ android {
         // 版本号从 1.2.0 起只走最后一位：**修 bug 和小功能都 PATCH +1**（1.2.0 → 1.2.1 → 1.2.2），
         // MINOR/MAJOR 只留给真正的大改版，避免版本号越涨越夸张。
         // versionCode 与名字解耦，单独严格单调 +1（安装升级只认它）。
-        versionCode = 10728
-        versionName = "1.2.325"
+        versionCode = 10729
+        versionName = "1.2.326"
 
         buildConfigField("String", "AMAP_KEY", "\"$amapKey\"")
         manifestPlaceholders["amapKey"] = amapKey

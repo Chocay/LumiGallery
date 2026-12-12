@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.alpher.phototime.location.GeoCoder
 import com.alpher.phototime.location.GpxImporter
 import com.alpher.phototime.location.TrailDayBucket
 import com.alpher.phototime.location.TrailFilterDimension
@@ -630,8 +631,9 @@ internal fun StopPhotoPreviewCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
+                    val areaTitle = GeoCoder.formatAreaOnly(placeName) ?: placeName ?: Geo.formatHemi(cluster.wgs)
                     Text(
-                        text = placeName ?: Geo.formatHemi(cluster.wgs),
+                        text = areaTitle,
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
                         fontWeight = FontWeight.Medium,
@@ -1620,20 +1622,6 @@ internal fun TrailStopsSheet(
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // 极简时间线序点
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            index == 0 -> appColors.primary
-                                            index == stops.lastIndex -> appColors.badgeSuccessFg
-                                            else -> appColors.text4
-                                        }
-                                    )
-                            )
-                            Spacer(Modifier.width(10.dp))
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
@@ -1651,9 +1639,15 @@ internal fun TrailStopsSheet(
                                 }
                             }
                             Spacer(Modifier.width(12.dp))
+                            val areaTitle = GeoCoder.formatAreaOnly(place) ?: place ?: Geo.formatHemi(stop.wgs)
+                            val detailPlace = GeoCoder.splitAreaAndDetail(place)?.second
+                            val timeText = TrailGeometry.formatStopTimeOnly(stop)
+                            val secondLine = listOfNotNull(detailPlace, timeText)
+                                .joinToString(" · ")
+                                .ifBlank { "无拍摄时间" }
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    text = place ?: Geo.formatHemi(stop.wgs),
+                                    text = areaTitle,
                                     fontSize = AppText.Primary,
                                     lineHeight = AppText.PrimaryLine,
                                     fontWeight = FontWeight.Medium,
@@ -1663,9 +1657,8 @@ internal fun TrailStopsSheet(
                                 )
                                 Spacer(Modifier.height(3.dp))
                                 Text(
-                                    text = TrailTrack.caption(stop),
-                                    fontSize = AppText.Micro,
-                                    lineHeight = AppText.MicroLine,
+                                    text = secondLine,
+                                    style = AppTnum.micro,
                                     color = appColors.text3,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis

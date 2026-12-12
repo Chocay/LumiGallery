@@ -266,9 +266,23 @@ class TrailGeometryTest {
                 "2026年5月"
             )
         )
-        // 日期范围紧凑中文年月日：跨年 / 同年 / 同日均单行完整显示
-        assertEquals("2025年3月1日–2026年12月9日", TrailGeometry.compactDateRangeText("2025年03月01日 ~ 2026年12月09日"))
-        assertEquals("2026年5月1日–12月9日", TrailGeometry.compactDateRangeText("2026年05月01日 ~ 2026年12月09日"))
+        // 日期范围紧凑中文年月日 + `~` 连接符：跨年 / 同年 / 同日均单行完整显示
+        assertEquals("2025年3月1日~2026年12月9日", TrailGeometry.compactDateRangeText("2025年03月01日 ~ 2026年12月09日"))
+        assertEquals("2026年5月1日~12月9日", TrailGeometry.compactDateRangeText("2026年05月01日 ~ 2026年12月09日"))
         assertEquals("2026年12月9日", TrailGeometry.compactDateRangeText("2026年12月09日 ~ 2026年12月09日"))
+
+        // 停留点时间范围（中文年月日 + `~`）与纯时间（不含张数）
+        val sameDayCluster = TrailPhotoCluster(
+            id = "c1",
+            stopIndex = 0,
+            wgs = pCq1.wgs,
+            photos = listOf(pCq1, pCq2),
+            stopCount = 1,
+            isStart = true,
+            isEnd = false
+        )
+        assertEquals("2026年5月1日 10:00~10:05", TrailGeometry.formatClusterTimeRange(sameDayCluster))
+        assertEquals("10:00~10:05", TrailGeometry.formatStopTimeOnly(track.stops[0]))
+        assertEquals("11:00", TrailGeometry.formatStopTimeOnly(track.stops[1]))
     }
 }

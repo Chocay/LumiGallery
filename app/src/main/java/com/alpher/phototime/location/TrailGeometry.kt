@@ -120,8 +120,8 @@ object TrailGeometry {
 
     private val DAY_SHORT_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
     private val DAY_FULL_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yy年M月d日")
+    private val DATE_CN_FULL_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日")
     private val CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-    private val DATE_CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
     /** 短距连续阈值（米）：小于等于此距离且连续视为实线移动，超过则画优雅弧线 */
     const val SOLID_LEG_MAX_METERS = 1_500.0
@@ -406,8 +406,8 @@ object TrailGeometry {
         val d2 = m.groupValues[6].toIntOrNull() ?: return trimmed
         return when {
             y1 == y2 && m1 == m2 && d1 == d2 -> "${y1}年${m1}月${d1}日"
-            y1 == y2 -> "${y1}年${m1}月${d1}日–${m2}月${d2}日"
-            else -> "${y1}年${m1}月${d1}日–${y2}年${m2}月${d2}日"
+            y1 == y2 -> "${y1}年${m1}月${d1}日~${m2}月${d2}日"
+            else -> "${y1}年${m1}月${d1}日~${y2}年${m2}月${d2}日"
         }
     }
 
@@ -625,15 +625,34 @@ object TrailGeometry {
         }
     }
 
-    /** 格式化停留点拍摄时段 */
+    /** 格式化停留点拍摄时段（统一中文年月日与 `~` 连接符） */
     fun formatClusterTimeRange(cluster: TrailPhotoCluster): String {
         val first = cluster.firstTime ?: return "无拍摄时间"
         val last = cluster.lastTime ?: first
+        val firstDate = first.toLocalDate()
+        val lastDate = last.toLocalDate()
         return when {
-            first == last -> first.format(DATE_CLOCK_FMT)
+            first == last || (firstDate == lastDate && first.format(CLOCK_FMT) == last.format(CLOCK_FMT)) ->
+                "${firstDate.format(DATE_CN_FULL_FMT)} ${first.format(CLOCK_FMT)}"
+            firstDate == lastDate ->
+                "${firstDate.format(DATE_CN_FULL_FMT)} ${first.format(CLOCK_FMT)}~${last.format(CLOCK_FMT)}"
+            firstDate.year == lastDate.year ->
+                "${firstDate.format(DATE_CN_FULL_FMT)}~${lastDate.format(DAY_SHORT_FMT)}"
+            else ->
+                "${firstDate.format(DATE_CN_FULL_FMT)}~${lastDate.format(DATE_CN_FULL_FMT)}"
+        }
+    }
+
+    /** 格式化单处停留点纯时间文案（不含张数，供足迹地点列表第二行拼接） */
+    fun formatStopTimeOnly(stop: TrailTrack.Stop): String? {
+        val first = stop.photos.firstNotNullOfOrNull { it.time } ?: return null
+        val last = stop.photos.lastOrNull { it.time != null }?.time ?: first
+        val firstClock = first.format(CLOCK_FMT)
+        val lastClock = last.format(CLOCK_FMT)
+        return when {
             first.toLocalDate() == last.toLocalDate() ->
-                "${first.format(DATE_CLOCK_FMT)} – ${last.format(CLOCK_FMT)}"
-            else -> "${first.format(DATE_CLOCK_FMT)} → ${last.format(DATE_CLOCK_FMT)}"
+                if (firstClock == lastClock) firstClock else "$firstClock~$lastClock"
+            else -> "${first.toLocalDate().format(DAY_SHORT_FMT)}~${last.toLocalDate().format(DAY_SHORT_FMT)}"
         }
     }
 

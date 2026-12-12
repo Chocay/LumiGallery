@@ -468,6 +468,7 @@ fun AppBottomSheet(
     onDismissRequest: () -> Unit,
     title: String,
     allowTallCompact: Boolean = false,
+    leadingAction: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = AppColor.colors
@@ -791,6 +792,11 @@ fun AppBottomSheet(
                                     .height(44.dp)
                                     .padding(horizontal = 8.dp)
                             ) {
+                                if (leadingAction != null) {
+                                    Box(modifier = Modifier.align(Alignment.CenterStart)) {
+                                        leadingAction()
+                                    }
+                                }
                                 Text(
                                     text = title,
                                     fontSize = AppText.Title,

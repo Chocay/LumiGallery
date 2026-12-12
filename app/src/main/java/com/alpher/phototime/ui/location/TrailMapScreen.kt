@@ -229,14 +229,14 @@ fun TrailMapScreen(
     val regionPlaceNames = remember { mutableStateMapOf<String, String>() }
     var regionResolving by remember { mutableStateOf(false) }
 
-    val regionNamesVersion = if (spaceFilter is TrailSpaceFilter.Region) regionPlaceNames.size else 0
+    val regionNamesVersion = if (!spaceFilter.isAll) regionPlaceNames.size else 0
     LaunchedEffect(track, timeFilter, spaceFilter, regionNamesVersion) {
         val tf = timeFilter
         val sf = spaceFilter
-        if (tf == TrailTimeFilter.All && sf == TrailSpaceFilter.All) {
+        if (tf.isAll && sf.isAll) {
             activeTrack = track
         } else {
-            val namesSnap = if (sf is TrailSpaceFilter.Region) HashMap(regionPlaceNames) else emptyMap()
+            val namesSnap = if (!sf.isAll) HashMap(regionPlaceNames) else emptyMap()
             activeTrack = withContext(Dispatchers.Default) {
                 val byTime = TrailGeometry.filterByTime(track, tf)
                 TrailGeometry.filterBySpace(byTime, sf, namesSnap)
@@ -369,14 +369,16 @@ fun TrailMapScreen(
     }
     LaunchedEffect(selectedCluster?.id) {
         val c = selectedCluster ?: return@LaunchedEffect
-        val key = "${c.wgs.lat},${c.wgs.lon}"
+        // 使用真实照片坐标而非聚合质心查询地名，既杜绝跨城质心落到错误城市（如保定市），又直接复用详情页 GeoCoder 缓存
+        val realWgs = c.coverPhoto.wgs
+        val key = "${realWgs.lat},${realWgs.lon}"
         if (key in placeNames) return@LaunchedEffect
-        GeoCoder.peek(ctx, c.wgs)?.let {
+        GeoCoder.peek(ctx, realWgs)?.let {
             placeNames[key] = it
             if (key !in regionPlaceNames) regionPlaceNames[key] = it
             return@LaunchedEffect
         }
-        val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, c.wgs) }
+        val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, realWgs) }
         if (!resolved.isNullOrBlank()) {
             placeNames[key] = resolved
             if (key !in regionPlaceNames) regionPlaceNames[key] = resolved
@@ -401,6 +403,7 @@ fun TrailMapScreen(
             }
         }
     }
+    val attemptedRegionCells = remember(track) { HashSet<String>() }
     // 打开筛选抽屉时按 ~5km 空间网格挑代表停留点解析城市，仅写入 regionPlaceNames 而不污染精确 placeNames
     LaunchedEffect(filterSheetOpen, track) {
         if (!filterSheetOpen) {
@@ -413,6 +416,7 @@ fun TrailMapScreen(
             val key = "${st.wgs.lat},${st.wgs.lon}"
             if (key in regionPlaceNames) continue
             val cell = "${(st.wgs.lat * 20).toInt()},${(st.wgs.lon * 20).toInt()}"
+            if (cell in attemptedRegionCells) continue
             if (seenCells.add(cell)) {
                 unresolved.add(st)
                 if (unresolved.size >= 24) break
@@ -428,12 +432,13 @@ fun TrailMapScreen(
                 if (!isActive) break
                 val key = "${st.wgs.lat},${st.wgs.lon}"
                 if (key in regionPlaceNames) continue
+                val cellLat = (st.wgs.lat * 20).toInt()
+                val cellLon = (st.wgs.lon * 20).toInt()
+                attemptedRegionCells.add("$cellLat,$cellLon")
                 val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, st.wgs) }
                 if (!resolved.isNullOrBlank()) {
                     placeNames[key] = resolved
                     regionPlaceNames[key] = resolved
-                    val cellLat = (st.wgs.lat * 20).toInt()
-                    val cellLon = (st.wgs.lon * 20).toInt()
                     for (other in track.stops) {
                         val oKey = "${other.wgs.lat},${other.wgs.lon}"
                         if (oKey !in regionPlaceNames &&
@@ -612,7 +617,6 @@ fun TrailMapScreen(
             stopsSheetOpen = false
             selectedClusterSnap = c
             selectedClusterId = c.id
-            focusPoint(c.wgs, minZoom = maxOf(mapZoom, 12.5f))
             true
         } else {
             false
@@ -729,8 +733,8 @@ fun TrailMapScreen(
     LaunchedEffect(activeTrack, importedGpx, overlayReady, amapReadyTick) {
         if (!overlayReady || amapReadyTick == 0) return@LaunchedEffect
         fitAllBounds(
-            animate = timeFilter != TrailTimeFilter.All ||
-                spaceFilter != TrailSpaceFilter.All ||
+            animate = !timeFilter.isAll ||
+                !spaceFilter.isAll ||
                 importedGpx != null
         )
     }
@@ -1187,18 +1191,12 @@ fun TrailMapScreen(
                 fallbackDateRange = dateRangeText ?: track.dateRangeText
             )
         }
-        val isAnyFiltered = timeFilter != TrailTimeFilter.All || spaceFilter != TrailSpaceFilter.All
+        val isAnyFiltered = !timeFilter.isAll || !spaceFilter.isAll
         val cityBuckets = remember(track, regionPlaceNames.size) {
             TrailGeometry.buildRegionBuckets(track, regionPlaceNames, TrailSpaceTab.CITY)
         }
         val districtGroups = remember(track, regionPlaceNames.size) {
             TrailGeometry.buildDistrictGroups(track, regionPlaceNames)
-        }
-        val olderStepFilter = remember(timeFilter, dayBuckets, monthBuckets) {
-            TrailGeometry.stepTimeFilter(timeFilter, older = true, dayBuckets = dayBuckets, monthBuckets = monthBuckets)
-        }
-        val newerStepFilter = remember(timeFilter, dayBuckets, monthBuckets) {
-            TrailGeometry.stepTimeFilter(timeFilter, older = false, dayBuckets = dayBuckets, monthBuckets = monthBuckets)
         }
 
         // 2. 方案 A 顶栏：通透悬浮三段（左圆返回 + 中间紧凑筛选胶囊 + 右圆更多），不显示相册名
@@ -1310,7 +1308,7 @@ fun TrailMapScreen(
                     }
                     selectedCluster != null -> {
                         val stopIdx = TrailGeometry.findClusterStopIndex(activeTrack.stops, selectedCluster)
-                        val placeKey = "${selectedCluster.wgs.lat},${selectedCluster.wgs.lon}"
+                        val placeKey = "${selectedCluster.coverPhoto.wgs.lat},${selectedCluster.coverPhoto.wgs.lon}"
                         StopPhotoPreviewCard(
                             cluster = selectedCluster,
                             placeName = placeNames[placeKey],
@@ -1346,6 +1344,7 @@ fun TrailMapScreen(
                             gpxMatchedUnlocated = gpxMatchedUnlocated,
                             canPlay = activeTrack.photos.size >= 2,
                             onOpenLayers = { layersSheetOpen = true },
+                            onOpenFilter = { filterSheetOpen = true },
                             onPlay = {
                                 selectedClusterId = null
                                 selectedClusterSnap = null
@@ -1360,10 +1359,8 @@ fun TrailMapScreen(
             }
         }
 
-        // 5. 统一抽屉：时间 + 空间双维度筛选
+        // 5. 统一抽屉：时间 + 空间双维度多选筛选
         if (filterSheetOpen) {
-            val minDate = remember(dayBuckets) { dayBuckets.lastOrNull()?.date }
-            val maxDate = remember(dayBuckets) { dayBuckets.firstOrNull()?.date }
             TrailFilterSheet(
                 dimension = filterSheetDimension,
                 onDimensionChange = { filterSheetDimension = it },
@@ -1371,8 +1368,6 @@ fun TrailMapScreen(
                 onTimeTabChange = { filterTimeTab = it },
                 spaceTab = filterSpaceTab,
                 onSpaceTabChange = { filterSpaceTab = it },
-                minDate = minDate,
-                maxDate = maxDate,
                 dayBuckets = dayBuckets,
                 monthBuckets = monthBuckets,
                 cityBuckets = cityBuckets,
@@ -1380,14 +1375,6 @@ fun TrailMapScreen(
                 regionResolving = regionResolving,
                 currentTimeFilter = timeFilter,
                 currentSpaceFilter = spaceFilter,
-                countPhotosInRange = { s, e ->
-                    val lo = minOf(s, e)
-                    val hi = maxOf(s, e)
-                    track.photos.count { p ->
-                        val d = p.time?.toLocalDate() ?: return@count false
-                        !d.isBefore(lo) && !d.isAfter(hi)
-                    }
-                },
                 onSelectTimeFilter = { next ->
                     timeFilter = next
                     selectedClusterId = null
@@ -1395,6 +1382,12 @@ fun TrailMapScreen(
                 },
                 onSelectSpaceFilter = { next ->
                     spaceFilter = next
+                    selectedClusterId = null
+                    selectedClusterSnap = null
+                },
+                onResetAll = {
+                    timeFilter = TrailTimeFilter.All
+                    spaceFilter = TrailSpaceFilter.All
                     selectedClusterId = null
                     selectedClusterSnap = null
                 },

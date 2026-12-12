@@ -59,8 +59,7 @@ data class TrailMonthBucket(
 /** 地图足迹时间筛选维度 */
 enum class TrailTimeFilterTab {
     MONTH,
-    DAY,
-    CUSTOM
+    DAY
 }
 
 /** 地图足迹筛选抽屉的一级维度（时间 / 空间） */
@@ -75,12 +74,15 @@ enum class TrailSpaceTab {
     DISTRICT
 }
 
-/** 地图足迹内置时间筛选状态（支持全部 / 按月 / 按天 / 自定义起止区间） */
-sealed interface TrailTimeFilter {
-    data object All : TrailTimeFilter
-    data class Month(val yearMonth: YearMonth) : TrailTimeFilter
-    data class Day(val date: LocalDate) : TrailTimeFilter
-    data class Range(val start: LocalDate, val end: LocalDate) : TrailTimeFilter
+/** 地图足迹内置时间筛选状态（支持按月、按天多选） */
+data class TrailTimeFilter(
+    val months: Set<YearMonth> = emptySet(),
+    val days: Set<LocalDate> = emptySet()
+) {
+    val isAll: Boolean get() = months.isEmpty() && days.isEmpty()
+    companion object {
+        val All = TrailTimeFilter()
+    }
 }
 
 /** 按空间城市/区域分组的筛选桶 */
@@ -97,21 +99,15 @@ data class TrailDistrictGroup(
     val districts: List<TrailRegionBucket>
 )
 
-/** 地图足迹空间筛选状态（支持按城市、按区县或按当前地图视野裁剪） */
-sealed interface TrailSpaceFilter {
-    data object All : TrailSpaceFilter
-    data class Region(
-        val key: String,
-        val label: String,
-        val isDistrict: Boolean = false
-    ) : TrailSpaceFilter
-    data class Bounds(
-        val minLat: Double,
-        val maxLat: Double,
-        val minLon: Double,
-        val maxLon: Double,
-        val label: String = "当前视野"
-    ) : TrailSpaceFilter
+/** 地图足迹空间筛选状态（支持按城市、按区县多选） */
+data class TrailSpaceFilter(
+    val cities: Set<String> = emptySet(),
+    val districts: Set<String> = emptySet()
+) {
+    val isAll: Boolean get() = cities.isEmpty() && districts.isEmpty()
+    companion object {
+        val All = TrailSpaceFilter()
+    }
 }
 
 /** 地图上的照片聚合气泡模型（保留簇内全部照片，点击可展开底部停留点卡片） */
@@ -297,52 +293,36 @@ object TrailGeometry {
         return TrailTrack.of(filtered, track.title)
     }
 
-    /** 统一按 [TrailTimeFilter] 过滤足迹 */
-    fun filterByTime(track: TrailTrack.Track, filter: TrailTimeFilter): TrailTrack.Track = when (filter) {
-        TrailTimeFilter.All -> track
-        is TrailTimeFilter.Month -> filterByMonth(track, filter.yearMonth)
-        is TrailTimeFilter.Day -> filterByDate(track, filter.date)
-        is TrailTimeFilter.Range -> filterByRange(track, filter.start, filter.end)
+    /** 统一按 [TrailTimeFilter]（多选年月/日期并集）过滤足迹 */
+    fun filterByTime(track: TrailTrack.Track, filter: TrailTimeFilter): TrailTrack.Track {
+        if (filter.isAll) return track
+        val filtered = track.photos.filter { p ->
+            val d = p.time?.toLocalDate() ?: return@filter false
+            (filter.months.isNotEmpty() && YearMonth.from(d) in filter.months) ||
+                (filter.days.isNotEmpty() && d in filter.days)
+        }
+        return TrailTrack.of(filtered, track.title)
     }
 
-    /**
-     * 在已选月份或日期下计算相邻时段（[older] = true 切向更早的一天/月，false 切向更晚/更新的一天/月）。
-     * 因为 [dayBuckets] / [monthBuckets] 均为最新倒序排列，更早即索引 +1，更新即索引 -1。
-     */
-    fun stepTimeFilter(
-        current: TrailTimeFilter,
-        older: Boolean,
-        dayBuckets: List<TrailDayBucket>,
-        monthBuckets: List<TrailMonthBucket>
-    ): TrailTimeFilter? = when (current) {
-        TrailTimeFilter.All, is TrailTimeFilter.Range -> null
-        is TrailTimeFilter.Day -> {
-            val idx = dayBuckets.indexOfFirst { it.date == current.date }
-            if (idx < 0) null
-            else {
-                val target = if (older) idx + 1 else idx - 1
-                dayBuckets.getOrNull(target)?.let { TrailTimeFilter.Day(it.date) }
-            }
-        }
-        is TrailTimeFilter.Month -> {
-            val idx = monthBuckets.indexOfFirst { it.yearMonth == current.yearMonth }
-            if (idx < 0) null
-            else {
-                val target = if (older) idx + 1 else idx - 1
-                monthBuckets.getOrNull(target)?.let { TrailTimeFilter.Month(it.yearMonth) }
-            }
-        }
-    }
-
-    /** 顶栏时间胶囊展示的精简时段文案 */
+    /** 顶栏时间胶囊展示的精简时段文案（支持多选） */
     fun formatTimeFilterLabel(
         filter: TrailTimeFilter,
         fallbackDateRange: String
-    ): String = when (filter) {
-        TrailTimeFilter.All -> compactDateRangeText(fallbackDateRange).ifBlank { "全部时间" }
-        is TrailTimeFilter.Month -> "${filter.yearMonth.year}年${filter.yearMonth.monthValue}月"
-        is TrailTimeFilter.Day -> filter.date.format(DATE_CN_FULL_FMT)
-        is TrailTimeFilter.Range -> formatDateRangeCn(filter.start, filter.end)
+    ): String {
+        if (filter.isAll) return compactDateRangeText(fallbackDateRange).ifBlank { "全部时间" }
+        val sortedMonths = filter.months.sortedDescending()
+        val sortedDays = filter.days.sortedDescending()
+        return when {
+            sortedMonths.isNotEmpty() && sortedDays.isEmpty() -> {
+                val first = "%02d年%d月".format(sortedMonths.first().year % 100, sortedMonths.first().monthValue)
+                if (sortedMonths.size == 1) first else "$first 等${sortedMonths.size}个月"
+            }
+            sortedDays.isNotEmpty() && sortedMonths.isEmpty() -> {
+                val first = sortedDays.first().format(DATE_CN_FULL_FMT)
+                if (sortedDays.size == 1) first else "$first 等${sortedDays.size}天"
+            }
+            else -> "已选${sortedMonths.size + sortedDays.size}个时段"
+        }
     }
 
     /** 中文年月日范围格式化（`~` 连接，去前导零） */
@@ -467,41 +447,35 @@ object TrailGeometry {
             )
     }
 
-    /** 按 [TrailSpaceFilter] 过滤足迹；若筛选后为空则返回原轨迹 */
+    /** 按 [TrailSpaceFilter]（多选城市/区县并集）过滤足迹 */
     fun filterBySpace(
         track: TrailTrack.Track,
         filter: TrailSpaceFilter,
         placeNames: Map<String, String>
-    ): TrailTrack.Track = when (filter) {
-        TrailSpaceFilter.All -> track
-        is TrailSpaceFilter.Bounds -> {
-            val filtered = track.photos.filter { p ->
-                p.wgs.lat in filter.minLat..filter.maxLat && p.wgs.lon in filter.minLon..filter.maxLon
+    ): TrailTrack.Track {
+        if (filter.isAll) return track
+        val matchedPhotos = ArrayList<TrailTrack.Photo>()
+        for (st in track.stops) {
+            val key = "${st.wgs.lat},${st.wgs.lon}"
+            val rawName = placeNames[key]
+            val cityHit = filter.cities.isNotEmpty() && extractRegionLabel(rawName) in filter.cities
+            val districtHit = filter.districts.isNotEmpty() && extractDistrictLabel(rawName) in filter.districts
+            if (cityHit || districtHit) {
+                matchedPhotos.addAll(st.photos)
             }
-            if (filtered.isEmpty()) track else TrailTrack.of(filtered, track.title)
         }
-        is TrailSpaceFilter.Region -> {
-            val matchedPhotos = ArrayList<TrailTrack.Photo>()
-            for (st in track.stops) {
-                val key = "${st.wgs.lat},${st.wgs.lon}"
-                val label = if (filter.isDistrict) {
-                    extractDistrictLabel(placeNames[key])
-                } else {
-                    extractRegionLabel(placeNames[key])
-                }
-                if (label == filter.key) {
-                    matchedPhotos.addAll(st.photos)
-                }
-            }
-            if (matchedPhotos.isEmpty()) track else TrailTrack.of(matchedPhotos, track.title)
-        }
+        return TrailTrack.of(matchedPhotos, track.title)
     }
 
-    /** 空间筛选精简标签（未筛选时返回 null） */
-    fun formatSpaceFilterLabel(filter: TrailSpaceFilter): String? = when (filter) {
-        TrailSpaceFilter.All -> null
-        is TrailSpaceFilter.Region -> filter.label
-        is TrailSpaceFilter.Bounds -> filter.label
+    /** 空间筛选精简标签（未筛选时返回 null，多选时简洁聚合） */
+    fun formatSpaceFilterLabel(filter: TrailSpaceFilter): String? {
+        if (filter.isAll) return null
+        val ordered = filter.cities.toList() + filter.districts.toList()
+        return when (ordered.size) {
+            0 -> null
+            1 -> ordered.first()
+            else -> "${ordered.first()} 等${ordered.size}地"
+        }
     }
 
     private val CN_DATE_RANGE_RE = Regex("^(\\d{4})年(\\d{2})月(\\d{2})日\\s*[~～\\-–—→]\\s*(\\d{4})年(\\d{2})月(\\d{2})日$")
@@ -530,13 +504,13 @@ object TrailGeometry {
         }
     }
 
-    /** 顶栏单行筛选胶囊组合文案（无相册名，直接呈现时间/空间筛选状态） */
+    /** 顶栏单行筛选胶囊组合文案（无相册名，直接呈现时间/空间多选筛选状态） */
     fun formatCombinedFilterLabel(
         timeFilter: TrailTimeFilter,
         spaceFilter: TrailSpaceFilter,
         fallbackDateRange: String
     ): String {
-        val timeText = if (timeFilter == TrailTimeFilter.All) null
+        val timeText = if (timeFilter.isAll) null
         else formatTimeFilterLabel(timeFilter, fallbackDateRange)
         val spaceText = formatSpaceFilterLabel(spaceFilter)
         return when {

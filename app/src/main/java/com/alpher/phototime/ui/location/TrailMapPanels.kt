@@ -1,6 +1,7 @@
 package com.alpher.phototime.ui.location
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -8,6 +9,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -45,26 +49,37 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.alpher.phototime.location.GeoCoder
 import com.alpher.phototime.location.GpxImporter
 import com.alpher.phototime.location.TrailDayBucket
@@ -95,10 +110,11 @@ import com.alpher.phototime.ui.components.AppDropdownMenuItem
 import com.alpher.phototime.ui.components.AppSegmentedControl
 import com.alpher.phototime.ui.components.AppSelectSurface
 import com.alpher.phototime.ui.components.AppSelectablePill
+import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.FloatingGlassBarContainer
 import com.alpher.phototime.ui.components.LiquidGlassSurface
+import com.alpher.phototime.ui.components.LocalBottomSheetDragGuard
 import com.alpher.phototime.ui.components.LocalSheetExpanded
-import com.alpher.phototime.ui.components.MinimalDateRangePickerContent
 import com.alpher.phototime.ui.components.SolidPlayIcon
 import com.alpher.phototime.ui.components.SolidStopIcon
 import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
@@ -431,7 +447,7 @@ private fun FitBoundsVectorIcon(tint: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/** 单层紧凑悬浮概览底卡：精简四维指标、柔和 GPX 标签与双主按钮 */
+/** 单层紧凑悬浮概览底卡：支持向上拖拽展开「足迹筛选」抽屉 */
 @Composable
 internal fun TrailOverviewCard(
     stats: TrailStats,
@@ -439,16 +455,64 @@ internal fun TrailOverviewCard(
     gpxMatchedUnlocated: Int,
     canPlay: Boolean,
     onOpenLayers: () -> Unit,
+    onOpenFilter: () -> Unit,
     onPlay: () -> Unit,
     onOpenStopsList: () -> Unit
 ) {
     val appColors = AppColor.colors
     val barMetrics = rememberFloatingBarMetrics()
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val dragLift = remember { Animatable(0f) }
+    val triggerPx = with(density) { 26.dp.toPx() }
+    val maxLiftPx = with(density) { 28.dp.toPx() }
+    val latestOpenFilter by rememberUpdatedState(onOpenFilter)
+
     FloatingGlassBarContainer(
         metrics = barMetrics,
-        includeOuterMargins = false
+        includeOuterMargins = false,
+        modifier = Modifier
+            .graphicsLayer { translationY = dragLift.value }
+            .pointerInput(Unit) {
+                var totalY = 0f
+                var triggered = false
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        totalY = 0f
+                        triggered = false
+                    },
+                    onVerticalDrag = { _, dragAmount ->
+                        totalY += dragAmount
+                        val lifted = totalY.coerceIn(-maxLiftPx, 0f)
+                        scope.launch { dragLift.snapTo(lifted) }
+                        if (!triggered && totalY <= -triggerPx) {
+                            triggered = true
+                            latestOpenFilter()
+                        }
+                    },
+                    onDragEnd = {
+                        scope.launch { dragLift.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 460f)) }
+                    },
+                    onDragCancel = {
+                        scope.launch { dragLift.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 460f)) }
+                    }
+                )
+            }
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 7.dp, bottom = 10.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    Modifier
+                        .size(width = 32.dp, height = 3.5.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(appColors.grabber)
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1138,7 +1202,7 @@ private fun MapStylePreviewCard(
     }
 }
 
-/** 统一抽屉 2：时间 + 空间双维度筛选抽屉（按月/按天/自定义 + 按当前视野/城市区域直选） */
+/** 统一抽屉 2：时间 + 空间双维度多选筛选抽屉（支持点击多选与长按滑动多选，顶部左侧带重置按钮） */
 @Composable
 internal fun TrailFilterSheet(
     dimension: TrailFilterDimension,
@@ -1147,8 +1211,6 @@ internal fun TrailFilterSheet(
     onTimeTabChange: (TrailTimeFilterTab) -> Unit,
     spaceTab: TrailSpaceTab,
     onSpaceTabChange: (TrailSpaceTab) -> Unit,
-    minDate: LocalDate?,
-    maxDate: LocalDate?,
     dayBuckets: List<TrailDayBucket>,
     monthBuckets: List<TrailMonthBucket>,
     cityBuckets: List<TrailRegionBucket>,
@@ -1156,23 +1218,37 @@ internal fun TrailFilterSheet(
     regionResolving: Boolean,
     currentTimeFilter: TrailTimeFilter,
     currentSpaceFilter: TrailSpaceFilter,
-    countPhotosInRange: (LocalDate, LocalDate) -> Int,
     onSelectTimeFilter: (TrailTimeFilter) -> Unit,
     onSelectSpaceFilter: (TrailSpaceFilter) -> Unit,
+    onResetAll: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val appColors = AppColor.colors
+    val hasAnySelection = !currentTimeFilter.isAll || !currentSpaceFilter.isAll
 
     AppBottomSheet(
         onDismissRequest = onDismiss,
-        title = "足迹筛选"
+        title = "足迹筛选",
+        leadingAction = {
+            AppTopBarIconButton(
+                onClick = onResetAll,
+                enabled = hasAnySelection
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "重置筛选",
+                    tint = if (hasAnySelection) appColors.primary else appColors.text4,
+                    modifier = Modifier.size(AppSize.topBarIcon)
+                )
+            }
+        }
     ) {
         val isExpanded = LocalSheetExpanded.current
-        // 固定初始高度，切换「按时间 / 按空间 / 按月 / 按天 / 自定义 / 城市 / 区县」时抽屉高度纹丝不动
+        // 固定初始高度，切换维度/标签页时抽屉高度纹丝不动
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (isExpanded) Modifier.weight(1f) else Modifier.height(490.dp))
+                .then(if (isExpanded) Modifier.weight(1f) else Modifier.height(440.dp))
                 .padding(top = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -1196,13 +1272,9 @@ internal fun TrailFilterSheet(
             }
 
             if (dimension == TrailFilterDimension.TIME) {
-                // 时间二级切换器：按月 / 按天 / 自定义
+                // 时间二级切换器：按月 / 按天
                 AppSegmentedControl(
-                    items = listOf(
-                        TrailTimeFilterTab.MONTH,
-                        TrailTimeFilterTab.DAY,
-                        TrailTimeFilterTab.CUSTOM
-                    ),
+                    items = listOf(TrailTimeFilterTab.MONTH, TrailTimeFilterTab.DAY),
                     selected = timeTab,
                     onSelect = onTimeTabChange,
                     modifier = Modifier.fillMaxWidth(),
@@ -1214,7 +1286,6 @@ internal fun TrailFilterSheet(
                         text = when (tab) {
                             TrailTimeFilterTab.MONTH -> "按月"
                             TrailTimeFilterTab.DAY -> "按天"
-                            TrailTimeFilterTab.CUSTOM -> "自定义"
                         },
                         maxLines = 1
                     )
@@ -1226,47 +1297,61 @@ internal fun TrailFilterSheet(
                             monthBuckets.groupBy { it.yearMonth.year }
                         }
                         val multiYear = byYear.size > 1
+                        val orderedKeys = remember(monthBuckets) { monthBuckets.map { it.yearMonth } }
                         if (monthBuckets.isEmpty()) {
                             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                                 EmptyTimeFilterHint()
                             }
                         } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxWidth().weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(bottom = 8.dp)
-                            ) {
-                                byYear.forEach { (year, months) ->
-                                    if (multiYear) {
-                                        item(key = "ym_year_$year") {
-                                            Text(
-                                                text = "${year}年",
-                                                style = AppTnum.secondary,
-                                                color = appColors.text3,
-                                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    val rows = months.chunked(3)
-                                    items(rows, key = { row -> "ym_row_${row.first().yearMonth}" }) { row ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            row.forEach { b ->
-                                                val sel = (currentTimeFilter as? TrailTimeFilter.Month)?.yearMonth == b.yearMonth
-                                                TimeBucketCard(
-                                                    title = b.label,
-                                                    subtitle = formatBucketMeta(b.photoCount, b.stopCount),
-                                                    selected = sel,
-                                                    onClick = {
-                                                        onSelectTimeFilter(TrailTimeFilter.Month(b.yearMonth))
-                                                        onDismiss()
-                                                    },
-                                                    modifier = Modifier.weight(1f)
+                            SwipeMultiSelectGridHost(
+                                orderedKeys = orderedKeys,
+                                selectedKeys = currentTimeFilter.months,
+                                onUpdateSelection = { next ->
+                                    onSelectTimeFilter(currentTimeFilter.copy(months = next))
+                                },
+                                modifier = Modifier.fillMaxWidth().weight(1f)
+                            ) { cardBoundsModifier ->
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    contentPadding = PaddingValues(bottom = 8.dp)
+                                ) {
+                                    byYear.forEach { (year, months) ->
+                                        if (multiYear) {
+                                            item(key = "ym_year_$year") {
+                                                Text(
+                                                    text = "${year}年",
+                                                    style = AppTnum.secondary,
+                                                    color = appColors.text3,
+                                                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
                                                 )
                                             }
-                                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                        }
+                                        val rows = months.chunked(3)
+                                        items(rows, key = { row -> "ym_row_${row.first().yearMonth}" }) { row ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                row.forEach { b ->
+                                                    val sel = b.yearMonth in currentTimeFilter.months
+                                                    TimeBucketCard(
+                                                        title = b.label,
+                                                        subtitle = formatBucketMeta(b.photoCount, b.stopCount),
+                                                        selected = sel,
+                                                        onClick = {
+                                                            val next = currentTimeFilter.months.toMutableSet().apply {
+                                                                if (sel) remove(b.yearMonth) else add(b.yearMonth)
+                                                            }
+                                                            onSelectTimeFilter(currentTimeFilter.copy(months = next))
+                                                        },
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .then(cardBoundsModifier(b.yearMonth))
+                                                    )
+                                                }
+                                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                            }
                                         }
                                     }
                                 }
@@ -1278,84 +1363,68 @@ internal fun TrailFilterSheet(
                         val byMonth = remember(dayBuckets) {
                             dayBuckets.groupBy { YearMonth.from(it.date) }
                         }
+                        val orderedKeys = remember(dayBuckets) { dayBuckets.map { it.date } }
                         if (dayBuckets.isEmpty()) {
                             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                                 EmptyTimeFilterHint()
                             }
                         } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxWidth().weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(bottom = 8.dp)
-                            ) {
-                                byMonth.forEach { (ym, days) ->
-                                    item(key = "day_hdr_$ym") {
-                                        Text(
-                                            text = "${ym.year}年${ym.monthValue}月",
-                                            style = AppTnum.secondary,
-                                            color = appColors.text3,
-                                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
-                                        )
-                                    }
-                                    val rows = days.chunked(3)
-                                    items(rows, key = { row -> "day_row_${row.first().date}" }) { row ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            row.forEach { b ->
-                                                val sel = (currentTimeFilter as? TrailTimeFilter.Day)?.date == b.date
-                                                TimeBucketCard(
-                                                    title = b.date.format(DAY_CARD_SHORT_FMT),
-                                                    subtitle = formatBucketMeta(b.photoCount, b.stopCount),
-                                                    selected = sel,
-                                                    onClick = {
-                                                        onSelectTimeFilter(TrailTimeFilter.Day(b.date))
-                                                        onDismiss()
-                                                    },
-                                                    modifier = Modifier.weight(1f)
-                                                )
+                            SwipeMultiSelectGridHost(
+                                orderedKeys = orderedKeys,
+                                selectedKeys = currentTimeFilter.days,
+                                onUpdateSelection = { next ->
+                                    onSelectTimeFilter(currentTimeFilter.copy(days = next))
+                                },
+                                modifier = Modifier.fillMaxWidth().weight(1f)
+                            ) { cardBoundsModifier ->
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    contentPadding = PaddingValues(bottom = 8.dp)
+                                ) {
+                                    byMonth.forEach { (ym, days) ->
+                                        item(key = "day_hdr_$ym") {
+                                            Text(
+                                                text = "${ym.year}年${ym.monthValue}月",
+                                                style = AppTnum.secondary,
+                                                color = appColors.text3,
+                                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                                            )
+                                        }
+                                        val rows = days.chunked(3)
+                                        items(rows, key = { row -> "day_row_${row.first().date}" }) { row ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                row.forEach { b ->
+                                                    val sel = b.date in currentTimeFilter.days
+                                                    TimeBucketCard(
+                                                        title = b.date.format(DAY_CARD_SHORT_FMT),
+                                                        subtitle = formatBucketMeta(b.photoCount, b.stopCount),
+                                                        selected = sel,
+                                                        onClick = {
+                                                            val next = currentTimeFilter.days.toMutableSet().apply {
+                                                                if (sel) remove(b.date) else add(b.date)
+                                                            }
+                                                            onSelectTimeFilter(currentTimeFilter.copy(days = next))
+                                                        },
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .then(cardBoundsModifier(b.date))
+                                                    )
+                                                }
+                                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                                             }
-                                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-
-                    TrailTimeFilterTab.CUSTOM -> {
-                        if (minDate == null || maxDate == null) {
-                            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                                EmptyTimeFilterHint()
-                            }
-                        } else {
-                            val initStart = (currentTimeFilter as? TrailTimeFilter.Range)?.start ?: minDate
-                            val initEnd = (currentTimeFilter as? TrailTimeFilter.Range)?.end ?: maxDate
-                            MinimalDateRangePickerContent(
-                                minDate = minDate,
-                                maxDate = maxDate,
-                                initialStart = initStart,
-                                initialEnd = initEnd,
-                                countPhotosInRange = countPhotosInRange,
-                                onDismiss = onDismiss,
-                                onConfirm = { s, e ->
-                                    if (s == minDate && e == maxDate) {
-                                        onSelectTimeFilter(TrailTimeFilter.All)
-                                    } else {
-                                        onSelectTimeFilter(TrailTimeFilter.Range(s, e))
-                                    }
-                                    onDismiss()
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                            )
-                        }
-                    }
                 }
             } else {
-                // ---- 空间筛选模式：城市 / 区县二选一联动下方三列直选（区县按城市分组） ----
+                // ---- 空间筛选模式：城市 / 区县二选一联动下方多选直选（支持滑动多选） ----
                 AppSegmentedControl(
                     items = listOf(TrailSpaceTab.CITY, TrailSpaceTab.DISTRICT),
                     selected = spaceTab,
@@ -1397,6 +1466,7 @@ internal fun TrailFilterSheet(
                 }
 
                 if (!isDistrictTab) {
+                    val orderedCities = remember(cityBuckets) { cityBuckets.map { it.key } }
                     if (cityBuckets.isEmpty()) {
                         Box(
                             modifier = Modifier.fillMaxWidth().weight(1f),
@@ -1409,43 +1479,52 @@ internal fun TrailFilterSheet(
                             )
                         }
                     } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = 8.dp)
-                        ) {
-                            val rows = cityBuckets.chunked(3)
-                            items(rows, key = { row -> "city_row_${row.first().key}" }) { row ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    row.forEach { b ->
-                                        val activeRegion = currentSpaceFilter as? TrailSpaceFilter.Region
-                                        val sel = activeRegion?.key == b.key && !activeRegion.isDistrict
-                                        TimeBucketCard(
-                                            title = b.label,
-                                            subtitle = formatBucketMeta(b.photoCount, b.stopCount),
-                                            selected = sel,
-                                            onClick = {
-                                                onSelectSpaceFilter(
-                                                    TrailSpaceFilter.Region(
-                                                        key = b.key,
-                                                        label = b.label,
-                                                        isDistrict = false
-                                                    )
-                                                )
-                                                onDismiss()
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        )
+                        SwipeMultiSelectGridHost(
+                            orderedKeys = orderedCities,
+                            selectedKeys = currentSpaceFilter.cities,
+                            onUpdateSelection = { next ->
+                                onSelectSpaceFilter(currentSpaceFilter.copy(cities = next))
+                            },
+                            modifier = Modifier.fillMaxWidth().weight(1f)
+                        ) { cardBoundsModifier ->
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(bottom = 8.dp)
+                            ) {
+                                val rows = cityBuckets.chunked(3)
+                                items(rows, key = { row -> "city_row_${row.first().key}" }) { row ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        row.forEach { b ->
+                                            val sel = b.key in currentSpaceFilter.cities
+                                            TimeBucketCard(
+                                                title = b.label,
+                                                subtitle = formatBucketMeta(b.photoCount, b.stopCount),
+                                                selected = sel,
+                                                onClick = {
+                                                    val next = currentSpaceFilter.cities.toMutableSet().apply {
+                                                        if (sel) remove(b.key) else add(b.key)
+                                                    }
+                                                    onSelectSpaceFilter(currentSpaceFilter.copy(cities = next))
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .then(cardBoundsModifier(b.key))
+                                            )
+                                        }
+                                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                                     }
-                                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
                         }
                     }
                 } else {
+                    val orderedDistricts = remember(districtGroups) {
+                        districtGroups.flatMap { grp -> grp.districts.map { it.key } }
+                    }
                     if (districtGroups.isEmpty()) {
                         Box(
                             modifier = Modifier.fillMaxWidth().weight(1f),
@@ -1459,54 +1538,157 @@ internal fun TrailFilterSheet(
                         }
                     } else {
                         val showCityHeaders = districtGroups.size > 1 || districtGroups.firstOrNull()?.cityLabel != null
-                        LazyColumn(
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = 8.dp)
-                        ) {
-                            districtGroups.forEachIndexed { gIdx, grp ->
-                                if (showCityHeaders) {
-                                    item(key = "dist_hdr_${gIdx}_${grp.cityLabel ?: "other"}") {
-                                        Text(
-                                            text = grp.cityLabel ?: "其他区域",
-                                            style = AppTnum.secondary,
-                                            color = appColors.text3,
-                                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
-                                        )
-                                    }
-                                }
-                                val rows = grp.districts.chunked(3)
-                                items(rows, key = { row -> "dist_row_${gIdx}_${row.first().key}" }) { row ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        row.forEach { b ->
-                                            val activeRegion = currentSpaceFilter as? TrailSpaceFilter.Region
-                                            val sel = activeRegion?.key == b.key && activeRegion.isDistrict
-                                            TimeBucketCard(
-                                                title = b.label,
-                                                subtitle = formatBucketMeta(b.photoCount, b.stopCount),
-                                                selected = sel,
-                                                onClick = {
-                                                    onSelectSpaceFilter(
-                                                        TrailSpaceFilter.Region(
-                                                            key = b.key,
-                                                            label = b.label,
-                                                            isDistrict = true
-                                                        )
-                                                    )
-                                                    onDismiss()
-                                                },
-                                                modifier = Modifier.weight(1f)
+                        SwipeMultiSelectGridHost(
+                            orderedKeys = orderedDistricts,
+                            selectedKeys = currentSpaceFilter.districts,
+                            onUpdateSelection = { next ->
+                                onSelectSpaceFilter(currentSpaceFilter.copy(districts = next))
+                            },
+                            modifier = Modifier.fillMaxWidth().weight(1f)
+                        ) { cardBoundsModifier ->
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(bottom = 8.dp)
+                            ) {
+                                districtGroups.forEachIndexed { gIdx, grp ->
+                                    if (showCityHeaders) {
+                                        item(key = "dist_hdr_${gIdx}_${grp.cityLabel ?: "other"}") {
+                                            Text(
+                                                text = grp.cityLabel ?: "其他区域",
+                                                style = AppTnum.secondary,
+                                                color = appColors.text3,
+                                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
                                             )
                                         }
-                                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                    }
+                                    val rows = grp.districts.chunked(3)
+                                    items(rows, key = { row -> "dist_row_${gIdx}_${row.first().key}" }) { row ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            row.forEach { b ->
+                                                val sel = b.key in currentSpaceFilter.districts
+                                                TimeBucketCard(
+                                                    title = b.label,
+                                                    subtitle = formatBucketMeta(b.photoCount, b.stopCount),
+                                                    selected = sel,
+                                                    onClick = {
+                                                        val next = currentSpaceFilter.districts.toMutableSet().apply {
+                                                            if (sel) remove(b.key) else add(b.key)
+                                                        }
+                                                        onSelectSpaceFilter(currentSpaceFilter.copy(districts = next))
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .then(cardBoundsModifier(b.key))
+                                                )
+                                            }
+                                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 长按卡片后滑动多选/反选容器：
+ * - 普通竖向滑动仍由内部 LazyColumn 接管；
+ * - 长按任意卡片并拖动时锁定抽屉拖拽并按起止索引区间实时同步勾选状态。
+ */
+@Composable
+private fun <K : Any> SwipeMultiSelectGridHost(
+    orderedKeys: List<K>,
+    selectedKeys: Set<K>,
+    onUpdateSelection: (Set<K>) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable (cardBoundsModifier: (K) -> Modifier) -> Unit
+) {
+    val itemBounds = remember { mutableStateMapOf<K, Rect>() }
+    var hostCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val dragGuard = LocalBottomSheetDragGuard.current
+    val latestOrdered by rememberUpdatedState(orderedKeys)
+    val latestSelected by rememberUpdatedState(selectedKeys)
+    val latestOnUpdate by rememberUpdatedState(onUpdateSelection)
+
+    Box(
+        modifier = modifier
+            .onGloballyPositioned { hostCoords = it }
+            .pointerInput(orderedKeys) {
+                var anchorIdx = -1
+                var targetSelect = true
+                var baseSelection: Set<K> = emptySet()
+                var lastEndIdx = -1
+
+                fun hitIndex(pos: Offset): Int {
+                    for ((k, rect) in itemBounds) {
+                        if (rect.contains(pos)) {
+                            val idx = latestOrdered.indexOf(k)
+                            if (idx >= 0) return idx
+                        }
+                    }
+                    return -1
+                }
+
+                fun applyRange(endIdx: Int) {
+                    if (anchorIdx < 0 || endIdx < 0 || endIdx == lastEndIdx) return
+                    lastEndIdx = endIdx
+                    val lo = minOf(anchorIdx, endIdx)
+                    val hi = maxOf(anchorIdx, endIdx)
+                    val next = baseSelection.toMutableSet()
+                    for (i in lo..hi) {
+                        val k = latestOrdered[i]
+                        if (targetSelect) next.add(k) else next.remove(k)
+                    }
+                    latestOnUpdate(next)
+                }
+
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { startOffset ->
+                        dragGuard?.onProtectedPointerDown()
+                        anchorIdx = hitIndex(startOffset)
+                        lastEndIdx = -1
+                        if (anchorIdx >= 0) {
+                            val key = latestOrdered[anchorIdx]
+                            baseSelection = latestSelected
+                            targetSelect = key !in baseSelection
+                            applyRange(anchorIdx)
+                        }
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        if (anchorIdx >= 0) {
+                            val idx = hitIndex(change.position)
+                            if (idx >= 0) applyRange(idx)
+                        }
+                    },
+                    onDragEnd = {
+                        anchorIdx = -1
+                        lastEndIdx = -1
+                        dragGuard?.onProtectedPointerEnd()
+                    },
+                    onDragCancel = {
+                        anchorIdx = -1
+                        lastEndIdx = -1
+                        dragGuard?.onProtectedPointerEnd()
+                    }
+                )
+            }
+    ) {
+        content { key ->
+            Modifier.onGloballyPositioned { coords ->
+                val hc = hostCoords
+                if (hc != null && hc.isAttached && coords.isAttached) {
+                    itemBounds[key] = hc.localBoundingBoxOf(coords, clipBounds = false)
+                } else {
+                    itemBounds[key] = coords.boundsInParent()
                 }
             }
         }

@@ -191,26 +191,20 @@ class TrailGeometryTest {
         assertEquals(2, months[1].stopCount)
         assertEquals(YearMonth.of(2025, 3), months[2].yearMonth)
 
-        // 按月过滤仅保留目标月份照片
-        val mayOnly = TrailGeometry.filterByTime(track, TrailTimeFilter.Month(YearMonth.of(2025, 5)))
+        // 按月过滤仅保留目标月份照片（支持多选）
+        val mayOnly = TrailGeometry.filterByTime(track, TrailTimeFilter(months = setOf(YearMonth.of(2025, 5))))
         assertEquals(listOf("p2", "p3"), mayOnly.photos.map { it.key })
 
-        // 步进切换：older=true 切向更早月份，older=false 切向更新月份，边界返回 null
-        val mayFilter = TrailTimeFilter.Month(YearMonth.of(2025, 5))
-        assertEquals(
-            TrailTimeFilter.Month(YearMonth.of(2025, 3)),
-            TrailGeometry.stepTimeFilter(mayFilter, older = true, dayBuckets = days, monthBuckets = months)
+        val twoMonths = TrailGeometry.filterByTime(
+            track,
+            TrailTimeFilter(months = setOf(YearMonth.of(2025, 3), YearMonth.of(2026, 1)))
         )
+        assertEquals(listOf("p1", "p4"), twoMonths.photos.map { it.key })
         assertEquals(
-            TrailTimeFilter.Month(YearMonth.of(2026, 1)),
-            TrailGeometry.stepTimeFilter(mayFilter, older = false, dayBuckets = days, monthBuckets = months)
-        )
-        assertNull(
-            TrailGeometry.stepTimeFilter(
-                TrailTimeFilter.Month(YearMonth.of(2026, 1)),
-                older = false,
-                dayBuckets = days,
-                monthBuckets = months
+            "26年1月 等2个月",
+            TrailGeometry.formatTimeFilterLabel(
+                TrailTimeFilter(months = setOf(YearMonth.of(2025, 3), YearMonth.of(2026, 1))),
+                ""
             )
         )
 
@@ -254,33 +248,29 @@ class TrailGeometryTest {
         assertEquals(listOf("渝北区"), districtGroups[0].districts.map { it.label })
         assertEquals(listOf("武侯区"), districtGroups[1].districts.map { it.label })
 
-        val cdOnly = TrailGeometry.filterBySpace(track, TrailSpaceFilter.Region("成都市", "成都市"), names)
+        val cdOnly = TrailGeometry.filterBySpace(track, TrailSpaceFilter(cities = setOf("成都市")), names)
         assertEquals(listOf("cd1"), cdOnly.photos.map { it.key })
 
         val yubeiOnly = TrailGeometry.filterBySpace(
             track,
-            TrailSpaceFilter.Region("渝北区", "渝北区", isDistrict = true),
+            TrailSpaceFilter(districts = setOf("渝北区")),
             names
         )
         assertEquals(listOf("cq1", "cq2"), yubeiOnly.photos.map { it.key })
 
-        val cqBounds = TrailSpaceFilter.Bounds(29.0, 30.0, 106.0, 107.0)
-        val cqOnly = TrailGeometry.filterBySpace(track, cqBounds, names)
-        assertEquals(listOf("cq1", "cq2"), cqOnly.photos.map { it.key })
-
         assertEquals(
-            "2026年5月 · 成都市",
+            "26年5月 · 成都市",
             TrailGeometry.formatCombinedFilterLabel(
-                TrailTimeFilter.Month(YearMonth.of(2026, 5)),
-                TrailSpaceFilter.Region("成都市", "成都市"),
+                TrailTimeFilter(months = setOf(YearMonth.of(2026, 5))),
+                TrailSpaceFilter(cities = setOf("成都市")),
                 "2026年5月"
             )
         )
         assertEquals(
-            "当前视野",
+            "重庆市 等2地",
             TrailGeometry.formatCombinedFilterLabel(
                 TrailTimeFilter.All,
-                cqBounds,
+                TrailSpaceFilter(cities = setOf("重庆市", "成都市")),
                 "2026年5月"
             )
         )
@@ -303,16 +293,9 @@ class TrailGeometryTest {
         assertEquals("10:00~10:05", TrailGeometry.formatStopTimeOnly(track.stops[0]))
         assertEquals("11:00", TrailGeometry.formatStopTimeOnly(track.stops[1]))
 
-        // 内嵌自定义日期范围过滤与中文格式化
-        val rangeFilter = TrailTimeFilter.Range(LocalDate.of(2026, 5, 2), LocalDate.of(2026, 5, 2))
-        assertEquals(listOf("cd1"), TrailGeometry.filterByTime(track, rangeFilter).photos.map { it.key })
-        assertEquals("2026年5月2日", TrailGeometry.formatTimeFilterLabel(rangeFilter, ""))
-        assertEquals(
-            "2026年5月1日~5月2日",
-            TrailGeometry.formatTimeFilterLabel(
-                TrailTimeFilter.Range(LocalDate.of(2026, 5, 1), LocalDate.of(2026, 5, 2)),
-                ""
-            )
-        )
+        // 按天多选过滤
+        val dayFilter = TrailTimeFilter(days = setOf(LocalDate.of(2026, 5, 2)))
+        assertEquals(listOf("cd1"), TrailGeometry.filterByTime(track, dayFilter).photos.map { it.key })
+        assertEquals("2026年5月2日", TrailGeometry.formatTimeFilterLabel(dayFilter, ""))
     }
 }

@@ -44,10 +44,24 @@ object GeoCoder {
      * 地名是**不会变的地理事实**，按同样的 ~10 米格点 key 存下来，下次直接命中。
      * 用 SharedPreferences 而不是数据库：几条到几千条、只按 key 取，够用且零成本。
      */
-    private const val PREFS = "geo_names"
+    private const val PREFS = "geo_names_v2"
     private const val MAX_ENTRIES = 4000
     @Volatile
     private var prefs: SharedPreferences? = null
+
+    /** 纯设施/杂项 POI 关键词：避免在景区或公园内被 10 米外的厕所/停车场抢占主地名 */
+    private val UTILITY_POI_KEYWORDS = listOf(
+        "公共厕所", "公厕", "洗手间", "卫生间",
+        "停车场", "停车楼", "地下车库", "充电站", "充电桩",
+        "ATM", "自动取款机", "快递柜", "丰巢", "菜鸟驿站",
+        "门岗", "保安室", "售票处"
+    )
+
+    /** 高德风景名胜/公园广场/旅游景点类别特征 */
+    private val SCENIC_TYPE_KEYWORDS = listOf("风景名胜", "公园", "景点", "广场", "植物园", "动物园", "游乐场", "博物馆")
+
+    /** 行政区前缀末尾可剥离的街道/乡镇后缀（仅用于拍摄位置等单行紧凑场景，有具体地名时去除） */
+    private val TOWNSHIP_SUFFIX_RE = Regex("[^省市区县旗盟州]{1,12}(?:街道|镇|乡|民族乡|苏木|地区办事处)$")
 
     private fun prefsOf(ctx: Context): SharedPreferences =
         prefs ?: ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -95,11 +109,14 @@ object GeoCoder {
             }
             val search = GeocodeSearch(ctx.applicationContext)
             val gcj = Geo.wgs84ToGcj02(wgs)
+            // 扩大搜索半径到 300 米并显式请求 EXTENSIONS_ALL，确保返回景区/公园/校园等面状 AOI 与完整 POI
             val query = RegeocodeQuery(
                 LatLonPoint(gcj.lat, gcj.lon),
-                100f,
+                300f,
                 GeocodeSearch.AMAP
-            )
+            ).apply {
+                extensions = GeocodeSearch.EXTENSIONS_ALL
+            }
             search.setOnGeocodeSearchListener(object : GeocodeSearch.OnGeocodeSearchListener {
                 override fun onRegeocodeSearched(result: RegeocodeResult?, rCode: Int) {
                     val name = if (rCode == 1000 && result != null) {
@@ -132,10 +149,13 @@ object GeoCoder {
     }
 
     /**
-     * 从逆地理结果里挑一个**短**地名。纯函数，方便单测。
+     * 从逆地理结果里拼装完整地名（照片详情页使用：城市+区县+街道 · 具体地名）。纯函数，方便单测。
      *
-     * 顺序：最近的 POI（「故宫博物院」）→ 小区/楼宇 → 省市区县街道拼接。
-     * 只给 POI 会不知道在哪，所以前面拼上行政区；行政区本身够短时直接用它。
+     * 具体地名优先级：
+     * 1. 150 米内的风景名胜/公园/景点 POI（如「洪崖洞民俗风貌区」「太和殿」）；
+     * 2. 所在面状兴趣区 AOI（景区、公园、大学、商圈、大型小区，人在大景区内任意位置均可命中）；
+     * 3. 过滤掉厕所/停车场/ATM 等纯设施杂项后的最近 POI；
+     * 4. 小区（neighborhood）→ 楼宇（building）→ 原始最近 POI 兜底。
      */
     internal fun formatName(addr: RegeocodeAddress?): String? {
         if (addr == null) return null
@@ -144,10 +164,26 @@ object GeoCoder {
         val cityOrProvince = addr.city.nz() ?: addr.province.nz()
         val area = listOf(cityOrProvince, addr.district.nz(), addr.township.nz())
             .filterNotNull().distinct().joinToString("")
+
+        val pois = addr.pois.orEmpty().filter { !it.title.isNullOrBlank() }
+        val scenicPoi = pois.firstOrNull { poi ->
+            val title = poi.title.orEmpty()
+            val distOk = poi.distance <= 150 || poi.distance == 0
+            distOk && !isUtilityPoi(title) && isScenicPoi(poi.typeCode, poi.typeDes, title)
+        }?.title.nz()
+        val aoiName = addr.aois.orEmpty()
+            .firstNotNullOfOrNull { it.aoiName.nz() }
+            ?.takeUnless { isUtilityPoi(it) }
+        val cleanPoi = pois.firstOrNull { !isUtilityPoi(it.title.orEmpty()) }?.title.nz()
+        val rawPoi = pois.firstOrNull()?.title.nz()
+
         val detail = listOf(
-            addr.pois?.firstOrNull()?.title.nz(),
+            scenicPoi,
+            aoiName,
+            cleanPoi,
             addr.neighborhood.nz(),
-            addr.building.nz()
+            addr.building.nz(),
+            rawPoi
         ).firstNotNullOfOrNull { it }
 
         return when {
@@ -156,5 +192,42 @@ object GeoCoder {
             !detail.isNullOrBlank() -> detail
             else -> addr.formatAddress.nz()
         }
+    }
+
+    /**
+     * 拍摄位置界面的精简地名：
+     * - 有具体地名（`行政区 · 具体地名`）时，去掉行政区末尾冗余的「街道/乡镇」，保留 `城市区县 · 具体地名`；
+     * - 无具体地名时保留完整行政区（含街道），不损失位置精度。
+     */
+    fun formatCompactForMap(fullName: String?): String? {
+        val raw = fullName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val sepIdx = raw.indexOf(" · ")
+        if (sepIdx <= 0) return raw
+        val area = raw.substring(0, sepIdx).trim()
+        val detail = raw.substring(sepIdx + 3).trim()
+        if (detail.isEmpty()) return area
+        val compactArea = stripTownshipSuffix(area)
+        return if (compactArea.isNotEmpty() && compactArea != detail) {
+            "$compactArea · $detail"
+        } else {
+            detail
+        }
+    }
+
+    private fun stripTownshipSuffix(area: String): String {
+        val stripped = TOWNSHIP_SUFFIX_RE.replace(area, "").trim()
+        // 仅当剥离后仍保留有意义的省/市/区前缀（至少 2 个字）时才采用，防止整个地址被剥空
+        return if (stripped.length >= 2) stripped else area
+    }
+
+    private fun isUtilityPoi(title: String): Boolean =
+        UTILITY_POI_KEYWORDS.any { title.contains(it, ignoreCase = true) }
+
+    private fun isScenicPoi(typeCode: String?, typeDes: String?, title: String): Boolean {
+        if (!typeCode.isNullOrBlank() && typeCode.startsWith("11")) return true
+        val des = typeDes.orEmpty()
+        if (SCENIC_TYPE_KEYWORDS.any { des.contains(it) }) return true
+        return title.endsWith("公园") || title.endsWith("景区") || title.endsWith("风景区") ||
+            title.endsWith("博物院") || title.endsWith("博物馆")
     }
 }

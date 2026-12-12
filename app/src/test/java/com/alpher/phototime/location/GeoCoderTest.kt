@@ -1,5 +1,8 @@
 package com.alpher.phototime.location
 
+import com.amap.api.services.core.LatLonPoint
+import com.amap.api.services.core.PoiItem
+import com.amap.api.services.geocoder.AoiItem
 import com.amap.api.services.geocoder.RegeocodeAddress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -68,5 +71,58 @@ class GeoCoderTest {
     fun neighborhood_appendedToArea() {
         val a = addr(city = "上海市", district = "徐汇区", neighborhood = "田林新村")
         assertEquals("上海市徐汇区 · 田林新村", GeoCoder.formatName(a))
+    }
+
+    @Test
+    fun aoi_scenicParkRecognizedAndSkipsUtilityPoi() {
+        // 人在公园内：10m 处有公共厕所 POI，同时所在面状 AOI 为「重庆园博园」
+        val toilet = PoiItem("p1", LatLonPoint(29.6, 106.5), "园博园公共厕所", "").apply {
+            distance = 10
+            typeCode = "200300"
+            typeDes = "公共设施;公共厕所"
+        }
+        val parkAoi = AoiItem().apply {
+            setName("重庆园博园")
+        }
+        val a = addr(
+            province = "重庆市",
+            city = "重庆市",
+            district = "两江新区",
+            township = "鸳鸯街道"
+        ).apply {
+            pois = listOf(toilet)
+            aois = listOf(parkAoi)
+        }
+        // 详情页完整地名：保留城市+区县+街道 · 公园名
+        val full = GeoCoder.formatName(a)
+        assertEquals("重庆市两江新区鸳鸯街道 · 重庆园博园", full)
+        // 拍摄位置精简地名：有具体地名时剥离冗余街道
+        assertEquals("重庆市两江新区 · 重庆园博园", GeoCoder.formatCompactForMap(full))
+    }
+
+    @Test
+    fun scenicPoi_within150m_preferredOverUtilityAndTownshipKeptWhenNoDetail() {
+        val parking = PoiItem("p1", LatLonPoint(30.2, 120.1), "西湖地下停车场", "").apply {
+            distance = 20
+            typeCode = "150900"
+            typeDes = "交通设施服务;停车场"
+        }
+        val scenic = PoiItem("p2", LatLonPoint(30.2, 120.1), "西湖断桥残雪", "").apply {
+            distance = 85
+            typeCode = "110200"
+            typeDes = "风景名胜;风景名胜"
+        }
+        val a = addr(
+            province = "浙江省",
+            city = "杭州市",
+            district = "西湖区",
+            township = "西湖街道"
+        ).apply {
+            pois = listOf(parking, scenic)
+        }
+        assertEquals("杭州市西湖区西湖街道 · 西湖断桥残雪", GeoCoder.formatName(a))
+        assertEquals("杭州市西湖区 · 西湖断桥残雪", GeoCoder.formatCompactForMap(GeoCoder.formatName(a)))
+        // 无具体地名时，拍摄位置仍保留街道不丢精度
+        assertEquals("杭州市西湖区西湖街道", GeoCoder.formatCompactForMap("杭州市西湖区西湖街道"))
     }
 }

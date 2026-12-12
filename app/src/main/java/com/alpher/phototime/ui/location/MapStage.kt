@@ -331,7 +331,21 @@ fun MapStage(
     }
 
     state.thumbsState = remember(evidence?.targetKey, pin?.path, picking?.photoPath) {
-        mutableStateOf<Map<String, Bitmap>>(emptyMap())
+        // 首帧直接同步命中内存缩略图缓存（支持回退到网格 320/256/160 档或刚看过的详情页预览图），目标照片 0ms 秒出
+        val initial = LinkedHashMap<String, Bitmap>()
+        val primaryKey = picking?.photoPath
+            ?: pin?.path
+            ?: evidence?.targetKey?.takeIf { it.isNotBlank() && !it.startsWith("batch:") }
+        if (primaryKey != null) {
+            val cached = ImageLoader.peek(primaryKey, MARKER_THUMB_PX)
+                ?: ImageLoader.peekAnyViewerBitmap(primaryKey)
+            cached?.let { img ->
+                runCatching { img.asAndroidBitmap() }.getOrNull()?.let { bmp ->
+                    initial[primaryKey] = bmp
+                }
+            }
+        }
+        mutableStateOf<Map<String, Bitmap>>(initial)
     }
     /**
      * 藏掉参考照片和走廊，只留推断出来的那个针。
@@ -339,7 +353,9 @@ fun MapStage(
      * 参考图密集或和落点挨得很近时，缩略图会压住真正要看的位置；
      * 默认不藏（依据先给全），需要时一键收起来。
      */
-    state.pinPlaceNameState = remember(pin?.wgs) { mutableStateOf<String?>(null) }
+    state.pinPlaceNameState = remember(pin?.wgs) {
+        mutableStateOf(pin?.wgs?.takeIf { it.isValid }?.let { GeoCoder.peek(ctx, it) })
+    }
     LaunchedEffect(pin?.wgs) {
         val g = pin?.wgs
         pinPlaceName = if (g != null && g.isValid) {
@@ -469,33 +485,76 @@ fun MapStage(
         pin?.nearby?.size,
         picking?.photoPath,
         picking?.nearby?.size,
+        showNearby,
         evidenceGeoKey
     ) {
         val ev = evidence
-        val keys = buildList {
-            // 目标照片：选点页从 photoPath 拿（evidence 可能为空），其余从 evidence / pin。
+        val primaryKeys = buildList {
+            // 目标照片优先：选点页从 photoPath 拿，拍摄位置从 pin.path 拿，核对页从 evidence.targetKey 拿
             picking?.photoPath?.let { add(it) }
+            pin?.path?.let { add(it) }
+            if (ev != null && ev.targetKey.isNotBlank() && !ev.targetKey.startsWith("batch:")) {
+                add(ev.targetKey)
+            }
+        }.distinct()
+        val secondaryKeys = buildList {
             if (ev != null) {
-                if (ev.targetKey.isNotBlank() && !ev.targetKey.startsWith("batch:")) {
-                    add(ev.targetKey)
-                }
                 ev.refs.forEach { add(it.key) }
                 ev.contextRefs.forEach { add(it.key) }
             }
-            pin?.path?.let { add(it) }
-            pin?.nearby?.forEach { add(it.key) }
-            picking?.nearby?.forEach { add(it.key) }
-        }.distinct()
-        if (keys.isEmpty()) return@LaunchedEffect
-        val loaded = withContext(Dispatchers.IO) {
-            keys.mapNotNull { key ->
-                val img = ImageLoader.load(key, MARKER_THUMB_PX) ?: return@mapNotNull null
-                val bmp = runCatching { img.asAndroidBitmap() }.getOrNull()
-                    ?: return@mapNotNull null
-                key to bmp
-            }.toMap()
+            // 仅在开启「显示周边」时解码周边照片缩略图，避免关闭周边时白白拖慢目标照片显示
+            if (showNearby) {
+                pin?.nearby?.forEach { add(it.key) }
+                picking?.nearby?.forEach { add(it.key) }
+            }
+        }.distinct().filterNot { it in primaryKeys }
+        if (primaryKeys.isEmpty() && secondaryKeys.isEmpty()) return@LaunchedEffect
+
+        // 第一阶段：优先单独确保目标照片缩略图立刻就绪并刷新 UI（绝不等待周边照片）
+        val missingPrimary = primaryKeys.filter { it !in thumbs }
+        if (missingPrimary.isNotEmpty()) {
+            val loadedPrimary = withContext(Dispatchers.IO) {
+                missingPrimary.mapNotNull { key ->
+                    val img = ImageLoader.peek(key, MARKER_THUMB_PX)
+                        ?: ImageLoader.load(key, MARKER_THUMB_PX)
+                        ?: return@mapNotNull null
+                    val bmp = runCatching { img.asAndroidBitmap() }.getOrNull()
+                        ?: return@mapNotNull null
+                    key to bmp
+                }.toMap()
+            }
+            if (loadedPrimary.isNotEmpty()) {
+                thumbs = thumbs + loadedPrimary
+            }
         }
-        thumbs = loaded
+
+        // 第二阶段：后台加载参考/周边缩略图（先同步合并缓存命中，再按需异步解码剩余项）
+        if (secondaryKeys.isNotEmpty()) {
+            val cachedSecondary = LinkedHashMap<String, Bitmap>()
+            val needDecode = ArrayList<String>()
+            for (key in secondaryKeys) {
+                if (key in thumbs) continue
+                val hit = ImageLoader.peek(key, MARKER_THUMB_PX)
+                    ?.let { runCatching { it.asAndroidBitmap() }.getOrNull() }
+                if (hit != null) cachedSecondary[key] = hit else needDecode.add(key)
+            }
+            if (cachedSecondary.isNotEmpty()) {
+                thumbs = thumbs + cachedSecondary
+            }
+            if (needDecode.isNotEmpty()) {
+                val decodedSecondary = withContext(Dispatchers.IO) {
+                    needDecode.mapNotNull { key ->
+                        val img = ImageLoader.load(key, MARKER_THUMB_PX) ?: return@mapNotNull null
+                        val bmp = runCatching { img.asAndroidBitmap() }.getOrNull()
+                            ?: return@mapNotNull null
+                        key to bmp
+                    }.toMap()
+                }
+                if (decodedSecondary.isNotEmpty()) {
+                    thumbs = thumbs + decodedSecondary
+                }
+            }
+        }
     }
 
     BackHandler { onClose() }
@@ -597,7 +656,7 @@ fun MapStage(
                         picking != null || evidence != null || pickingMode -> "在地图上选择照片的位置"
                         dots != null -> "点击地图标记可查看对应时段"
                         !trail.none() -> trail?.title?.takeIf { it.isNotBlank() } ?: "点击停留点可查看照片"
-                        pin != null -> pinPlaceName
+                        pin != null -> GeoCoder.formatCompactForMap(pinPlaceName)
                         else -> null
                     }
                     sub?.let {

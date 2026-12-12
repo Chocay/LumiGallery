@@ -494,12 +494,14 @@ internal fun LocationCard(
                 )
                 .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = if (known) Alignment.Top else Alignment.CenterVertically) {
                 Icon(
                     painter = painterResource(R.drawable.ic_badge_gps),
                     contentDescription = null,
                     tint = if (known) colors.primary else colors.text4,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier
+                        .padding(top = if (known) 2.dp else 0.dp)
+                        .size(16.dp)
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
@@ -510,7 +512,7 @@ internal fun LocationCard(
                     lineHeight = if (!known) AppText.PrimaryLine else AppText.SecondaryLine,
                     fontWeight = FontWeight.Medium,
                     color = if (known) colors.text1 else colors.text3,
-                    maxLines = 1,
+                    maxLines = if (known) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
@@ -528,7 +530,10 @@ internal fun LocationCard(
                         Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
                         tint = colors.text3,
-                        modifier = Modifier.padding(start = 4.dp).size(15.dp)
+                        modifier = Modifier
+                            .align(Alignment.CenterVertically)
+                            .padding(start = 4.dp)
+                            .size(15.dp)
                     )
                 }
             }

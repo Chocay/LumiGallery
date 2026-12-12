@@ -125,4 +125,51 @@ class GeoCoderTest {
         // 无具体地名时，拍摄位置仍保留街道不丢精度
         assertEquals("杭州市西湖区西湖街道", GeoCoder.formatCompactForMap("杭州市西湖区西湖街道"))
     }
+
+    @Test
+    fun scenicAreaAndSubSpot_mergedSoUserKnowsBothScenicParkAndSubAttraction() {
+        // 景区内小景点：AOI 为「重庆园博园」，附近小景点 POI 为「龙王庙」
+        val subSpot = PoiItem("p1", LatLonPoint(29.6, 106.5), "龙王庙", "").apply {
+            distance = 35
+            typeCode = "110200"
+            typeDes = "风景名胜;风景名胜"
+        }
+        val parkAoi = AoiItem().apply {
+            setName("重庆园博园")
+        }
+        val a = addr(
+            province = "重庆市",
+            city = "重庆市",
+            district = "两江新区",
+            township = "鸳鸯街道"
+        ).apply {
+            pois = listOf(subSpot)
+            aois = listOf(parkAoi)
+        }
+        val full = GeoCoder.formatName(a)
+        assertEquals("重庆市两江新区鸳鸯街道 · 重庆园博园·龙王庙", full)
+        assertEquals("重庆市两江新区 · 重庆园博园·龙王庙", GeoCoder.formatCompactForMap(full))
+
+        // 无 AOI 但附近同时存在「大景区 POI」和「小景点 POI」时，同样合并保留所属大景区名
+        val subSpot2 = PoiItem("p2", LatLonPoint(39.9, 116.4), "太和殿", "").apply {
+            distance = 40
+            typeCode = "110200"
+            typeDes = "风景名胜;风景名胜"
+        }
+        val majorPoi = PoiItem("p3", LatLonPoint(39.9, 116.4), "故宫博物院", "").apply {
+            distance = 220
+            typeCode = "110200"
+            typeDes = "风景名胜;博物馆"
+        }
+        val b = addr(
+            province = "北京市",
+            city = "北京市",
+            district = "东城区",
+            township = "东华门街道"
+        ).apply {
+            pois = listOf(subSpot2, majorPoi)
+        }
+        assertEquals("北京市东城区东华门街道 · 故宫博物院·太和殿", GeoCoder.formatName(b))
+        assertEquals("北京市东城区 · 故宫博物院·太和殿", GeoCoder.formatCompactForMap(GeoCoder.formatName(b)))
+    }
 }

@@ -720,16 +720,17 @@ internal fun MapStageState.MapStageBottomBar() {
                             .navigationBarsPadding()
                             .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
                     ) {
+                        val compactPlace = GeoCoder.formatCompactForMap(pinPlaceName)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    p.subtitle?.takeIf { it.isNotBlank() } ?: pinPlaceName ?: p.label,
+                                    compactPlace ?: p.subtitle?.takeIf { it.isNotBlank() } ?: p.label,
                                     fontSize = AppText.Primary,
                                     lineHeight = AppText.PrimaryLine,
                                     fontWeight = FontWeight.Medium,
                                     style = AppTnum.style,
                                     color = appColors.text1,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                                 Spacer(Modifier.height(2.dp))
@@ -801,13 +802,15 @@ internal fun MapStageState.MapStageBottomBar() {
             pendingExternalPin?.let { targetPin ->
                 val target = remember(targetPin) { resolveExternalMapTarget(ctx, targetPin) }
                 val targetName = if (target.label == "浏览器打开") "系统浏览器" else target.label
-                val placeLabel = targetPin.subtitle?.takeIf { it.isNotBlank() } ?: pinPlaceName ?: targetPin.label
+                val placeLabel = GeoCoder.formatCompactForMap(pinPlaceName)
+                    ?: targetPin.subtitle?.takeIf { it.isNotBlank() }
+                    ?: targetPin.label
                 AppAlertDialog(
                     onDismissRequest = { pendingExternalPin = null },
                     title = { Text("打开外部地图") },
                     text = {
                         Text(
-                            "将跳转到「$targetName」查看「$placeLabel」（${Geo.formatHemi(targetPin.wgs)}），是否继续？",
+                            "将跳转到「$targetName」查看位置，是否继续？",
                             fontSize = AppText.Secondary,
                             lineHeight = AppText.SecondaryLine,
                             color = appColors.text2

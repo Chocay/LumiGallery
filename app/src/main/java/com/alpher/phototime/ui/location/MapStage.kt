@@ -656,7 +656,8 @@ fun MapStage(
                         picking != null || evidence != null || pickingMode -> "在地图上选择照片的位置"
                         dots != null -> "点击地图标记可查看对应时段"
                         !trail.none() -> trail?.title?.takeIf { it.isNotBlank() } ?: "点击停留点可查看照片"
-                        pin != null -> GeoCoder.formatCompactForMap(pinPlaceName)
+                        pin != null -> pin.subtitle?.takeIf { it.isNotBlank() }
+                            ?: GeoCoder.formatCompactForMap(pinPlaceName)
                         else -> null
                     }
                     sub?.let {

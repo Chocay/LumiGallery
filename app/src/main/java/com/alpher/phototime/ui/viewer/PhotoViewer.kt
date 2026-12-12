@@ -813,7 +813,7 @@ fun PhotoViewer(
                             if (dateMode && dt != null) {
                                 val dateText = remember(dt) { dt.format(VIEWER_HEADER_DATE_FMT) }
                                 val timeText = remember(dt) { dt.format(VIEWER_HEADER_TIME_FMT) }
-                                val locText = place.second?.takeIf { it.isNotBlank() }
+                                val locText = GeoCoder.formatCompactForMap(place.second)
                                 val hasGps = current.params.gpsLabel != null
                                 val subText = if (locText != null) "$timeText | $locText" else timeText
                                 Column(

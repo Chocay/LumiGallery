@@ -44,7 +44,7 @@ object GeoCoder {
      * 地名是**不会变的地理事实**，按同样的 ~10 米格点 key 存下来，下次直接命中。
      * 用 SharedPreferences 而不是数据库：几条到几千条、只按 key 取，够用且零成本。
      */
-    private const val PREFS = "geo_names_v2"
+    private const val PREFS = "geo_names_v3"
     private const val MAX_ENTRIES = 4000
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -60,7 +60,15 @@ object GeoCoder {
     /** 高德风景名胜/公园广场/旅游景点类别特征 */
     private val SCENIC_TYPE_KEYWORDS = listOf("风景名胜", "公园", "景点", "广场", "植物园", "动物园", "游乐场", "博物馆")
 
-    /** 行政区前缀末尾可剥离的街道/乡镇后缀（仅用于拍摄位置等单行紧凑场景，有具体地名时去除） */
+    /** 属于「主景区/公园/校园」级别的后缀特征（用于在无 AOI 时优先识别所属大景区） */
+    private val MAJOR_SCENIC_SUFFIXES = listOf(
+        "风景区", "风景名胜区", "旅游区", "景区", "度假区",
+        "森林公园", "湿地公园", "主题公园", "地质公园", "公园",
+        "植物园", "动物园", "园博园", "游乐园", "欢乐谷",
+        "博物院", "博物馆", "古城", "古镇", "大学"
+    )
+
+    /** 行政区前缀末尾可剥离的街道/乡镇后缀（仅用于拍摄位置等紧凑场景，有具体地名时去除） */
     private val TOWNSHIP_SUFFIX_RE = Regex("[^省市区县旗盟州]{1,12}(?:街道|镇|乡|民族乡|苏木|地区办事处)$")
 
     private fun prefsOf(ctx: Context): SharedPreferences =
@@ -151,11 +159,11 @@ object GeoCoder {
     /**
      * 从逆地理结果里拼装完整地名（照片详情页使用：城市+区县+街道 · 具体地名）。纯函数，方便单测。
      *
-     * 具体地名优先级：
-     * 1. 150 米内的风景名胜/公园/景点 POI（如「洪崖洞民俗风貌区」「太和殿」）；
-     * 2. 所在面状兴趣区 AOI（景区、公园、大学、商圈、大型小区，人在大景区内任意位置均可命中）；
-     * 3. 过滤掉厕所/停车场/ATM 等纯设施杂项后的最近 POI；
-     * 4. 小区（neighborhood）→ 楼宇（building）→ 原始最近 POI 兜底。
+     * 具体地名组装原则（确保既知道所属大景区/公园，又能看到具体小景点）：
+     * 1. 先确定所属「主区域/大景区」：优先面状 AOI（景区、公园、校园、商圈），无 AOI 时从 300m 内 POI 识别大景区/公园级地标；
+     * 2. 再查找 150m 内的具体景点 POI（过滤厕所/停车场/ATM 等杂项）；
+     * 3. 若同时命中主景区与内部小景点且互不包含，合并为 `主景区·小景点`（如 `重庆园博园·龙王庙`、`故宫博物院·太和殿`）；
+     * 4. 若无景区/AOI，再依次降级为：过滤杂项后的最近 POI → 小区 → 楼宇 → 原始最近 POI。
      */
     internal fun formatName(addr: RegeocodeAddress?): String? {
         if (addr == null) return null
@@ -166,20 +174,26 @@ object GeoCoder {
             .filterNotNull().distinct().joinToString("")
 
         val pois = addr.pois.orEmpty().filter { !it.title.isNullOrBlank() }
-        val scenicPoi = pois.firstOrNull { poi ->
+        val aoiName = addr.aois.orEmpty()
+            .firstNotNullOfOrNull { it.aoiName.nz() }
+            ?.takeUnless { isUtilityPoi(it) }
+        val majorScenicPoi = pois.firstOrNull { poi ->
+            val title = poi.title.orEmpty()
+            !isUtilityPoi(title) && isMajorScenicName(title)
+        }?.title.nz()
+        val parentLandmark = aoiName ?: majorScenicPoi
+
+        val scenicSubPoi = pois.firstOrNull { poi ->
             val title = poi.title.orEmpty()
             val distOk = poi.distance <= 150 || poi.distance == 0
             distOk && !isUtilityPoi(title) && isScenicPoi(poi.typeCode, poi.typeDes, title)
         }?.title.nz()
-        val aoiName = addr.aois.orEmpty()
-            .firstNotNullOfOrNull { it.aoiName.nz() }
-            ?.takeUnless { isUtilityPoi(it) }
         val cleanPoi = pois.firstOrNull { !isUtilityPoi(it.title.orEmpty()) }?.title.nz()
         val rawPoi = pois.firstOrNull()?.title.nz()
 
+        val landmark = combineParentAndSub(parentLandmark, scenicSubPoi)
         val detail = listOf(
-            scenicPoi,
-            aoiName,
+            landmark,
             cleanPoi,
             addr.neighborhood.nz(),
             addr.building.nz(),
@@ -192,6 +206,16 @@ object GeoCoder {
             !detail.isNullOrBlank() -> detail
             else -> addr.formatAddress.nz()
         }
+    }
+
+    /** 合并所属大景区/AOI 与具体小景点，互不包含时以 `主景区·小景点` 组合，避免只见小景点不知景区 */
+    private fun combineParentAndSub(parent: String?, sub: String?): String? = when {
+        parent.isNullOrBlank() -> sub
+        sub.isNullOrBlank() -> parent
+        parent == sub -> parent
+        sub.contains(parent) -> sub
+        parent.contains(sub) -> parent
+        else -> "$parent·$sub"
     }
 
     /**
@@ -223,11 +247,13 @@ object GeoCoder {
     private fun isUtilityPoi(title: String): Boolean =
         UTILITY_POI_KEYWORDS.any { title.contains(it, ignoreCase = true) }
 
+    private fun isMajorScenicName(title: String): Boolean =
+        MAJOR_SCENIC_SUFFIXES.any { title.endsWith(it) }
+
     private fun isScenicPoi(typeCode: String?, typeDes: String?, title: String): Boolean {
         if (!typeCode.isNullOrBlank() && typeCode.startsWith("11")) return true
         val des = typeDes.orEmpty()
         if (SCENIC_TYPE_KEYWORDS.any { des.contains(it) }) return true
-        return title.endsWith("公园") || title.endsWith("景区") || title.endsWith("风景区") ||
-            title.endsWith("博物院") || title.endsWith("博物馆")
+        return isMajorScenicName(title)
     }
 }

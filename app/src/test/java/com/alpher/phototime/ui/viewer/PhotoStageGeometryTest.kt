@@ -3,6 +3,7 @@ package com.alpher.phototime.ui.viewer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -152,7 +153,8 @@ class PhotoStageGeometryTest {
 
     @Test
     fun level_is_capped() {
-        assertEquals(6f, zoomLevelOf(total = 100f, fill = 1f), 0.0001f)
+        assertEquals(MAX_ZOOM, zoomLevelOf(total = 100f, fill = 1f), 0.0001f)
+        assertEquals(20.5f, zoomLevelOf(total = 100f, fill = 1f, maxZoom = 20.5f), 0.0001f)
     }
 
     // ---- 回弹动画：任何一帧都不许比贴合值小 ----
@@ -342,5 +344,78 @@ class PhotoStageGeometryTest {
         assertEquals(ViewerDrawerTier.BOTTOM, ViewerDrawerPrefs.resolveTierForPx(300f, min, def, max))
         assertEquals(ViewerDrawerTier.MIDDLE, ViewerDrawerPrefs.resolveTierForPx(1380f, min, def, max))
         assertEquals(ViewerDrawerTier.TOP, ViewerDrawerPrefs.resolveTierForPx(2180f, min, def, max))
+    }
+
+    @Test
+    fun dynamic_max_zoom_and_double_tap_scale_for_high_res_and_long_screenshots() {
+        // 12MP (4000x3000) 在 1200x900 基准下：至少保底 MAX_ZOOM (12x)
+        assertEquals(12f, computeMaxZoom(4000, 3000, 1200f, 900f), 0.01f)
+        // 50MP (8192x6144) 在 1200x900 基准下：1:1 原生约 6.83x，允许放大到 3x 原生像素 (~20.48x)
+        assertEquals(8192f / 1200f * 3f, computeMaxZoom(8192, 6144, 1200f, 900f), 0.01f)
+        // 200MP 超高像素受限于 MAX_ZOOM_CEILING (32x)
+        assertEquals(MAX_ZOOM_CEILING, computeMaxZoom(16384, 12288, 1200f, 900f), 0.01f)
+
+        // 普通 4:3 照片双击直达 DOUBLE_TAP_ZOOM (3x)
+        assertEquals(
+            DOUBLE_TAP_ZOOM,
+            computeDoubleTapZoom(4000, 3000, 0f, IntSize(1200, 2000), 2000, 12f),
+            0.01f
+        )
+        // 超长截图 (1200x10000 在 1200x2000 框中 cover/contain=5x) 双击直接铺满屏宽 (5x)
+        assertEquals(
+            5f,
+            computeDoubleTapZoom(1200, 10000, 0f, IntSize(1200, 2000), 2000, 15f),
+            0.01f
+        )
+    }
+
+    @Test
+    fun region_tile_guard_never_downgrades_and_respects_fullscreen_compensation() {
+        // 12MP 已加载完整 4032x3024 时无需再解局部瓦片
+        assertFalse(shouldDecodeRegionTile(4032, 3024, 4032, 3024, 2000, 1500, 3072))
+        // 12MP 仅加载 2560x1920 预览图时，放大立即解 1:1 原生局部瓦片
+        assertTrue(shouldDecodeRegionTile(4032, 3024, 2560, 1920, 2400, 1800, 3072))
+        // 50MP 已加载 4096x3072 (density=0.5) 时，若裁剪区 6000px (sample=2 -> density=0.5) 不应覆盖降质
+        assertFalse(shouldDecodeRegionTile(8192, 6144, 4096, 3072, 6000, 4500, 3072))
+        // 50MP 放大到裁剪区 3600px (sample=1 -> density=1.0 > 0.5) 时立即解码 1:1 锐利瓦片
+        assertTrue(shouldDecodeRegionTile(8192, 6144, 4096, 3072, 3600, 2700, 3072))
+
+        // 已缓存瓦片覆盖可视区且采样率不劣于目标时复用，不重复解码
+        val visible = UprightRegionRect(2200, 1600, 4200, 3100)
+        assertTrue(isRegionCoveredByTile(2000, 1400, 4400, 3300, 1, visible, 1))
+        assertFalse(isRegionCoveredByTile(2000, 1400, 4400, 3300, 2, visible, 1))
+        assertFalse(isRegionCoveredByTile(2300, 1400, 4400, 3300, 1, visible, 1))
+
+        // 全屏补偿下移图片时，可视原图区域应同步向上偏移以匹配实际可见画面
+        val baseReg = computeVisibleUprightRegion(
+            box = IntSize(1000, 2000),
+            floorHeightPx = 1600,
+            bw = 2000,
+            bh = 1500,
+            total = 4f,
+            offset = Offset.Zero,
+            rotationDeg = 0f,
+            uprightW = 8000,
+            uprightH = 6000,
+            overscanRatio = 0f,
+            zoomStageHeightPx = 1600,
+            fullscreenCompY = 0f
+        )!!
+        val shiftedReg = computeVisibleUprightRegion(
+            box = IntSize(1000, 2000),
+            floorHeightPx = 1600,
+            bw = 2000,
+            bh = 1500,
+            total = 4f,
+            offset = Offset.Zero,
+            rotationDeg = 0f,
+            uprightW = 8000,
+            uprightH = 6000,
+            overscanRatio = 0f,
+            zoomStageHeightPx = 1600,
+            fullscreenCompY = 200f
+        )!!
+        assertTrue(shiftedReg.t < baseReg.t)
+        assertTrue(shiftedReg.b < baseReg.b)
     }
 }

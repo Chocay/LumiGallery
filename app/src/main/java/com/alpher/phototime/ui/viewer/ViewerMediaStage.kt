@@ -104,9 +104,12 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -327,6 +330,7 @@ internal fun PhotoPage(
     val latestFullscreenCompY by rememberUpdatedState(fullscreenCompY)
     val latestBw by rememberUpdatedState(bw)
     val latestBh by rememberUpdatedState(bh)
+    val latestImageMeta by rememberUpdatedState(imageMeta)
     val latestZoomTier by rememberUpdatedState(zoomTier)
     val latestOnPinchTierProgress by rememberUpdatedState(onPinchTierProgress)
     val latestOnPinchTierEnd by rememberUpdatedState(onPinchTierEnd)
@@ -389,7 +393,16 @@ internal fun PhotoPage(
 
     fun isAtFill(): Boolean = zoomLevel <= 1f + FILL_EPS
 
-    fun levelOf(t: Float, deg: Float): Float = zoomLevelOf(t, fillFor(deg))
+    fun currentMaxZoom(deg: Float = settleAngle): Float {
+        val gb = currentGeoBox()
+        val (baseW, baseH) = currentBaseSize(gb)
+        val meta = latestImageMeta
+        val upW = meta?.uprightWidth ?: latestBw
+        val upH = meta?.uprightHeight ?: latestBh
+        return computeMaxZoom(upW, upH, baseW, baseH, fillFor(deg))
+    }
+
+    fun levelOf(t: Float, deg: Float): Float = zoomLevelOf(t, fillFor(deg), currentMaxZoom(deg))
 
     LaunchedEffect(box, bw, bh, floorHeightPx, zoomStageHeightPx, settleAngle) {
         if (gesturing || animating) return@LaunchedEffect
@@ -465,10 +478,15 @@ internal fun PhotoPage(
         ver,
         isCurrentPage,
         imageMeta,
+        detailBmp,
+        previewBmp,
+        fastBmp,
         box,
         bw,
         bh,
         floorHeightPx,
+        zoomStageHeightPx,
+        fullscreenCompY,
         total,
         zoomLevel,
         offset,
@@ -478,19 +496,36 @@ internal fun PhotoPage(
         animating
     ) {
         val meta = imageMeta
+        val fullBmp = detailBmp ?: previewBmp ?: fastBmp
+        val fullW = fullBmp?.width ?: 0
+        val fullH = fullBmp?.height ?: 0
         if (!isCurrentPage || animatedDrawable != null || meta == null ||
-            maxOf(meta.uprightWidth, meta.uprightHeight) <= ImageLoader.DETAIL_PX
+            (meta.uprightWidth <= fullW + 16 && meta.uprightHeight <= fullH + 16)
         ) {
             regionTile = null
             return@LaunchedEffect
         }
-        if (zoomLevel <= 1.25f) {
+        if (zoomLevel <= 1.2f) {
             regionTile = null
             return@LaunchedEffect
         }
         if (gesturing || animating || kotlin.math.abs(rotation - settleAngle) > 0.1f) {
             return@LaunchedEffect
         }
+        val strictSpec = computeVisibleUprightRegion(
+            box = box,
+            floorHeightPx = floorHeightPx,
+            bw = bw,
+            bh = bh,
+            total = total,
+            offset = offset,
+            rotationDeg = rotation,
+            uprightW = meta.uprightWidth,
+            uprightH = meta.uprightHeight,
+            overscanRatio = 0f,
+            zoomStageHeightPx = zoomStageHeightPx,
+            fullscreenCompY = fullscreenCompY
+        ) ?: return@LaunchedEffect
         val spec = computeVisibleUprightRegion(
             box = box,
             floorHeightPx = floorHeightPx,
@@ -500,10 +535,53 @@ internal fun PhotoPage(
             offset = offset,
             rotationDeg = rotation,
             uprightW = meta.uprightWidth,
-            uprightH = meta.uprightHeight
+            uprightH = meta.uprightHeight,
+            overscanRatio = 0.22f,
+            zoomStageHeightPx = zoomStageHeightPx,
+            fullscreenCompY = fullscreenCompY
         ) ?: return@LaunchedEffect
-        delay(80L)
-        val tile = ImageLoader.loadRegionTile(path, meta, spec.l, spec.t, spec.r, spec.b)
+        val viewportMax = maxOf(box.width, box.height, floorHeightPx, zoomStageHeightPx)
+        val desiredTilePx = (viewportMax * 1.45f).toInt()
+            .coerceIn(ImageLoader.REGION_TILE_MAX_PX, ImageLoader.REGION_TILE_HARD_CAP_PX)
+        val regionW = spec.r - spec.l
+        val regionH = spec.b - spec.t
+        if (!shouldDecodeRegionTile(
+                uprightW = meta.uprightWidth,
+                uprightH = meta.uprightHeight,
+                loadedFullW = fullW,
+                loadedFullH = fullH,
+                regionW = regionW,
+                regionH = regionH,
+                desiredTilePx = desiredTilePx
+            )
+        ) {
+            regionTile = null
+            return@LaunchedEffect
+        }
+        val desiredSample = ImageLoader.computeRegionSampleSize(maxOf(regionW, regionH), desiredTilePx)
+        val existing = regionTile
+        if (existing != null && isRegionCoveredByTile(
+                tileL = existing.l,
+                tileT = existing.t,
+                tileR = existing.r,
+                tileB = existing.b,
+                tileSample = existing.sampleSize,
+                visible = strictSpec,
+                desiredSample = desiredSample
+            )
+        ) {
+            return@LaunchedEffect
+        }
+        delay(60L)
+        val tile = ImageLoader.loadRegionTile(
+            path = path,
+            meta = meta,
+            l = spec.l,
+            t = spec.t,
+            r = spec.r,
+            b = spec.b,
+            maxTilePx = desiredTilePx
+        )
         if (tile != null) regionTile = tile
     }
 
@@ -537,8 +615,19 @@ internal fun PhotoPage(
                                 if (secondUp != null) {
                                     secondUp.consume()
                                     val fill = fillFor(rotation)
-                                    if (isAtFill()) animateZoomTo(fill * DOUBLE_TAP_ZOOM, secondDown.position)
-                                    else animateZoomTo(fill, null)
+                                    if (isAtFill()) {
+                                        val targetZoom = computeDoubleTapZoom(
+                                            bw = latestBw,
+                                            bh = latestBh,
+                                            rotationDeg = rotation,
+                                            refBox = currentRefBox(),
+                                            floorHeightPx = latestFloorPx,
+                                            maxZoom = currentMaxZoom(rotation)
+                                        )
+                                        animateZoomTo(fill * targetZoom, secondDown.position)
+                                    } else {
+                                        animateZoomTo(fill, null)
+                                    }
                                 }
                             }
                         }
@@ -577,7 +666,7 @@ internal fun PhotoPage(
                                     }
                                     val dz = event.calculateZoom()
                                     if (dz.isFinite() && dz > 0f) {
-                                        zoomRaw = (zoomRaw * dz).coerceIn(0.1f, 10f)
+                                        zoomRaw = (zoomRaw * dz).coerceIn(0.1f, MAX_ZOOM_CEILING)
                                     }
                                     val eff = when {
                                         zoomRaw > 1f + ZOOM_DEAD_ZONE -> zoomRaw - ZOOM_DEAD_ZONE
@@ -605,8 +694,9 @@ internal fun PhotoPage(
                                             }
                                             ViewerZoomTier.NORMAL -> {
                                                 val desiredTotal = startTotal * eff
+                                                val maxZoom = currentMaxZoom(settleAngle)
                                                 if (desiredTotal >= startFill) {
-                                                    total = desiredTotal.coerceIn(startFill, startFill * MAX_ZOOM)
+                                                    total = desiredTotal.coerceIn(startFill, startFill * maxZoom)
                                                     zoomLevel = levelOf(total, settleAngle)
                                                     if (zoomLevel > 1f + FILL_EPS) gestureEnteredZoomed = true
                                                     if (tierProgress > 0f) {
@@ -627,7 +717,8 @@ internal fun PhotoPage(
                                             }
                                             ViewerZoomTier.ZOOMED -> {
                                                 // 放大档单次捏合最多回到正常档（1x + 底部抽屉），绝不一次跳回最小档
-                                                total = (startTotal * eff).coerceIn(startFill, startFill * MAX_ZOOM)
+                                                val maxZoom = currentMaxZoom(settleAngle)
+                                                total = (startTotal * eff).coerceIn(startFill, startFill * maxZoom)
                                                 zoomLevel = levelOf(total, settleAngle)
                                             }
                                         }
@@ -757,16 +848,16 @@ internal fun PhotoPage(
                     // 只负责旋转
                     .graphicsLayer { rotationZ = rotation }
             ) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.Center,
-                    filterQuality = FilterQuality.High,
-                    modifier = Modifier.fillMaxSize()
-                )
                 val activeAnim = animatedDrawable
                 if (activeAnim != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.Center,
+                        filterQuality = FilterQuality.High,
+                        modifier = Modifier.fillMaxSize()
+                    )
                     AndroidView(
                         factory = { context ->
                             ImageView(context).apply {
@@ -794,56 +885,54 @@ internal fun PhotoPage(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    if (previewBmp != null && previewBmp !== bmp) {
-                        Image(
-                            bitmap = previewBmp,
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            alignment = Alignment.Center,
-                            filterQuality = FilterQuality.High,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    val hdBmp = detailBmp
-                    if (hdBmp != null && hdBmp !== bmp && hdBmp !== previewBmp) {
-                        Image(
-                            bitmap = hdBmp,
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            alignment = Alignment.Center,
-                            filterQuality = FilterQuality.High,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                    // 单层绘制当前已就绪的最高清全图（4096 → 2560 → 1440），消除三层重绘开销与边缘插值重影
+                    val displayBmp = detailBmp ?: previewBmp ?: fastBmp ?: bmp
+                    Image(
+                        bitmap = displayBmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.Center,
+                        filterQuality = FilterQuality.High,
+                        modifier = Modifier.fillMaxSize()
+                    )
                     val activeTile = regionTile
                     val activeMeta = imageMeta
                     if (activeTile != null && activeMeta != null && bw > 0 && bh > 0) {
-                        Canvas(Modifier.fillMaxSize()) {
-                            val w = size.width
-                            val h = size.height
-                            val cNode = containRotated(bw, bh, 0f, w.toInt(), h.toInt())
-                            val dispW = bw * cNode
-                            val dispH = bh * cNode
-                            val imgLeft = (w - dispW) / 2f
-                            val imgTop = (h - dispH) / 2f
-                            val uw = activeMeta.uprightWidth.toFloat().coerceAtLeast(1f)
-                            val uh = activeMeta.uprightHeight.toFloat().coerceAtLeast(1f)
-                            val dstLeft = imgLeft + (activeTile.l / uw) * dispW
-                            val dstTop = imgTop + (activeTile.t / uh) * dispH
-                            val dstW = ((activeTile.r - activeTile.l) / uw) * dispW
-                            val dstH = ((activeTile.b - activeTile.t) / uh) * dispH
-                            drawImage(
-                                image = activeTile.bitmap,
-                                dstOffset = IntOffset(
-                                    kotlin.math.round(dstLeft).toInt(),
-                                    kotlin.math.round(dstTop).toInt()
-                                ),
-                                dstSize = IntSize(
-                                    kotlin.math.round(dstW).toInt().coerceAtLeast(1),
-                                    kotlin.math.round(dstH).toInt().coerceAtLeast(1)
-                                ),
-                                filterQuality = FilterQuality.High
-                            )
+                        val tileSharperThanBase =
+                            (displayBmp.width.toFloat() / activeMeta.uprightWidth.coerceAtLeast(1)) <
+                                (1f / activeTile.sampleSize.coerceAtLeast(1)) * 0.99f
+                        if (tileSharperThanBase) {
+                            val tilePaint = remember {
+                                android.graphics.Paint(
+                                    android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG
+                                )
+                            }
+                            val tileDstRect = remember { android.graphics.RectF() }
+                            Canvas(Modifier.fillMaxSize()) {
+                                val w = size.width
+                                val h = size.height
+                                val cNode = containRotated(bw, bh, 0f, w.toInt(), h.toInt())
+                                val dispW = bw * cNode
+                                val dispH = bh * cNode
+                                val imgLeft = (w - dispW) / 2f
+                                val imgTop = (h - dispH) / 2f
+                                val uw = activeMeta.uprightWidth.toFloat().coerceAtLeast(1f)
+                                val uh = activeMeta.uprightHeight.toFloat().coerceAtLeast(1f)
+                                val dstLeft = imgLeft + (activeTile.l / uw) * dispW
+                                val dstTop = imgTop + (activeTile.t / uh) * dispH
+                                val dstW = ((activeTile.r - activeTile.l) / uw) * dispW
+                                val dstH = ((activeTile.b - activeTile.t) / uh) * dispH
+                                // 用浮点 RectF 直接贴绘局部高清图，消除高倍放大下整数取整被放大 12~32 倍引起的接缝错位
+                                tileDstRect.set(dstLeft, dstTop, dstLeft + dstW, dstTop + dstH)
+                                drawIntoCanvas { canvas ->
+                                    canvas.nativeCanvas.drawBitmap(
+                                        activeTile.bitmap.asAndroidBitmap(),
+                                        null,
+                                        tileDstRect,
+                                        tilePaint
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -891,12 +980,15 @@ internal fun computeVisibleUprightRegion(
     rotationDeg: Float,
     uprightW: Int,
     uprightH: Int,
-    overscanRatio: Float = 0.15f
+    overscanRatio: Float = 0.15f,
+    zoomStageHeightPx: Int = 0,
+    fullscreenCompY: Float = 0f
 ): UprightRegionRect? {
     val w = box.width
     val h = box.height
     if (w <= 0 || h <= 0 || bw <= 0 || bh <= 0 || uprightW <= 0 || uprightH <= 0) return null
-    val effH = maxOf(h, floorHeightPx)
+    val baseH = if (zoomStageHeightPx > 0) zoomStageHeightPx else h
+    val effH = maxOf(baseH, floorHeightPx)
     val cNode = containRotated(bw, bh, 0f, w, h)
     val cEff = containRotated(bw, bh, 0f, w, effH)
     if (cNode <= 0f || cEff <= 0f) return null
@@ -907,7 +999,7 @@ internal fun computeVisibleUprightRegion(
     val dispH = bh * cNode
     if (dispW <= 0f || dispH <= 0f) return null
     val tx = offset.x
-    val ty = offset.y + (floorHeightPx - h).coerceAtLeast(0) / 2f
+    val ty = offset.y + (floorHeightPx - baseH).coerceAtLeast(0) / 2f + fullscreenCompY
     val rad = Math.toRadians((((rotationDeg % 360f) + 360f) % 360f).toDouble())
     val cos = kotlin.math.cos(rad).toFloat()
     val sin = kotlin.math.sin(rad).toFloat()
@@ -942,9 +1034,49 @@ internal fun computeVisibleUprightRegion(
     val t = kotlin.math.floor((minIy - padY).toDouble()).toInt().coerceIn(0, uprightH)
     val r = kotlin.math.ceil((maxIx + padX).toDouble()).toInt().coerceIn(l, uprightW)
     val b = kotlin.math.ceil((maxIy + padY).toDouble()).toInt().coerceIn(t, uprightH)
-    if (r - l < 32 || b - t < 32) return null
+    if (r - l < 16 || b - t < 16) return null
     return UprightRegionRect(l, t, r, b)
 }
+
+/**
+ * 判断局部区域解码是否确实能提供高于当前已加载全图位图的像素密度。
+ * 杜绝旧逻辑中 2x 放大时解码出低密度瓦片覆盖 4096 高清全图、反而越放越糊的问题。
+ */
+internal fun shouldDecodeRegionTile(
+    uprightW: Int,
+    uprightH: Int,
+    loadedFullW: Int,
+    loadedFullH: Int,
+    regionW: Int,
+    regionH: Int,
+    desiredTilePx: Int
+): Boolean {
+    if (uprightW <= 0 || uprightH <= 0 || regionW <= 0 || regionH <= 0) return false
+    if (loadedFullW <= 0 || loadedFullH <= 0) return true
+    val fullDensity = minOf(
+        loadedFullW.toFloat() / uprightW.toFloat(),
+        loadedFullH.toFloat() / uprightH.toFloat()
+    )
+    if (fullDensity >= 0.99f) return false
+    val sample = ImageLoader.computeRegionSampleSize(maxOf(regionW, regionH), desiredTilePx)
+    val tileDensity = 1f / sample.toFloat()
+    return tileDensity > fullDensity * 1.02f
+}
+
+/** 当前缓存瓦片是否已完整覆盖可视区且清晰度不低于目标采样率（微移免重解） */
+internal fun isRegionCoveredByTile(
+    tileL: Int,
+    tileT: Int,
+    tileR: Int,
+    tileB: Int,
+    tileSample: Int,
+    visible: UprightRegionRect,
+    desiredSample: Int
+): Boolean = tileSample <= desiredSample &&
+    tileL <= visible.l &&
+    tileT <= visible.t &&
+    tileR >= visible.r &&
+    tileB >= visible.b
 
 // ---------------------------------------------------------------------------
 
@@ -1000,11 +1132,47 @@ internal fun nearestRightAngle(deg: Float): Float = Math.round(deg / 90f) * 90f
  */
 internal const val ZOOM_DEAD_ZONE = 0.02f
 
-/** 双击放大到的倍数（相对"贴住灯箱"的大小，也就是双击前看到的多大就 ×2.5） */
-internal const val DOUBLE_TAP_ZOOM = 2.5f
+/** 双击放大到的基础倍数（相对"贴住灯箱"的大小，长截图/全景图还会自动放大至铺满短边） */
+internal const val DOUBLE_TAP_ZOOM = 3f
 
-/** 放大倍数上限（相对贴合值）。再大只是看糊了的像素，还会让拖动变得没法控制 */
-internal const val MAX_ZOOM = 6f
+/** 基础最大放大倍数（相对贴合值）；高像素照片与超长截图还会按原生像素比例动态放宽至 [MAX_ZOOM_CEILING] */
+internal const val MAX_ZOOM = 12f
+
+/** 动态放大倍数的硬上限（兼顾 50MP/200MP 细节查看与超长截图可读性，同时保证拖动可控） */
+internal const val MAX_ZOOM_CEILING = 32f
+
+/** 按照片原生像素尺寸与当前 1x 显示尺寸动态计算最大放大倍数（至少允许放大到 3x 原生像素或 [MAX_ZOOM]） */
+internal fun computeMaxZoom(
+    uprightW: Int,
+    uprightH: Int,
+    baseW: Float,
+    baseH: Float,
+    fill: Float = 1f
+): Float {
+    if (uprightW <= 0 || uprightH <= 0 || baseW <= 0f || baseH <= 0f || fill <= 0f) {
+        return MAX_ZOOM
+    }
+    val nativeZoom = maxOf(uprightW / (baseW * fill), uprightH / (baseH * fill))
+    return maxOf(MAX_ZOOM, nativeZoom * 3f).coerceAtMost(MAX_ZOOM_CEILING)
+}
+
+/** 计算双击目标倍率：普通照片直达 [DOUBLE_TAP_ZOOM]，超长截图/全景图自动铺满可视短边（上限 6x） */
+internal fun computeDoubleTapZoom(
+    bw: Int,
+    bh: Int,
+    rotationDeg: Float,
+    refBox: IntSize,
+    floorHeightPx: Int,
+    maxZoom: Float = MAX_ZOOM
+): Float {
+    val w = refBox.width
+    val effH = maxOf(refBox.height, floorHeightPx)
+    if (w <= 0 || effH <= 0 || bw <= 0 || bh <= 0) return DOUBLE_TAP_ZOOM.coerceAtMost(maxZoom)
+    val contain = containRotated(bw, bh, rotationDeg, w, effH)
+    if (contain <= 0f) return DOUBLE_TAP_ZOOM.coerceAtMost(maxZoom)
+    val coverRatio = coverRotated(bw, bh, rotationDeg, w, effH) / contain
+    return maxOf(DOUBLE_TAP_ZOOM, coverRatio).coerceAtMost(minOf(maxZoom, 6f))
+}
 
 internal enum class ViewerZoomTier {
     /** 最小档：抽屉在中部，照片 1x 撑满中部灯箱 */
@@ -1202,10 +1370,10 @@ internal fun followBox(total: Float, fill: Float, level: Float): Float =
  *
  * 贴近合值的一律收敛成 1：留 1.0001 这种尾巴会让"双击该放大还是该还原"的判断永远摇摆。
  */
-internal fun zoomLevelOf(total: Float, fill: Float): Float {
+internal fun zoomLevelOf(total: Float, fill: Float, maxZoom: Float = MAX_ZOOM): Float {
     if (fill <= 0f) return 1f
     val l = total / fill
-    return if (l <= 1f + FILL_EPS) 1f else l.coerceAtMost(MAX_ZOOM)
+    return if (l <= 1f + FILL_EPS) 1f else l.coerceAtMost(maxZoom.coerceAtLeast(MAX_ZOOM))
 }
 
 /**

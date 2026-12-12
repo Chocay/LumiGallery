@@ -31,4 +31,17 @@ class ImageLoaderScaleTest {
         val panoScale = ImageLoader.computeDecodeScale(8000, 1000, ImageLoader.THUMB_PX, byShort = true)
         assertEquals((ImageLoader.THUMB_PX * 2.5f).toInt(), (8000 * panoScale).toInt())
     }
+
+    @Test
+    fun `region sample size preserves 1-to-1 native pixels up to hard cap without halving sharpness`() {
+        // 2600px / 4000px 裁剪区不超过 4096 GPU 硬上限，必须保持 sample=1 原生 1:1 解码（避免旧逻辑误翻倍成 2）
+        assertEquals(1, ImageLoader.computeRegionSampleSize(2600, ImageLoader.REGION_TILE_MAX_PX))
+        assertEquals(1, ImageLoader.computeRegionSampleSize(4000, ImageLoader.REGION_TILE_MAX_PX))
+        assertEquals(1, ImageLoader.computeRegionSampleSize(4096, ImageLoader.REGION_TILE_MAX_PX))
+        // 5200px / 7000px 只需 sample=2（得 2600/3500px，而非旧逻辑 sample=4 的 1300/1750px）
+        assertEquals(2, ImageLoader.computeRegionSampleSize(5200, ImageLoader.REGION_TILE_MAX_PX))
+        assertEquals(2, ImageLoader.computeRegionSampleSize(7000, ImageLoader.REGION_TILE_MAX_PX))
+        // 超大 9000px 裁剪区才升档到 sample=4（得 2250px，不超过 4096 硬上限）
+        assertEquals(4, ImageLoader.computeRegionSampleSize(9000, ImageLoader.REGION_TILE_MAX_PX))
+    }
 }

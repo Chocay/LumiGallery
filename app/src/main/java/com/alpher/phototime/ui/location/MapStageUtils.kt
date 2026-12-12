@@ -592,11 +592,15 @@ internal fun NearbyLimitStepper(
     }
 }
 
+/** 解析外部地图默认目标：优先已安装的地图 App，均未安装时退回网页 */
+internal fun resolveExternalMapTarget(ctx: Context, pin: MapPin): MapLaunch.Target {
+    val targets = MapLaunch.targets(pin.label, pin.wgs)
+    return targets.firstOrNull { MapLaunch.canOpen(ctx, it) } ?: targets.last()
+}
+
 /** 外部地图：优先用已经装了的那家，一家都没装才退回网页 */
 internal fun openExternal(ctx: Context, pin: MapPin) {
-    val targets = MapLaunch.targets(pin.label, pin.wgs)
-    val installed = targets.firstOrNull { MapLaunch.canOpen(ctx, it) }
-    MapLaunch.open(ctx, installed ?: targets.last())
+    MapLaunch.open(ctx, resolveExternalMapTarget(ctx, pin))
 }
 
 // ------------------------------------------------------------------ 缩略图针

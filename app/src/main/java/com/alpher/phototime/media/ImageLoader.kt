@@ -101,8 +101,8 @@ object ImageLoader {
      */
     private val previewCacheKb: Int = poolKb(divisor = 6, minMb = 48, maxMb = 96)
 
-    /** 详情页高清全图缓存（4096 档）：仅缓存当前/刚看过的 1~2 张原尺寸高清图 */
-    private val detailCacheKb: Int = poolKb(divisor = 10, minMb = 32, maxMb = 80)
+    /** 详情页高清全图缓存（4096 档）：稳定容纳 1~2 张 4096px 原尺寸高清图，避免刚解码就被逐出 */
+    private val detailCacheKb: Int = poolKb(divisor = 8, minMb = 48, maxMb = 96)
 
     private fun poolKb(divisor: Int, minMb: Int, maxMb: Int): Int {
         val heapMb = Runtime.getRuntime().maxMemory() / 1024 / 1024
@@ -173,8 +173,11 @@ object ImageLoader {
     /** 详情页当前页高清大图的目标像素（长边，覆盖 12MP 级别原图 1:1 像素） */
     const val DETAIL_PX = 4096
 
-    /** 区域放大局部解码单边上限（超过 4096px 的高像素照片按可视区域原生解码） */
-    const val REGION_TILE_MAX_PX = 2048
+    /** 区域放大局部解码的目标单边像素（适配 1.5K/2K 屏 + 预留 overscan，优先保持 1:1 原生像素） */
+    const val REGION_TILE_MAX_PX = 3072
+
+    /** 区域放大局部解码的单边安全硬上限（对齐主流 GPU 纹理上限，避免 OOM） */
+    const val REGION_TILE_HARD_CAP_PX = 4096
 
     /**
      * 磁盘上可能出现的所有档位（从大到小）。
@@ -712,8 +715,32 @@ object ImageLoader {
         val t: Int,
         val r: Int,
         val b: Int,
-        val bitmap: ImageBitmap
+        val bitmap: ImageBitmap,
+        val sampleSize: Int = 1
     )
+
+    /**
+     * 计算局部区域解码的 2 次幂采样率 `inSampleSize`：
+     * 只要翻倍降采样后仍不低于目标屏幕像素就升档省内存；绝不因略超目标就硬翻倍导致清晰度腰斩，
+     * 仅在超过 GPU 安全硬上限 [hardCapPx] 时才强制继续升档。
+     */
+    internal fun computeRegionSampleSize(
+        regionLongestPx: Int,
+        desiredTilePx: Int,
+        hardCapPx: Int = REGION_TILE_HARD_CAP_PX
+    ): Int {
+        if (regionLongestPx <= 0 || desiredTilePx <= 0) return 1
+        val cap = hardCapPx.coerceAtLeast(512)
+        val target = desiredTilePx.coerceIn(512, cap)
+        var sample = 1
+        while (regionLongestPx / (sample * 2) >= target) {
+            sample *= 2
+        }
+        while (regionLongestPx / sample > cap) {
+            sample *= 2
+        }
+        return sample
+    }
 
     internal fun uprightSizeForOrientation(rawW: Int, rawH: Int, orientation: Int): Pair<Int, Int> =
         when (orientation) {
@@ -789,24 +816,20 @@ object ImageLoader {
         val ct = t.coerceIn(0, meta.uprightHeight)
         val cr = r.coerceIn(cl, meta.uprightWidth)
         val cb = b.coerceIn(ct, meta.uprightHeight)
-        if (cr - cl < 32 || cb - ct < 32) return@withContext null
+        if (cr - cl < 16 || cb - ct < 16) return@withContext null
         val rawCoords = uprightRectToRawRect(cl, ct, cr, cb, meta.rawWidth, meta.rawHeight, meta.orientation)
         val rl = rawCoords[0].coerceIn(0, meta.rawWidth)
         val rt = rawCoords[1].coerceIn(0, meta.rawHeight)
         val rr = rawCoords[2].coerceIn(rl, meta.rawWidth)
         val rb = rawCoords[3].coerceIn(rt, meta.rawHeight)
-        if (rr - rl < 32 || rb - rt < 32) return@withContext null
+        if (rr - rl < 16 || rb - rt < 16) return@withContext null
 
         decodeSlots.withPermit {
             runCatching {
-                var sample = 1
                 val longest = maxOf(rr - rl, rb - rt)
-                while (longest / (sample * 2) >= maxTilePx) {
-                    sample *= 2
-                }
-                if (longest / sample > maxTilePx) sample *= 2
+                val sample = computeRegionSampleSize(longest, maxTilePx)
                 val opts = BitmapFactory.Options().apply {
-                    inSampleSize = sample.coerceAtLeast(1)
+                    inSampleSize = sample
                     inPreferredConfig = Bitmap.Config.ARGB_8888
                 }
                 val decoder = f.inputStream().use { ins ->
@@ -820,7 +843,7 @@ object ImageLoader {
                 } ?: return@runCatching null
                 val uprightTile = applyExifOrientation(rawTile, meta.orientation)
                 if (uprightTile !== rawTile) rawTile.recycle()
-                RegionTile(cl, ct, cr, cb, uprightTile.asImageBitmap())
+                RegionTile(cl, ct, cr, cb, uprightTile.asImageBitmap(), sampleSize = sample)
             }.getOrNull()
         }
     }

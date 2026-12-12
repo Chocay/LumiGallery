@@ -707,6 +707,7 @@ internal fun MapStageState.MapStageBottomBar() {
         }
     } else {
         pin?.let { p ->
+            var pendingExternalPin by remember(p.wgs, p.label) { mutableStateOf<MapPin?>(null) }
             // 拍摄位置贴底栏：地图上已直接展示目标照片缩略图，底栏不再重复放缩略图，保持两段精简布局
             Surface(
                 color = appColors.surfaceChrome,
@@ -745,7 +746,7 @@ internal fun MapStageState.MapStageBottomBar() {
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(appColors.primary.copy(alpha = if (appColors.isDark) 0.18f else 0.11f))
-                                    .clickable { openExternal(ctx, p) }
+                                    .clickable { pendingExternalPin = p }
                                     .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -796,6 +797,42 @@ internal fun MapStageState.MapStageBottomBar() {
                         }
                     }
                 }
+            }
+            pendingExternalPin?.let { targetPin ->
+                val target = remember(targetPin) { resolveExternalMapTarget(ctx, targetPin) }
+                val targetName = if (target.label == "浏览器打开") "系统浏览器" else target.label
+                val placeLabel = targetPin.subtitle?.takeIf { it.isNotBlank() } ?: pinPlaceName ?: targetPin.label
+                AppAlertDialog(
+                    onDismissRequest = { pendingExternalPin = null },
+                    title = { Text("打开外部地图") },
+                    text = {
+                        Text(
+                            "将跳转到「$targetName」查看「$placeLabel」（${Geo.formatHemi(targetPin.wgs)}），是否继续？",
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
+                            color = appColors.text2
+                        )
+                    },
+                    confirmButton = {
+                        AppButton(
+                            text = "继续打开",
+                            onClick = {
+                                pendingExternalPin = null
+                                MapLaunch.open(ctx, target)
+                            },
+                            style = AppButtonStyle.Primary,
+                            fillWidth = true
+                        )
+                    },
+                    dismissButton = {
+                        AppButton(
+                            text = "取消",
+                            onClick = { pendingExternalPin = null },
+                            style = AppButtonStyle.Secondary,
+                            fillWidth = true
+                        )
+                    }
+                )
             }
         }
     }

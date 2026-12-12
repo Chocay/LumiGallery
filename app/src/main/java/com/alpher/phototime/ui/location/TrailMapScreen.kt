@@ -211,7 +211,8 @@ fun TrailMapScreen(
     val placeNames = remember { mutableStateMapOf<String, String>() }
     var regionResolving by remember { mutableStateOf(false) }
 
-    LaunchedEffect(track, timeFilter, spaceFilter, placeNames.size) {
+    val regionNamesVersion = if (spaceFilter is TrailSpaceFilter.Region) placeNames.size else 0
+    LaunchedEffect(track, timeFilter, spaceFilter, regionNamesVersion) {
         val tf = timeFilter
         val sf = spaceFilter
         if (tf == TrailTimeFilter.All && sf == TrailSpaceFilter.All) {
@@ -232,8 +233,14 @@ fun TrailMapScreen(
     val ownerToken = remember { Any() }
     var mapZoom by remember { mutableFloatStateOf(11f) }
     var viewportTick by remember { mutableIntStateOf(0) }
-    var selectedClusterId by remember(activeTrack) { mutableStateOf<String?>(null) }
-    var selectedClusterSnap by remember(activeTrack) { mutableStateOf<TrailPhotoCluster?>(null) }
+    // 注意：不能用 remember(activeTrack)，否则 activeTrack 变化后重建 MutableState，
+    // 导致早先注册在 AMap 上的 OnMarkerClickListener 写入失效状态对象、点击气泡无反应！
+    var selectedClusterId by remember(track) { mutableStateOf<String?>(null) }
+    var selectedClusterSnap by remember(track) { mutableStateOf<TrailPhotoCluster?>(null) }
+    LaunchedEffect(activeTrack) {
+        selectedClusterId = null
+        selectedClusterSnap = null
+    }
     var stopsSheetOpen by remember { mutableStateOf(false) }
     var filterSheetOpen by remember { mutableStateOf(false) }
     var filterSheetDimension by remember { mutableStateOf(TrailFilterDimension.TIME) }
@@ -558,12 +565,32 @@ fun TrailMapScreen(
     }
 
     // ---- 地图图层同步（底图样式、路线、导入 GPX、照片聚合气泡） ----
-    val markerToCluster = remember { IdentityHashMap<Marker, TrailPhotoCluster>() }
+    val markerToCluster = remember { HashMap<String, TrailPhotoCluster>() }
     val clusterMarkers = remember { LinkedHashMap<String, Marker>() }
     val drawnPolylines = remember { ArrayList<Polyline>() }
     val playbackCursorRef = remember { arrayOfNulls<Marker>(1) }
     val playbackLineRef = remember { arrayOfNulls<Polyline>(1) }
     val latestClusters by rememberUpdatedState(clusters)
+    val latestOnMarkerClick by rememberUpdatedState<(Marker) -> Boolean> { marker ->
+        val c = markerToCluster[marker.id] ?: (marker.`object` as? TrailPhotoCluster)
+        if (c != null) {
+            playbackActive = false
+            playbackPlaying = false
+            stopsSheetOpen = false
+            selectedClusterSnap = c
+            selectedClusterId = c.id
+            focusPoint(c.wgs, minZoom = maxOf(mapZoom, 12.5f))
+            true
+        } else {
+            false
+        }
+    }
+    val latestOnMapClick by rememberUpdatedState<() -> Unit> {
+        if (selectedClusterId != null) {
+            selectedClusterId = null
+            selectedClusterSnap = null
+        }
+    }
 
     fun attachMapViewToHolder(holder: FrameLayout, fitInitial: Boolean) {
         prefs.edit().putBoolean(TRAIL_KEY_INFLIGHT, true).apply()
@@ -609,26 +636,8 @@ fun TrailMapScreen(
                 MapCore.loadedOnce = true
                 mapLoaded = true
             }
-            map.setOnMarkerClickListener { marker ->
-                val c = markerToCluster[marker]
-                if (c != null) {
-                    playbackActive = false
-                    playbackPlaying = false
-                    stopsSheetOpen = false
-                    selectedClusterSnap = c
-                    selectedClusterId = c.id
-                    focusPoint(c.wgs, minZoom = maxOf(mapZoom, 12.5f))
-                    true
-                } else {
-                    false
-                }
-            }
-            map.setOnMapClickListener {
-                if (selectedClusterId != null) {
-                    selectedClusterId = null
-                    selectedClusterSnap = null
-                }
-            }
+            map.setOnMarkerClickListener { marker -> latestOnMarkerClick(marker) }
+            map.setOnMapClickListener { latestOnMapClick() }
             map.setOnCameraChangeListener(object : AMap.OnCameraChangeListener {
                 override fun onCameraChange(pos: CameraPosition?) = Unit
                 override fun onCameraChangeFinish(pos: CameraPosition?) {
@@ -862,9 +871,12 @@ fun TrailMapScreen(
                 .zIndex(if (isSel) 20f else 5f + c.stopIndex * 0.001f)
             initIcon?.let { opts.icon(it) }
             val marker = runCatching { map.addMarker(opts) }.getOrNull() ?: continue
-            runCatching { marker.isInfoWindowEnable = false }
+            runCatching {
+                marker.isInfoWindowEnable = false
+                marker.`object` = c
+            }
             clusterMarkers[c.id] = marker
-            markerToCluster[marker] = c
+            markerToCluster[marker.id] = c
             if (cachedIcon == null) {
                 needBuild.add(c to marker)
             }
@@ -1297,42 +1309,9 @@ fun TrailMapScreen(
                     else -> {
                         TrailOverviewCard(
                             stats = stats,
-                            timeFilter = timeFilter,
-                            timeFilterLabel = timeFilterLabel,
-                            spaceFilter = spaceFilter,
-                            hasOlderStep = olderStepFilter != null,
-                            hasNewerStep = newerStepFilter != null,
                             importedGpx = importedGpx,
                             gpxMatchedUnlocated = gpxMatchedUnlocated,
                             canPlay = activeTrack.photos.size >= 2,
-                            onStepOlder = {
-                                olderStepFilter?.let { next ->
-                                    timeFilter = next
-                                    selectedClusterId = null
-                                    selectedClusterSnap = null
-                                }
-                            },
-                            onStepNewer = {
-                                newerStepFilter?.let { next ->
-                                    timeFilter = next
-                                    selectedClusterId = null
-                                    selectedClusterSnap = null
-                                }
-                            },
-                            onOpenTimeFilter = {
-                                filterSheetDimension = TrailFilterDimension.TIME
-                                filterSheetOpen = true
-                            },
-                            onOpenSpaceFilter = {
-                                filterSheetDimension = TrailFilterDimension.SPACE
-                                filterSheetOpen = true
-                            },
-                            onClearAllFilters = {
-                                timeFilter = TrailTimeFilter.All
-                                spaceFilter = TrailSpaceFilter.All
-                                selectedClusterId = null
-                                selectedClusterSnap = null
-                            },
                             onOpenLayers = { layersSheetOpen = true },
                             onPlay = {
                                 selectedClusterId = null

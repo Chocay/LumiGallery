@@ -58,7 +58,6 @@ data class TrailMonthBucket(
 
 /** 地图足迹时间筛选维度 */
 enum class TrailTimeFilterTab {
-    ALL,
     MONTH,
     DAY,
     CUSTOM

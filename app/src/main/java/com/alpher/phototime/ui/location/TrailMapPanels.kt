@@ -1,5 +1,7 @@
 package com.alpher.phototime.ui.location
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -195,18 +197,19 @@ internal fun TrailTopFloatingBar(
             LiquidGlassSurface(
                 shape = CircleShape,
                 shadowElevation = 5.dp,
-                modifier = Modifier
-                    .height(TRAIL_FAB_SIZE)
-                    .widthIn(min = 120.dp)
+                modifier = Modifier.height(TRAIL_FAB_SIZE)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxHeight()
                         .clip(CircleShape)
                         .clickable(onClick = onOpenFilter)
+                        .animateContentSize(
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
+                        )
                         .padding(
-                            start = 11.dp,
-                            end = if (isFiltered) 7.dp else 9.dp
+                            start = 16.dp,
+                            end = if (isFiltered) 10.dp else 14.dp
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -424,124 +427,24 @@ private fun FitBoundsVectorIcon(tint: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/** 单层紧凑悬浮概览底卡：支持已选时段快捷步进、精简四维指标、柔和 GPX 标签与双主按钮 */
+/** 单层紧凑悬浮概览底卡：精简四维指标、柔和 GPX 标签与双主按钮 */
 @Composable
 internal fun TrailOverviewCard(
     stats: TrailStats,
-    timeFilter: TrailTimeFilter,
-    timeFilterLabel: String,
-    spaceFilter: TrailSpaceFilter,
-    hasOlderStep: Boolean,
-    hasNewerStep: Boolean,
     importedGpx: GpxImporter.ImportedGpx?,
     gpxMatchedUnlocated: Int,
     canPlay: Boolean,
-    onStepOlder: () -> Unit,
-    onStepNewer: () -> Unit,
-    onOpenTimeFilter: () -> Unit,
-    onOpenSpaceFilter: () -> Unit,
-    onClearAllFilters: () -> Unit,
     onOpenLayers: () -> Unit,
     onPlay: () -> Unit,
     onOpenStopsList: () -> Unit
 ) {
     val appColors = AppColor.colors
     val barMetrics = rememberFloatingBarMetrics()
-    val hasTime = timeFilter != TrailTimeFilter.All
-    val spaceLabel = TrailGeometry.formatSpaceFilterLabel(spaceFilter)
     FloatingGlassBarContainer(
         metrics = barMetrics,
         includeOuterMargins = false
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            if (hasTime || spaceLabel != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (hasTime) {
-                        StepChevronButton(
-                            isLeft = true,
-                            enabled = hasOlderStep,
-                            contentDescription = "更早时段",
-                            onClick = onStepOlder
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(appColors.primary.copy(alpha = if (appColors.isDark) 0.18f else 0.10f))
-                                .clickable(onClick = onOpenTimeFilter)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = timeFilterLabel,
-                                style = AppTnum.micro,
-                                fontWeight = FontWeight.Medium,
-                                color = appColors.primary,
-                                maxLines = 1
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.KeyboardArrowDown,
-                                contentDescription = null,
-                                tint = appColors.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        StepChevronButton(
-                            isLeft = false,
-                            enabled = hasNewerStep,
-                            contentDescription = "更新时段",
-                            onClick = onStepNewer
-                        )
-                    }
-                    if (spaceLabel != null) {
-                        if (hasTime) Spacer(Modifier.width(6.dp))
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(appColors.primary.copy(alpha = if (appColors.isDark) 0.18f else 0.10f))
-                                .clickable(onClick = onOpenSpaceFilter)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = spaceLabel,
-                                style = AppTnum.micro,
-                                fontWeight = FontWeight.Medium,
-                                color = appColors.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.KeyboardArrowDown,
-                                contentDescription = null,
-                                tint = appColors.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        text = "查看全部",
-                        fontSize = AppText.Micro,
-                        lineHeight = AppText.MicroLine,
-                        fontWeight = FontWeight.Medium,
-                        color = appColors.text2,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(onClick = onClearAllFilters)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-                AppDivider(color = appColors.line.copy(alpha = 0.55f))
-                Spacer(Modifier.height(8.dp))
-            }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1257,7 +1160,7 @@ internal fun TrailFilterSheet(
         when (currentTimeFilter) {
             is TrailTimeFilter.Month -> TrailTimeFilterTab.MONTH
             is TrailTimeFilter.Day -> TrailTimeFilterTab.DAY
-            TrailTimeFilter.All -> TrailTimeFilterTab.ALL
+            TrailTimeFilter.All -> TrailGeometry.defaultTimeFilterTab(dayBuckets, monthBuckets)
         }
     }
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
@@ -1267,9 +1170,11 @@ internal fun TrailFilterSheet(
         title = "足迹筛选"
     ) {
         val isExpanded = LocalSheetExpanded.current
+        // 固定初始高度，切换「按时间 / 按空间 / 按月 / 按天 / 自定义」时抽屉高度纹丝不动
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (isExpanded) Modifier.weight(1f) else Modifier.height(410.dp))
                 .padding(top = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -1293,22 +1198,15 @@ internal fun TrailFilterSheet(
             }
 
             if (dimension == TrailFilterDimension.TIME) {
-                // 时间二级切换器：全部 / 按月 / 按天 / 自定义（与「按时间」同字号字重）
+                // 时间二级切换器：按月 / 按天 / 自定义（与「按时间」同字号字重，无括号计数）
                 AppSegmentedControl(
                     items = listOf(
-                        TrailTimeFilterTab.ALL,
                         TrailTimeFilterTab.MONTH,
                         TrailTimeFilterTab.DAY,
                         TrailTimeFilterTab.CUSTOM
                     ),
                     selected = activeTab,
-                    onSelect = { tab ->
-                        activeTab = tab
-                        if (tab == TrailTimeFilterTab.ALL && currentTimeFilter != TrailTimeFilter.All) {
-                            onSelectTimeFilter(TrailTimeFilter.All)
-                            onDismiss()
-                        }
-                    },
+                    onSelect = { activeTab = it },
                     modifier = Modifier.fillMaxWidth(),
                     height = AppSize.chip,
                     surface = AppSelectSurface.OnCard,
@@ -1316,7 +1214,6 @@ internal fun TrailFilterSheet(
                 ) { tab, _ ->
                     Text(
                         text = when (tab) {
-                            TrailTimeFilterTab.ALL -> "全部"
                             TrailTimeFilterTab.MONTH -> "按月"
                             TrailTimeFilterTab.DAY -> "按天"
                             TrailTimeFilterTab.CUSTOM -> "自定义"
@@ -1326,54 +1223,18 @@ internal fun TrailFilterSheet(
                 }
 
                 when (activeTab) {
-                    TrailTimeFilterTab.ALL -> {
-                        val rangeDisplay = TrailGeometry.compactDateRangeText(
-                            customRangeText ?: fallbackRangeText
-                        ).ifBlank { "全部时间" }
-                        Surface(
-                            shape = RoundedCornerShape(AppRadius.card),
-                            color = appColors.surfaceChrome,
-                            border = BorderStroke(0.5.dp, appColors.line),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text(
-                                    text = "当前展示全部时间足迹",
-                                    fontSize = AppText.Micro,
-                                    lineHeight = AppText.MicroLine,
-                                    color = appColors.text3
-                                )
-                                Text(
-                                    text = rangeDisplay,
-                                    style = AppTnum.primary.copy(letterSpacing = (-0.2).sp),
-                                    fontWeight = FontWeight.Medium,
-                                    color = appColors.text1,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
                     TrailTimeFilterTab.MONTH -> {
                         val byYear = remember(monthBuckets) {
                             monthBuckets.groupBy { it.yearMonth.year }
                         }
                         val multiYear = byYear.size > 1
-                        val listMod = if (isExpanded) {
-                            Modifier.fillMaxWidth().weight(1f)
-                        } else {
-                            Modifier.fillMaxWidth().heightIn(max = 320.dp)
-                        }
                         if (monthBuckets.isEmpty()) {
-                            EmptyTimeFilterHint()
+                            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                EmptyTimeFilterHint()
+                            }
                         } else {
                             LazyColumn(
-                                modifier = listMod,
+                                modifier = Modifier.fillMaxWidth().weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(bottom = 8.dp)
                             ) {
@@ -1399,6 +1260,7 @@ internal fun TrailFilterSheet(
                                                 val sel = (currentTimeFilter as? TrailTimeFilter.Month)?.yearMonth == b.yearMonth
                                                 TimeBucketCard(
                                                     title = if (multiYear) b.shortLabel else b.label,
+                                                    subtitle = formatBucketMeta(b.photoCount, b.stopCount),
                                                     selected = sel,
                                                     centered = true,
                                                     onClick = {
@@ -1420,16 +1282,13 @@ internal fun TrailFilterSheet(
                         val byMonth = remember(dayBuckets) {
                             dayBuckets.groupBy { YearMonth.from(it.date) }
                         }
-                        val listMod = if (isExpanded) {
-                            Modifier.fillMaxWidth().weight(1f)
-                        } else {
-                            Modifier.fillMaxWidth().heightIn(max = 320.dp)
-                        }
                         if (dayBuckets.isEmpty()) {
-                            EmptyTimeFilterHint()
+                            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                EmptyTimeFilterHint()
+                            }
                         } else {
                             LazyColumn(
-                                modifier = listMod,
+                                modifier = Modifier.fillMaxWidth().weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(bottom = 8.dp)
                             ) {
@@ -1453,6 +1312,7 @@ internal fun TrailFilterSheet(
                                                 val sel = (currentTimeFilter as? TrailTimeFilter.Day)?.date == b.date
                                                 TimeBucketCard(
                                                     title = b.date.format(DAY_CARD_SHORT_FMT),
+                                                    subtitle = formatBucketMeta(b.photoCount, b.stopCount),
                                                     selected = sel,
                                                     centered = true,
                                                     onClick = {
@@ -1474,54 +1334,56 @@ internal fun TrailFilterSheet(
                         val rangeDisplay = TrailGeometry.compactDateRangeText(
                             customRangeText ?: fallbackRangeText
                         ).ifBlank { "全部时间" }
-                        Surface(
-                            shape = RoundedCornerShape(AppRadius.card),
-                            color = appColors.surfaceChrome,
-                            border = BorderStroke(0.5.dp, appColors.line),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                            Surface(
+                                shape = RoundedCornerShape(AppRadius.card),
+                                color = appColors.surfaceChrome,
+                                border = BorderStroke(0.5.dp, appColors.line),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(
+                                            text = "当前时间范围",
+                                            fontSize = AppText.Micro,
+                                            lineHeight = AppText.MicroLine,
+                                            color = appColors.text3
+                                        )
+                                        Text(
+                                            text = rangeDisplay,
+                                            style = AppTnum.primary.copy(letterSpacing = (-0.2).sp),
+                                            fontWeight = FontWeight.Medium,
+                                            color = appColors.text1,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                     Text(
-                                        text = "当前时间范围",
+                                        text = "适合跨月旅行或自由指定起止日期，精确聚焦某段完整行程。",
                                         fontSize = AppText.Micro,
                                         lineHeight = AppText.MicroLine,
                                         color = appColors.text3
                                     )
-                                    Text(
-                                        text = rangeDisplay,
-                                        style = AppTnum.primary.copy(letterSpacing = (-0.2).sp),
-                                        fontWeight = FontWeight.Medium,
-                                        color = appColors.text1,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
+                                    AppButton(
+                                        text = "选择起止日期",
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenCustomRange()
+                                        },
+                                        style = AppButtonStyle.Primary,
+                                        fillWidth = true
                                     )
                                 }
-                                Text(
-                                    text = "适合跨月旅行或自由指定起止日期，精确聚焦某段完整行程。",
-                                    fontSize = AppText.Micro,
-                                    lineHeight = AppText.MicroLine,
-                                    color = appColors.text3
-                                )
-                                AppButton(
-                                    text = "选择起止日期",
-                                    onClick = {
-                                        onDismiss()
-                                        onOpenCustomRange()
-                                    },
-                                    style = AppButtonStyle.Primary,
-                                    fillWidth = true
-                                )
                             }
                         }
                     }
                 }
             } else {
-                // ---- 空间筛选模式：二选一（全部地点 / 仅看当前地图视野）+ 按城市/区域直选 ----
+                // ---- 空间筛选模式：二选一（全部地点 / 当前视野）+ 按城市/区域直选 ----
                 val spaceQuickSelected: Boolean? = when (currentSpaceFilter) {
                     TrailSpaceFilter.All -> false
                     is TrailSpaceFilter.Bounds -> true
@@ -1544,7 +1406,7 @@ internal fun TrailFilterSheet(
                     textStyle = AppTnum.secondary
                 ) { isViewport, _ ->
                     Text(
-                        text = if (isViewport) "仅看当前地图视野" else "全部地点",
+                        text = if (isViewport) "当前视野" else "全部地点",
                         maxLines = 1
                     )
                 }
@@ -1577,27 +1439,22 @@ internal fun TrailFilterSheet(
                     }
                 }
 
-                val listMod = if (isExpanded) {
-                    Modifier.fillMaxWidth().weight(1f)
-                } else {
-                    Modifier.fillMaxWidth().heightIn(max = 280.dp)
-                }
                 if (regionBuckets.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 20.dp),
+                            .weight(1f),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (regionResolving) "正在整理城市与区域信息…" else "暂无可按城市分组的地点，可先使用上方「仅看当前地图视野」",
+                            text = if (regionResolving) "正在整理城市与区域信息…" else "暂无可按城市分组的地点，可先使用上方「当前视野」",
                             fontSize = AppText.Secondary,
                             color = appColors.text3
                         )
                     }
                 } else {
                     LazyColumn(
-                        modifier = listMod,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 8.dp)
                     ) {
@@ -1611,6 +1468,7 @@ internal fun TrailFilterSheet(
                                     val sel = (currentSpaceFilter as? TrailSpaceFilter.Region)?.key == b.key
                                     TimeBucketCard(
                                         title = b.label,
+                                        subtitle = formatBucketMeta(b.photoCount, b.stopCount),
                                         selected = sel,
                                         centered = true,
                                         onClick = {
@@ -1629,6 +1487,9 @@ internal fun TrailFilterSheet(
         }
     }
 }
+
+private fun formatBucketMeta(photoCount: Int, stopCount: Int): String =
+    if (stopCount > 0) "${photoCount}张·${stopCount}处" else "${photoCount}张"
 
 @Composable
 private fun EmptyTimeFilterHint() {

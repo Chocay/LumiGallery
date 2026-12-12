@@ -425,46 +425,64 @@ internal fun TimeTile(
                 color = colors.text4
             )
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                modifier = Modifier.width(IntrinsicSize.Max),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     old.format(TIME_CARD_DATE_FMT),
                     fontSize = AppText.Primary,
                     lineHeight = AppText.PrimaryLine,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Normal,
                     letterSpacing = (-0.2).sp,
                     style = AppTnum.style,
                     color = colors.text1,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(
-                            SpanStyle(
-                                fontSize = AppText.Primary,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.2).sp,
-                                color = colors.text2
-                            )
-                        ) {
-                            append("${chineseWeekday(old.dayOfWeek)}，${old.format(CLOCK_FMT)}")
-                        }
-                        withStyle(
-                            SpanStyle(
-                                fontSize = AppText.Micro,
-                                fontWeight = FontWeight.Normal,
-                                letterSpacing = (-0.2).sp,
-                                color = colors.text3
-                            )
-                        ) {
-                            append(old.format(CLOCK_SEC_FMT))
-                        }
-                    },
-                    lineHeight = AppText.PrimaryLine,
-                    style = AppTnum.style,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = chineseWeekday(old.dayOfWeek),
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        fontWeight = FontWeight.Normal,
+                        color = colors.text2,
+                        maxLines = 1,
+                        modifier = Modifier.padding(end = 6.dp)
+                    )
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(
+                                SpanStyle(
+                                    fontSize = AppText.Secondary,
+                                    fontWeight = FontWeight.Normal,
+                                    letterSpacing = (-0.2).sp,
+                                    color = colors.text2
+                                )
+                            ) {
+                                append(old.format(CLOCK_FMT))
+                            }
+                            withStyle(
+                                SpanStyle(
+                                    fontSize = AppText.Micro,
+                                    fontWeight = FontWeight.Normal,
+                                    letterSpacing = (-0.2).sp,
+                                    color = colors.text3
+                                )
+                            ) {
+                                append(old.format(CLOCK_SEC_FMT))
+                            }
+                        },
+                        lineHeight = AppText.SecondaryLine,
+                        style = AppTnum.style,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -502,16 +520,14 @@ internal fun LocationCard(
         ) {
             val placeParts = if (known && !place.first) GeoCoder.splitAreaAndDetail(place.second) else null
             val hasTwoLines = placeParts?.second != null
-            Row(verticalAlignment = if (hasTwoLines) Alignment.Top else Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     painter = painterResource(R.drawable.ic_badge_gps),
                     contentDescription = null,
                     tint = if (known) colors.primary else colors.text4,
-                    modifier = Modifier
-                        .padding(top = if (hasTwoLines) 3.dp else 0.dp)
-                        .size(16.dp)
+                    modifier = Modifier.size(if (hasTwoLines) 22.dp else 20.dp)
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(if (hasTwoLines) 10.dp else 8.dp))
                 if (placeParts != null) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -527,10 +543,10 @@ internal fun LocationCard(
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = detail,
-                                fontSize = AppText.Primary,
-                                lineHeight = AppText.PrimaryLine,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.text1,
+                                fontSize = AppText.Secondary,
+                                lineHeight = AppText.SecondaryLine,
+                                fontWeight = FontWeight.Normal,
+                                color = colors.text2,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )

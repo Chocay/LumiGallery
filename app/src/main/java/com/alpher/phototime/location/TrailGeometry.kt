@@ -91,6 +91,12 @@ data class TrailRegionBucket(
     val stopCount: Int
 )
 
+/** 按城市分组后的区县筛选组 */
+data class TrailDistrictGroup(
+    val cityLabel: String?,
+    val districts: List<TrailRegionBucket>
+)
+
 /** 地图足迹空间筛选状态（支持按城市、按区县或按当前地图视野裁剪） */
 sealed interface TrailSpaceFilter {
     data object All : TrailSpaceFilter
@@ -356,17 +362,15 @@ object TrailGeometry {
     private val DISTRICT_AFTER_PREFIX_RE = Regex("([^省市区县旗盟州街道镇乡]{1,8}(?:新区|区|县|旗|市))")
 
     /**
-     * 从完整逆地理地名中提取规整的城市/行政区归属：
-     * - 优先提取「市 / 自治州 / 地区 / 盟」（如「四川省成都市武侯区…」→「成都市」、「重庆市两江新区…」→「重庆市」）；
-     * - 无市级前缀时提取直辖市/省/特区，或干净的区县级（如「两江新区」），绝不混入街道或具体景点名。
+     * 从完整逆地理地名中提取规整的城市级归属：
+     * - 仅提取「市 / 自治州 / 地区 / 盟 / 特别行政区」（或直辖市），绝不混入区县、街道或具体景点名。
      */
     fun extractRegionLabel(fullPlaceName: String?): String? {
         val raw = fullPlaceName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val area = raw.substringBefore(" · ").trim().removePrefix("中国").trim()
         if (area.isEmpty()) return null
         REGION_CITY_RE.find(area)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }?.let { return it }
-        REGION_ADMIN_RE.find(area)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }?.let { return it }
-        REGION_DISTRICT_RE.find(area)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }?.let { return it }
+        REGION_ADMIN_RE.find(area)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() && !it.endsWith("省") }?.let { return it }
         return null
     }
 
@@ -418,6 +422,49 @@ object TrailGeometry {
                     stopCount = stopCounts[label] ?: 0
                 )
             }
+    }
+
+    /** 按所属城市分组的区县列表（城市与区县均按照片数降序） */
+    fun buildDistrictGroups(
+        track: TrailTrack.Track,
+        placeNames: Map<String, String>
+    ): List<TrailDistrictGroup> {
+        if (track.stops.isEmpty() || placeNames.isEmpty()) return emptyList()
+        val photoCounts = LinkedHashMap<Pair<String?, String>, Int>()
+        val stopCounts = HashMap<Pair<String?, String>, Int>()
+        for (st in track.stops) {
+            val key = "${st.wgs.lat},${st.wgs.lon}"
+            val rawName = placeNames[key]
+            val district = extractDistrictLabel(rawName) ?: continue
+            val city = extractRegionLabel(rawName)
+            val pair = city to district
+            photoCounts[pair] = (photoCounts[pair] ?: 0) + st.photos.size
+            stopCounts[pair] = (stopCounts[pair] ?: 0) + 1
+        }
+        if (photoCounts.isEmpty()) return emptyList()
+        val byCity = LinkedHashMap<String?, MutableList<TrailRegionBucket>>()
+        photoCounts.entries.forEach { (pair, photos) ->
+            byCity.getOrPut(pair.first) { ArrayList() }.add(
+                TrailRegionBucket(
+                    key = pair.second,
+                    label = pair.second,
+                    photoCount = photos,
+                    stopCount = stopCounts[pair] ?: 0
+                )
+            )
+        }
+        return byCity.entries
+            .map { (city, list) ->
+                val sortedList = list.sortedWith(
+                    compareByDescending<TrailRegionBucket> { it.photoCount }.thenBy { it.label }
+                )
+                TrailDistrictGroup(cityLabel = city, districts = sortedList)
+            }
+            .sortedWith(
+                compareByDescending<TrailDistrictGroup> { grp ->
+                    grp.districts.sumOf { it.photoCount }
+                }.thenBy { it.cityLabel ?: "\uFFFF" }
+            )
     }
 
     /** 按 [TrailSpaceFilter] 过滤足迹；若筛选后为空则返回原轨迹 */

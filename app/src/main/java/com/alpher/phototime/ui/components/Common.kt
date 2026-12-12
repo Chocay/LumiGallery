@@ -886,7 +886,7 @@ fun <T> AppSegmentedControl(
     selected: T?,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    height: Dp = AppSize.chip,
+    height: Dp = AppSize.segmented,
     surface: AppSelectSurface = AppSelectSurface.OnCard,
     textStyle: TextStyle = AppTnum.micro,
     itemContent: @Composable (item: T, isSelected: Boolean) -> Unit

@@ -223,7 +223,7 @@ internal fun DedupScreen(
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    height = AppSize.chip,
+                    height = AppSize.segmented,
                     surface = AppSelectSurface.OnCard,
                     textStyle = AppTnum.secondary
                 ) { level, _ ->

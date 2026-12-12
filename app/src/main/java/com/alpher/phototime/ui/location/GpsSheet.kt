@@ -158,7 +158,7 @@ fun GpsSheet(
                 selected = scope,
                 onSelect = onScope,
                 modifier = Modifier.fillMaxWidth(),
-                height = AppSize.chip,
+                height = AppSize.segmented,
                 surface = AppSelectSurface.OnCard,
                 textStyle = AppTnum.secondary
             ) { s, _ ->

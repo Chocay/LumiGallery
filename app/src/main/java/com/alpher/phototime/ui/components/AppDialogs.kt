@@ -984,6 +984,11 @@ fun TimeEditorDialog(
     ) {
         val sheetExpanded = LocalSheetExpanded.current
         val bodyScrollState = rememberScrollState()
+        val targetCompactHeight by animateDpAsState(
+            targetValue = if (shotExpanded || modifyExpanded) 560.dp else 390.dp,
+            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+            label = "timeEditorCompactHeight"
+        )
         LaunchedEffect(modifyExpanded) {
             if (modifyExpanded) {
                 delay(140L)
@@ -993,12 +998,12 @@ fun TimeEditorDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (sheetExpanded) Modifier.fillMaxHeight() else Modifier)
+                .then(if (sheetExpanded) Modifier.fillMaxHeight() else Modifier.height(targetCompactHeight))
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = sheetExpanded)
+                    .weight(1f)
                     .verticalScroll(bodyScrollState)
             ) {
                 if (subject.isNotBlank()) {

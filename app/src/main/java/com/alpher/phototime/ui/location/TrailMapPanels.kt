@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import com.alpher.phototime.location.GeoCoder
 import com.alpher.phototime.location.GpxImporter
 import com.alpher.phototime.location.TrailDayBucket
+import com.alpher.phototime.location.TrailDistrictGroup
 import com.alpher.phototime.location.TrailFilterDimension
 import com.alpher.phototime.location.TrailGeometry
 import com.alpher.phototime.location.TrailLineMode
@@ -943,7 +944,7 @@ internal fun TrailLayersSheet(
                     selected = lineMode,
                     onSelect = onSelectLineMode,
                     modifier = Modifier.fillMaxWidth(),
-                    height = AppSize.chip,
+                    height = AppSize.segmented,
                     surface = AppSelectSurface.OnCard,
                     textStyle = AppTnum.micro
                 ) { mode, _ ->
@@ -1140,13 +1141,18 @@ private fun MapStylePreviewCard(
 /** 统一抽屉 2：时间 + 空间双维度筛选抽屉（按月/按天/自定义 + 按当前视野/城市区域直选） */
 @Composable
 internal fun TrailFilterSheet(
-    initialDimension: TrailFilterDimension,
+    dimension: TrailFilterDimension,
+    onDimensionChange: (TrailFilterDimension) -> Unit,
+    timeTab: TrailTimeFilterTab,
+    onTimeTabChange: (TrailTimeFilterTab) -> Unit,
+    spaceTab: TrailSpaceTab,
+    onSpaceTabChange: (TrailSpaceTab) -> Unit,
     minDate: LocalDate?,
     maxDate: LocalDate?,
     dayBuckets: List<TrailDayBucket>,
     monthBuckets: List<TrailMonthBucket>,
     cityBuckets: List<TrailRegionBucket>,
-    districtBuckets: List<TrailRegionBucket>,
+    districtGroups: List<TrailDistrictGroup>,
     regionResolving: Boolean,
     currentTimeFilter: TrailTimeFilter,
     currentSpaceFilter: TrailSpaceFilter,
@@ -1156,25 +1162,6 @@ internal fun TrailFilterSheet(
     onDismiss: () -> Unit
 ) {
     val appColors = AppColor.colors
-    var dimension by remember(initialDimension) { mutableStateOf(initialDimension) }
-    val initialTab = remember(currentTimeFilter, dayBuckets.size, monthBuckets.size) {
-        when (currentTimeFilter) {
-            is TrailTimeFilter.Month -> TrailTimeFilterTab.MONTH
-            is TrailTimeFilter.Day -> TrailTimeFilterTab.DAY
-            is TrailTimeFilter.Range -> TrailTimeFilterTab.CUSTOM
-            TrailTimeFilter.All -> TrailGeometry.defaultTimeFilterTab(dayBuckets, monthBuckets)
-        }
-    }
-    var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
-    var spaceTab by remember(currentSpaceFilter) {
-        mutableStateOf(
-            if ((currentSpaceFilter as? TrailSpaceFilter.Region)?.isDistrict == true) {
-                TrailSpaceTab.DISTRICT
-            } else {
-                TrailSpaceTab.CITY
-            }
-        )
-    }
 
     AppBottomSheet(
         onDismissRequest = onDismiss,
@@ -1189,13 +1176,13 @@ internal fun TrailFilterSheet(
                 .padding(top = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 一级切换：按时间 / 按空间（加高至 42dp 便于单手点按）
+            // 一级切换：按时间 / 按空间
             AppSegmentedControl(
                 items = listOf(TrailFilterDimension.TIME, TrailFilterDimension.SPACE),
                 selected = dimension,
-                onSelect = { dimension = it },
+                onSelect = onDimensionChange,
                 modifier = Modifier.fillMaxWidth(),
-                height = 42.dp,
+                height = AppSize.segmented,
                 surface = AppSelectSurface.OnCard,
                 textStyle = AppTnum.secondary
             ) { dim, _ ->
@@ -1216,10 +1203,10 @@ internal fun TrailFilterSheet(
                         TrailTimeFilterTab.DAY,
                         TrailTimeFilterTab.CUSTOM
                     ),
-                    selected = activeTab,
-                    onSelect = { activeTab = it },
+                    selected = timeTab,
+                    onSelect = onTimeTabChange,
                     modifier = Modifier.fillMaxWidth(),
-                    height = 42.dp,
+                    height = AppSize.segmented,
                     surface = AppSelectSurface.OnCard,
                     textStyle = AppTnum.secondary
                 ) { tab, _ ->
@@ -1233,7 +1220,7 @@ internal fun TrailFilterSheet(
                     )
                 }
 
-                when (activeTab) {
+                when (timeTab) {
                     TrailTimeFilterTab.MONTH -> {
                         val byYear = remember(monthBuckets) {
                             monthBuckets.groupBy { it.yearMonth.year }
@@ -1368,13 +1355,13 @@ internal fun TrailFilterSheet(
                     }
                 }
             } else {
-                // ---- 空间筛选模式：城市 / 区县二选一联动下方三列直选 ----
+                // ---- 空间筛选模式：城市 / 区县二选一联动下方三列直选（区县按城市分组） ----
                 AppSegmentedControl(
                     items = listOf(TrailSpaceTab.CITY, TrailSpaceTab.DISTRICT),
                     selected = spaceTab,
-                    onSelect = { spaceTab = it },
+                    onSelect = onSpaceTabChange,
                     modifier = Modifier.fillMaxWidth(),
-                    height = 42.dp,
+                    height = AppSize.segmented,
                     surface = AppSelectSurface.OnCard,
                     textStyle = AppTnum.secondary
                 ) { tab, _ ->
@@ -1387,7 +1374,6 @@ internal fun TrailFilterSheet(
                     )
                 }
 
-                val activeBuckets = if (spaceTab == TrailSpaceTab.DISTRICT) districtBuckets else cityBuckets
                 val isDistrictTab = spaceTab == TrailSpaceTab.DISTRICT
 
                 if (regionResolving) {
@@ -1410,56 +1396,114 @@ internal fun TrailFilterSheet(
                     }
                 }
 
-                if (activeBuckets.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (regionResolving) {
-                                if (isDistrictTab) "正在整理区县信息…" else "正在整理城市信息…"
-                            } else {
-                                if (isDistrictTab) "暂无可按区县分组的地点" else "暂无可按城市分组的地点"
-                            },
-                            fontSize = AppText.Secondary,
-                            color = appColors.text3
-                        )
+                if (!isDistrictTab) {
+                    if (cityBuckets.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (regionResolving) "正在整理城市信息…" else "暂无可按城市分组的地点",
+                                fontSize = AppText.Secondary,
+                                color = appColors.text3
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 8.dp)
+                        ) {
+                            val rows = cityBuckets.chunked(3)
+                            items(rows, key = { row -> "city_row_${row.first().key}" }) { row ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    row.forEach { b ->
+                                        val activeRegion = currentSpaceFilter as? TrailSpaceFilter.Region
+                                        val sel = activeRegion?.key == b.key && !activeRegion.isDistrict
+                                        TimeBucketCard(
+                                            title = b.label,
+                                            subtitle = formatBucketMeta(b.photoCount, b.stopCount),
+                                            selected = sel,
+                                            onClick = {
+                                                onSelectSpaceFilter(
+                                                    TrailSpaceFilter.Region(
+                                                        key = b.key,
+                                                        label = b.label,
+                                                        isDistrict = false
+                                                    )
+                                                )
+                                                onDismiss()
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                        }
                     }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(bottom = 8.dp)
-                    ) {
-                        val rows = activeBuckets.chunked(3)
-                        items(rows, key = { row -> "reg_row_${spaceTab.name}_${row.first().key}" }) { row ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                row.forEach { b ->
-                                    val activeRegion = currentSpaceFilter as? TrailSpaceFilter.Region
-                                    val sel = activeRegion?.key == b.key && activeRegion.isDistrict == isDistrictTab
-                                    TimeBucketCard(
-                                        title = b.label,
-                                        subtitle = formatBucketMeta(b.photoCount, b.stopCount),
-                                        selected = sel,
-                                        onClick = {
-                                            onSelectSpaceFilter(
-                                                TrailSpaceFilter.Region(
-                                                    key = b.key,
-                                                    label = b.label,
-                                                    isDistrict = isDistrictTab
-                                                )
-                                            )
-                                            onDismiss()
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    )
+                    if (districtGroups.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (regionResolving) "正在整理区县信息…" else "暂无可按区县分组的地点",
+                                fontSize = AppText.Secondary,
+                                color = appColors.text3
+                            )
+                        }
+                    } else {
+                        val showCityHeaders = districtGroups.size > 1 || districtGroups.firstOrNull()?.cityLabel != null
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 8.dp)
+                        ) {
+                            districtGroups.forEachIndexed { gIdx, grp ->
+                                if (showCityHeaders) {
+                                    item(key = "dist_hdr_${gIdx}_${grp.cityLabel ?: "other"}") {
+                                        Text(
+                                            text = grp.cityLabel ?: "其他区域",
+                                            style = AppTnum.secondary,
+                                            color = appColors.text3,
+                                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                                        )
+                                    }
                                 }
-                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                val rows = grp.districts.chunked(3)
+                                items(rows, key = { row -> "dist_row_${gIdx}_${row.first().key}" }) { row ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        row.forEach { b ->
+                                            val activeRegion = currentSpaceFilter as? TrailSpaceFilter.Region
+                                            val sel = activeRegion?.key == b.key && activeRegion.isDistrict
+                                            TimeBucketCard(
+                                                title = b.label,
+                                                subtitle = formatBucketMeta(b.photoCount, b.stopCount),
+                                                selected = sel,
+                                                onClick = {
+                                                    onSelectSpaceFilter(
+                                                        TrailSpaceFilter.Region(
+                                                            key = b.key,
+                                                            label = b.label,
+                                                            isDistrict = true
+                                                        )
+                                                    )
+                                                    onDismiss()
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                    }
+                                }
                             }
                         }
                     }

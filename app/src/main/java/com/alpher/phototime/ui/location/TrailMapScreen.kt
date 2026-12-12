@@ -261,7 +261,11 @@ fun TrailMapScreen(
     }
     var stopsSheetOpen by remember { mutableStateOf(false) }
     var filterSheetOpen by remember { mutableStateOf(false) }
-    var filterSheetDimension by remember { mutableStateOf(TrailFilterDimension.TIME) }
+    var filterSheetDimension by remember(track) { mutableStateOf(TrailFilterDimension.TIME) }
+    var filterTimeTab by remember(track, dayBuckets.size, monthBuckets.size) {
+        mutableStateOf(TrailGeometry.defaultTimeFilterTab(dayBuckets, monthBuckets))
+    }
+    var filterSpaceTab by remember(track) { mutableStateOf(TrailSpaceTab.CITY) }
     var layersSheetOpen by remember { mutableStateOf(false) }
     var moreMenuOpen by remember { mutableStateOf(false) }
 
@@ -1187,8 +1191,8 @@ fun TrailMapScreen(
         val cityBuckets = remember(track, regionPlaceNames.size) {
             TrailGeometry.buildRegionBuckets(track, regionPlaceNames, TrailSpaceTab.CITY)
         }
-        val districtBuckets = remember(track, regionPlaceNames.size) {
-            TrailGeometry.buildRegionBuckets(track, regionPlaceNames, TrailSpaceTab.DISTRICT)
+        val districtGroups = remember(track, regionPlaceNames.size) {
+            TrailGeometry.buildDistrictGroups(track, regionPlaceNames)
         }
         val olderStepFilter = remember(timeFilter, dayBuckets, monthBuckets) {
             TrailGeometry.stepTimeFilter(timeFilter, older = true, dayBuckets = dayBuckets, monthBuckets = monthBuckets)
@@ -1207,11 +1211,6 @@ fun TrailMapScreen(
             hasFixMissingGps = onFixMissingGps != null,
             onClose = onClose,
             onOpenFilter = {
-                filterSheetDimension = if (spaceFilter != TrailSpaceFilter.All && timeFilter == TrailTimeFilter.All) {
-                    TrailFilterDimension.SPACE
-                } else {
-                    TrailFilterDimension.TIME
-                }
                 filterSheetOpen = true
             },
             onClearFilter = {
@@ -1366,13 +1365,18 @@ fun TrailMapScreen(
             val minDate = remember(dayBuckets) { dayBuckets.lastOrNull()?.date }
             val maxDate = remember(dayBuckets) { dayBuckets.firstOrNull()?.date }
             TrailFilterSheet(
-                initialDimension = filterSheetDimension,
+                dimension = filterSheetDimension,
+                onDimensionChange = { filterSheetDimension = it },
+                timeTab = filterTimeTab,
+                onTimeTabChange = { filterTimeTab = it },
+                spaceTab = filterSpaceTab,
+                onSpaceTabChange = { filterSpaceTab = it },
                 minDate = minDate,
                 maxDate = maxDate,
                 dayBuckets = dayBuckets,
                 monthBuckets = monthBuckets,
                 cityBuckets = cityBuckets,
-                districtBuckets = districtBuckets,
+                districtGroups = districtGroups,
                 regionResolving = regionResolving,
                 currentTimeFilter = timeFilter,
                 currentSpaceFilter = spaceFilter,

@@ -307,12 +307,12 @@ fun RenameDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (sheetExpanded) Modifier.fillMaxHeight() else Modifier)
+                .then(if (sheetExpanded) Modifier.fillMaxHeight() else Modifier.height(390.dp))
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = sheetExpanded)
+                    .weight(1f)
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
@@ -355,7 +355,7 @@ fun RenameDialog(
                     selected = RenameTemplate.PRESETS.firstOrNull { it == text },
                     onSelect = { p -> text = p; onTemplate(p) },
                     modifier = Modifier.fillMaxWidth(),
-                    height = AppSize.chip,
+                    height = AppSize.segmented,
                     surface = AppSelectSurface.OnChrome,
                     textStyle = AppTnum.micro
                 ) { p, _ ->

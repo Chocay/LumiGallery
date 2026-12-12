@@ -919,7 +919,7 @@ private fun <T> PreviewSegmentTrack(
         selected = selected,
         onSelect = onSelect,
         modifier = modifier,
-        height = AppSize.chip,
+        height = AppSize.segmented,
         surface = AppSelectSurface.OnCard,
         textStyle = AppTnum.micro
     ) { entry, isSelected ->

@@ -58,6 +58,7 @@ data class TrailMonthBucket(
 
 /** 地图足迹时间筛选维度 */
 enum class TrailTimeFilterTab {
+    ALL,
     MONTH,
     DAY,
     CUSTOM
@@ -388,26 +389,26 @@ object TrailGeometry {
     private val CN_DATE_RANGE_RE = Regex("^(\\d{4})年(\\d{2})月(\\d{2})日\\s*[~～\\-–—→]\\s*(\\d{4})年(\\d{2})月(\\d{2})日$")
 
     /**
-     * 将冗长的中文日期范围（如 `2025年03月01日 ~ 2026年12月09日`）压缩为紧凑等宽数字范围，
-     * 保证在顶栏悬浮胶囊与自定义筛选卡内单行完整显示、不截断不换行：
-     * - 同日：`2026.12.09`
-     * - 同年：`2026.05.01 – 12.09`
-     * - 跨年：`2025.03.01 – 2026.12.09`
+     * 将日期范围（如 `2025年03月01日 ~ 2026年12月09日`）规整为去前导零的紧凑中文年月日范围，
+     * 保证在顶栏悬浮胶囊与自定义筛选卡内均以「年月日」完整显示、单行不截断不换行：
+     * - 同日：`2026年12月9日`
+     * - 同年：`2026年5月1日–12月9日`
+     * - 跨年：`2025年3月1日–2026年12月9日`
      */
     fun compactDateRangeText(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
         val m = CN_DATE_RANGE_RE.matchEntire(trimmed) ?: return trimmed
         val y1 = m.groupValues[1]
-        val m1 = m.groupValues[2]
-        val d1 = m.groupValues[3]
+        val m1 = m.groupValues[2].toIntOrNull() ?: return trimmed
+        val d1 = m.groupValues[3].toIntOrNull() ?: return trimmed
         val y2 = m.groupValues[4]
-        val m2 = m.groupValues[5]
-        val d2 = m.groupValues[6]
+        val m2 = m.groupValues[5].toIntOrNull() ?: return trimmed
+        val d2 = m.groupValues[6].toIntOrNull() ?: return trimmed
         return when {
-            y1 == y2 && m1 == m2 && d1 == d2 -> "$y1.$m1.$d1"
-            y1 == y2 -> "$y1.$m1.$d1 – $m2.$d2"
-            else -> "$y1.$m1.$d1 – $y2.$m2.$d2"
+            y1 == y2 && m1 == m2 && d1 == d2 -> "${y1}年${m1}月${d1}日"
+            y1 == y2 -> "${y1}年${m1}月${d1}日–${m2}月${d2}日"
+            else -> "${y1}年${m1}月${d1}日–${y2}年${m2}月${d2}日"
         }
     }
 

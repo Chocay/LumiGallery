@@ -172,4 +172,18 @@ class GeoCoderTest {
         assertEquals("北京市东城区东华门街道 · 故宫博物院·太和殿", GeoCoder.formatName(b))
         assertEquals("北京市东城区 · 故宫博物院·太和殿", GeoCoder.formatCompactForMap(GeoCoder.formatName(b)))
     }
+
+    @Test
+    fun landmarkOnlyAndSplitAreaDetail_workWithAndWithoutSpecificLandmark() {
+        val full = "重庆市两江新区鸳鸯街道 · 重庆园博园·龙王庙"
+        assertEquals("重庆园博园·龙王庙", GeoCoder.formatLandmarkOnly(full))
+        assertEquals("重庆市两江新区鸳鸯街道" to "重庆园博园·龙王庙", GeoCoder.splitAreaAndDetail(full))
+
+        val areaOnly = "重庆市两江新区鸳鸯街道"
+        assertEquals("重庆市两江新区鸳鸯街道", GeoCoder.formatLandmarkOnly(areaOnly))
+        assertEquals("重庆市两江新区鸳鸯街道" to null, GeoCoder.splitAreaAndDetail(areaOnly))
+
+        assertNull(GeoCoder.formatLandmarkOnly(null))
+        assertNull(GeoCoder.splitAreaAndDetail("  "))
+    }
 }

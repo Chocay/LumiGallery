@@ -720,17 +720,17 @@ internal fun MapStageState.MapStageBottomBar() {
                             .navigationBarsPadding()
                             .padding(horizontal = AppSize.cardPadH, vertical = 10.dp)
                     ) {
-                        val compactPlace = GeoCoder.formatCompactForMap(pinPlaceName)
+                        val landmarkPlace = GeoCoder.formatLandmarkOnly(pinPlaceName)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    compactPlace ?: p.subtitle?.takeIf { it.isNotBlank() } ?: p.label,
+                                    p.subtitle?.takeIf { it.isNotBlank() } ?: landmarkPlace ?: p.label,
                                     fontSize = AppText.Primary,
                                     lineHeight = AppText.PrimaryLine,
                                     fontWeight = FontWeight.Medium,
                                     style = AppTnum.style,
                                     color = appColors.text1,
-                                    maxLines = 2,
+                                    maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                                 Spacer(Modifier.height(2.dp))
@@ -802,7 +802,7 @@ internal fun MapStageState.MapStageBottomBar() {
             pendingExternalPin?.let { targetPin ->
                 val target = remember(targetPin) { resolveExternalMapTarget(ctx, targetPin) }
                 val targetName = if (target.label == "浏览器打开") "系统浏览器" else target.label
-                val placeLabel = GeoCoder.formatCompactForMap(pinPlaceName)
+                val placeLabel = GeoCoder.formatLandmarkOnly(pinPlaceName)
                     ?: targetPin.subtitle?.takeIf { it.isNotBlank() }
                     ?: targetPin.label
                 AppAlertDialog(

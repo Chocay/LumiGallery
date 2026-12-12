@@ -219,7 +219,28 @@ object GeoCoder {
     }
 
     /**
-     * 拍摄位置界面的精简地名：
+     * 拍摄位置界面顶栏副标题：只显示具体地名；无具体地名时回退显示市区街道。
+     */
+    fun formatLandmarkOnly(fullName: String?): String? {
+        val parts = splitAreaAndDetail(fullName) ?: return null
+        return parts.second ?: parts.first
+    }
+
+    /**
+     * 拆分为「省市区街道」与「具体地名」两段（供照片详情页位置信息卡片分两行展示）。
+     * 无具体地名时 second 为 null。
+     */
+    fun splitAreaAndDetail(fullName: String?): Pair<String, String?>? {
+        val raw = fullName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val sepIdx = raw.indexOf(" · ")
+        if (sepIdx <= 0) return raw to null
+        val area = raw.substring(0, sepIdx).trim()
+        val detail = raw.substring(sepIdx + 3).trim().takeIf { it.isNotEmpty() }
+        return if (area.isNotEmpty()) area to detail else detail?.let { it to null }
+    }
+
+    /**
+     * 精简地名（用于详情页顶栏等单行窄位）：
      * - 有具体地名（`行政区 · 具体地名`）时，去掉行政区末尾冗余的「街道/乡镇」，保留 `城市区县 · 具体地名`；
      * - 无具体地名时保留完整行政区（含街道），不损失位置精度。
      */

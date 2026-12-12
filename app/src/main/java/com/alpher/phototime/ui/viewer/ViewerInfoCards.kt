@@ -44,11 +44,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -177,6 +179,7 @@ import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
 import com.alpher.phototime.ui.theme.AppText
 import com.alpher.phototime.ui.theme.AppTnum
+import java.time.DayOfWeek
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
@@ -304,8 +307,8 @@ internal fun GaugeCard(
                     }
                     Text(
                         cell.value,
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine,
                         fontWeight = FontWeight.Bold,
                         style = AppTnum.style,
                         color = colors.text1,
@@ -352,11 +355,14 @@ internal fun TimeCard(
     onEditModify: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = SHEET_GAP),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = SHEET_GAP)
+            .height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(SHEET_GAP)
     ) {
-        TimeTile("拍摄时间", item.exifTime, Modifier.weight(1f), onEditShot)
-        TimeTile("修改时间", item.mediaModify, Modifier.weight(1f), onEditModify)
+        TimeTile("拍摄时间", item.exifTime, Modifier.weight(1f).fillMaxHeight(), onEditShot)
+        TimeTile("修改时间", item.mediaModify, Modifier.weight(1f).fillMaxHeight(), onEditModify)
     }
     // 「这个格式改不了拍摄时间」不放这儿：它只在**改拍摄时间**这一步才有意义，
     // 平时挂在抽屉里是噪音，还会把两张并排的时间卡顶出一段空白。
@@ -413,35 +419,35 @@ internal fun TimeTile(
         if (old == null) {
             Text(
                 "-",
-                fontSize = AppText.Secondary,
-                lineHeight = AppText.SecondaryLine,
+                fontSize = AppText.Primary,
+                lineHeight = AppText.PrimaryLine,
                 style = AppTnum.style,
                 color = colors.text4
             )
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    old.format(DATE_FMT),
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
+                    old.format(TIME_CARD_DATE_FMT),
+                    fontSize = AppText.Primary,
+                    lineHeight = AppText.PrimaryLine,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.2).sp,
                     style = AppTnum.style,
                     color = colors.text1,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.width(4.dp))
                 Text(
                     text = buildAnnotatedString {
                         withStyle(
                             SpanStyle(
-                                fontSize = AppText.Secondary,
+                                fontSize = AppText.Primary,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = (-0.2).sp,
-                                color = colors.text3
+                                color = colors.text2
                             )
                         ) {
-                            append(old.format(CLOCK_FMT))
+                            append("${chineseWeekday(old.dayOfWeek)}，${old.format(CLOCK_FMT)}")
                         }
                         withStyle(
                             SpanStyle(
@@ -454,7 +460,7 @@ internal fun TimeTile(
                             append(old.format(CLOCK_SEC_FMT))
                         }
                     },
-                    lineHeight = AppText.SecondaryLine,
+                    lineHeight = AppText.PrimaryLine,
                     style = AppTnum.style,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -494,28 +500,56 @@ internal fun LocationCard(
                 )
                 .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV)
         ) {
-            Row(verticalAlignment = if (known) Alignment.Top else Alignment.CenterVertically) {
+            val placeParts = if (known && !place.first) GeoCoder.splitAreaAndDetail(place.second) else null
+            val hasTwoLines = placeParts?.second != null
+            Row(verticalAlignment = if (hasTwoLines) Alignment.Top else Alignment.CenterVertically) {
                 Icon(
                     painter = painterResource(R.drawable.ic_badge_gps),
                     contentDescription = null,
                     tint = if (known) colors.primary else colors.text4,
                     modifier = Modifier
-                        .padding(top = if (known) 2.dp else 0.dp)
+                        .padding(top = if (hasTwoLines) 3.dp else 0.dp)
                         .size(16.dp)
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (!known) "无位置信息"
-                    else if (place.first) "查询中…"
-                    else place.second ?: "未知地点",
-                    fontSize = if (!known) AppText.Primary else AppText.Secondary,
-                    lineHeight = if (!known) AppText.PrimaryLine else AppText.SecondaryLine,
-                    fontWeight = FontWeight.Medium,
-                    color = if (known) colors.text1 else colors.text3,
-                    maxLines = if (known) 2 else 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                if (placeParts != null) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = placeParts.first,
+                            fontSize = AppText.Primary,
+                            lineHeight = AppText.PrimaryLine,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.text1,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        placeParts.second?.let { detail ->
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = detail,
+                                fontSize = AppText.Primary,
+                                lineHeight = AppText.PrimaryLine,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.text1,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = if (!known) "无位置信息"
+                        else if (place.first) "查询中…"
+                        else "未知地点",
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine,
+                        fontWeight = FontWeight.Medium,
+                        color = if (known) colors.text1 else colors.text3,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 if (!known) {
                     Text(
                         text = if (item.isVideo) "视频不支持添加" else "添加位置",
@@ -1208,8 +1242,19 @@ internal fun paramGridRows(p: ShootingParams): List<Pair<String, String>> {
 }
 
 internal val DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+internal val TIME_CARD_DATE_FMT = DateTimeFormatter.ofPattern("yyyy年MM月dd日")
 internal val CLOCK_FMT = DateTimeFormatter.ofPattern("HH:mm")
 internal val CLOCK_SEC_FMT = DateTimeFormatter.ofPattern(".ss")
+
+internal fun chineseWeekday(day: DayOfWeek): String = when (day) {
+    DayOfWeek.MONDAY -> "星期一"
+    DayOfWeek.TUESDAY -> "星期二"
+    DayOfWeek.WEDNESDAY -> "星期三"
+    DayOfWeek.THURSDAY -> "星期四"
+    DayOfWeek.FRIDAY -> "星期五"
+    DayOfWeek.SATURDAY -> "星期六"
+    DayOfWeek.SUNDAY -> "星期日"
+}
 
 /**
  * 这张照片在某个角度下，"完整放进 w×h 的框"需要的比例系数。

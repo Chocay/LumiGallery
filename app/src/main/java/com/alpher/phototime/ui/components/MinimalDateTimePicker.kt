@@ -766,7 +766,7 @@ private fun QuickActionButton(
             text = label,
             fontSize = AppText.Secondary,
             lineHeight = AppText.SecondaryLine,
-            fontWeight = FontWeight.Normal,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             softWrap = false
         )
@@ -810,7 +810,7 @@ private fun SegmentedDateTimeTabs(
                 Text(
                     text = title,
                     style = AppTnum.secondary.copy(
-                        fontWeight = FontWeight.Normal,
+                        fontWeight = FontWeight.Medium,
                         color = if (selected) colors.text1 else colors.text3
                     ),
                     maxLines = 1,

@@ -560,7 +560,7 @@ internal fun NearbyLimitStepper(
             Text(
                 "−",
                 fontSize = AppText.Primary,
-                fontWeight = FontWeight.Normal,
+                fontWeight = FontWeight.Medium,
                 color = if (canDec) colors.text1 else colors.text4
             )
         }
@@ -585,7 +585,7 @@ internal fun NearbyLimitStepper(
             Text(
                 "+",
                 fontSize = AppText.Primary,
-                fontWeight = FontWeight.Normal,
+                fontWeight = FontWeight.Medium,
                 color = if (canInc) colors.text1 else colors.text4
             )
         }

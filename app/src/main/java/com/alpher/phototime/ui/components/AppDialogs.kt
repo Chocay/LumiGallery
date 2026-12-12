@@ -1032,7 +1032,7 @@ fun TimeEditorDialog(
                                         text = "按序递进1秒",
                                         fontSize = AppText.Micro,
                                         lineHeight = AppText.MicroLine,
-                                        fontWeight = FontWeight.Normal,
+                                        fontWeight = FontWeight.Medium,
                                         maxLines = 1,
                                         softWrap = false
                                     )

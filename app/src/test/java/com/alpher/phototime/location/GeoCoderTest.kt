@@ -185,5 +185,11 @@ class GeoCoderTest {
 
         assertNull(GeoCoder.formatLandmarkOnly(null))
         assertNull(GeoCoder.splitAreaAndDetail("  "))
+
+        // 照片详情页顶栏副标题：仅保留市和区
+        assertEquals("重庆市两江新区", GeoCoder.formatCityDistrict(full))
+        assertEquals("重庆市两江新区", GeoCoder.formatCityDistrict(areaOnly))
+        assertEquals("杭州市西湖区", GeoCoder.formatCityDistrict("浙江省杭州市西湖区西湖街道 · 断桥"))
+        assertNull(GeoCoder.formatCityDistrict(null))
     }
 }

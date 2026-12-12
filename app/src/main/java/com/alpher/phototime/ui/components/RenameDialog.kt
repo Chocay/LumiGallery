@@ -391,7 +391,7 @@ fun RenameDialog(
                             if (orderEditorExpanded) "收起 ▴" else "展开 ▾",
                             fontSize = AppText.Primary,
                             lineHeight = AppText.PrimaryLine,
-                            fontWeight = FontWeight.Normal,
+                            fontWeight = FontWeight.Medium,
                             color = colors.primary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))

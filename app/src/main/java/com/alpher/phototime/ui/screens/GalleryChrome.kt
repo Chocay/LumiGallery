@@ -709,7 +709,7 @@ private fun CompactFilterPill(
                 text = label,
                 fontSize = AppText.Micro,
                 lineHeight = AppText.MicroLine,
-                fontWeight = FontWeight.Normal,
+                fontWeight = FontWeight.Medium,
                 color = baseColor,
                 maxLines = 1,
                 softWrap = false
@@ -749,7 +749,7 @@ private fun ActiveFilterTag(
                 text = text,
                 fontSize = AppText.Micro,
                 lineHeight = AppText.MicroLine,
-                fontWeight = FontWeight.Normal,
+                fontWeight = FontWeight.Medium,
                 color = baseColor,
                 maxLines = 1,
                 softWrap = false
@@ -1147,7 +1147,7 @@ internal fun BottomBarAction(
             text = text,
             fontSize = AppText.Micro,
             lineHeight = AppText.MicroLine,
-            fontWeight = FontWeight.Normal,
+            fontWeight = FontWeight.Medium,
             color = fg,
             maxLines = 1,
             softWrap = false

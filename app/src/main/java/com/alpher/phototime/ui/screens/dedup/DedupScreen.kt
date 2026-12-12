@@ -253,7 +253,7 @@ internal fun DedupScreen(
                             text = "智能选重",
                             fontSize = AppText.Primary,
                             lineHeight = AppText.PrimaryLine,
-                            fontWeight = FontWeight.Normal,
+                            fontWeight = FontWeight.Medium,
                             color = colors.primary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -265,7 +265,7 @@ internal fun DedupScreen(
                             text = "清空",
                             fontSize = AppText.Primary,
                             lineHeight = AppText.PrimaryLine,
-                            fontWeight = FontWeight.Normal,
+                            fontWeight = FontWeight.Medium,
                             color = colors.text2,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -397,7 +397,7 @@ private fun DedupGroupCard(
             Text(
                 text = if (allDupSelected) "取消勾选" else "仅留最佳",
                 fontSize = AppText.Secondary,
-                fontWeight = FontWeight.Normal,
+                fontWeight = FontWeight.Medium,
                 color = if (allDupSelected) colors.text2 else colors.primary,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))

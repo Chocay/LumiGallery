@@ -425,64 +425,46 @@ internal fun TimeTile(
                 color = colors.text4
             )
         } else {
-            Column(
-                modifier = Modifier.width(IntrinsicSize.Max),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     old.format(TIME_CARD_DATE_FMT),
                     fontSize = AppText.Primary,
                     lineHeight = AppText.PrimaryLine,
-                    fontWeight = FontWeight.Normal,
+                    fontWeight = FontWeight.Medium,
                     letterSpacing = (-0.2).sp,
                     style = AppTnum.style,
                     color = colors.text1,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = chineseWeekday(old.dayOfWeek),
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
-                        fontWeight = FontWeight.Normal,
-                        color = colors.text2,
-                        maxLines = 1,
-                        modifier = Modifier.padding(end = 6.dp)
-                    )
-                    Text(
-                        text = buildAnnotatedString {
-                            withStyle(
-                                SpanStyle(
-                                    fontSize = AppText.Secondary,
-                                    fontWeight = FontWeight.Normal,
-                                    letterSpacing = (-0.2).sp,
-                                    color = colors.text2
-                                )
-                            ) {
-                                append(old.format(CLOCK_FMT))
-                            }
-                            withStyle(
-                                SpanStyle(
-                                    fontSize = AppText.Micro,
-                                    fontWeight = FontWeight.Normal,
-                                    letterSpacing = (-0.2).sp,
-                                    color = colors.text3
-                                )
-                            ) {
-                                append(old.format(CLOCK_SEC_FMT))
-                            }
-                        },
-                        lineHeight = AppText.SecondaryLine,
-                        style = AppTnum.style,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                fontSize = AppText.Secondary,
+                                fontWeight = FontWeight.Normal,
+                                letterSpacing = (-0.2).sp,
+                                color = colors.text2
+                            )
+                        ) {
+                            append("${chineseWeekday(old.dayOfWeek)} ${old.format(CLOCK_FMT)}")
+                        }
+                        withStyle(
+                            SpanStyle(
+                                fontSize = AppText.Micro,
+                                fontWeight = FontWeight.Normal,
+                                letterSpacing = (-0.2).sp,
+                                color = colors.text3
+                            )
+                        ) {
+                            append(old.format(CLOCK_SEC_FMT))
+                        }
+                    },
+                    lineHeight = AppText.SecondaryLine,
+                    style = AppTnum.style,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -571,7 +553,7 @@ internal fun LocationCard(
                         text = if (item.isVideo) "视频不支持添加" else "添加位置",
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
-                        fontWeight = FontWeight.Normal,
+                        fontWeight = FontWeight.Medium,
                         color = if (item.isVideo) colors.text4 else colors.primary
                     )
                 }
@@ -699,7 +681,7 @@ internal fun CommentCard(
                     text = "+ 添加评论",
                     fontSize = AppText.Primary,
                     lineHeight = AppText.PrimaryLine,
-                    fontWeight = FontWeight.Normal,
+                    fontWeight = FontWeight.Medium,
                     color = colors.primary
                 )
                 if (!hasComments) {
@@ -738,7 +720,7 @@ internal fun CommentCard(
                             text = "删除",
                             fontSize = AppText.Secondary,
                             lineHeight = AppText.SecondaryLine,
-                            fontWeight = FontWeight.Normal,
+                            fontWeight = FontWeight.Medium,
                             color = colors.danger,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))

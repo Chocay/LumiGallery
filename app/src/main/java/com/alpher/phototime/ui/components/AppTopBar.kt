@@ -169,7 +169,7 @@ fun AppTopBarTextAction(
             text = text,
             fontSize = AppText.Primary,
             lineHeight = AppText.PrimaryLine,
-            fontWeight = FontWeight.Normal,
+            fontWeight = FontWeight.Medium,
             color = fg,
             maxLines = 1,
             softWrap = false

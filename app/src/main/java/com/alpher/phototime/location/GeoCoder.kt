@@ -68,8 +68,11 @@ object GeoCoder {
         "博物院", "博物馆", "古城", "古镇", "大学"
     )
 
-    /** 行政区前缀末尾可剥离的街道/乡镇后缀（仅用于拍摄位置等紧凑场景，有具体地名时去除） */
+    /** 行政区前缀末尾可剥离的街道/乡镇后缀（仅用于紧凑场景） */
     private val TOWNSHIP_SUFFIX_RE = Regex("[^省市区县旗盟州]{1,12}(?:街道|镇|乡|民族乡|苏木|地区办事处)$")
+
+    /** 行政区开头带「xx省」且后接「xx市」时剥离省份，仅保留「市+区」 */
+    private val PROVINCE_BEFORE_CITY_RE = Regex("^[^省]+省(?=[^市]+市)")
 
     private fun prefsOf(ctx: Context): SharedPreferences =
         prefs ?: ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -216,6 +219,16 @@ object GeoCoder {
         sub.contains(parent) -> sub
         parent.contains(sub) -> parent
         else -> "$parent·$sub"
+    }
+
+    /**
+     * 照片详情页顶栏副标题：只保留「市 + 区/县」（去掉具体地名与街道/乡镇；如带省前缀则仅保留市和区）。
+     */
+    fun formatCityDistrict(fullName: String?): String? {
+        val parts = splitAreaAndDetail(fullName) ?: return null
+        val area = stripTownshipSuffix(parts.first)
+        val cityDistrict = PROVINCE_BEFORE_CITY_RE.replace(area, "").trim()
+        return cityDistrict.ifEmpty { area }
     }
 
     /**

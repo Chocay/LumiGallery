@@ -506,6 +506,7 @@ internal fun TrailOverviewCard(
                         text = "查看全部",
                         fontSize = AppText.Micro,
                         lineHeight = AppText.MicroLine,
+                        fontWeight = FontWeight.Medium,
                         color = appColors.text2,
                         modifier = Modifier
                             .clip(CircleShape)
@@ -1087,6 +1088,7 @@ internal fun TrailLayersSheet(
                                 text = "清除",
                                 fontSize = AppText.Secondary,
                                 lineHeight = AppText.SecondaryLine,
+                                fontWeight = FontWeight.Medium,
                                 color = appColors.danger,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(AppRadius.badge))
@@ -1098,6 +1100,7 @@ internal fun TrailLayersSheet(
                                 text = "导入",
                                 fontSize = AppText.Secondary,
                                 lineHeight = AppText.SecondaryLine,
+                                fontWeight = FontWeight.Medium,
                                 color = appColors.primary,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(AppRadius.badge))
@@ -1198,7 +1201,7 @@ private fun MapStylePreviewCard(
             text = label,
             fontSize = AppText.Micro,
             lineHeight = AppText.MicroLine,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            fontWeight = FontWeight.Medium,
             color = if (selected) appColors.primary else appColors.text2
         )
     }
@@ -1285,7 +1288,7 @@ internal fun TrailTimeFilterSheet(
                         text = "全部时间",
                         fontSize = AppText.Secondary,
                         lineHeight = AppText.SecondaryLine,
-                        fontWeight = if (isAll) FontWeight.Medium else FontWeight.Normal,
+                        fontWeight = FontWeight.Medium,
                         color = if (isAll) appColors.primary else appColors.text1,
                         modifier = Modifier.weight(1f)
                     )
@@ -1492,7 +1495,7 @@ private fun TimeBucketCard(
             Text(
                 text = title,
                 style = AppTnum.secondary,
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = FontWeight.Medium,
                 color = if (selected) appColors.primary else appColors.text1,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

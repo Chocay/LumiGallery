@@ -769,7 +769,7 @@ fun AppSelectablePill(
     textStyle: TextStyle = TextStyle(
         fontSize = AppText.Secondary,
         lineHeight = AppText.SecondaryLine,
-        fontWeight = FontWeight.Normal,
+        fontWeight = FontWeight.Medium,
         fontFeatureSettings = "tnum"
     ),
     content: @Composable () -> Unit
@@ -867,7 +867,7 @@ fun AppSelectablePill(
     ) {
         CompositionLocalProvider(
             LocalContentColor provides fgColor,
-            LocalTextStyle provides textStyle.copy(color = fgColor)
+            LocalTextStyle provides textStyle.copy(color = fgColor, fontWeight = FontWeight.Medium)
         ) {
             content()
         }
@@ -1033,7 +1033,7 @@ fun <T> AppSegmentedControl(
                 ) {
                     CompositionLocalProvider(
                         LocalContentColor provides fgColor,
-                        LocalTextStyle provides textStyle.copy(color = fgColor)
+                        LocalTextStyle provides textStyle.copy(color = fgColor, fontWeight = FontWeight.Medium)
                     ) {
                         itemContent(entry, isSelected)
                     }
@@ -1386,7 +1386,7 @@ fun AppDropdownMenuItem(
             text = text,
             fontSize = AppText.Primary,
             lineHeight = AppText.PrimaryLine,
-            fontWeight = FontWeight.Normal,
+            fontWeight = FontWeight.Medium,
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1435,7 +1435,7 @@ fun AppTextLink(
             text = text,
             fontSize = fontSize,
             lineHeight = lineHeight,
-            fontWeight = FontWeight.Normal,
+            fontWeight = FontWeight.Medium,
             color = if (pressed) color.copy(alpha = 0.6f) else color,
             maxLines = 1
         )
@@ -1514,7 +1514,7 @@ fun AppToastHost(
                             text = toast.actionLabel,
                             fontSize = AppText.Secondary,
                             lineHeight = AppText.SecondaryLine,
-                            fontWeight = FontWeight.Normal,
+                            fontWeight = FontWeight.Medium,
                             color = colors.toastAction,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
@@ -1570,7 +1570,7 @@ fun ParamRow(
                 actionLabel,
                 fontSize = AppText.Secondary,
                 lineHeight = AppText.SecondaryLine,
-                fontWeight = FontWeight.Normal,
+                fontWeight = FontWeight.Medium,
                 color = actionColor ?: colors.primary,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))

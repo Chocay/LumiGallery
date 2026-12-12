@@ -501,7 +501,7 @@ internal fun MapStageState.MapStageBottomBar() {
                                     "时间范围",
                                     fontSize = AppText.Secondary,
                                     lineHeight = AppText.SecondaryLine,
-                                    fontWeight = FontWeight.Normal,
+                                    fontWeight = FontWeight.Medium,
                                     color = appColors.primary
                                 )
                             }
@@ -755,7 +755,7 @@ internal fun MapStageState.MapStageBottomBar() {
                                     text = "外部地图",
                                     fontSize = AppText.Secondary,
                                     lineHeight = AppText.SecondaryLine,
-                                    fontWeight = FontWeight.Normal,
+                                    fontWeight = FontWeight.Medium,
                                     color = appColors.primary,
                                     maxLines = 1,
                                     softWrap = false

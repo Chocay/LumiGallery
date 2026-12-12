@@ -284,5 +284,17 @@ class TrailGeometryTest {
         assertEquals("2026年5月1日 10:00~10:05", TrailGeometry.formatClusterTimeRange(sameDayCluster))
         assertEquals("10:00~10:05", TrailGeometry.formatStopTimeOnly(track.stops[0]))
         assertEquals("11:00", TrailGeometry.formatStopTimeOnly(track.stops[1]))
+
+        // 内嵌自定义日期范围过滤与中文格式化
+        val rangeFilter = TrailTimeFilter.Range(LocalDate.of(2026, 5, 2), LocalDate.of(2026, 5, 2))
+        assertEquals(listOf("cd1"), TrailGeometry.filterByTime(track, rangeFilter).photos.map { it.key })
+        assertEquals("2026年5月2日", TrailGeometry.formatTimeFilterLabel(rangeFilter, ""))
+        assertEquals(
+            "2026年5月1日~5月2日",
+            TrailGeometry.formatTimeFilterLabel(
+                TrailTimeFilter.Range(LocalDate.of(2026, 5, 1), LocalDate.of(2026, 5, 2)),
+                ""
+            )
+        )
     }
 }

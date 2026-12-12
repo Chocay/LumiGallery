@@ -69,11 +69,12 @@ enum class TrailFilterDimension {
     SPACE
 }
 
-/** 地图足迹内置时间筛选状态（与外部自定义时间区间解耦） */
+/** 地图足迹内置时间筛选状态（支持全部 / 按月 / 按天 / 自定义起止区间） */
 sealed interface TrailTimeFilter {
     data object All : TrailTimeFilter
     data class Month(val yearMonth: YearMonth) : TrailTimeFilter
     data class Day(val date: LocalDate) : TrailTimeFilter
+    data class Range(val start: LocalDate, val end: LocalDate) : TrailTimeFilter
 }
 
 /** 按空间城市/区域分组的筛选桶 */
@@ -268,11 +269,24 @@ object TrailGeometry {
         return TrailTrack.of(filtered, track.title)
     }
 
+    /** 按起止日期闭区间过滤足迹 */
+    fun filterByRange(track: TrailTrack.Track, start: LocalDate, end: LocalDate): TrailTrack.Track {
+        val lo = minOf(start, end)
+        val hi = maxOf(start, end)
+        val filtered = track.photos.filter { p ->
+            val d = p.time?.toLocalDate() ?: return@filter false
+            !d.isBefore(lo) && !d.isAfter(hi)
+        }
+        if (filtered.isEmpty()) return track
+        return TrailTrack.of(filtered, track.title)
+    }
+
     /** 统一按 [TrailTimeFilter] 过滤足迹 */
     fun filterByTime(track: TrailTrack.Track, filter: TrailTimeFilter): TrailTrack.Track = when (filter) {
         TrailTimeFilter.All -> track
         is TrailTimeFilter.Month -> filterByMonth(track, filter.yearMonth)
         is TrailTimeFilter.Day -> filterByDate(track, filter.date)
+        is TrailTimeFilter.Range -> filterByRange(track, filter.start, filter.end)
     }
 
     /**
@@ -285,7 +299,7 @@ object TrailGeometry {
         dayBuckets: List<TrailDayBucket>,
         monthBuckets: List<TrailMonthBucket>
     ): TrailTimeFilter? = when (current) {
-        TrailTimeFilter.All -> null
+        TrailTimeFilter.All, is TrailTimeFilter.Range -> null
         is TrailTimeFilter.Day -> {
             val idx = dayBuckets.indexOfFirst { it.date == current.date }
             if (idx < 0) null
@@ -309,9 +323,21 @@ object TrailGeometry {
         filter: TrailTimeFilter,
         fallbackDateRange: String
     ): String = when (filter) {
-        TrailTimeFilter.All -> fallbackDateRange.ifBlank { "全部时间" }
+        TrailTimeFilter.All -> compactDateRangeText(fallbackDateRange).ifBlank { "全部时间" }
         is TrailTimeFilter.Month -> "${filter.yearMonth.year}年${filter.yearMonth.monthValue}月"
-        is TrailTimeFilter.Day -> filter.date.format(DAY_FULL_FMT)
+        is TrailTimeFilter.Day -> filter.date.format(DATE_CN_FULL_FMT)
+        is TrailTimeFilter.Range -> formatDateRangeCn(filter.start, filter.end)
+    }
+
+    /** 中文年月日范围格式化（`~` 连接，去前导零） */
+    fun formatDateRangeCn(start: LocalDate, end: LocalDate): String {
+        val lo = minOf(start, end)
+        val hi = maxOf(start, end)
+        return when {
+            lo == hi -> lo.format(DATE_CN_FULL_FMT)
+            lo.year == hi.year -> "${lo.format(DATE_CN_FULL_FMT)}~${hi.format(DAY_SHORT_FMT)}"
+            else -> "${lo.format(DATE_CN_FULL_FMT)}~${hi.format(DATE_CN_FULL_FMT)}"
+        }
     }
 
     private val REGION_CITY_RE = Regex("(?:^|省|自治区)([^省市区县旗盟州]{1,10}(?:市|自治州|地区|盟))")

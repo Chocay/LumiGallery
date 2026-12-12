@@ -1349,19 +1349,26 @@ fun TrailMapScreen(
                     p.wgs.lat in b.minLat..b.maxLat && p.wgs.lon in b.minLon..b.maxLon
                 }
             }
+            val minDate = remember(dayBuckets) { dayBuckets.lastOrNull()?.date }
+            val maxDate = remember(dayBuckets) { dayBuckets.firstOrNull()?.date }
             TrailFilterSheet(
                 initialDimension = filterSheetDimension,
-                totalPhotos = track.photos.size,
-                totalStops = track.stops.size,
+                minDate = minDate,
+                maxDate = maxDate,
                 dayBuckets = dayBuckets,
                 monthBuckets = monthBuckets,
                 regionBuckets = regionBuckets,
                 regionResolving = regionResolving,
-                viewportPhotoCount = viewportPhotoCount,
                 currentTimeFilter = timeFilter,
                 currentSpaceFilter = spaceFilter,
-                customRangeText = dateRangeText,
-                fallbackRangeText = track.dateRangeText,
+                countPhotosInRange = { s, e ->
+                    val lo = minOf(s, e)
+                    val hi = maxOf(s, e)
+                    track.photos.count { p ->
+                        val d = p.time?.toLocalDate() ?: return@count false
+                        !d.isBefore(lo) && !d.isAfter(hi)
+                    }
+                },
                 onSelectTimeFilter = { next ->
                     timeFilter = next
                     selectedClusterId = null
@@ -1382,7 +1389,6 @@ fun TrailMapScreen(
                         selectedClusterSnap = null
                     }
                 },
-                onOpenCustomRange = onTimeRange,
                 onDismiss = { filterSheetOpen = false }
             )
         }

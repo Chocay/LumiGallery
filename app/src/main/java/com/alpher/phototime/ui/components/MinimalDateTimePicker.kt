@@ -1525,8 +1525,38 @@ fun MinimalDateRangeSheet(
     onConfirm: (LocalDate, LocalDate) -> Unit
 ) {
     if (!visible) return
+    AppBottomSheet(
+        onDismissRequest = onDismiss,
+        title = "时间范围"
+    ) {
+        MinimalDateRangePickerContent(
+            minDate = minDate,
+            maxDate = maxDate,
+            initialStart = initialStart,
+            initialEnd = initialEnd,
+            countPhotosInRange = countPhotosInRange,
+            onDismiss = onDismiss,
+            onConfirm = onConfirm
+        )
+    }
+}
+
+/**
+ * 可复用的起止日期范围选择主体（支持内嵌在「足迹筛选 - 按时间 - 自定义」或独立抽屉中）。
+ */
+@Composable
+fun MinimalDateRangePickerContent(
+    minDate: LocalDate,
+    maxDate: LocalDate,
+    initialStart: LocalDate,
+    initialEnd: LocalDate,
+    countPhotosInRange: (LocalDate, LocalDate) -> Int,
+    onDismiss: () -> Unit,
+    onConfirm: (LocalDate, LocalDate) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val colors = AppColor.colors
-    val dateFmt = remember { DateTimeFormatter.ofPattern("yyyy年MM月dd日") }
+    val dateFmt = remember { DateTimeFormatter.ofPattern("yyyy年M月d日") }
     var startDate by remember(initialStart, minDate, maxDate) {
         mutableStateOf(initialStart.coerceIn(minDate, maxDate))
     }
@@ -1546,11 +1576,7 @@ fun MinimalDateRangeSheet(
     }
     val isFullRange = rangeStart == minDate && rangeEnd == maxDate
 
-    AppBottomSheet(
-        onDismissRequest = onDismiss,
-        title = "时间范围"
-    ) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
+    Column(modifier = modifier.verticalScroll(rememberScrollState())) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1661,7 +1687,7 @@ fun MinimalDateRangeSheet(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1681,7 +1707,6 @@ fun MinimalDateRangeSheet(
                     modifier = Modifier.weight(1f)
                 )
             }
-        }
     }
 }
 

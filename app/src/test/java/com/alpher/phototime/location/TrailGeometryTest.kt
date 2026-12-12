@@ -228,6 +228,9 @@ class TrailGeometryTest {
         assertEquals("成都市", TrailGeometry.extractRegionLabel("四川省成都市武侯区望江路街道 · 锦里"))
         assertEquals("北京市", TrailGeometry.extractRegionLabel("北京市东城区东华门街道"))
         assertEquals("两江新区", TrailGeometry.extractRegionLabel("两江新区鸳鸯街道 · 重庆园博园"))
+        assertEquals("两江新区", TrailGeometry.extractDistrictLabel("重庆市两江新区鸳鸯街道 · 重庆园博园"))
+        assertEquals("武侯区", TrailGeometry.extractDistrictLabel("四川省成都市武侯区望江路街道 · 锦里"))
+        assertEquals("东城区", TrailGeometry.extractDistrictLabel("北京市东城区东华门街道"))
         assertNull(TrailGeometry.extractRegionLabel("未知具体地名"))
         assertNull(TrailGeometry.extractRegionLabel("  "))
 
@@ -240,13 +243,23 @@ class TrailGeometryTest {
             "${track.stops[1].wgs.lat},${track.stops[1].wgs.lon}" to "四川省成都市武侯区望江路街道 · 锦里"
         )
 
-        val buckets = TrailGeometry.buildRegionBuckets(track, names)
+        val buckets = TrailGeometry.buildRegionBuckets(track, names, TrailSpaceTab.CITY)
         assertEquals(listOf("重庆市", "成都市"), buckets.map { it.label })
         assertEquals(2, buckets[0].photoCount)
         assertEquals(1, buckets[1].photoCount)
 
+        val districtBuckets = TrailGeometry.buildRegionBuckets(track, names, TrailSpaceTab.DISTRICT)
+        assertEquals(listOf("渝北区", "武侯区"), districtBuckets.map { it.label })
+
         val cdOnly = TrailGeometry.filterBySpace(track, TrailSpaceFilter.Region("成都市", "成都市"), names)
         assertEquals(listOf("cd1"), cdOnly.photos.map { it.key })
+
+        val yubeiOnly = TrailGeometry.filterBySpace(
+            track,
+            TrailSpaceFilter.Region("渝北区", "渝北区", isDistrict = true),
+            names
+        )
+        assertEquals(listOf("cq1", "cq2"), yubeiOnly.photos.map { it.key })
 
         val cqBounds = TrailSpaceFilter.Bounds(29.0, 30.0, 106.0, 107.0)
         val cqOnly = TrailGeometry.filterBySpace(track, cqBounds, names)

@@ -108,7 +108,7 @@ internal fun tierGapFor(columns: Int): Dp = when {
 }
 
 internal fun tierHeaderHeightFor(columns: Int): Dp =
-    if (columns >= 16) 30.dp else 40.dp
+    if (columns >= 16) 36.dp else 50.dp
 
 /**
  * 分级固定缩略图解码尺寸：

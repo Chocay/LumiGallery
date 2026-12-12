@@ -69,6 +69,12 @@ enum class TrailFilterDimension {
     SPACE
 }
 
+/** 地图足迹空间筛选粒度（城市 / 区县） */
+enum class TrailSpaceTab {
+    CITY,
+    DISTRICT
+}
+
 /** 地图足迹内置时间筛选状态（支持全部 / 按月 / 按天 / 自定义起止区间） */
 sealed interface TrailTimeFilter {
     data object All : TrailTimeFilter
@@ -85,10 +91,14 @@ data class TrailRegionBucket(
     val stopCount: Int
 )
 
-/** 地图足迹空间筛选状态（支持按城市/区域或按当前地图视野裁剪） */
+/** 地图足迹空间筛选状态（支持按城市、按区县或按当前地图视野裁剪） */
 sealed interface TrailSpaceFilter {
     data object All : TrailSpaceFilter
-    data class Region(val key: String, val label: String) : TrailSpaceFilter
+    data class Region(
+        val key: String,
+        val label: String,
+        val isDistrict: Boolean = false
+    ) : TrailSpaceFilter
     data class Bounds(
         val minLat: Double,
         val maxLat: Double,
@@ -235,7 +245,7 @@ object TrailGeometry {
             .map { (ym, photoCount) ->
                 TrailMonthBucket(
                     yearMonth = ym,
-                    label = "${ym.year}年${ym.monthValue}月",
+                    label = "%02d年%d月".format(ym.year % 100, ym.monthValue),
                     shortLabel = "${ym.monthValue}月",
                     photoCount = photoCount,
                     stopCount = stopCounts[ym] ?: 0
@@ -343,6 +353,7 @@ object TrailGeometry {
     private val REGION_CITY_RE = Regex("(?:^|省|自治区)([^省市区县旗盟州]{1,12}(?:市|自治州|地区|盟))")
     private val REGION_ADMIN_RE = Regex("^([^省市区县旗盟州]{1,10}(?:省|市|自治区|特别行政区))")
     private val REGION_DISTRICT_RE = Regex("([^省市区县旗盟州街道镇乡]{1,8}(?:新区|区|县|旗))")
+    private val DISTRICT_AFTER_PREFIX_RE = Regex("([^省市区县旗盟州街道镇乡]{1,8}(?:新区|区|县|旗|市))")
 
     /**
      * 从完整逆地理地名中提取规整的城市/行政区归属：
@@ -359,17 +370,41 @@ object TrailGeometry {
         return null
     }
 
-    /** 按已解析的地名将足迹停留点聚合为城市/区域筛选桶（按照片数降序） */
+    /**
+     * 从完整逆地理地名中提取区/县级归属（如「重庆市两江新区鸳鸯街道」→「两江新区」、「四川省成都市武侯区」→「武侯区」）。
+     */
+    fun extractDistrictLabel(fullPlaceName: String?): String? {
+        val raw = fullPlaceName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val area = raw.substringBefore(" · ").trim().removePrefix("中国").trim()
+        if (area.isEmpty()) return null
+        val cityMatch = REGION_CITY_RE.find(area)
+        val afterCity = if (cityMatch != null) {
+            area.substring(cityMatch.range.last + 1).trim()
+        } else {
+            val adminMatch = REGION_ADMIN_RE.find(area)
+            if (adminMatch != null) area.substring(adminMatch.range.last + 1).trim() else area
+        }
+        if (afterCity.isEmpty()) return null
+        return DISTRICT_AFTER_PREFIX_RE.find(afterCity)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }
+    }
+
+    /** 按已解析的地名将足迹停留点聚合为城市或区县筛选桶（按照片数降序） */
     fun buildRegionBuckets(
         track: TrailTrack.Track,
-        placeNames: Map<String, String>
+        placeNames: Map<String, String>,
+        level: TrailSpaceTab = TrailSpaceTab.CITY
     ): List<TrailRegionBucket> {
         if (track.stops.isEmpty() || placeNames.isEmpty()) return emptyList()
         val photoCounts = LinkedHashMap<String, Int>()
         val stopCounts = HashMap<String, Int>()
         for (st in track.stops) {
             val key = "${st.wgs.lat},${st.wgs.lon}"
-            val region = extractRegionLabel(placeNames[key]) ?: continue
+            val rawName = placeNames[key]
+            val region = if (level == TrailSpaceTab.DISTRICT) {
+                extractDistrictLabel(rawName)
+            } else {
+                extractRegionLabel(rawName)
+            } ?: continue
             photoCounts[region] = (photoCounts[region] ?: 0) + st.photos.size
             stopCounts[region] = (stopCounts[region] ?: 0) + 1
         }
@@ -402,7 +437,12 @@ object TrailGeometry {
             val matchedPhotos = ArrayList<TrailTrack.Photo>()
             for (st in track.stops) {
                 val key = "${st.wgs.lat},${st.wgs.lon}"
-                if (extractRegionLabel(placeNames[key]) == filter.key) {
+                val label = if (filter.isDistrict) {
+                    extractDistrictLabel(placeNames[key])
+                } else {
+                    extractRegionLabel(placeNames[key])
+                }
+                if (label == filter.key) {
                     matchedPhotos.addAll(st.photos)
                 }
             }

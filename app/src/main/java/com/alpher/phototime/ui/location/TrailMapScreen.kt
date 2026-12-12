@@ -69,6 +69,7 @@ import com.alpher.phototime.location.TrailLineMode
 import com.alpher.phototime.location.TrailMapStyle
 import com.alpher.phototime.location.TrailPhotoCluster
 import com.alpher.phototime.location.TrailSpaceFilter
+import com.alpher.phototime.location.TrailSpaceTab
 import com.alpher.phototime.location.TrailTimeFilter
 import com.alpher.phototime.location.TrailTrack
 import com.alpher.phototime.media.ImageLoader
@@ -156,11 +157,25 @@ fun TrailMapScreen(
     var failure by remember { mutableStateOf<String?>(null) }
 
     var mapStyle by remember {
-        mutableStateOf(
+        val saved = prefs.getString(TRAIL_KEY_STYLE, null)
+        val initial = if (saved == TrailMapStyle.SATELLITE.name) {
+            TrailMapStyle.SATELLITE
+        } else if (appColors.isDark) {
+            TrailMapStyle.NIGHT
+        } else {
             runCatching {
-                TrailMapStyle.valueOf(prefs.getString(TRAIL_KEY_STYLE, TrailMapStyle.NORMAL.name) ?: TrailMapStyle.NORMAL.name)
+                TrailMapStyle.valueOf(saved ?: TrailMapStyle.NORMAL.name)
             }.getOrDefault(TrailMapStyle.NORMAL)
-        )
+        }
+        mutableStateOf(initial)
+    }
+    // 手机切换深/浅色模式时，非卫星底图自动同步切入暗夜/标准底图
+    LaunchedEffect(appColors.isDark) {
+        if (appColors.isDark && mapStyle == TrailMapStyle.NORMAL) {
+            mapStyle = TrailMapStyle.NIGHT
+        } else if (!appColors.isDark && mapStyle == TrailMapStyle.NIGHT) {
+            mapStyle = TrailMapStyle.NORMAL
+        }
     }
     var lineMode by remember {
         mutableStateOf(
@@ -1169,8 +1184,11 @@ fun TrailMapScreen(
             )
         }
         val isAnyFiltered = timeFilter != TrailTimeFilter.All || spaceFilter != TrailSpaceFilter.All
-        val regionBuckets = remember(track, regionPlaceNames.size) {
-            TrailGeometry.buildRegionBuckets(track, regionPlaceNames)
+        val cityBuckets = remember(track, regionPlaceNames.size) {
+            TrailGeometry.buildRegionBuckets(track, regionPlaceNames, TrailSpaceTab.CITY)
+        }
+        val districtBuckets = remember(track, regionPlaceNames.size) {
+            TrailGeometry.buildRegionBuckets(track, regionPlaceNames, TrailSpaceTab.DISTRICT)
         }
         val olderStepFilter = remember(timeFilter, dayBuckets, monthBuckets) {
             TrailGeometry.stepTimeFilter(timeFilter, older = true, dayBuckets = dayBuckets, monthBuckets = monthBuckets)
@@ -1345,26 +1363,6 @@ fun TrailMapScreen(
 
         // 5. 统一抽屉：时间 + 空间双维度筛选
         if (filterSheetOpen) {
-            val currentViewportBoundsWgs = remember(viewportTick, amapReadyTick, filterSheetOpen) {
-                runCatching {
-                    val b = amapRef[0]?.projection?.visibleRegion?.latLngBounds ?: return@runCatching null
-                    val sw = Geo.gcj02ToWgs84(GeoPoint(b.southwest.latitude, b.southwest.longitude))
-                    val ne = Geo.gcj02ToWgs84(GeoPoint(b.northeast.latitude, b.northeast.longitude))
-                    TrailSpaceFilter.Bounds(
-                        minLat = minOf(sw.lat, ne.lat),
-                        maxLat = maxOf(sw.lat, ne.lat),
-                        minLon = minOf(sw.lon, ne.lon),
-                        maxLon = maxOf(sw.lon, ne.lon),
-                        label = "当前视野"
-                    )
-                }.getOrNull()
-            }
-            val viewportPhotoCount = remember(currentViewportBoundsWgs, track) {
-                val b = currentViewportBoundsWgs ?: return@remember 0
-                track.photos.count { p ->
-                    p.wgs.lat in b.minLat..b.maxLat && p.wgs.lon in b.minLon..b.maxLon
-                }
-            }
             val minDate = remember(dayBuckets) { dayBuckets.lastOrNull()?.date }
             val maxDate = remember(dayBuckets) { dayBuckets.firstOrNull()?.date }
             TrailFilterSheet(
@@ -1373,7 +1371,8 @@ fun TrailMapScreen(
                 maxDate = maxDate,
                 dayBuckets = dayBuckets,
                 monthBuckets = monthBuckets,
-                regionBuckets = regionBuckets,
+                cityBuckets = cityBuckets,
+                districtBuckets = districtBuckets,
                 regionResolving = regionResolving,
                 currentTimeFilter = timeFilter,
                 currentSpaceFilter = spaceFilter,
@@ -1394,16 +1393,6 @@ fun TrailMapScreen(
                     spaceFilter = next
                     selectedClusterId = null
                     selectedClusterSnap = null
-                },
-                onApplyViewportFilter = {
-                    val b = currentViewportBoundsWgs
-                    if (b == null || viewportPhotoCount == 0) {
-                        onToast("当前地图视野内没有足迹照片")
-                    } else {
-                        spaceFilter = b
-                        selectedClusterId = null
-                        selectedClusterSnap = null
-                    }
                 },
                 onDismiss = { filterSheetOpen = false }
             )

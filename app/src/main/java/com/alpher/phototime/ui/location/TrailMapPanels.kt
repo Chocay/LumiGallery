@@ -76,6 +76,7 @@ import com.alpher.phototime.location.TrailMonthBucket
 import com.alpher.phototime.location.TrailPhotoCluster
 import com.alpher.phototime.location.TrailRegionBucket
 import com.alpher.phototime.location.TrailSpaceFilter
+import com.alpher.phototime.location.TrailSpaceTab
 import com.alpher.phototime.location.TrailStats
 import com.alpher.phototime.location.TrailTimeFilter
 import com.alpher.phototime.location.TrailTimeFilterTab
@@ -634,7 +635,7 @@ internal fun StopPhotoPreviewCard(
                 Column(Modifier.weight(1f)) {
                     val areaTitle = GeoCoder.formatAreaOnly(placeName) ?: placeName ?: Geo.formatHemi(cluster.wgs)
                     Text(
-                        text = areaTitle,
+                        text = "$areaTitle · ${cluster.totalPhotos} 张",
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
                         fontWeight = FontWeight.Medium,
@@ -644,7 +645,7 @@ internal fun StopPhotoPreviewCard(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "${TrailGeometry.formatClusterTimeRange(cluster)} · ${cluster.totalPhotos} 张",
+                        text = TrailGeometry.formatClusterTimeRange(cluster),
                         style = AppTnum.secondary,
                         color = appColors.text3,
                         maxLines = 1,
@@ -1144,14 +1145,14 @@ internal fun TrailFilterSheet(
     maxDate: LocalDate?,
     dayBuckets: List<TrailDayBucket>,
     monthBuckets: List<TrailMonthBucket>,
-    regionBuckets: List<TrailRegionBucket>,
+    cityBuckets: List<TrailRegionBucket>,
+    districtBuckets: List<TrailRegionBucket>,
     regionResolving: Boolean,
     currentTimeFilter: TrailTimeFilter,
     currentSpaceFilter: TrailSpaceFilter,
     countPhotosInRange: (LocalDate, LocalDate) -> Int,
     onSelectTimeFilter: (TrailTimeFilter) -> Unit,
     onSelectSpaceFilter: (TrailSpaceFilter) -> Unit,
-    onApplyViewportFilter: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val appColors = AppColor.colors
@@ -1165,13 +1166,22 @@ internal fun TrailFilterSheet(
         }
     }
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
+    var spaceTab by remember(currentSpaceFilter) {
+        mutableStateOf(
+            if ((currentSpaceFilter as? TrailSpaceFilter.Region)?.isDistrict == true) {
+                TrailSpaceTab.DISTRICT
+            } else {
+                TrailSpaceTab.CITY
+            }
+        )
+    }
 
     AppBottomSheet(
         onDismissRequest = onDismiss,
         title = "足迹筛选"
     ) {
         val isExpanded = LocalSheetExpanded.current
-        // 固定初始高度，切换「按时间 / 按空间 / 按月 / 按天 / 自定义」时抽屉高度纹丝不动，且自定义日历完整内嵌无需二次弹窗
+        // 固定初始高度，切换「按时间 / 按空间 / 按月 / 按天 / 自定义 / 城市 / 区县」时抽屉高度纹丝不动
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1179,13 +1189,13 @@ internal fun TrailFilterSheet(
                 .padding(top = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 一级切换：按时间 / 按空间
+            // 一级切换：按时间 / 按空间（加高至 42dp 便于单手点按）
             AppSegmentedControl(
                 items = listOf(TrailFilterDimension.TIME, TrailFilterDimension.SPACE),
                 selected = dimension,
                 onSelect = { dimension = it },
                 modifier = Modifier.fillMaxWidth(),
-                height = AppSize.chip,
+                height = 42.dp,
                 surface = AppSelectSurface.OnCard,
                 textStyle = AppTnum.secondary
             ) { dim, _ ->
@@ -1199,7 +1209,7 @@ internal fun TrailFilterSheet(
             }
 
             if (dimension == TrailFilterDimension.TIME) {
-                // 时间二级切换器：按月 / 按天 / 自定义（与「按时间」同字号字重，无括号计数）
+                // 时间二级切换器：按月 / 按天 / 自定义
                 AppSegmentedControl(
                     items = listOf(
                         TrailTimeFilterTab.MONTH,
@@ -1209,7 +1219,7 @@ internal fun TrailFilterSheet(
                     selected = activeTab,
                     onSelect = { activeTab = it },
                     modifier = Modifier.fillMaxWidth(),
-                    height = AppSize.chip,
+                    height = 42.dp,
                     surface = AppSelectSurface.OnCard,
                     textStyle = AppTnum.secondary
                 ) { tab, _ ->
@@ -1358,46 +1368,33 @@ internal fun TrailFilterSheet(
                     }
                 }
             } else {
-                // ---- 空间筛选模式：二选一（全部地点 / 当前视野）+ 按城市/区域直选 ----
-                val spaceQuickSelected: Boolean? = when (currentSpaceFilter) {
-                    TrailSpaceFilter.All -> false
-                    is TrailSpaceFilter.Bounds -> true
-                    is TrailSpaceFilter.Region -> null
-                }
+                // ---- 空间筛选模式：城市 / 区县二选一联动下方三列直选 ----
                 AppSegmentedControl(
-                    items = listOf(false, true),
-                    selected = spaceQuickSelected,
-                    onSelect = { isViewport ->
-                        if (isViewport) {
-                            onApplyViewportFilter()
-                        } else {
-                            onSelectSpaceFilter(TrailSpaceFilter.All)
-                        }
-                        onDismiss()
-                    },
+                    items = listOf(TrailSpaceTab.CITY, TrailSpaceTab.DISTRICT),
+                    selected = spaceTab,
+                    onSelect = { spaceTab = it },
                     modifier = Modifier.fillMaxWidth(),
-                    height = AppSize.chip,
+                    height = 42.dp,
                     surface = AppSelectSurface.OnCard,
                     textStyle = AppTnum.secondary
-                ) { isViewport, _ ->
+                ) { tab, _ ->
                     Text(
-                        text = if (isViewport) "当前视野" else "全部地点",
+                        text = when (tab) {
+                            TrailSpaceTab.CITY -> "城市"
+                            TrailSpaceTab.DISTRICT -> "区县"
+                        },
                         maxLines = 1
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "按城市 / 区域",
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
-                        color = appColors.text3,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (regionResolving) {
+                val activeBuckets = if (spaceTab == TrailSpaceTab.DISTRICT) districtBuckets else cityBuckets
+                val isDistrictTab = spaceTab == TrailSpaceTab.DISTRICT
+
+                if (regionResolving) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         CircularProgressIndicator(
                             strokeWidth = 1.5.dp,
                             color = appColors.primary,
@@ -1413,7 +1410,7 @@ internal fun TrailFilterSheet(
                     }
                 }
 
-                if (regionBuckets.isEmpty()) {
+                if (activeBuckets.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1421,7 +1418,11 @@ internal fun TrailFilterSheet(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (regionResolving) "正在整理城市与区域信息…" else "暂无可按城市分组的地点，可先使用上方「当前视野」",
+                            text = if (regionResolving) {
+                                if (isDistrictTab) "正在整理区县信息…" else "正在整理城市信息…"
+                            } else {
+                                if (isDistrictTab) "暂无可按区县分组的地点" else "暂无可按城市分组的地点"
+                            },
                             fontSize = AppText.Secondary,
                             color = appColors.text3
                         )
@@ -1432,20 +1433,27 @@ internal fun TrailFilterSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 8.dp)
                     ) {
-                        val rows = regionBuckets.chunked(3)
-                        items(rows, key = { row -> "reg_row_${row.first().key}" }) { row ->
+                        val rows = activeBuckets.chunked(3)
+                        items(rows, key = { row -> "reg_row_${spaceTab.name}_${row.first().key}" }) { row ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 row.forEach { b ->
-                                    val sel = (currentSpaceFilter as? TrailSpaceFilter.Region)?.key == b.key
+                                    val activeRegion = currentSpaceFilter as? TrailSpaceFilter.Region
+                                    val sel = activeRegion?.key == b.key && activeRegion.isDistrict == isDistrictTab
                                     TimeBucketCard(
                                         title = b.label,
                                         subtitle = formatBucketMeta(b.photoCount, b.stopCount),
                                         selected = sel,
                                         onClick = {
-                                            onSelectSpaceFilter(TrailSpaceFilter.Region(b.key, b.label))
+                                            onSelectSpaceFilter(
+                                                TrailSpaceFilter.Region(
+                                                    key = b.key,
+                                                    label = b.label,
+                                                    isDistrict = isDistrictTab
+                                                )
+                                            )
                                             onDismiss()
                                         },
                                         modifier = Modifier.weight(1f)

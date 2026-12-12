@@ -32,4 +32,13 @@ class GalleryFastScrollerTest {
         assertEquals(2026, yearOfDateText("2026年11月27日"))
         assertNull(yearOfDateText("无时间"))
     }
+
+    @Test
+    fun `computeFastScrollTargetIndex maps drag fraction across scrollable range without premature bottoming`() {
+        // 100 items, 25 visible -> scrollable first-item range is 0..75
+        assertEquals(0, computeFastScrollTargetIndex(0f, totalItems = 100, visibleItems = 25))
+        assertEquals(38, computeFastScrollTargetIndex(0.5f, totalItems = 100, visibleItems = 25))
+        assertEquals(99, computeFastScrollTargetIndex(1f, totalItems = 100, visibleItems = 25))
+        assertEquals(0, computeFastScrollTargetIndex(0.5f, totalItems = 1, visibleItems = 1))
+    }
 }

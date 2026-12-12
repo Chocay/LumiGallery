@@ -123,6 +123,23 @@ internal fun yearOfDateText(dateText: String): Int? =
     YEAR_RE.find(dateText)?.groupValues?.getOrNull(1)?.toIntOrNull()
 
 /**
+ * 将滚动条拖拽进度 [fraction] (`0f..1f`) 映射到 `LazyVerticalGrid.scrollToItem` 的目标索引：
+ * - 减去当前一屏可见项数 [visibleItems]，避免拖到一半就已触底、松手后滑块回跳；
+ * - 拖拽到最底端（>= 0.999f）直接落到最后一项，确保稳稳滚至列表底端。
+ */
+internal fun computeFastScrollTargetIndex(
+    fraction: Float,
+    totalItems: Int,
+    visibleItems: Int
+): Int {
+    if (totalItems <= 1) return 0
+    val f = fraction.coerceIn(0f, 1f)
+    if (f >= 0.999f) return totalItems - 1
+    val maxFirst = (totalItems - visibleItems.coerceAtLeast(1)).coerceAtLeast(1)
+    return (f * maxFirst).roundToInt().coerceIn(0, totalItems - 1)
+}
+
+/**
  * 复用级气泡信息提供器：优先同步读取 [GeoCoder.peek] 缓存，未命中时防抖异步解析并刷新气泡地点。
  */
 @Composable
@@ -198,14 +215,23 @@ fun GalleryFastScroller(
     var dragTargetIndex by remember { mutableIntStateOf(0) }
     var railVisible by remember { mutableStateOf(false) }
     var lastHapticMonth by remember { mutableStateOf<String?>(null) }
+    val scrollRequests = remember { Channel<Int>(Channel.CONFLATED) }
 
-    val canScroll by remember(gridState) {
+    LaunchedEffect(gridState) {
+        scrollRequests.receiveAsFlow().collectLatest { targetIdx ->
+            gridState.scrollToItem(targetIdx)
+        }
+    }
+
+    val canScrollRaw by remember(gridState) {
         derivedStateOf {
             val info = gridState.layoutInfo
             val count = info.totalItemsCount.takeIf { it > 0 } ?: latestTotal
             count > 0 && (gridState.canScrollForward || gridState.canScrollBackward)
         }
     }
+    // 拖拽途中锁定可滚态，避免 scrollToItem 中间帧短暂重测导致滑块/滑槽一闪一闪
+    val canScroll = isDragging || canScrollRaw
 
     val scrollProgress by remember(gridState) {
         derivedStateOf {
@@ -337,13 +363,9 @@ fun GalleryFastScroller(
         val pillMinGapPx = with(density) { 28.dp.toPx() }
         val dotFadePx = with(density) { 23.dp.toPx() }
 
-        // 1) 宽体磨砂胶囊滑槽（仅按住/长按拖拽滑块时显现）
+        // 1) 宽体磨砂胶囊滑槽（仅按住/长按拖拽滑块时显现；外层 graphicsLayer 控制显隐，避免动态切换 shadowElevation 闪帧）
         if (railChromeAlpha > 0.01f) {
-            Surface(
-                shape = CircleShape,
-                color = railBg,
-                shadowElevation = if (railChromeAlpha > 0.05f) 3.dp else 0.dp,
-                tonalElevation = 0.dp,
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(end = 8.dp)
@@ -353,8 +375,17 @@ fun GalleryFastScroller(
                         alpha = railChromeAlpha
                         translationX = with(density) { chromeShiftX.toPx() }
                     }
-                    .border(0.5.dp, railBorder, CircleShape)
-            ) {}
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = railBg,
+                    shadowElevation = 3.dp,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .border(0.5.dp, railBorder, CircleShape)
+                ) {}
+            }
         }
 
         // 2) 年份刻度：中轴 4dp 小圆点 + 左侧 24dp 高年份胶囊（仅按住/长按拖拽时显现，临近滑块自动淡出）
@@ -411,11 +442,7 @@ fun GalleryFastScroller(
                     val pillBorder = if (isCurrentYear) pillActiveBorder else pillIdleBorder
                     val pillBorderWidth = if (isCurrentYear) 1.dp else 0.5.dp
 
-                    Surface(
-                        shape = CircleShape,
-                        color = pillBg,
-                        shadowElevation = if (combinedAlpha > 0.2f) 2.dp else 0.dp,
-                        tonalElevation = 0.dp,
+                    Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(end = 38.dp)
@@ -425,38 +452,43 @@ fun GalleryFastScroller(
                                 alpha = combinedAlpha
                                 translationX = with(density) { chromeShiftX.toPx() }
                             }
-                            .border(pillBorderWidth, pillBorder, CircleShape)
-                            .clip(CircleShape)
-                            .clickable(enabled = combinedAlpha > 0.25f) {
-                                railVisible = true
-                                scope.launch {
-                                    gridState.animateScrollToItem(anchor.firstItemIndex)
-                                }
-                            }
                     ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 9.dp),
-                            contentAlignment = Alignment.Center
+                        Surface(
+                            shape = CircleShape,
+                            color = pillBg,
+                            shadowElevation = 2.dp,
+                            tonalElevation = 0.dp,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .border(pillBorderWidth, pillBorder, CircleShape)
+                                .clip(CircleShape)
+                                .clickable(enabled = combinedAlpha > 0.25f) {
+                                    railVisible = true
+                                    scope.launch {
+                                        gridState.animateScrollToItem(anchor.firstItemIndex)
+                                    }
+                                }
                         ) {
-                            Text(
-                                text = anchor.year.toString(),
-                                style = AppTnum.micro,
-                                fontWeight = FontWeight.Medium,
-                                color = pillFg,
-                                maxLines = 1
-                            )
+                            Box(
+                                modifier = Modifier.padding(horizontal = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = anchor.year.toString(),
+                                    style = AppTnum.micro,
+                                    fontWeight = FontWeight.Medium,
+                                    color = pillFg,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // 3) 纯白胶囊滑块（22dp × 46dp，普通滚动与拖拽时均显现；带实心上下三角）
-        Surface(
-            shape = CircleShape,
-            color = thumbBg,
-            shadowElevation = if (thumbAlpha > 0.05f) 4.dp else 0.dp,
-            tonalElevation = 0.dp,
+        // 3) 纯白胶囊滑块（22dp × 46dp，普通滚动与拖拽时均显现；固定 shadowElevation 由外层 graphicsLayer 统一淡入淡出）
+        Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(end = 8.dp)
@@ -468,33 +500,42 @@ fun GalleryFastScroller(
                     scaleY = thumbScale
                     translationX = with(density) { chromeShiftX.toPx() }
                 }
-                .border(0.5.dp, thumbBorderColor, CircleShape)
         ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(width = 8.dp, height = 16.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val cx = w * 0.5f
-                    val triH = h * 0.27f
-                    val halfW = w * 0.42f
+            Surface(
+                shape = CircleShape,
+                color = thumbBg,
+                shadowElevation = 4.dp,
+                tonalElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(0.5.dp, thumbBorderColor, CircleShape)
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.size(width = 8.dp, height = 16.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        val cx = w * 0.5f
+                        val triH = h * 0.27f
+                        val halfW = w * 0.42f
 
-                    val upTop = h * 0.12f
-                    val upPath = Path().apply {
-                        moveTo(cx, upTop)
-                        lineTo(cx + halfW, upTop + triH)
-                        lineTo(cx - halfW, upTop + triH)
-                        close()
-                    }
-                    drawPath(upPath, color = thumbIconColor)
+                        val upTop = h * 0.12f
+                        val upPath = Path().apply {
+                            moveTo(cx, upTop)
+                            lineTo(cx + halfW, upTop + triH)
+                            lineTo(cx - halfW, upTop + triH)
+                            close()
+                        }
+                        drawPath(upPath, color = thumbIconColor)
 
-                    val downBottom = h * 0.88f
-                    val downPath = Path().apply {
-                        moveTo(cx, downBottom)
-                        lineTo(cx + halfW, downBottom - triH)
-                        lineTo(cx - halfW, downBottom - triH)
-                        close()
+                        val downBottom = h * 0.88f
+                        val downPath = Path().apply {
+                            moveTo(cx, downBottom)
+                            lineTo(cx + halfW, downBottom - triH)
+                            lineTo(cx - halfW, downBottom - triH)
+                            close()
+                        }
+                        drawPath(downPath, color = thumbIconColor)
                     }
-                    drawPath(downPath, color = thumbIconColor)
                 }
             }
         }
@@ -584,21 +625,21 @@ fun GalleryFastScroller(
                             dragStartHitTopPx = startTop
                             val total = (gridState.layoutInfo.totalItemsCount
                                 .takeIf { it > 0 } ?: latestTotal).coerceAtLeast(1)
-                            var lastTargetIndex = -1
+                            val visibleCount = gridState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
+                            var lastScrollIdx = -1
 
                             fun applyPointerTrackY(trackY: Float, triggerHaptic: Boolean) {
                                 val span = (latestTrackHeightPx - thumbHPx).coerceAtLeast(1f)
                                 val frac = ((trackY - thumbHalfPx) / span).coerceIn(0f, 1f)
-                                val idx = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
+                                val bubbleIdx = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
+                                val scrollIdx = computeFastScrollTargetIndex(frac, total, visibleCount)
                                 dragFraction = frac
-                                dragTargetIndex = idx
-                                if (idx != lastTargetIndex) {
-                                    lastTargetIndex = idx
-                                    scope.launch {
-                                        gridState.scrollToItem(idx)
-                                    }
+                                dragTargetIndex = bubbleIdx
+                                if (scrollIdx != lastScrollIdx) {
+                                    lastScrollIdx = scrollIdx
+                                    scrollRequests.trySend(scrollIdx)
                                 }
-                                val ym = yearMonthKeyOf(latestBubbleProvider(idx).dateText)
+                                val ym = yearMonthKeyOf(latestBubbleProvider(bubbleIdx).dateText)
                                 if (triggerHaptic && ym != null && ym != lastHapticMonth) {
                                     lastHapticMonth = ym
                                     runCatching {

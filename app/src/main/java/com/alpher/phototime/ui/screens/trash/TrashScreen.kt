@@ -3,6 +3,8 @@ package com.alpher.phototime.ui.screens
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -10,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.RoundedCorner
+import android.widget.ImageView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -70,6 +73,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -109,6 +114,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -128,6 +134,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
@@ -153,9 +160,11 @@ import com.alpher.phototime.location.TrackPoint
 import com.alpher.phototime.location.TrailExport
 import com.alpher.phototime.location.TrailFile
 import com.alpher.phototime.location.TrailTrack
+import com.alpher.phototime.media.AnimatedImage
 import com.alpher.phototime.media.ImageLoader
 import com.alpher.phototime.media.MediaRefresh
 import com.alpher.phototime.media.PhotoCache
+import com.alpher.phototime.media.PhotoRotation
 import com.alpher.phototime.media.PhotoScanner
 import com.alpher.phototime.media.VisualFingerprint
 import com.alpher.phototime.media.rememberImage
@@ -312,6 +321,12 @@ internal fun buildTrashAlbumGroups(entries: List<TrashBin.Entry>): List<TrashAlb
     )
 }
 
+internal data class TrashRestorePending(
+    val title: String,
+    val message: String,
+    val entries: List<TrashBin.Entry>
+)
+
 @Composable
 internal fun TrashScreen(
     entries: List<TrashBin.Entry>,
@@ -324,17 +339,20 @@ internal fun TrashScreen(
     onEmpty: () -> Unit
 ) {
     val colors = AppColor.colors
+    val uniqueEntries = remember(entries) { entries.distinctBy { it.file.absolutePath } }
     var multi by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var preview by remember { mutableStateOf<TrashBin.Entry?>(null) }
+    var previewPath by remember { mutableStateOf<String?>(null) }
+    var restorePending by remember { mutableStateOf<TrashRestorePending?>(null) }
     var viewMode by remember { mutableStateOf(TrashViewMode.FLAT_NEWEST) }
+    var isDraggingFastScroller by remember { mutableStateOf(false) }
 
     fun keyOf(e: TrashBin.Entry) = e.file.absolutePath
-    val chosen = entries.filter { keyOf(it) in selected }
-    val albumGroups = remember(entries, viewMode) {
-        if (viewMode == TrashViewMode.GROUPED_BY_ALBUM) buildTrashAlbumGroups(entries) else emptyList()
+    val chosen = uniqueEntries.filter { keyOf(it) in selected }
+    val albumGroups = remember(uniqueEntries, viewMode) {
+        if (viewMode == TrashViewMode.GROUPED_BY_ALBUM) buildTrashAlbumGroups(uniqueEntries) else emptyList()
     }
-    val gridRows = remember(entries, viewMode, albumGroups) {
+    val gridRows = remember(uniqueEntries, viewMode, albumGroups) {
         if (viewMode == TrashViewMode.FLAT_NEWEST) {
             emptyList()
         } else {
@@ -354,24 +372,31 @@ internal fun TrashScreen(
             }
         }
     }
-    val orderedKeys = remember(entries, viewMode, gridRows) {
+    val orderedEntries = remember(uniqueEntries, viewMode, gridRows) {
         if (viewMode == TrashViewMode.FLAT_NEWEST) {
-            entries.map { keyOf(it) }
+            uniqueEntries
         } else {
-            gridRows.mapNotNull { (it as? TrashGridRow.Item)?.entry?.let(::keyOf) }
+            gridRows.mapNotNull { (it as? TrashGridRow.Item)?.entry }
         }
     }
-    val entriesNow by rememberUpdatedState(entries)
+    val orderedKeys = remember(orderedEntries) { orderedEntries.map(::keyOf) }
+    val entriesNow by rememberUpdatedState(uniqueEntries)
+    val orderedEntriesNow by rememberUpdatedState(orderedEntries)
 
-    LaunchedEffect(entries) {
-        val valid = entries.mapTo(HashSet()) { keyOf(it) }
+    LaunchedEffect(uniqueEntries) {
+        val valid = uniqueEntries.mapTo(HashSet()) { keyOf(it) }
         val filtered = selected.filterTo(HashSet()) { it in valid }
         if (filtered.size != selected.size) selected = filtered
-        if (entries.isEmpty()) multi = false
+        if (uniqueEntries.isEmpty()) {
+            multi = false
+            previewPath = null
+        } else if (previewPath != null && previewPath !in valid) {
+            previewPath = orderedEntries.firstOrNull()?.let(::keyOf)
+        }
     }
 
-    LaunchedEffect(state, entries) {
-        if (entriesNow.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(state, orderedEntries, isDraggingFastScroller) {
+        if (isDraggingFastScroller || orderedEntriesNow.isEmpty()) return@LaunchedEffect
         snapshotFlow {
             val info = state.layoutInfo
             val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
@@ -380,29 +405,30 @@ internal fun TrashScreen(
         }
             .distinctUntilChanged()
             .collectLatest { (first, last) ->
-                val list = entriesNow
+                val list = orderedEntriesNow
                 if (list.isEmpty()) return@collectLatest
                 val from = (last + 1).coerceAtLeast(0)
-                val to = (last + 24).coerceAtMost(list.lastIndex)
-                val backFrom = (first - 8).coerceAtLeast(0)
-                val paths = ArrayList<String>(32)
+                val to = (last + 30).coerceAtMost(list.lastIndex)
+                val backFrom = (first - 10).coerceAtLeast(0)
+                val paths = ArrayList<String>(40)
                 for (i in from..to) paths.add(keyOf(list[i]))
                 for (i in backFrom until first) paths.add(keyOf(list[i]))
                 if (paths.isNotEmpty()) ImageLoader.prefetch(paths, ImageLoader.THUMB_PX)
             }
     }
 
+    Box(Modifier.fillMaxSize()) {
     PanelScaffold(
         title = "回收站",
         subtitle = when {
-            loading || entries.isEmpty() -> null
-            multi -> "已选 ${selected.size} / ${entries.size} 项"
-            else -> "共 ${entries.size} 项"
+            loading || uniqueEntries.isEmpty() -> null
+            multi -> "已选 ${selected.size} / ${uniqueEntries.size} 项"
+            else -> "共 ${uniqueEntries.size} 项"
         },
         actions = {
-            if (!loading && entries.isNotEmpty()) {
+            if (!loading && uniqueEntries.isNotEmpty()) {
                 if (multi) {
-                    val allSelected = selected.size == entries.size
+                    val allSelected = selected.size == uniqueEntries.size
                     AppTopBarTextAction(
                         text = if (allSelected) "全不选" else "全选",
                         onClick = {
@@ -455,7 +481,7 @@ internal fun TrashScreen(
                 )
             }
 
-            entries.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            uniqueEntries.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     "回收站是空的",
                     fontSize = AppText.Primary,
@@ -468,9 +494,9 @@ internal fun TrashScreen(
                 val zone = remember { ZoneId.systemDefault() }
                 val gridRowsNow by rememberUpdatedState(gridRows)
                 val viewModeNow by rememberUpdatedState(viewMode)
-                val trashYearAnchors = remember(entries, viewMode, gridRows) {
+                val trashYearAnchors = remember(uniqueEntries, viewMode, gridRows) {
                     if (viewMode == TrashViewMode.FLAT_NEWEST) {
-                        buildFastScrollYearAnchors(entries) { entry ->
+                        buildFastScrollYearAnchors(uniqueEntries) { entry ->
                             Instant.ofEpochMilli(entry.trashedAt).atZone(zone).year
                         }
                     } else {
@@ -490,86 +516,101 @@ internal fun TrashScreen(
                                 .backdropSource(trashBackdropBlur)
                                 .background(colors.surfaceChrome)
                         ) {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(4),
-                            state = state,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .dragSelectGesture(
-                                    state = state,
-                                    orderedKeys = orderedKeys,
-                                    selectedKeys = selected,
-                                    selectionMode = multi,
-                                    onSelectionChange = { next, enter ->
-                                        selected = next
-                                        if (enter && !multi) multi = true
-                                    }
-                                ),
-                            contentPadding = PaddingValues(bottom = if (multi) 116.dp else 24.dp),
-                            horizontalArrangement = Arrangement.spacedBy(1.dp),
-                            verticalArrangement = Arrangement.spacedBy(1.dp)
-                        ) {
-                            if (viewMode == TrashViewMode.FLAT_NEWEST) {
-                                items(entries, key = { keyOf(it) }) { e ->
-                                    TrashTile(
-                                        e = e,
-                                        selected = keyOf(e) in selected,
-                                        multi = multi,
-                                        onClick = {
-                                            if (multi) {
-                                                val k = keyOf(e)
-                                                selected = if (k in selected) selected - k else selected + k
-                                            } else {
-                                                preview = e
-                                            }
-                                        }
-                                    )
-                                }
-                            } else {
-                                items(
-                                    items = gridRows,
-                                    key = { it.rowKey },
-                                    span = { row ->
-                                        if (row is TrashGridRow.Header) GridItemSpan(maxLineSpan) else GridItemSpan(1)
-                                    },
-                                    contentType = { row ->
-                                        if (row is TrashGridRow.Header) "trash_header" else "trash_item"
-                                    }
-                                ) { row ->
-                                    when (row) {
-                                        is TrashGridRow.Header -> TrashAlbumHeader(
-                                            albumName = row.albumName,
-                                            count = row.entries.size,
-                                            canRestoreAll = !multi && !working && row.entries.any { it.canRestore },
-                                            onRestoreAll = {
-                                                val restorable = row.entries.filter { it.canRestore }
-                                                if (restorable.isNotEmpty()) onRestore(restorable)
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(5),
+                                state = state,
+                                userScrollEnabled = !isDraggingFastScroller,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(
+                                        if (isDraggingFastScroller) Modifier
+                                        else Modifier.dragSelectGesture(
+                                            state = state,
+                                            orderedKeys = orderedKeys,
+                                            selectedKeys = selected,
+                                            selectionMode = multi,
+                                            onSelectionChange = { next, enter ->
+                                                selected = next
+                                                if (enter && !multi) multi = true
                                             }
                                         )
-
-                                        is TrashGridRow.Item -> {
-                                            val e = row.entry
-                                            TrashTile(
-                                                e = e,
-                                                selected = keyOf(e) in selected,
-                                                multi = multi,
-                                                onClick = {
-                                                    if (multi) {
-                                                        val k = keyOf(e)
-                                                        selected = if (k in selected) selected - k else selected + k
-                                                    } else {
-                                                        preview = e
+                                    ),
+                                contentPadding = PaddingValues(bottom = if (multi) 116.dp else 24.dp),
+                                horizontalArrangement = Arrangement.spacedBy(1.dp),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                if (viewMode == TrashViewMode.FLAT_NEWEST) {
+                                    items(uniqueEntries, key = { keyOf(it) }) { e ->
+                                        TrashTile(
+                                            e = e,
+                                            selected = keyOf(e) in selected,
+                                            multi = multi,
+                                            allowLoad = !isDraggingFastScroller,
+                                            onClick = {
+                                                if (multi) {
+                                                    val k = keyOf(e)
+                                                    selected = if (k in selected) selected - k else selected + k
+                                                } else {
+                                                    previewPath = keyOf(e)
+                                                }
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    items(
+                                        items = gridRows,
+                                        key = { it.rowKey },
+                                        span = { row ->
+                                            if (row is TrashGridRow.Header) GridItemSpan(maxLineSpan) else GridItemSpan(1)
+                                        },
+                                        contentType = { row ->
+                                            if (row is TrashGridRow.Header) "trash_header" else "trash_item"
+                                        }
+                                    ) { row ->
+                                        when (row) {
+                                            is TrashGridRow.Header -> TrashAlbumHeader(
+                                                albumName = row.albumName,
+                                                count = row.entries.size,
+                                                canRestoreAll = !multi && !working && row.entries.any { it.canRestore },
+                                                onRestoreAll = {
+                                                    val restorable = row.entries.filter { it.canRestore }
+                                                    if (restorable.isNotEmpty()) {
+                                                        restorePending = TrashRestorePending(
+                                                            title = "恢复相册「${row.albumName}」",
+                                                            message = "确定将该相册回收站中的 ${restorable.size} 项全部恢复到原相册吗？",
+                                                            entries = restorable
+                                                        )
                                                     }
                                                 }
                                             )
+
+                                            is TrashGridRow.Item -> {
+                                                val e = row.entry
+                                                TrashTile(
+                                                    e = e,
+                                                    selected = keyOf(e) in selected,
+                                                    multi = multi,
+                                                    allowLoad = !isDraggingFastScroller,
+                                                    onClick = {
+                                                        if (multi) {
+                                                            val k = keyOf(e)
+                                                            selected = if (k in selected) selected - k else selected + k
+                                                        } else {
+                                                            previewPath = keyOf(e)
+                                                        }
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
+
+                        // 滚动条放在 backdropSource 之外，避免被多选底栏模糊层反复重录并确保拖动丝滑零闪烁
                         GalleryFastScroller(
                             gridState = state,
-                            totalItemCount = if (viewMode == TrashViewMode.FLAT_NEWEST) entries.size else gridRows.size,
+                            totalItemCount = if (viewMode == TrashViewMode.FLAT_NEWEST) uniqueEntries.size else gridRows.size,
                             yearAnchors = trashYearAnchors,
                             bubbleInfoProvider = { idx ->
                                 val e = if (viewModeNow == TrashViewMode.FLAT_NEWEST) {
@@ -578,8 +619,7 @@ internal fun TrashScreen(
                                     when (val row = gridRowsNow.getOrNull(idx)) {
                                         is TrashGridRow.Item -> row.entry
                                         is TrashGridRow.Header -> {
-                                            val nextItem = (gridRowsNow.getOrNull(idx + 1) as? TrashGridRow.Item)?.entry
-                                            nextItem
+                                            (gridRowsNow.getOrNull(idx + 1) as? TrashGridRow.Item)?.entry
                                         }
                                         null -> null
                                     }
@@ -598,9 +638,10 @@ internal fun TrashScreen(
                                     )
                                 }
                             },
-                            showYearTicks = trashYearAnchors.isNotEmpty()
+                            showYearTicks = trashYearAnchors.size > 1,
+                            onDraggingChanged = { isDraggingFastScroller = it },
+                            modifier = Modifier.padding(bottom = if (multi) 88.dp else 0.dp)
                         )
-                        }
 
                         if (multi) {
                             FloatingGlassBar {
@@ -610,10 +651,19 @@ internal fun TrashScreen(
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    val restorableChosen = chosen.filter { it.canRestore }
                                     AppButton(
-                                        text = "恢复 ${chosen.count { it.canRestore }}",
-                                        onClick = { onRestore(chosen.filter { it.canRestore }) },
-                                        enabled = chosen.any { it.canRestore } && !working,
+                                        text = "恢复 ${restorableChosen.size}",
+                                        onClick = {
+                                            if (restorableChosen.isNotEmpty()) {
+                                                restorePending = TrashRestorePending(
+                                                    title = "恢复所选项目",
+                                                    message = "确定将已选的 ${restorableChosen.size} 项恢复到原相册吗？",
+                                                    entries = restorableChosen
+                                                )
+                                            }
+                                        },
+                                        enabled = restorableChosen.isNotEmpty() && !working,
                                         style = AppButtonStyle.Secondary,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -633,42 +683,393 @@ internal fun TrashScreen(
         }
     }
 
-    preview?.let { p ->
-        Dialog(
-            onDismissRequest = { preview = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
+    val curPreviewPath = previewPath
+    if (curPreviewPath != null && orderedEntries.isNotEmpty()) {
+        TrashPreviewOverlay(
+            entries = orderedEntries,
+            initialPath = curPreviewPath,
+            working = working,
+            onDismiss = { previewPath = null },
+            onRequestRestore = { entry ->
+                val albumLabel = entry.albumName?.takeIf { it.isNotBlank() }
+                    ?: entry.originalPath?.let { File(it).parentFile?.name }
+                    ?: "原相册"
+                restorePending = TrashRestorePending(
+                    title = "恢复此项目",
+                    message = "确定将「${entry.name}」恢复到「$albumLabel」吗？",
+                    entries = listOf(entry)
+                )
+            },
+            onRequestPurge = { entry -> onPurge(listOf(entry)) }
+        )
+    }
+
+    restorePending?.let { pending ->
+        AppAlertDialog(
+            onDismissRequest = { restorePending = null },
+            title = { Text(pending.title) },
+            text = {
+                Text(
+                    pending.message,
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = colors.text2
+                )
+            },
+            confirmButton = {
+                AppButton(
+                    text = "恢复",
+                    onClick = {
+                        val list = pending.entries
+                        restorePending = null
+                        onRestore(list)
+                    },
+                    style = AppButtonStyle.Primary,
+                    fillWidth = true
+                )
+            },
+            dismissButton = {
+                AppButton(
+                    text = "取消",
+                    onClick = { restorePending = null },
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true
+                )
+            }
+        )
+    }
+    }
+}
+
+@Composable
+private fun TrashPreviewOverlay(
+    entries: List<TrashBin.Entry>,
+    initialPath: String,
+    working: Boolean,
+    onDismiss: () -> Unit,
+    onRequestRestore: (TrashBin.Entry) -> Unit,
+    onRequestPurge: (TrashBin.Entry) -> Unit
+) {
+    val ctx = LocalContext.current
+    val zone = remember { ZoneId.systemDefault() }
+    val initIdx = remember(initialPath) {
+        entries.indexOfFirst { it.file.absolutePath == initialPath }.coerceAtLeast(0)
+    }
+    val pagerState = rememberPagerState(
+        initialPage = initIdx.coerceIn(0, (entries.size - 1).coerceAtLeast(0)),
+        pageCount = { entries.size }
+    )
+    var showChrome by remember { mutableStateOf(true) }
+
+    BackHandler(onBack = onDismiss)
+
+    val currentEntry = entries.getOrNull(pagerState.currentPage.coerceIn(0, entries.lastIndex)) ?: return
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(50f)
+            .background(Color.Black)
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            val item = entries[page]
+            val path = item.file.absolutePath
+            val isCurrent = pagerState.currentPage == page
+            val big = rememberImage(path, ImageLoader.PREVIEW_PX)
+            val imgVer = ImageLoader.versionOf(path)
+            val rot = remember(path, imgVer) { PhotoRotation.of(ctx, path) }
+            val mayBeAnim = remember(path, item.isVideo) {
+                !item.isVideo && AnimatedImage.mayBeAnimatedPath(item.name)
+            }
+            var animDrawable by remember(path, imgVer) { mutableStateOf<AnimatedImageDrawable?>(null) }
+
+            LaunchedEffect(path, imgVer, isCurrent, mayBeAnim) {
+                if (!isCurrent || !mayBeAnim) {
+                    animDrawable?.stop()
+                    animDrawable = null
+                    return@LaunchedEffect
+                }
+                val decoded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val f = File(path)
+                        if (!f.isFile || !AnimatedImage.isAnimatedImage(f)) return@runCatching null
+                        val d = ImageDecoder.decodeDrawable(ImageDecoder.createSource(f)) { decoder, info, _ ->
+                            val maxSide = maxOf(info.size.width, info.size.height)
+                            if (maxSide > 1440) {
+                                val r = 1440f / maxSide.toFloat()
+                                decoder.setTargetSize(
+                                    (info.size.width * r).toInt().coerceAtLeast(1),
+                                    (info.size.height * r).toInt().coerceAtLeast(1)
+                                )
+                            }
+                        }
+                        (d as? AnimatedImageDrawable)?.apply {
+                            repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                        }
+                    }.getOrNull()
+                }
+                animDrawable = decoded
+                decoded?.start()
+            }
+
+            DisposableEffect(animDrawable, isCurrent) {
+                val d = animDrawable
+                if (d != null) {
+                    if (isCurrent) d.start() else d.stop()
+                }
+                onDispose { d?.stop() }
+            }
+
             Box(
-                Modifier
+                modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black)
-                    .clickable { preview = null }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showChrome = !showChrome }
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                val big = rememberImage(p.file.absolutePath, ImageLoader.PREVIEW_PX)
                 if (big != null) {
                     Image(
                         bitmap = big,
-                        contentDescription = null,
+                        contentDescription = item.name,
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { rotationZ = rot.toFloat() }
                     )
                 } else {
                     CircularProgressIndicator(
-                        color = Color.White,
+                        color = Color.White.copy(alpha = 0.85f),
                         strokeWidth = 2.dp,
-                        modifier = Modifier.align(Alignment.Center).size(28.dp)
+                        modifier = Modifier.size(28.dp)
                     )
                 }
-                Text(
-                    p.name,
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
-                    color = Color.White,
+                val activeAnim = animDrawable
+                if (activeAnim != null) {
+                    AndroidView(
+                        factory = { context ->
+                            ImageView(context).apply {
+                                scaleType = ImageView.ScaleType.FIT_CENTER
+                                isClickable = false
+                                isFocusable = false
+                                setImageDrawable(activeAnim)
+                                if (isCurrent && !activeAnim.isRunning) activeAnim.start()
+                            }
+                        },
+                        update = { iv ->
+                            if (iv.drawable !== activeAnim) iv.setImageDrawable(activeAnim)
+                            if (isCurrent && !activeAnim.isRunning) activeAnim.start()
+                            else if (!isCurrent && activeAnim.isRunning) activeAnim.stop()
+                        },
+                        onRelease = { iv ->
+                            (iv.drawable as? AnimatedImageDrawable)?.stop()
+                            iv.setImageDrawable(null)
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { rotationZ = rot.toFloat() }
+                    )
+                }
+                if (item.isVideo) {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_badge_video),
+                            contentDescription = "视频",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 顶部返回与页码栏
+        AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.68f),
+                            1f to Color.Transparent
+                        )
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(16.dp)
+                        .size(AppSize.iconButton)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回",
+                        tint = Color.White,
+                        modifier = Modifier.size(AppSize.topBarIcon)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "${pagerState.currentPage + 1} / ${entries.size}",
+                    style = AppTnum.primary,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White,
+                    modifier = Modifier.weight(1f)
                 )
+                val typeLabel = when {
+                    currentEntry.isVideo -> "视频"
+                    AnimatedImage.isGifPath(currentEntry.name) -> "GIF"
+                    else -> null
+                }
+                if (typeLabel != null) {
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = typeLabel,
+                            fontSize = AppText.Micro,
+                            lineHeight = AppText.MicroLine,
+                            color = Color.White.copy(alpha = 0.92f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 底部元数据（文件名、删除时间、原相册、大小）与快捷恢复/删除操作
+        AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            val deletedTimeText = remember(currentEntry.trashedAt) {
+                formatTrashDeletedTime(currentEntry.trashedAt, zone)
+            }
+            val albumText = remember(currentEntry.albumName, currentEntry.originalPath) {
+                currentEntry.albumName?.takeIf { it.isNotBlank() }
+                    ?: currentEntry.originalPath?.let { File(it).parentFile?.name }?.takeIf { it.isNotBlank() }
+                    ?: "未知相册"
+            }
+            val sizeText = remember(currentEntry.sizeBytes) {
+                if (currentEntry.sizeBytes > 0L) ParamsFormat.formatBytes(currentEntry.sizeBytes) else null
+            }
+            val metaLine = buildString {
+                append("原相册：")
+                append(albumText)
+                if (sizeText != null) {
+                    append("  ·  ")
+                    append(sizeText)
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.25f to Color.Black.copy(alpha = 0.62f),
+                            1f to Color.Black.copy(alpha = 0.86f)
+                        )
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Text(
+                    text = currentEntry.name,
+                    fontSize = AppText.Primary,
+                    lineHeight = AppText.PrimaryLine,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "删除时间：$deletedTimeText",
+                    style = AppTnum.secondary,
+                    color = Color.White.copy(alpha = 0.84f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = metaLine,
+                    style = AppTnum.secondary,
+                    color = Color.White.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (currentEntry.canRestore) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(AppRadius.ctrl))
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(AppRadius.ctrl))
+                                .clickable(enabled = !working) { onRequestRestore(currentEntry) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "恢复",
+                                fontSize = AppText.Primary,
+                                lineHeight = AppText.PrimaryLine,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(AppRadius.ctrl))
+                            .background(Color(0xFFEF4444).copy(alpha = 0.24f))
+                            .border(0.5.dp, Color(0xFFEF4444).copy(alpha = 0.48f), RoundedCornerShape(AppRadius.ctrl))
+                            .clickable(enabled = !working) { onRequestPurge(currentEntry) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "彻底删除",
+                            fontSize = AppText.Primary,
+                            lineHeight = AppText.PrimaryLine,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFFFF8A8A)
+                        )
+                    }
+                }
             }
         }
     }
@@ -695,8 +1096,8 @@ internal fun TrashAlbumHeader(
         ) {
             Text(
                 text = albumName,
-                fontSize = AppText.Secondary,
-                lineHeight = AppText.SecondaryLine,
+                fontSize = AppText.Primary,
+                lineHeight = AppText.PrimaryLine,
                 fontWeight = FontWeight.Medium,
                 color = colors.text1,
                 maxLines = 1,
@@ -725,14 +1126,16 @@ internal fun TrashTile(
     e: TrashBin.Entry,
     selected: Boolean,
     multi: Boolean,
+    allowLoad: Boolean = true,
     onClick: () -> Unit
 ) {
     MediaGridTile(
         path = e.file.absolutePath,
         contentDescription = e.name,
         thumbPx = ImageLoader.THUMB_PX,
+        allowLoad = allowLoad,
         isVideo = e.isVideo,
-        isAnimated = !e.isVideo && com.alpher.phototime.media.AnimatedImage.isGifPath(e.name),
+        isAnimated = !e.isVideo && AnimatedImage.isGifPath(e.name),
         selectionMode = multi,
         selected = selected,
         onClick = onClick
@@ -741,4 +1144,14 @@ internal fun TrashTile(
 
 internal val TRASH_TIME_FMT: java.time.format.DateTimeFormatter =
     java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")
+
+internal val TRASH_FULL_TIME_FMT: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+internal fun formatTrashDeletedTime(trashedAtMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+    if (trashedAtMs > 0L) {
+        Instant.ofEpochMilli(trashedAtMs).atZone(zone).format(TRASH_FULL_TIME_FMT)
+    } else {
+        "未知"
+    }
 

@@ -4,6 +4,7 @@ import com.alpher.phototime.model.Geo
 import com.alpher.phototime.model.GeoPoint
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.math.cos
@@ -38,13 +39,36 @@ data class TrailStats(
     val estimatedMeters: Double
 )
 
-/** 按天分组的筛选胶囊 */
+/** 按天分组的筛选桶 */
 data class TrailDayBucket(
     val date: LocalDate,
     val label: String,
     val photoCount: Int,
     val stopCount: Int
 )
+
+/** 按月分组的筛选桶 */
+data class TrailMonthBucket(
+    val yearMonth: YearMonth,
+    val label: String,
+    val shortLabel: String,
+    val photoCount: Int,
+    val stopCount: Int
+)
+
+/** 地图足迹时间筛选维度 */
+enum class TrailTimeFilterTab {
+    MONTH,
+    DAY,
+    CUSTOM
+}
+
+/** 地图足迹内置时间筛选状态（与外部自定义时间区间解耦） */
+sealed interface TrailTimeFilter {
+    data object All : TrailTimeFilter
+    data class Month(val yearMonth: YearMonth) : TrailTimeFilter
+    data class Day(val date: LocalDate) : TrailTimeFilter
+}
 
 /** 地图上的照片聚合气泡模型（保留簇内全部照片，点击可展开底部停留点卡片） */
 data class TrailPhotoCluster(
@@ -136,27 +160,67 @@ object TrailGeometry {
         )
     }
 
-    /** 按拍摄日期拆出横向日期胶囊列表（单次 O(N) 线性统计，万张照片 < 1ms，不再对每天重跑 TrailTrack.of） */
+    /** 按拍摄日期拆出倒序日期桶（单次 O(N+S) 线性统计，同时给出照片数与地点数） */
     fun buildDayBuckets(track: TrailTrack.Track): List<TrailDayBucket> {
-        val counts = LinkedHashMap<LocalDate, Int>()
+        val photoCounts = LinkedHashMap<LocalDate, Int>()
         for (p in track.photos) {
             val d = p.time?.toLocalDate() ?: continue
-            counts[d] = (counts[d] ?: 0) + 1
+            photoCounts[d] = (photoCounts[d] ?: 0) + 1
         }
-        if (counts.isEmpty()) return emptyList()
-        val years = counts.keys.mapTo(HashSet()) { it.year }
+        if (photoCounts.isEmpty()) return emptyList()
+        val stopCounts = HashMap<LocalDate, Int>()
+        for (st in track.stops) {
+            val d = st.photos.firstNotNullOfOrNull { it.time?.toLocalDate() } ?: continue
+            stopCounts[d] = (stopCounts[d] ?: 0) + 1
+        }
+        val years = photoCounts.keys.mapTo(HashSet()) { it.year }
         val fmt = if (years.size > 1) DAY_FULL_FMT else DAY_SHORT_FMT
-        return counts.entries
+        return photoCounts.entries
             .sortedByDescending { it.key }
             .map { (date, photoCount) ->
                 TrailDayBucket(
                     date = date,
                     label = date.format(fmt),
                     photoCount = photoCount,
-                    stopCount = 0
+                    stopCount = stopCounts[date] ?: 0
                 )
             }
     }
+
+    /** 按拍摄年月拆出倒序月份桶（适合跨月/跨年的大相册一步直达） */
+    fun buildMonthBuckets(track: TrailTrack.Track): List<TrailMonthBucket> {
+        val photoCounts = LinkedHashMap<YearMonth, Int>()
+        for (p in track.photos) {
+            val d = p.time?.toLocalDate() ?: continue
+            val ym = YearMonth.from(d)
+            photoCounts[ym] = (photoCounts[ym] ?: 0) + 1
+        }
+        if (photoCounts.isEmpty()) return emptyList()
+        val stopCounts = HashMap<YearMonth, Int>()
+        for (st in track.stops) {
+            val d = st.photos.firstNotNullOfOrNull { it.time?.toLocalDate() } ?: continue
+            val ym = YearMonth.from(d)
+            stopCounts[ym] = (stopCounts[ym] ?: 0) + 1
+        }
+        return photoCounts.entries
+            .sortedByDescending { it.key }
+            .map { (ym, photoCount) ->
+                TrailMonthBucket(
+                    yearMonth = ym,
+                    label = "${ym.year}年${ym.monthValue}月",
+                    shortLabel = "${ym.monthValue}月",
+                    photoCount = photoCount,
+                    stopCount = stopCounts[ym] ?: 0
+                )
+            }
+    }
+
+    /** 按相册时间跨度推荐时间筛选抽屉默认维度：跨多月且天数 > 7 天默认按月，否则按天 */
+    fun defaultTimeFilterTab(
+        dayBuckets: List<TrailDayBucket>,
+        monthBuckets: List<TrailMonthBucket>
+    ): TrailTimeFilterTab =
+        if (monthBuckets.size > 1 && dayBuckets.size > 7) TrailTimeFilterTab.MONTH else TrailTimeFilterTab.DAY
 
     /** 按指定日期过滤足迹；[date] 为 null 时原样返回 */
     fun filterByDate(track: TrailTrack.Track, date: LocalDate?): TrailTrack.Track {
@@ -164,6 +228,63 @@ object TrailGeometry {
         val filtered = track.photos.filter { it.time?.toLocalDate() == date }
         if (filtered.isEmpty()) return track
         return TrailTrack.of(filtered, track.title)
+    }
+
+    /** 按指定年月过滤足迹；[yearMonth] 为 null 时原样返回 */
+    fun filterByMonth(track: TrailTrack.Track, yearMonth: YearMonth?): TrailTrack.Track {
+        if (yearMonth == null) return track
+        val filtered = track.photos.filter { p ->
+            val d = p.time?.toLocalDate() ?: return@filter false
+            d.year == yearMonth.year && d.monthValue == yearMonth.monthValue
+        }
+        if (filtered.isEmpty()) return track
+        return TrailTrack.of(filtered, track.title)
+    }
+
+    /** 统一按 [TrailTimeFilter] 过滤足迹 */
+    fun filterByTime(track: TrailTrack.Track, filter: TrailTimeFilter): TrailTrack.Track = when (filter) {
+        TrailTimeFilter.All -> track
+        is TrailTimeFilter.Month -> filterByMonth(track, filter.yearMonth)
+        is TrailTimeFilter.Day -> filterByDate(track, filter.date)
+    }
+
+    /**
+     * 在已选月份或日期下计算相邻时段（[older] = true 切向更早的一天/月，false 切向更晚/更新的一天/月）。
+     * 因为 [dayBuckets] / [monthBuckets] 均为最新倒序排列，更早即索引 +1，更新即索引 -1。
+     */
+    fun stepTimeFilter(
+        current: TrailTimeFilter,
+        older: Boolean,
+        dayBuckets: List<TrailDayBucket>,
+        monthBuckets: List<TrailMonthBucket>
+    ): TrailTimeFilter? = when (current) {
+        TrailTimeFilter.All -> null
+        is TrailTimeFilter.Day -> {
+            val idx = dayBuckets.indexOfFirst { it.date == current.date }
+            if (idx < 0) null
+            else {
+                val target = if (older) idx + 1 else idx - 1
+                dayBuckets.getOrNull(target)?.let { TrailTimeFilter.Day(it.date) }
+            }
+        }
+        is TrailTimeFilter.Month -> {
+            val idx = monthBuckets.indexOfFirst { it.yearMonth == current.yearMonth }
+            if (idx < 0) null
+            else {
+                val target = if (older) idx + 1 else idx - 1
+                monthBuckets.getOrNull(target)?.let { TrailTimeFilter.Month(it.yearMonth) }
+            }
+        }
+    }
+
+    /** 顶栏时间胶囊展示的精简时段文案 */
+    fun formatTimeFilterLabel(
+        filter: TrailTimeFilter,
+        fallbackDateRange: String
+    ): String = when (filter) {
+        TrailTimeFilter.All -> fallbackDateRange.ifBlank { "全部时间" }
+        is TrailTimeFilter.Month -> "${filter.yearMonth.year}年${filter.yearMonth.monthValue}月"
+        is TrailTimeFilter.Day -> filter.date.format(DAY_FULL_FMT)
     }
 
     /**

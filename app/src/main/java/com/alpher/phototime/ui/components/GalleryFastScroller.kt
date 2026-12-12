@@ -140,6 +140,33 @@ internal fun computeFastScrollTargetIndex(
 }
 
 /**
+ * 计算多列网格（如 5 列回收站、4/8/16 列相册）的连续平滑滚动进度 `0f..1f`。
+ * 按首行 / 末行实际占据的项数（[firstRowCount] / [lastRowCount]）对像素偏移加权，
+ * 消除跨整行时进度按列数跳变、滑块瞬间闪现到下一位置的现象。
+ */
+internal fun computeGridScrollProgress(
+    totalItems: Int,
+    firstIndex: Int,
+    firstRowCount: Int,
+    firstTopScrolledFrac: Float,
+    lastIndex: Int,
+    lastRowCount: Int,
+    lastBottomRemainFrac: Float,
+    canScrollBackward: Boolean,
+    canScrollForward: Boolean
+): Float {
+    if (totalItems <= 1) return 0f
+    if (!canScrollBackward) return 0f
+    if (!canScrollForward) return 1f
+    val topF = firstTopScrolledFrac.coerceIn(0f, 1f)
+    val botF = lastBottomRemainFrac.coerceIn(0f, 1f)
+    val above = firstIndex.toFloat() + topF * firstRowCount.coerceAtLeast(1)
+    val below = (totalItems - 1 - lastIndex).toFloat() + botF * lastRowCount.coerceAtLeast(1)
+    val span = (above + below).coerceAtLeast(0.001f)
+    return (above / span).coerceIn(0f, 1f)
+}
+
+/**
  * 复用级气泡信息提供器：优先同步读取 [GeoCoder.peek] 缓存，未命中时防抖异步解析并刷新气泡地点。
  */
 @Composable
@@ -240,21 +267,35 @@ fun GalleryFastScroller(
             val vis = info.visibleItemsInfo
             if (total <= 1 || vis.isEmpty()) {
                 0f
-            } else if (!gridState.canScrollBackward) {
-                0f
-            } else if (!gridState.canScrollForward) {
-                1f
             } else {
                 val first = vis.first()
                 val last = vis.last()
-                val topFrac = ((info.viewportStartOffset - first.offset.y).toFloat() /
-                    first.size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                val botRem = ((last.offset.y + last.size.height - info.viewportEndOffset).toFloat() /
-                    last.size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                val above = first.index.toFloat() + topFrac
-                val below = (total - 1 - last.index).toFloat() + botRem
-                val span = (above + below).coerceAtLeast(0.001f)
-                (above / span).coerceIn(0f, 1f)
+                val spacing = info.mainAxisItemSpacing.coerceAtLeast(0)
+                val firstRowCount = if (first.row >= 0) {
+                    vis.count { it.row == first.row }
+                } else {
+                    vis.count { it.offset.y == first.offset.y }
+                }
+                val lastRowCount = if (last.row >= 0) {
+                    vis.count { it.row == last.row }
+                } else {
+                    vis.count { it.offset.y == last.offset.y }
+                }
+                val firstSpan = (first.size.height + spacing).coerceAtLeast(1).toFloat()
+                val lastSpan = (last.size.height + spacing).coerceAtLeast(1).toFloat()
+                val topFrac = ((info.viewportStartOffset - first.offset.y).toFloat() / firstSpan).coerceIn(0f, 1f)
+                val botRem = ((last.offset.y + last.size.height - info.viewportEndOffset).toFloat() / lastSpan).coerceIn(0f, 1f)
+                computeGridScrollProgress(
+                    totalItems = total,
+                    firstIndex = first.index,
+                    firstRowCount = firstRowCount,
+                    firstTopScrolledFrac = topFrac,
+                    lastIndex = last.index,
+                    lastRowCount = lastRowCount,
+                    lastBottomRemainFrac = botRem,
+                    canScrollBackward = gridState.canScrollBackward,
+                    canScrollForward = gridState.canScrollForward
+                )
             }
         }
     }

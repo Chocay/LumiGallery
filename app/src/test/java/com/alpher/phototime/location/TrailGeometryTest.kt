@@ -4,6 +4,7 @@ import com.alpher.phototime.model.GeoPoint
 import java.io.ByteArrayInputStream
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.YearMonth
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -166,5 +167,58 @@ class TrailGeometryTest {
         assertTrue("抽稀后应 <= 110 点，实际 ${simplified.size}", simplified.size <= 110)
         assertEquals(stops.first().wgs, simplified.first())
         assertEquals(stops.last().wgs, simplified.last())
+    }
+
+    @Test
+    fun 按月分层分组与相邻时段步进切换准确() {
+        val photos = listOf(
+            TrailTrack.Photo("p1", "1.jpg", GeoPoint(30.000, 104.000), LocalDateTime.of(2025, 3, 2, 9, 0)),
+            TrailTrack.Photo("p2", "2.jpg", GeoPoint(30.100, 104.100), LocalDateTime.of(2025, 5, 1, 10, 0)),
+            TrailTrack.Photo("p3", "3.jpg", GeoPoint(30.200, 104.200), LocalDateTime.of(2025, 5, 2, 11, 0)),
+            TrailTrack.Photo("p4", "4.jpg", GeoPoint(30.300, 104.300), LocalDateTime.of(2026, 1, 5, 12, 0))
+        )
+        val track = TrailTrack.of(photos, "年度足迹")
+        val months = TrailGeometry.buildMonthBuckets(track)
+        val days = TrailGeometry.buildDayBuckets(track)
+
+        // 月份倒序排列且准确统计照片数与停留点数
+        assertEquals(3, months.size)
+        assertEquals(YearMonth.of(2026, 1), months[0].yearMonth)
+        assertEquals(1, months[0].photoCount)
+        assertEquals(1, months[0].stopCount)
+        assertEquals(YearMonth.of(2025, 5), months[1].yearMonth)
+        assertEquals(2, months[1].photoCount)
+        assertEquals(2, months[1].stopCount)
+        assertEquals(YearMonth.of(2025, 3), months[2].yearMonth)
+
+        // 按月过滤仅保留目标月份照片
+        val mayOnly = TrailGeometry.filterByTime(track, TrailTimeFilter.Month(YearMonth.of(2025, 5)))
+        assertEquals(listOf("p2", "p3"), mayOnly.photos.map { it.key })
+
+        // 步进切换：older=true 切向更早月份，older=false 切向更新月份，边界返回 null
+        val mayFilter = TrailTimeFilter.Month(YearMonth.of(2025, 5))
+        assertEquals(
+            TrailTimeFilter.Month(YearMonth.of(2025, 3)),
+            TrailGeometry.stepTimeFilter(mayFilter, older = true, dayBuckets = days, monthBuckets = months)
+        )
+        assertEquals(
+            TrailTimeFilter.Month(YearMonth.of(2026, 1)),
+            TrailGeometry.stepTimeFilter(mayFilter, older = false, dayBuckets = days, monthBuckets = months)
+        )
+        assertNull(
+            TrailGeometry.stepTimeFilter(
+                TrailTimeFilter.Month(YearMonth.of(2026, 1)),
+                older = false,
+                dayBuckets = days,
+                monthBuckets = months
+            )
+        )
+
+        // 跨度 <= 7 天默认按天，> 7 天且跨多月默认按月
+        assertEquals(TrailTimeFilterTab.DAY, TrailGeometry.defaultTimeFilterTab(days, months))
+        val manyDays = (1..10).map { d ->
+            TrailDayBucket(LocalDate.of(2025, 5, d), "5月${d}日", 2, 1)
+        }
+        assertEquals(TrailTimeFilterTab.MONTH, TrailGeometry.defaultTimeFilterTab(manyDays, months))
     }
 }

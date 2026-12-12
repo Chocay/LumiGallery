@@ -1,0 +1,1635 @@
+package com.alpher.phototime.ui.location
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.alpher.phototime.location.GpxImporter
+import com.alpher.phototime.location.TrailDayBucket
+import com.alpher.phototime.location.TrailGeometry
+import com.alpher.phototime.location.TrailLineMode
+import com.alpher.phototime.location.TrailMapStyle
+import com.alpher.phototime.location.TrailMonthBucket
+import com.alpher.phototime.location.TrailPhotoCluster
+import com.alpher.phototime.location.TrailStats
+import com.alpher.phototime.location.TrailTimeFilter
+import com.alpher.phototime.location.TrailTimeFilterTab
+import com.alpher.phototime.location.TrailTrack
+import com.alpher.phototime.media.ImageLoader
+import com.alpher.phototime.media.rememberImage
+import com.alpher.phototime.model.Geo
+import com.alpher.phototime.ui.components.AppBottomSheet
+import com.alpher.phototime.ui.components.AppButton
+import com.alpher.phototime.ui.components.AppButtonStyle
+import com.alpher.phototime.ui.components.AppDivider
+import com.alpher.phototime.ui.components.AppDropdownDivider
+import com.alpher.phototime.ui.components.AppDropdownMenu
+import com.alpher.phototime.ui.components.AppDropdownMenuItem
+import com.alpher.phototime.ui.components.AppSegmentedControl
+import com.alpher.phototime.ui.components.AppSelectSurface
+import com.alpher.phototime.ui.components.AppSelectablePill
+import com.alpher.phototime.ui.components.FloatingGlassBarContainer
+import com.alpher.phototime.ui.components.LiquidGlassSurface
+import com.alpher.phototime.ui.components.LocalSheetExpanded
+import com.alpher.phototime.ui.components.SolidPlayIcon
+import com.alpher.phototime.ui.components.SolidStopIcon
+import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
+import com.alpher.phototime.ui.theme.AppColor
+import com.alpher.phototime.ui.theme.AppRadius
+import com.alpher.phototime.ui.theme.AppSize
+import com.alpher.phototime.ui.theme.AppText
+import com.alpher.phototime.ui.theme.AppTnum
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+
+private val TRAIL_FAB_SIZE: Dp = 42.dp
+private val PLAYBACK_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+private val STOP_DATE_HEADER_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日")
+private val DAY_CARD_SHORT_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
+
+/** 地图足迹统一圆形液态玻璃浮钮（顶栏返回/更多、右上角图层/全景共用同一规格） */
+@Composable
+internal fun TrailFloatingCircleButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeActive: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val appColors = AppColor.colors
+    Box(modifier = modifier.size(TRAIL_FAB_SIZE)) {
+        LiquidGlassSurface(
+            shape = CircleShape,
+            shadowElevation = 5.dp,
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(onClick = onClick)
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                content()
+            }
+        }
+        if (badgeActive) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 6.dp)
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(appColors.primary)
+                    .border(1.2.dp, appColors.surfaceCard, CircleShape)
+            )
+        }
+    }
+}
+
+/** 方案 A 顶栏：通透悬浮三段（左圆返回 + 中间自适应紧凑标题时段胶囊 + 右圆更多），去灰暗渐变罩 */
+@Composable
+internal fun TrailTopFloatingBar(
+    title: String,
+    timeLabel: String,
+    isTimeFiltered: Boolean,
+    moreMenuOpen: Boolean,
+    hasImportedGpx: Boolean,
+    unlocatedCount: Int,
+    hasFixMissingGps: Boolean,
+    onClose: () -> Unit,
+    onOpenTimeFilter: () -> Unit,
+    onClearTimeFilter: () -> Unit,
+    onOpenLayers: () -> Unit,
+    onMoreMenuOpenChange: (Boolean) -> Unit,
+    onImportGpx: () -> Unit,
+    onClearGpx: () -> Unit,
+    onExportGpx: () -> Unit,
+    onFixMissingGps: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val appColors = AppColor.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TrailFloatingCircleButton(onClick = onClose) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "返回",
+                tint = appColors.text1,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            LiquidGlassSurface(
+                shape = CircleShape,
+                shadowElevation = 5.dp,
+                modifier = Modifier
+                    .height(TRAIL_FAB_SIZE)
+                    .widthIn(min = 128.dp, max = 256.dp)
+                    .clickable(onClick = onOpenTimeFilter)
+            ) {
+                Row(
+                    modifier = Modifier.padding(
+                        start = 15.dp,
+                        end = if (isTimeFiltered) 8.dp else 13.dp
+                    ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f, fill = false),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = title.ifBlank { "地图足迹" },
+                            fontSize = AppText.Secondary,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = appColors.text1,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = timeLabel,
+                                style = AppTnum.micro.copy(lineHeight = 14.sp),
+                                color = if (isTimeFiltered) appColors.primary else appColors.text2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.width(1.dp))
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "切换时间",
+                                tint = if (isTimeFiltered) appColors.primary else appColors.text3,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                    if (isTimeFiltered) {
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(appColors.primary.copy(alpha = if (appColors.isDark) 0.22f else 0.12f))
+                                .clickable(onClick = onClearTimeFilter),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "清除时间筛选",
+                                tint = appColors.primary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Box {
+            TrailFloatingCircleButton(onClick = { onMoreMenuOpenChange(true) }) {
+                Icon(
+                    Icons.Filled.MoreVert,
+                    contentDescription = "更多",
+                    tint = appColors.text1,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            AppDropdownMenu(
+                expanded = moreMenuOpen,
+                onDismissRequest = { onMoreMenuOpenChange(false) }
+            ) {
+                AppDropdownMenuItem(
+                    text = "时间筛选",
+                    onClick = {
+                        onMoreMenuOpenChange(false)
+                        onOpenTimeFilter()
+                    }
+                )
+                AppDropdownMenuItem(
+                    text = "地图显示与图层",
+                    onClick = {
+                        onMoreMenuOpenChange(false)
+                        onOpenLayers()
+                    }
+                )
+                AppDropdownDivider()
+                AppDropdownMenuItem(
+                    text = "导入 GPX 轨迹",
+                    onClick = {
+                        onMoreMenuOpenChange(false)
+                        onImportGpx()
+                    }
+                )
+                if (hasImportedGpx) {
+                    AppDropdownMenuItem(
+                        text = "清除导入轨迹",
+                        danger = true,
+                        onClick = {
+                            onMoreMenuOpenChange(false)
+                            onClearGpx()
+                        }
+                    )
+                }
+                AppDropdownMenuItem(
+                    text = "导出 GPX 轨迹",
+                    onClick = {
+                        onMoreMenuOpenChange(false)
+                        onExportGpx()
+                    }
+                )
+                if (unlocatedCount > 0 && hasFixMissingGps && onFixMissingGps != null) {
+                    AppDropdownDivider()
+                    AppDropdownMenuItem(
+                        text = "补全未定位（$unlocatedCount 张）",
+                        onClick = {
+                            onMoreMenuOpenChange(false)
+                            onFixMissingGps()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 右上角纯图标圆形玻璃浮钮组：图层配置 + 全景复位，与顶栏右按钮严格对齐 */
+@Composable
+internal fun TrailTopRightControls(
+    hasCustomLayers: Boolean,
+    roadLoading: Boolean,
+    onOpenLayers: () -> Unit,
+    onFitAll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val appColors = AppColor.colors
+    Column(
+        modifier = modifier
+            .statusBarsPadding()
+            .padding(top = 64.dp, end = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        TrailFloatingCircleButton(
+            onClick = onOpenLayers,
+            badgeActive = hasCustomLayers && !roadLoading
+        ) {
+            if (roadLoading) {
+                CircularProgressIndicator(
+                    strokeWidth = 1.8.dp,
+                    color = appColors.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            } else {
+                MapLayersVectorIcon(
+                    tint = if (hasCustomLayers) appColors.primary else appColors.text1,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+        TrailFloatingCircleButton(onClick = onFitAll) {
+            FitBoundsVectorIcon(
+                tint = appColors.text1,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+/** 极简叠层矢量图标（图层） */
+@Composable
+private fun MapLayersVectorIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val topDiamond = Path().apply {
+            moveTo(w * 0.50f, h * 0.14f)
+            lineTo(w * 0.88f, h * 0.36f)
+            lineTo(w * 0.50f, h * 0.58f)
+            lineTo(w * 0.12f, h * 0.36f)
+            close()
+        }
+        drawPath(topDiamond, color = tint, style = stroke)
+        val midChevron = Path().apply {
+            moveTo(w * 0.14f, h * 0.56f)
+            lineTo(w * 0.50f, h * 0.76f)
+            lineTo(w * 0.86f, h * 0.56f)
+        }
+        drawPath(midChevron, color = tint, style = stroke)
+        val botChevron = Path().apply {
+            moveTo(w * 0.18f, h * 0.73f)
+            lineTo(w * 0.50f, h * 0.90f)
+            lineTo(w * 0.82f, h * 0.73f)
+        }
+        drawPath(botChevron, color = tint.copy(alpha = 0.72f), style = stroke)
+    }
+}
+
+/** 极简四角全览复位矢量图标（全景） */
+@Composable
+private fun FitBoundsVectorIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val pad = w * 0.14f
+        val arm = w * 0.24f
+        val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val corners = Path().apply {
+            moveTo(pad, pad + arm)
+            lineTo(pad, pad)
+            lineTo(pad + arm, pad)
+
+            moveTo(w - pad - arm, pad)
+            lineTo(w - pad, pad)
+            lineTo(w - pad, pad + arm)
+
+            moveTo(w - pad, h - pad - arm)
+            lineTo(w - pad, h - pad)
+            lineTo(w - pad - arm, h - pad)
+
+            moveTo(pad + arm, h - pad)
+            lineTo(pad, h - pad)
+            lineTo(pad, h - pad - arm)
+        }
+        drawPath(corners, color = tint, style = stroke)
+        drawCircle(
+            color = tint,
+            radius = 2.dp.toPx(),
+            center = Offset(w * 0.5f, h * 0.5f)
+        )
+    }
+}
+
+/** 单层紧凑悬浮概览底卡：支持已选时段快捷步进、精简四维指标、柔和 GPX 标签与双主按钮 */
+@Composable
+internal fun TrailOverviewCard(
+    stats: TrailStats,
+    timeFilter: TrailTimeFilter,
+    timeFilterLabel: String,
+    hasOlderStep: Boolean,
+    hasNewerStep: Boolean,
+    importedGpx: GpxImporter.ImportedGpx?,
+    gpxMatchedUnlocated: Int,
+    canPlay: Boolean,
+    onStepOlder: () -> Unit,
+    onStepNewer: () -> Unit,
+    onOpenTimeFilter: () -> Unit,
+    onClearTimeFilter: () -> Unit,
+    onOpenLayers: () -> Unit,
+    onPlay: () -> Unit,
+    onOpenStopsList: () -> Unit
+) {
+    val appColors = AppColor.colors
+    val barMetrics = rememberFloatingBarMetrics()
+    FloatingGlassBarContainer(
+        metrics = barMetrics,
+        includeOuterMargins = false
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            if (timeFilter != TrailTimeFilter.All) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StepChevronButton(
+                        isLeft = true,
+                        enabled = hasOlderStep,
+                        contentDescription = "更早时段",
+                        onClick = onStepOlder
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(appColors.primary.copy(alpha = if (appColors.isDark) 0.18f else 0.10f))
+                            .clickable(onClick = onOpenTimeFilter)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = timeFilterLabel,
+                            style = AppTnum.micro,
+                            fontWeight = FontWeight.Medium,
+                            color = appColors.primary,
+                            maxLines = 1
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = appColors.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    StepChevronButton(
+                        isLeft = false,
+                        enabled = hasNewerStep,
+                        contentDescription = "更新时段",
+                        onClick = onStepNewer
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "查看全部",
+                        fontSize = AppText.Micro,
+                        lineHeight = AppText.MicroLine,
+                        color = appColors.text2,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onClearTimeFilter)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                AppDivider(color = appColors.line.copy(alpha = 0.55f))
+                Spacer(Modifier.height(8.dp))
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MetricCell(value = "${stats.photoCount}", label = "照片", modifier = Modifier.weight(1f))
+                MetricCell(value = "${stats.stopCount}", label = "地点", modifier = Modifier.weight(1f))
+                MetricCell(
+                    value = if (stats.dayCount > 0) "${stats.dayCount} 天" else "—",
+                    label = "跨度",
+                    modifier = Modifier.weight(1f)
+                )
+                MetricCell(
+                    value = TrailGeometry.formatDistance(stats.estimatedMeters),
+                    label = "估算里程",
+                    modifier = Modifier.weight(1.25f)
+                )
+            }
+
+            if (importedGpx != null) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(appColors.badgeSuccessBg.copy(alpha = if (appColors.isDark) 0.35f else 0.75f))
+                        .clickable(onClick = onOpenLayers)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(appColors.badgeSuccessFg)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = buildString {
+                            append("GPX：${importedGpx.name} · ${TrailGeometry.formatDistance(importedGpx.totalMeters)}")
+                            if (gpxMatchedUnlocated > 0) append(" · 覆盖 $gpxMatchedUnlocated 张未定位")
+                        },
+                        style = AppTnum.micro,
+                        color = appColors.badgeSuccessFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = appColors.badgeSuccessFg,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(9.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = appColors.surfaceChrome.copy(alpha = if (appColors.isDark) 0.85f else 0.92f),
+                    border = BorderStroke(0.5.dp, appColors.line),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clickable(onClick = onOpenStopsList)
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "地点列表",
+                            fontSize = AppText.Secondary,
+                            lineHeight = AppText.SecondaryLine,
+                            fontWeight = FontWeight.Medium,
+                            color = appColors.text1
+                        )
+                    }
+                }
+                if (canPlay) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = appColors.primary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clickable(onClick = onPlay)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SolidPlayIcon(tint = Color.White, modifier = Modifier.size(11.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "播放足迹",
+                                fontSize = AppText.Secondary,
+                                lineHeight = AppText.SecondaryLine,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepChevronButton(
+    isLeft: Boolean,
+    enabled: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    val appColors = AppColor.colors
+    Box(
+        modifier = Modifier
+            .size(26.dp)
+            .clip(CircleShape)
+            .background(appColors.surfaceChrome.copy(alpha = if (enabled) 0.9f else 0.45f))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (isLeft) Icons.AutoMirrored.Filled.KeyboardArrowLeft
+            else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = contentDescription,
+            tint = if (enabled) appColors.text1 else appColors.text4,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun MetricCell(value: String, label: String, modifier: Modifier = Modifier) {
+    val appColors = AppColor.colors
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = AppTnum.primary,
+            fontWeight = FontWeight.Medium,
+            color = appColors.text1,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = label,
+            fontSize = AppText.Micro,
+            lineHeight = AppText.MicroLine,
+            color = appColors.text3
+        )
+    }
+}
+
+/** 停留点照片预览浮卡 */
+@Composable
+internal fun StopPhotoPreviewCard(
+    cluster: TrailPhotoCluster,
+    placeName: String?,
+    hasPrev: Boolean,
+    hasNext: Boolean,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onClose: () -> Unit,
+    onOpenPhoto: (index: Int) -> Unit
+) {
+    val appColors = AppColor.colors
+    val barMetrics = rememberFloatingBarMetrics()
+    FloatingGlassBarContainer(
+        metrics = barMetrics,
+        includeOuterMargins = false
+    ) {
+        Column(Modifier.padding(vertical = 11.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = placeName ?: Geo.formatHemi(cluster.wgs),
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine,
+                        fontWeight = FontWeight.Medium,
+                        color = appColors.text1,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "${TrailGeometry.formatClusterTimeRange(cluster)} · ${cluster.totalPhotos} 张",
+                        style = AppTnum.secondary,
+                        color = appColors.text3,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (hasPrev || hasNext) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        StepChevronButton(
+                            isLeft = true,
+                            enabled = hasPrev,
+                            contentDescription = "上一处",
+                            onClick = onPrev
+                        )
+                        StepChevronButton(
+                            isLeft = false,
+                            enabled = hasNext,
+                            contentDescription = "下一处",
+                            onClick = onNext
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(appColors.surfaceChrome.copy(alpha = 0.85f))
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "关闭",
+                        tint = appColors.text2,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                itemsIndexed(cluster.photos) { idx, photo ->
+                    Box(
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(RoundedCornerShape(AppRadius.icon))
+                            .background(appColors.surfaceChrome)
+                            .clickable { onOpenPhoto(idx) }
+                    ) {
+                        val bmp = rememberImage(photo.key, ImageLoader.THUMB_PX)
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = photo.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 轨迹回放控制卡（新增「镜头跟随」开关） */
+@Composable
+internal fun TrailPlaybackCard(
+    currentPhoto: TrailTrack.Photo?,
+    progress: Float,
+    playing: Boolean,
+    speed: Float,
+    followCamera: Boolean,
+    onProgressChange: (Float) -> Unit,
+    onTogglePlay: () -> Unit,
+    onCycleSpeed: () -> Unit,
+    onToggleFollow: () -> Unit,
+    onOpenPhoto: (String) -> Unit,
+    onExit: () -> Unit
+) {
+    val appColors = AppColor.colors
+    val barMetrics = rememberFloatingBarMetrics()
+    FloatingGlassBarContainer(
+        metrics = barMetrics,
+        includeOuterMargins = false
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (currentPhoto != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(AppRadius.icon))
+                            .background(appColors.surfaceChrome)
+                            .clickable { onOpenPhoto(currentPhoto.key) }
+                    ) {
+                        val bmp = rememberImage(currentPhoto.key, ImageLoader.THUMB_PX)
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = currentPhoto.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = currentPhoto.time?.format(PLAYBACK_TIME_FMT) ?: "足迹回放",
+                            style = AppTnum.secondary,
+                            fontWeight = FontWeight.Medium,
+                            color = appColors.text1,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = currentPhoto.name,
+                            fontSize = AppText.Micro,
+                            lineHeight = AppText.MicroLine,
+                            color = appColors.text3,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Text("足迹回放", color = appColors.text1, modifier = Modifier.weight(1f))
+                }
+                Spacer(Modifier.width(6.dp))
+                AppSelectablePill(
+                    selected = followCamera,
+                    onClick = onToggleFollow,
+                    height = 28.dp,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 9.dp),
+                    surface = AppSelectSurface.OnCard,
+                    textStyle = AppTnum.micro
+                ) {
+                    Text(text = "跟随", style = AppTnum.micro, maxLines = 1)
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "${speed.toInt()}x",
+                    style = AppTnum.micro,
+                    color = appColors.primary,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(appColors.surfaceChrome)
+                        .clickable(onClick = onCycleSpeed)
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = appColors.primary,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clickable(onClick = onTogglePlay)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        if (playing) {
+                            SolidStopIcon(tint = Color.White, modifier = Modifier.size(11.dp))
+                        } else {
+                            SolidPlayIcon(tint = Color.White, modifier = Modifier.size(12.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(appColors.surfaceChrome.copy(alpha = 0.85f))
+                        .clickable(onClick = onExit),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "退出回放",
+                        tint = appColors.text2,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+            Slider(
+                value = progress.coerceIn(0f, 1f),
+                onValueChange = onProgressChange,
+                colors = SliderDefaults.colors(
+                    thumbColor = appColors.primary,
+                    activeTrackColor = appColors.primary,
+                    inactiveTrackColor = appColors.line
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+            )
+        }
+    }
+}
+
+/** 统一抽屉 1：地图显示与图层配置（所见即所得底图选卡 + 统一分段器连线 + GPX 管理） */
+@Composable
+internal fun TrailLayersSheet(
+    mapStyle: TrailMapStyle,
+    lineMode: TrailLineMode,
+    roadLoading: Boolean,
+    importedGpx: GpxImporter.ImportedGpx?,
+    gpxMatchedUnlocated: Int,
+    onSelectStyle: (TrailMapStyle) -> Unit,
+    onSelectLineMode: (TrailLineMode) -> Unit,
+    onImportGpx: () -> Unit,
+    onClearGpx: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val appColors = AppColor.colors
+    AppBottomSheet(
+        onDismissRequest = onDismiss,
+        title = "地图显示"
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "底图样式",
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    fontWeight = FontWeight.Medium,
+                    color = appColors.text2
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    MapStylePreviewCard(
+                        style = TrailMapStyle.NORMAL,
+                        label = "标准",
+                        selected = mapStyle == TrailMapStyle.NORMAL,
+                        onClick = { onSelectStyle(TrailMapStyle.NORMAL) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    MapStylePreviewCard(
+                        style = TrailMapStyle.SATELLITE,
+                        label = "卫星",
+                        selected = mapStyle == TrailMapStyle.SATELLITE,
+                        onClick = { onSelectStyle(TrailMapStyle.SATELLITE) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    MapStylePreviewCard(
+                        style = TrailMapStyle.NIGHT,
+                        label = "暗夜",
+                        selected = mapStyle == TrailMapStyle.NIGHT,
+                        onClick = { onSelectStyle(TrailMapStyle.NIGHT) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "轨迹连线",
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        fontWeight = FontWeight.Medium,
+                        color = appColors.text2,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (roadLoading) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                strokeWidth = 1.6.dp,
+                                color = appColors.primary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "贴路规划中…",
+                                fontSize = AppText.Micro,
+                                lineHeight = AppText.MicroLine,
+                                color = appColors.primary
+                            )
+                        }
+                    }
+                }
+                AppSegmentedControl(
+                    items = listOf(TrailLineMode.SMART_ARC, TrailLineMode.ROAD_SNAP, TrailLineMode.OFF),
+                    selected = lineMode,
+                    onSelect = onSelectLineMode,
+                    modifier = Modifier.fillMaxWidth(),
+                    height = AppSize.chip,
+                    surface = AppSelectSurface.OnCard,
+                    textStyle = AppTnum.micro
+                ) { mode, _ ->
+                    Text(
+                        text = when (mode) {
+                            TrailLineMode.SMART_ARC -> "智能弧线"
+                            TrailLineMode.ROAD_SNAP -> "贴合道路"
+                            TrailLineMode.OFF -> "仅看照片"
+                        },
+                        style = AppTnum.micro,
+                        maxLines = 1
+                    )
+                }
+                Text(
+                    text = when (lineMode) {
+                        TrailLineMode.SMART_ARC -> "短距实线、中长距弧线，清晰展示离散照片间的行程脉络。"
+                        TrailLineMode.ROAD_SNAP -> "按需贴合真实公路或步行道，超远跨城仍保留弧线。"
+                        TrailLineMode.OFF -> "隐藏所有连线，仅展示照片聚合气泡，适合跨年大相册。"
+                    },
+                    fontSize = AppText.Micro,
+                    lineHeight = AppText.MicroLine,
+                    color = appColors.text3
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "外部 GPX 轨迹",
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    fontWeight = FontWeight.Medium,
+                    color = appColors.text2
+                )
+                Surface(
+                    shape = RoundedCornerShape(AppRadius.card),
+                    color = appColors.surfaceChrome,
+                    border = BorderStroke(0.5.dp, appColors.line),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = importedGpx?.name ?: "叠加真实运动/自驾轨迹",
+                                fontSize = AppText.Secondary,
+                                lineHeight = AppText.SecondaryLine,
+                                fontWeight = FontWeight.Medium,
+                                color = appColors.text1,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = if (importedGpx != null) {
+                                    buildString {
+                                        append(TrailGeometry.formatDistance(importedGpx.totalMeters))
+                                        if (gpxMatchedUnlocated > 0) append(" · 覆盖 $gpxMatchedUnlocated 张未定位")
+                                    }
+                                } else {
+                                    "支持两步路、佳明、手表等导出的 .gpx 文件"
+                                },
+                                style = AppTnum.micro,
+                                color = if (importedGpx != null) appColors.badgeSuccessFg else appColors.text3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        if (importedGpx != null) {
+                            Text(
+                                text = "清除",
+                                fontSize = AppText.Secondary,
+                                lineHeight = AppText.SecondaryLine,
+                                color = appColors.danger,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(AppRadius.badge))
+                                    .clickable(onClick = onClearGpx)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        } else {
+                            Text(
+                                text = "导入",
+                                fontSize = AppText.Secondary,
+                                lineHeight = AppText.SecondaryLine,
+                                color = appColors.primary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(AppRadius.badge))
+                                    .background(appColors.primary.copy(alpha = if (appColors.isDark) 0.18f else 0.10f))
+                                    .clickable {
+                                        onDismiss()
+                                        onImportGpx()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MapStylePreviewCard(
+    style: TrailMapStyle,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val appColors = AppColor.colors
+    val borderColor = if (selected) appColors.primary else appColors.line
+    val borderWidth = if (selected) 1.5.dp else 0.5.dp
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(AppRadius.card))
+            .background(
+                if (selected) appColors.primary.copy(alpha = if (appColors.isDark) 0.16f else 0.08f)
+                else appColors.surfaceChrome
+            )
+            .border(borderWidth, borderColor, RoundedCornerShape(AppRadius.card))
+            .clickable(onClick = onClick)
+            .padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(RoundedCornerShape(8.dp))
+        ) {
+            val w = size.width
+            val h = size.height
+            when (style) {
+                TrailMapStyle.NORMAL -> {
+                    drawRect(Color(0xFFF3F5F8))
+                    drawRoundRect(
+                        color = Color(0xFFDCEEE2),
+                        topLeft = Offset(w * 0.08f, h * 0.14f),
+                        size = Size(w * 0.34f, h * 0.42f),
+                        cornerRadius = CornerRadius(6f, 6f)
+                    )
+                    drawLine(Color(0xFFC4DEFF), Offset(0f, h * 0.78f), Offset(w, h * 0.42f), strokeWidth = 6f)
+                    drawLine(Color.White, Offset(w * 0.25f, 0f), Offset(w * 0.62f, h), strokeWidth = 4f)
+                    drawLine(Color(0xFFE2E6EE), Offset(0f, h * 0.36f), Offset(w, h * 0.58f), strokeWidth = 2.5f)
+                }
+                TrailMapStyle.SATELLITE -> {
+                    drawRect(Color(0xFF21362B))
+                    drawOval(Color(0xFF2F4F3B), topLeft = Offset(w * 0.05f, h * 0.10f), size = Size(w * 0.52f, h * 0.58f))
+                    drawOval(Color(0xFF395B44), topLeft = Offset(w * 0.52f, h * 0.30f), size = Size(w * 0.44f, h * 0.54f))
+                    drawLine(Color(0xFF2B5478), Offset(0f, h * 0.80f), Offset(w, h * 0.44f), strokeWidth = 7f)
+                    drawLine(Color(0x66FFFFFF), Offset(w * 0.26f, 0f), Offset(w * 0.64f, h), strokeWidth = 2.2f)
+                }
+                TrailMapStyle.NIGHT -> {
+                    drawRect(Color(0xFF171D28))
+                    drawRoundRect(
+                        color = Color(0xFF1E2939),
+                        topLeft = Offset(w * 0.10f, h * 0.14f),
+                        size = Size(w * 0.36f, h * 0.44f),
+                        cornerRadius = CornerRadius(6f, 6f)
+                    )
+                    drawLine(Color(0xFF243B59), Offset(0f, h * 0.78f), Offset(w, h * 0.42f), strokeWidth = 6f)
+                    drawLine(Color(0xFF38537A), Offset(w * 0.25f, 0f), Offset(w * 0.62f, h), strokeWidth = 3f)
+                    drawLine(Color(0xFF2B384F), Offset(0f, h * 0.36f), Offset(w, h * 0.58f), strokeWidth = 2f)
+                }
+            }
+            // 迷你蓝色轨迹曲线点缀
+            val route = Path().apply {
+                moveTo(w * 0.18f, h * 0.68f)
+                quadraticTo(w * 0.48f, h * 0.22f, w * 0.82f, h * 0.46f)
+            }
+            drawPath(
+                path = route,
+                color = Color(0xFF2F6BFF),
+                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+            )
+            drawCircle(Color.White, radius = 3.2.dp.toPx(), center = Offset(w * 0.82f, h * 0.46f))
+            drawCircle(Color(0xFF2F6BFF), radius = 2.dp.toPx(), center = Offset(w * 0.82f, h * 0.46f))
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = label,
+            fontSize = AppText.Micro,
+            lineHeight = AppText.MicroLine,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            color = if (selected) appColors.primary else appColors.text2
+        )
+    }
+}
+
+/** 统一抽屉 2：分层时间筛选（按月 / 按天 / 自定义，倒序分组双列直选，彻底告别横滑疲劳） */
+@Composable
+internal fun TrailTimeFilterSheet(
+    totalPhotos: Int,
+    totalStops: Int,
+    dayBuckets: List<TrailDayBucket>,
+    monthBuckets: List<TrailMonthBucket>,
+    currentFilter: TrailTimeFilter,
+    customRangeText: String?,
+    fallbackRangeText: String,
+    onSelectFilter: (TrailTimeFilter) -> Unit,
+    onOpenCustomRange: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val appColors = AppColor.colors
+    val initialTab = remember(currentFilter, dayBuckets.size, monthBuckets.size) {
+        when (currentFilter) {
+            is TrailTimeFilter.Month -> TrailTimeFilterTab.MONTH
+            is TrailTimeFilter.Day -> TrailTimeFilterTab.DAY
+            TrailTimeFilter.All -> TrailGeometry.defaultTimeFilterTab(dayBuckets, monthBuckets)
+        }
+    }
+    var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
+
+    AppBottomSheet(
+        onDismissRequest = onDismiss,
+        title = "时间筛选"
+    ) {
+        val isExpanded = LocalSheetExpanded.current
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 维度切换器（复用统一分段控件）
+            AppSegmentedControl(
+                items = listOf(TrailTimeFilterTab.MONTH, TrailTimeFilterTab.DAY, TrailTimeFilterTab.CUSTOM),
+                selected = activeTab,
+                onSelect = { activeTab = it },
+                modifier = Modifier.fillMaxWidth(),
+                height = AppSize.chip,
+                surface = AppSelectSurface.OnCard,
+                textStyle = AppTnum.micro
+            ) { tab, _ ->
+                Text(
+                    text = when (tab) {
+                        TrailTimeFilterTab.MONTH -> "按月（${monthBuckets.size}）"
+                        TrailTimeFilterTab.DAY -> "按天（${dayBuckets.size}）"
+                        TrailTimeFilterTab.CUSTOM -> "自定义"
+                    },
+                    style = AppTnum.micro,
+                    maxLines = 1
+                )
+            }
+
+            // 全部时间一键复位卡
+            val isAll = currentFilter == TrailTimeFilter.All
+            Surface(
+                shape = RoundedCornerShape(AppRadius.card),
+                color = if (isAll) appColors.primary.copy(alpha = if (appColors.isDark) 0.18f else 0.09f)
+                else appColors.surfaceChrome,
+                border = BorderStroke(
+                    width = if (isAll) 1.dp else 0.5.dp,
+                    color = if (isAll) appColors.primary.copy(alpha = 0.55f) else appColors.line
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        onSelectFilter(TrailTimeFilter.All)
+                        onDismiss()
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "全部时间",
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        fontWeight = if (isAll) FontWeight.Medium else FontWeight.Normal,
+                        color = if (isAll) appColors.primary else appColors.text1,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "$totalPhotos 张 · $totalStops 处",
+                        style = AppTnum.micro,
+                        color = if (isAll) appColors.primary else appColors.text3
+                    )
+                }
+            }
+
+            when (activeTab) {
+                TrailTimeFilterTab.MONTH -> {
+                    val byYear = remember(monthBuckets) {
+                        monthBuckets.groupBy { it.yearMonth.year }
+                    }
+                    val multiYear = byYear.size > 1
+                    val listMod = if (isExpanded) {
+                        Modifier.fillMaxWidth().weight(1f)
+                    } else {
+                        Modifier.fillMaxWidth().heightIn(max = 340.dp)
+                    }
+                    if (monthBuckets.isEmpty()) {
+                        EmptyTimeFilterHint()
+                    } else {
+                        LazyColumn(
+                            modifier = listMod,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 8.dp)
+                        ) {
+                            byYear.forEach { (year, months) ->
+                                if (multiYear) {
+                                    item(key = "ym_year_$year") {
+                                        Text(
+                                            text = "${year}年",
+                                            style = AppTnum.micro,
+                                            fontWeight = FontWeight.Medium,
+                                            color = appColors.text3,
+                                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                                        )
+                                    }
+                                }
+                                val rows = months.chunked(2)
+                                items(rows, key = { row -> "ym_row_${row.first().yearMonth}" }) { row ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        row.forEach { b ->
+                                            val sel = (currentFilter as? TrailTimeFilter.Month)?.yearMonth == b.yearMonth
+                                            TimeBucketCard(
+                                                title = if (multiYear) b.shortLabel else b.label,
+                                                subtitle = formatBucketMeta(b.photoCount, b.stopCount),
+                                                selected = sel,
+                                                onClick = {
+                                                    onSelectFilter(TrailTimeFilter.Month(b.yearMonth))
+                                                    onDismiss()
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TrailTimeFilterTab.DAY -> {
+                    val byMonth = remember(dayBuckets) {
+                        dayBuckets.groupBy { YearMonth.from(it.date) }
+                    }
+                    val listMod = if (isExpanded) {
+                        Modifier.fillMaxWidth().weight(1f)
+                    } else {
+                        Modifier.fillMaxWidth().heightIn(max = 340.dp)
+                    }
+                    if (dayBuckets.isEmpty()) {
+                        EmptyTimeFilterHint()
+                    } else {
+                        LazyColumn(
+                            modifier = listMod,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 8.dp)
+                        ) {
+                            byMonth.forEach { (ym, days) ->
+                                item(key = "day_hdr_$ym") {
+                                    Text(
+                                        text = "${ym.year}年${ym.monthValue}月",
+                                        style = AppTnum.micro,
+                                        fontWeight = FontWeight.Medium,
+                                        color = appColors.text3,
+                                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                                    )
+                                }
+                                val rows = days.chunked(2)
+                                items(rows, key = { row -> "day_row_${row.first().date}" }) { row ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        row.forEach { b ->
+                                            val sel = (currentFilter as? TrailTimeFilter.Day)?.date == b.date
+                                            TimeBucketCard(
+                                                title = b.date.format(DAY_CARD_SHORT_FMT),
+                                                subtitle = formatBucketMeta(b.photoCount, b.stopCount),
+                                                selected = sel,
+                                                onClick = {
+                                                    onSelectFilter(TrailTimeFilter.Day(b.date))
+                                                    onDismiss()
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TrailTimeFilterTab.CUSTOM -> {
+                    Surface(
+                        shape = RoundedCornerShape(AppRadius.card),
+                        color = appColors.surfaceChrome,
+                        border = BorderStroke(0.5.dp, appColors.line),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "当前范围：${customRangeText ?: fallbackRangeText.ifBlank { "全部时间" }}",
+                                style = AppTnum.secondary,
+                                fontWeight = FontWeight.Medium,
+                                color = appColors.text1
+                            )
+                            Text(
+                                text = "适合跨月旅行或自由指定起止日期，精确聚焦某段完整行程。",
+                                fontSize = AppText.Micro,
+                                lineHeight = AppText.MicroLine,
+                                color = appColors.text3
+                            )
+                            AppButton(
+                                text = "选择起止日期",
+                                onClick = {
+                                    onDismiss()
+                                    onOpenCustomRange()
+                                },
+                                style = AppButtonStyle.Primary,
+                                fillWidth = true
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatBucketMeta(photoCount: Int, stopCount: Int): String =
+    if (stopCount > 0) "$photoCount 张 · $stopCount 处" else "$photoCount 张"
+
+@Composable
+private fun EmptyTimeFilterHint() {
+    val appColors = AppColor.colors
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "当前轨迹暂无可筛选的时间信息",
+            fontSize = AppText.Secondary,
+            color = appColors.text3
+        )
+    }
+}
+
+@Composable
+private fun TimeBucketCard(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val appColors = AppColor.colors
+    Surface(
+        shape = RoundedCornerShape(AppRadius.card),
+        color = if (selected) appColors.primary.copy(alpha = if (appColors.isDark) 0.18f else 0.09f)
+        else appColors.surfaceChrome,
+        border = BorderStroke(
+            width = if (selected) 1.dp else 0.5.dp,
+            color = if (selected) appColors.primary.copy(alpha = 0.55f) else appColors.line
+        ),
+        modifier = modifier.clickable(onClick = onClick)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+            Text(
+                text = title,
+                style = AppTnum.secondary,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                color = if (selected) appColors.primary else appColors.text1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = AppTnum.micro,
+                color = if (selected) appColors.primary.copy(alpha = 0.85f) else appColors.text3,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** 统一抽屉 3：足迹地点时间线列表（复刻统一 AppBottomSheet + 按日期分组 + 垂直时间轴） */
+@Composable
+internal fun TrailStopsSheet(
+    stops: List<TrailTrack.Stop>,
+    placeNames: Map<String, String>,
+    onSelectStop: (index: Int, stop: TrailTrack.Stop) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val appColors = AppColor.colors
+    val grouped = remember(stops) {
+        val out = LinkedHashMap<LocalDate?, MutableList<Pair<Int, TrailTrack.Stop>>>()
+        stops.forEachIndexed { idx, st ->
+            val d = st.photos.firstNotNullOfOrNull { it.time?.toLocalDate() }
+            out.getOrPut(d) { ArrayList() }.add(idx to st)
+        }
+        out
+    }
+    val showDateHeaders = grouped.size > 1
+
+    AppBottomSheet(
+        onDismissRequest = onDismiss,
+        title = "足迹地点（${stops.size} 处）"
+    ) {
+        val isExpanded = LocalSheetExpanded.current
+        val listMod = if (isExpanded) {
+            Modifier.fillMaxWidth().weight(1f)
+        } else {
+            Modifier.fillMaxWidth().heightIn(max = 420.dp)
+        }
+        LazyColumn(
+            modifier = listMod,
+            contentPadding = PaddingValues(vertical = 8.dp)
+        ) {
+            grouped.forEach { (date, entries) ->
+                if (showDateHeaders && date != null) {
+                    item(key = "stop_date_$date") {
+                        Text(
+                            text = date.format(STOP_DATE_HEADER_FMT),
+                            style = AppTnum.micro,
+                            fontWeight = FontWeight.Medium,
+                            color = appColors.text3,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
+                        )
+                    }
+                }
+                items(entries, key = { (idx, st) -> "stop_row_${idx}_${st.photos.first().key}" }) { (index, stop) ->
+                    val key = "${stop.wgs.lat},${stop.wgs.lon}"
+                    val place = placeNames[key]
+                    val cover = stop.photos.first()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectStop(index, stop) }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // 极简时间线序点
+                        Box(
+                            modifier = Modifier.width(18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            index == 0 -> appColors.primary
+                                            index == stops.lastIndex -> appColors.badgeSuccessFg
+                                            else -> appColors.text4
+                                        }
+                                    )
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(AppRadius.icon))
+                                .background(appColors.surfaceChrome)
+                        ) {
+                            val bmp = rememberImage(cover.key, ImageLoader.THUMB_PX)
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = cover.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = place ?: Geo.formatHemi(stop.wgs),
+                                fontSize = AppText.Primary,
+                                lineHeight = AppText.PrimaryLine,
+                                fontWeight = FontWeight.Medium,
+                                color = appColors.text1,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = TrailTrack.caption(stop),
+                                fontSize = AppText.Secondary,
+                                lineHeight = AppText.SecondaryLine,
+                                color = appColors.text3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "${stop.photos.size} 张",
+                            style = AppTnum.secondary,
+                            color = appColors.text3
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

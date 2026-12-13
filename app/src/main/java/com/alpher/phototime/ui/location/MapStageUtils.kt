@@ -475,17 +475,21 @@ internal fun syncNearbyCameraForMap(
     restored: Boolean,
     camReady: BooleanArray,
     prevShowNearby: BooleanArray,
-    prevRawCount: IntArray
+    prevRawCount: IntArray,
+    preNearbyCamera: Array<com.amap.api.maps.model.CameraPosition?>? = null
 ) {
     val turnedOnNearby = showNearby && !prevShowNearby[0]
+    val turnedOffNearby = !showNearby && prevShowNearby[0]
     val grewNearby = showNearby && rawNearbyCount > prevRawCount[0]
     prevShowNearby[0] = showNearby
     prevRawCount[0] = if (showNearby) rawNearbyCount else 0
     if (!restored && !camReady[0]) {
         camReady[0] = true
         if (showNearby && nearbyClusters.isNotEmpty()) {
+            preNearbyCamera?.set(0, com.amap.api.maps.model.CameraPosition.fromLatLngZoom(target, 16f))
             fitOrZoom(map, boundsBuilder, target)
         } else {
+            preNearbyCamera?.set(0, null)
             map.moveCamera(CameraUpdateFactory.newLatLngZoom(target, 16f))
         }
     } else if ((turnedOnNearby || grewNearby) && nearbyClusters.isNotEmpty()) {
@@ -496,7 +500,18 @@ internal fun syncNearbyCameraForMap(
             !visible.contains(LatLng(gc.lat, gc.lon))
         }
         if (needsExpand) {
+            if (turnedOnNearby) {
+                preNearbyCamera?.set(0, runCatching { map.cameraPosition }.getOrNull())
+            }
             fitOrZoom(map, boundsBuilder, target, animate = true)
+        } else if (turnedOnNearby) {
+            preNearbyCamera?.set(0, null)
+        }
+    } else if (turnedOffNearby) {
+        val saved = preNearbyCamera?.get(0)
+        preNearbyCamera?.set(0, null)
+        if (saved != null) {
+            runCatching { map.animateCamera(CameraUpdateFactory.newCameraPosition(saved), 280, null) }
         }
     }
 }

@@ -375,6 +375,7 @@ fun MapStage(
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     state.pinPrevShowNearby = remember(pin?.path, picking?.photoPath) { BooleanArray(1) { showNearby } }
+    state.preNearbyCamera = remember(pin?.path, picking?.photoPath) { arrayOfNulls(1) }
     state.pinCamReady = remember(pin?.path) { BooleanArray(1) { false } }
     state.pickCamReady = remember(evidence?.targetKey, picking?.name) { BooleanArray(1) { false } }
     state.pinPrevRawCount = remember(pin?.path, picking?.photoPath) { IntArray(1) { 0 } }

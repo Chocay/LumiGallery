@@ -248,7 +248,7 @@ internal fun BoxScope.MapStageMapOverlays(state: MapStageState) {
                             }
                         }
                     }
-                    // ---- Layer 3 & Layer 4：拍摄位置直接展示目标照片缩略图卡片 + 底部坐标锚点；选点/核对模式仍显示可拖动定位针与气泡 ----
+                    // ---- Layer 3 & Layer 4：拍摄位置直接复用标准缩略图卡片组件居中落在坐标上（无下方锚点），单击切换经纬度气泡；选点/核对模式显示可拖动定位针 ----
                     val activePinPt = pinScreenPt
                     val showTargetPhotoCard = pin != null && picking == null && evidence == null &&
                         !pickingMode && trail.none() && dots.isNullOrEmpty()
@@ -271,33 +271,7 @@ internal fun BoxScope.MapStageMapOverlays(state: MapStageState) {
                             val cardImage = remember(card.bitmap) {
                                 runCatching { card.bitmap.asImageBitmap() }.getOrNull()
                             }
-                            val anchorLiftPx = with(density) { 8.dp.roundToPx() }
-                            val dotSizeDp = 12.dp
-                            val dotHalfPx = with(density) { (dotSizeDp / 2).roundToPx() }
-                            // 1) 精确落在地理坐标上的双层锚点圆点（白边 + 主题蓝芯）
-                            ComposeCanvas(
-                                modifier = Modifier
-                                    .offset {
-                                        androidx.compose.ui.unit.IntOffset(
-                                            kotlin.math.round(activePinPt.x).toInt() - dotHalfPx,
-                                            kotlin.math.round(activePinPt.y).toInt() - dotHalfPx
-                                        )
-                                    }
-                                    .size(dotSizeDp)
-                            ) {
-                                val rOuter = size.minDimension * 0.48f
-                                val rInner = size.minDimension * 0.30f
-                                drawCircle(
-                                    color = ComposeColor(0x330F172A),
-                                    radius = rOuter + 1.dp.toPx(),
-                                    center = Offset(center.x, center.y + 0.8.dp.toPx())
-                                )
-                                drawCircle(color = ComposeColor.White, radius = rOuter)
-                                drawCircle(color = ComposeColor(0xFF2F6BFF), radius = rInner)
-                            }
-                            // 2) 紧贴锚点正上方的目标照片缩略图卡片（白边 + 蓝色内环 + 柔和投影）
                             if (cardImage != null) {
-                                val cardCorner = 10.dp
                                 Image(
                                     bitmap = cardImage,
                                     contentDescription = pin?.label ?: "拍摄照片",
@@ -306,19 +280,12 @@ internal fun BoxScope.MapStageMapOverlays(state: MapStageState) {
                                         .offset {
                                             androidx.compose.ui.unit.IntOffset(
                                                 kotlin.math.round(activePinPt.x - card.widthPx * 0.5f).toInt(),
-                                                kotlin.math.round(activePinPt.y - card.cardHeightPx - anchorLiftPx).toInt()
+                                                kotlin.math.round(activePinPt.y - card.cardHeightPx * 0.5f).toInt()
                                             )
                                         }
                                         .size(
                                             width = with(density) { card.widthPx.toDp() },
                                             height = with(density) { card.cardHeightPx.toDp() }
-                                        )
-                                        .shadow(
-                                            elevation = 8.dp,
-                                            shape = RoundedCornerShape(cardCorner),
-                                            clip = false,
-                                            ambientColor = ComposeColor(0x330F172A),
-                                            spotColor = ComposeColor(0x400F172A)
                                         )
                                 )
                             }
@@ -334,13 +301,15 @@ internal fun BoxScope.MapStageMapOverlays(state: MapStageState) {
                             )
                         }
                     }
-                    if (overlayReady && activePinPt != null && !showTargetPhotoCard && pinBubbleOpen && pinBubbleTitle.isNotEmpty()) {
+                    if (overlayReady && activePinPt != null && pinBubbleOpen && pinBubbleTitle.isNotEmpty()) {
                         var bubbleW by remember { mutableStateOf(0) }
                         var bubbleH by remember { mutableStateOf(0) }
                         val gapPx = with(density) { 4.dp.roundToPx() }
-                        val pinTopOffsetPx = with(density) { 48.dp.roundToPx() }
+                        val pinTopOffsetPx = with(density) {
+                            if (showTargetPhotoCard) 27.dp.roundToPx() else 48.dp.roundToPx()
+                        }
                         val accentColor = when {
-                            pinBubbleTitle == "手动位置" -> ComposeColor(0xFF2F6BFF)
+                            pinBubbleTitle == "手动位置" || showTargetPhotoCard -> ComposeColor(0xFF2F6BFF)
                             evidence?.inferred?.low == true -> appColors.badgeWarnFg
                             else -> appColors.primary
                         }

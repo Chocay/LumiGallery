@@ -1429,7 +1429,8 @@ internal fun MapStageState.MapStageAndroidView() {
                                                     restored = restored,
                                                     camReady = pickCamReady,
                                                     prevShowNearby = pinPrevShowNearby,
-                                                    prevRawCount = pinPrevRawCount
+                                                    prevRawCount = pinPrevRawCount,
+                                                    preNearbyCamera = preNearbyCamera
                                                 )
                                             } else if (!restored && !pickCamReady[0]) {
                                                 // 参考点常常挤在一小片（同一地点几十张），
@@ -1476,16 +1477,22 @@ internal fun MapStageState.MapStageAndroidView() {
                                                 // 同一个 MapView 一直复用，POI 监听不清就会留着上一页的回调
                                                 map.setOnPOIClickListener(null)
                                             }
-                                            if (onOpenPhoto != null && showNearby && !pickingMode) {
+                                            if (!pickingMode) {
                                                 map.setOnMarkerClickListener { marker ->
-                                                    val key = resolveTopMarkerKey(marker)
-                                                    if (key != null) {
-                                                        onOpenPhoto.invoke(key)
-                                                        true
-                                                    } else if (marker in markerKeys) {
+                                                    if (marker == inferMarker) {
+                                                        pinBubbleOpen = !pinBubbleOpen
                                                         true
                                                     } else {
-                                                        false
+                                                        pinBubbleOpen = false
+                                                        val key = resolveTopMarkerKey(marker)
+                                                        if (key != null && onOpenPhoto != null) {
+                                                            onOpenPhoto.invoke(key)
+                                                            true
+                                                        } else if (marker in markerKeys) {
+                                                            true
+                                                        } else {
+                                                            false
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1502,24 +1509,24 @@ internal fun MapStageState.MapStageAndroidView() {
                                             }
                                             val useComposePin = !pickingMode
                                             val isPinPhotoCard = pin != null && !pickingMode
+                                            val photoPinPx = with(density) { 54.dp.roundToPx() }
                                             if (isPinPhotoCard) {
-                                                val photoPinPx = with(density) { 54.dp.toPx() }
                                                 activeExcludeNodes.add(
                                                     ExcludeNodeSpec(
                                                         pos = target,
-                                                        widthPx = photoPinPx,
-                                                        heightPx = photoPinPx,
+                                                        widthPx = photoPinPx.toFloat(),
+                                                        heightPx = photoPinPx.toFloat(),
                                                         cornerPx = with(density) { 10.dp.toPx() },
-                                                        offsetYPx = photoPinPx * 0.56f,
+                                                        offsetYPx = 0f,
                                                         isPin = true
                                                     )
                                                 )
                                             }
                                             syncClusterMarkersInPlace(animateTransition = false)
-                                            val pinIcon = if (useComposePin) {
-                                                transparentRectIcon(redPinWPx, redPinHPx)
-                                            } else {
-                                                redPinIcon(redPinWPx, redPinHPx)
+                                            val pinIcon = when {
+                                                isPinPhotoCard -> transparentRectIcon(photoPinPx, photoPinPx)
+                                                useComposePin -> transparentRectIcon(redPinWPx, redPinHPx)
+                                                else -> redPinIcon(redPinWPx, redPinHPx)
                                             }
                                             val pinOpts = MarkerOptions()
                                                 .position(target)
@@ -1527,7 +1534,14 @@ internal fun MapStageState.MapStageAndroidView() {
                                                 .snippet(Geo.format(start))
                                                 .zIndex(10f)
                                             if (pinIcon != null) {
-                                                pinOpts.icon(pinIcon).anchor(0.5f, if (useComposePin) 1.0f else 0.94f)
+                                                pinOpts.icon(pinIcon).anchor(
+                                                    0.5f,
+                                                    when {
+                                                        isPinPhotoCard -> 0.5f
+                                                        useComposePin -> 1.0f
+                                                        else -> 0.94f
+                                                    }
+                                                )
                                             } else if (!useComposePin) {
                                                 pinOpts.icon(
                                                     BitmapDescriptorFactory.defaultMarker(
@@ -1535,10 +1549,15 @@ internal fun MapStageState.MapStageAndroidView() {
                                                     )
                                                 )
                                             } else {
-                                                pinOpts.alpha(0f).anchor(0.5f, 1.0f)
+                                                pinOpts.alpha(0f).anchor(0.5f, if (isPinPhotoCard) 0.5f else 1.0f)
                                             }
                                             val m = map.addMarker(pinOpts)
                                             if (pickingMode) markerObj = m
+                                            if (isPinPhotoCard) {
+                                                inferMarker = m
+                                                pinBubbleTitle = "拍摄位置"
+                                                pinBubbleSnippet = Geo.format(start)
+                                            }
                                             if (useComposePin) pinGeoRef[0] = target
                                             syncNearbyCameraForMap(
                                                 map = map,
@@ -1551,7 +1570,8 @@ internal fun MapStageState.MapStageAndroidView() {
                                                 restored = restored,
                                                 camReady = pinCamReady,
                                                 prevShowNearby = pinPrevShowNearby,
-                                                prevRawCount = pinPrevRawCount
+                                                prevRawCount = pinPrevRawCount,
+                                                preNearbyCamera = preNearbyCamera
                                             )
                                             syncClusterCellForMap()
                                             syncOverlayProjection(map)

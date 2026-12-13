@@ -253,6 +253,7 @@ internal class MapStageState(
     val activeTrackLatLngs = ArrayList<LatLng>()
     val activeExcludeNodes = ArrayList<ExcludeNodeSpec>()
     val pinGeoRef = arrayOfNulls<LatLng>(1)
+    var preNearbyCamera = arrayOfNulls<com.amap.api.maps.model.CameraPosition>(1)
     var overlayTrackPoints by mutableStateOf<List<PointF>>(emptyList())
     var overlayTrackColor by mutableStateOf(androidx.compose.ui.graphics.Color(0xFF00C46B))
     var overlayTrackColorArgb by mutableStateOf(0xFF00C46B.toInt())

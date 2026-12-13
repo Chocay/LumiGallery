@@ -8,7 +8,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,12 +69,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -1062,7 +1066,8 @@ internal fun isTrailFilterListAtTop(
     monthListState: LazyListState,
     dayListState: LazyListState,
     cityListState: LazyListState,
-    districtListState: LazyListState
+    districtListState: LazyListState,
+    scenicListState: LazyListState
 ): Boolean {
     val active = when (dimension) {
         TrailFilterDimension.TIME -> when (timeTab) {
@@ -1073,6 +1078,7 @@ internal fun isTrailFilterListAtTop(
         TrailFilterDimension.SPACE -> when (spaceTab) {
             TrailSpaceTab.CITY -> cityListState
             TrailSpaceTab.DISTRICT -> districtListState
+            TrailSpaceTab.SCENIC -> scenicListState
         }
     }
     return active.firstVisibleItemIndex == 0 && active.firstVisibleItemScrollOffset == 0
@@ -1092,11 +1098,13 @@ internal fun TrailFilterContent(
     dayListState: LazyListState,
     cityListState: LazyListState,
     districtListState: LazyListState,
+    scenicListState: LazyListState,
     yearBuckets: List<TrailYearBucket>,
     dayBuckets: List<TrailDayBucket>,
     monthBuckets: List<TrailMonthBucket>,
     cityBuckets: List<TrailRegionBucket>,
     districtGroups: List<TrailDistrictGroup>,
+    scenicBuckets: List<TrailRegionBucket>,
     regionResolving: Boolean,
     currentTimeFilter: TrailTimeFilter,
     currentSpaceFilter: TrailSpaceFilter,
@@ -1123,15 +1131,15 @@ internal fun TrailFilterContent(
             ) { dim, _ ->
                 Text(
                     text = when (dim) {
-                        TrailFilterDimension.TIME -> "按时间"
-                        TrailFilterDimension.SPACE -> "按空间"
+                        TrailFilterDimension.TIME -> "时间"
+                        TrailFilterDimension.SPACE -> "空间"
                     },
                     maxLines = 1
                 )
             }
 
             if (dimension == TrailFilterDimension.TIME) {
-                // 时间二级切换器：按年 / 按月 / 按天（三者互斥，选中任一项自动清空其余粒度）
+                // 时间二级切换器：年份 / 月份 / 日期（三者互斥，选中任一项自动清空其余粒度）
                 AppSegmentedControl(
                     items = listOf(TrailTimeFilterTab.YEAR, TrailTimeFilterTab.MONTH, TrailTimeFilterTab.DAY),
                     selected = timeTab,
@@ -1143,9 +1151,9 @@ internal fun TrailFilterContent(
                 ) { tab, _ ->
                     Text(
                         text = when (tab) {
-                            TrailTimeFilterTab.YEAR -> "按年"
-                            TrailTimeFilterTab.MONTH -> "按月"
-                            TrailTimeFilterTab.DAY -> "按天"
+                            TrailTimeFilterTab.YEAR -> "年份"
+                            TrailTimeFilterTab.MONTH -> "月份"
+                            TrailTimeFilterTab.DAY -> "日期"
                         },
                         maxLines = 1
                     )
@@ -1338,9 +1346,9 @@ internal fun TrailFilterContent(
                     }
                 }
             } else {
-                // ---- 空间筛选模式：城市 / 区县二选一（二者互斥，选中任一项自动清空另一粒度） ----
+                // ---- 空间筛选模式：城市 / 区县 / 景区三选一（三者互斥，选中任一项自动清空其余粒度） ----
                 AppSegmentedControl(
-                    items = listOf(TrailSpaceTab.CITY, TrailSpaceTab.DISTRICT),
+                    items = listOf(TrailSpaceTab.CITY, TrailSpaceTab.DISTRICT, TrailSpaceTab.SCENIC),
                     selected = spaceTab,
                     onSelect = onSpaceTabChange,
                     modifier = Modifier.fillMaxWidth(),
@@ -1352,12 +1360,11 @@ internal fun TrailFilterContent(
                         text = when (tab) {
                             TrailSpaceTab.CITY -> "城市"
                             TrailSpaceTab.DISTRICT -> "区县"
+                            TrailSpaceTab.SCENIC -> "景区"
                         },
                         maxLines = 1
                     )
                 }
-
-                val isDistrictTab = spaceTab == TrailSpaceTab.DISTRICT
 
                 if (regionResolving) {
                     Row(
@@ -1379,122 +1386,185 @@ internal fun TrailFilterContent(
                     }
                 }
 
-                if (!isDistrictTab) {
-                    val orderedCities = remember(cityBuckets) { cityBuckets.map { it.key } }
-                    if (cityBuckets.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (regionResolving) "正在整理城市信息…" else "暂无可按城市分组的地点",
-                                fontSize = AppText.Secondary,
-                                color = appColors.text3
-                            )
-                        }
-                    } else {
-                        SwipeMultiSelectGridHost(
-                            orderedKeys = orderedCities,
-                            selectedKeys = currentSpaceFilter.cities,
-                            onUpdateSelection = { next ->
-                                onSelectSpaceFilter(currentSpaceFilter.withCities(next))
-                            },
-                            modifier = Modifier.fillMaxWidth().weight(1f)
-                        ) { cardBoundsModifier ->
-                            LazyColumn(
-                                state = cityListState,
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(bottom = 8.dp)
+                when (spaceTab) {
+                    TrailSpaceTab.CITY -> {
+                        val orderedCities = remember(cityBuckets) { cityBuckets.map { it.key } }
+                        if (cityBuckets.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                                contentAlignment = Alignment.Center
                             ) {
-                                val rows = cityBuckets.chunked(3)
-                                items(rows, key = { row -> "city_row_${row.first().key}" }) { row ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        row.forEach { b ->
-                                            val sel = b.key in currentSpaceFilter.cities
-                                            TimeBucketCard(
-                                                title = b.label,
-                                                subtitle = formatBucketMeta(b.photoCount, b.stopCount),
-                                                selected = sel,
-                                                onClick = {
-                                                    val next = currentSpaceFilter.cities.toMutableSet().apply {
-                                                        if (sel) remove(b.key) else add(b.key)
-                                                    }
-                                                    onSelectSpaceFilter(currentSpaceFilter.withCities(next))
-                                                },
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .then(cardBoundsModifier(b.key))
-                                            )
-                                        }
-                                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                                    }
-                                }
+                                Text(
+                                    text = if (regionResolving) "正在整理城市信息…" else "暂无可按城市分组的地点",
+                                    fontSize = AppText.Secondary,
+                                    color = appColors.text3
+                                )
                             }
-                        }
-                    }
-                } else {
-                    val orderedDistricts = remember(districtGroups) {
-                        districtGroups.flatMap { grp -> grp.districts.map { it.key } }
-                    }
-                    if (districtGroups.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (regionResolving) "正在整理区县信息…" else "暂无可按区县分组的地点",
-                                fontSize = AppText.Secondary,
-                                color = appColors.text3
-                            )
-                        }
-                    } else {
-                        val showCityHeaders = districtGroups.size > 1 || districtGroups.firstOrNull()?.cityLabel != null
-                        SwipeMultiSelectGridHost(
-                            orderedKeys = orderedDistricts,
-                            selectedKeys = currentSpaceFilter.districts,
-                            onUpdateSelection = { next ->
-                                onSelectSpaceFilter(currentSpaceFilter.withDistricts(next))
-                            },
-                            modifier = Modifier.fillMaxWidth().weight(1f)
-                        ) { cardBoundsModifier ->
-                            LazyColumn(
-                                state = districtListState,
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(bottom = 8.dp)
-                            ) {
-                                districtGroups.forEachIndexed { gIdx, grp ->
-                                    if (showCityHeaders) {
-                                        item(key = "dist_hdr_${gIdx}_${grp.cityLabel ?: "other"}") {
-                                            Text(
-                                                text = grp.cityLabel ?: "其他区域",
-                                                style = AppTnum.secondary,
-                                                color = appColors.text3,
-                                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    val rows = grp.districts.chunked(3)
-                                    items(rows, key = { row -> "dist_row_${gIdx}_${row.first().key}" }) { row ->
+                        } else {
+                            SwipeMultiSelectGridHost(
+                                orderedKeys = orderedCities,
+                                selectedKeys = currentSpaceFilter.cities,
+                                onUpdateSelection = { next ->
+                                    onSelectSpaceFilter(currentSpaceFilter.withCities(next))
+                                },
+                                modifier = Modifier.fillMaxWidth().weight(1f)
+                            ) { cardBoundsModifier ->
+                                LazyColumn(
+                                    state = cityListState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    contentPadding = PaddingValues(bottom = 8.dp)
+                                ) {
+                                    val rows = cityBuckets.chunked(3)
+                                    items(rows, key = { row -> "city_row_${row.first().key}" }) { row ->
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             row.forEach { b ->
-                                                val sel = b.key in currentSpaceFilter.districts
+                                                val sel = b.key in currentSpaceFilter.cities
                                                 TimeBucketCard(
                                                     title = b.label,
                                                     subtitle = formatBucketMeta(b.photoCount, b.stopCount),
                                                     selected = sel,
                                                     onClick = {
-                                                        val next = currentSpaceFilter.districts.toMutableSet().apply {
+                                                        val next = currentSpaceFilter.cities.toMutableSet().apply {
                                                             if (sel) remove(b.key) else add(b.key)
                                                         }
-                                                        onSelectSpaceFilter(currentSpaceFilter.withDistricts(next))
+                                                        onSelectSpaceFilter(currentSpaceFilter.withCities(next))
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .then(cardBoundsModifier(b.key))
+                                                )
+                                            }
+                                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    TrailSpaceTab.DISTRICT -> {
+                        val orderedDistricts = remember(districtGroups) {
+                            districtGroups.flatMap { grp -> grp.districts.map { it.key } }
+                        }
+                        if (districtGroups.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (regionResolving) "正在整理区县信息…" else "暂无可按区县分组的地点",
+                                    fontSize = AppText.Secondary,
+                                    color = appColors.text3
+                                )
+                            }
+                        } else {
+                            val showCityHeaders = districtGroups.size > 1 || districtGroups.firstOrNull()?.cityLabel != null
+                            SwipeMultiSelectGridHost(
+                                orderedKeys = orderedDistricts,
+                                selectedKeys = currentSpaceFilter.districts,
+                                onUpdateSelection = { next ->
+                                    onSelectSpaceFilter(currentSpaceFilter.withDistricts(next))
+                                },
+                                modifier = Modifier.fillMaxWidth().weight(1f)
+                            ) { cardBoundsModifier ->
+                                LazyColumn(
+                                    state = districtListState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    contentPadding = PaddingValues(bottom = 8.dp)
+                                ) {
+                                    districtGroups.forEachIndexed { gIdx, grp ->
+                                        if (showCityHeaders) {
+                                            item(key = "dist_hdr_${gIdx}_${grp.cityLabel ?: "other"}") {
+                                                Text(
+                                                    text = grp.cityLabel ?: "其他区域",
+                                                    style = AppTnum.secondary,
+                                                    color = appColors.text3,
+                                                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        val rows = grp.districts.chunked(3)
+                                        items(rows, key = { row -> "dist_row_${gIdx}_${row.first().key}" }) { row ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                row.forEach { b ->
+                                                    val sel = b.key in currentSpaceFilter.districts
+                                                    TimeBucketCard(
+                                                        title = b.label,
+                                                        subtitle = formatBucketMeta(b.photoCount, b.stopCount),
+                                                        selected = sel,
+                                                        onClick = {
+                                                            val next = currentSpaceFilter.districts.toMutableSet().apply {
+                                                                if (sel) remove(b.key) else add(b.key)
+                                                            }
+                                                            onSelectSpaceFilter(currentSpaceFilter.withDistricts(next))
+                                                        },
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .then(cardBoundsModifier(b.key))
+                                                    )
+                                                }
+                                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    TrailSpaceTab.SCENIC -> {
+                        val orderedScenics = remember(scenicBuckets) { scenicBuckets.map { it.key } }
+                        if (scenicBuckets.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (regionResolving) "正在整理景区信息…" else "暂无可按景区筛选的地点",
+                                    fontSize = AppText.Secondary,
+                                    color = appColors.text3
+                                )
+                            }
+                        } else {
+                            SwipeMultiSelectGridHost(
+                                orderedKeys = orderedScenics,
+                                selectedKeys = currentSpaceFilter.scenics,
+                                onUpdateSelection = { next ->
+                                    onSelectSpaceFilter(currentSpaceFilter.withScenics(next))
+                                },
+                                modifier = Modifier.fillMaxWidth().weight(1f)
+                            ) { cardBoundsModifier ->
+                                LazyColumn(
+                                    state = scenicListState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    contentPadding = PaddingValues(bottom = 8.dp)
+                                ) {
+                                    val rows = scenicBuckets.chunked(3)
+                                    items(rows, key = { row -> "scenic_row_${row.first().key}" }) { row ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            row.forEach { b ->
+                                                val sel = b.key in currentSpaceFilter.scenics
+                                                TimeBucketCard(
+                                                    title = b.label,
+                                                    subtitle = formatBucketMeta(b.photoCount, b.stopCount),
+                                                    selected = sel,
+                                                    onClick = {
+                                                        val next = currentSpaceFilter.scenics.toMutableSet().apply {
+                                                            if (sel) remove(b.key) else add(b.key)
+                                                        }
+                                                        onSelectSpaceFilter(currentSpaceFilter.withScenics(next))
                                                     },
                                                     modifier = Modifier
                                                         .weight(1f)
@@ -1526,87 +1596,126 @@ private fun <K : Any> SwipeMultiSelectGridHost(
     modifier: Modifier = Modifier,
     content: @Composable (cardBoundsModifier: (K) -> Modifier) -> Unit
 ) {
-    val itemBounds = remember { mutableStateMapOf<K, Rect>() }
+    val itemCoords = remember { mutableStateMapOf<K, LayoutCoordinates>() }
     var hostCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val dragGuard = LocalBottomSheetDragGuard.current
+    val haptic = LocalHapticFeedback.current
     val latestOrdered by rememberUpdatedState(orderedKeys)
     val latestSelected by rememberUpdatedState(selectedKeys)
     val latestOnUpdate by rememberUpdatedState(onUpdateSelection)
 
-    Box(
-        modifier = modifier
-            .onGloballyPositioned { hostCoords = it }
-            .pointerInput(orderedKeys) {
-                var anchorIdx = -1
-                var targetSelect = true
-                var baseSelection: Set<K> = emptySet()
-                var lastEndIdx = -1
+    LaunchedEffect(orderedKeys) {
+        val valid = orderedKeys.toHashSet()
+        itemCoords.keys.retainAll(valid)
+    }
 
-                fun hitIndex(pos: Offset): Int {
-                    for ((k, rect) in itemBounds) {
-                        if (rect.contains(pos)) {
-                            val idx = latestOrdered.indexOf(k)
-                            if (idx >= 0) return idx
-                        }
-                    }
-                    return -1
-                }
-
-                fun applyRange(endIdx: Int) {
-                    if (anchorIdx < 0 || endIdx < 0 || endIdx == lastEndIdx) return
-                    lastEndIdx = endIdx
-                    val lo = minOf(anchorIdx, endIdx)
-                    val hi = maxOf(anchorIdx, endIdx)
-                    val next = baseSelection.toMutableSet()
-                    for (i in lo..hi) {
-                        val k = latestOrdered[i]
-                        if (targetSelect) next.add(k) else next.remove(k)
-                    }
-                    latestOnUpdate(next)
-                }
-
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { startOffset ->
-                        dragGuard?.onProtectedPointerDown()
-                        anchorIdx = hitIndex(startOffset)
-                        lastEndIdx = -1
-                        if (anchorIdx >= 0) {
-                            val key = latestOrdered[anchorIdx]
-                            baseSelection = latestSelected
-                            targetSelect = key !in baseSelection
-                            applyRange(anchorIdx)
-                        }
-                    },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        if (anchorIdx >= 0) {
-                            val idx = hitIndex(change.position)
-                            if (idx >= 0) applyRange(idx)
-                        }
-                    },
-                    onDragEnd = {
-                        anchorIdx = -1
-                        lastEndIdx = -1
-                        dragGuard?.onProtectedPointerEnd()
-                    },
-                    onDragCancel = {
-                        anchorIdx = -1
-                        lastEndIdx = -1
-                        dragGuard?.onProtectedPointerEnd()
-                    }
-                )
-            }
-    ) {
-        content { key ->
+    val cardBoundsModifier: (K) -> Modifier = remember {
+        { key ->
             Modifier.onGloballyPositioned { coords ->
-                val hc = hostCoords
-                if (hc != null && hc.isAttached && coords.isAttached) {
-                    itemBounds[key] = hc.localBoundingBoxOf(coords, clipBounds = false)
+                if (coords.isAttached) {
+                    itemCoords[key] = coords
                 } else {
-                    itemBounds[key] = coords.boundsInParent()
+                    itemCoords.remove(key)
                 }
             }
         }
+    }
+
+    fun hitIndex(pos: Offset): Int {
+        val hc = hostCoords ?: return -1
+        if (!hc.isAttached) return -1
+        val keys = latestOrdered
+        for (i in keys.indices) {
+            val coords = itemCoords[keys[i]] ?: continue
+            if (!coords.isAttached) continue
+            val rect = hc.localBoundingBoxOf(coords, clipBounds = true)
+            if (rect.width > 0f && rect.height > 0f && rect.contains(pos)) return i
+        }
+        return -1
+    }
+
+    fun applyRange(
+        keys: List<K>,
+        baseSelection: Set<K>,
+        anchorIdx: Int,
+        endIdx: Int,
+        targetSelect: Boolean
+    ) {
+        if (anchorIdx < 0 || endIdx < 0 || keys.isEmpty()) return
+        val lo = minOf(anchorIdx, endIdx).coerceIn(0, keys.lastIndex)
+        val hi = maxOf(anchorIdx, endIdx).coerceIn(0, keys.lastIndex)
+        val next = baseSelection.toMutableSet()
+        for (i in lo..hi) {
+            val k = keys[i]
+            if (targetSelect) next.add(k) else next.remove(k)
+        }
+        latestOnUpdate(next)
+    }
+
+    Box(
+        modifier = modifier
+            .onGloballyPositioned { hostCoords = it }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val downId = down.id
+                    val downPos = down.position
+                    val touchSlop = viewConfiguration.touchSlop
+                    val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+
+                    var aborted = false
+                    val longPressed = withTimeoutOrNull(longPressTimeout) {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == downId }
+                                ?: event.changes.firstOrNull()
+                            if (change == null || !change.pressed) {
+                                aborted = true
+                                return@withTimeoutOrNull false
+                            }
+                            if ((change.position - downPos).getDistance() > touchSlop) {
+                                aborted = true
+                                return@withTimeoutOrNull false
+                            }
+                        }
+                        @Suppress("UNREACHABLE_CODE")
+                        false
+                    } == null
+
+                    if (!longPressed || aborted) return@awaitEachGesture
+
+                    val anchorIdx = hitIndex(downPos)
+                    if (anchorIdx < 0) return@awaitEachGesture
+
+                    val keysAtStart = latestOrdered
+                    val baseSelection = latestSelected
+                    val targetSelect = keysAtStart[anchorIdx] !in baseSelection
+                    var lastEndIdx = anchorIdx
+
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    dragGuard?.onProtectedPointerDown()
+                    try {
+                        applyRange(keysAtStart, baseSelection, anchorIdx, anchorIdx, targetSelect)
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            // 在 Initial 阶段消费事件，防止子级 Surface(onClick) 误触发或 LazyColumn 抢占滚动
+                            event.changes.forEach { it.consume() }
+                            val active = event.changes.firstOrNull { it.id == downId }
+                                ?: event.changes.firstOrNull { it.pressed }
+                            if (active == null || !active.pressed) break
+                            val idx = hitIndex(active.position)
+                            if (idx >= 0 && idx != lastEndIdx) {
+                                lastEndIdx = idx
+                                applyRange(latestOrdered, baseSelection, anchorIdx, idx, targetSelect)
+                            }
+                        }
+                    } finally {
+                        dragGuard?.onProtectedPointerEnd()
+                    }
+                }
+            }
+    ) {
+        content(cardBoundsModifier)
     }
 }
 

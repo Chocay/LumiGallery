@@ -77,10 +77,11 @@ enum class TrailFilterDimension {
     SPACE
 }
 
-/** 地图足迹空间筛选粒度（城市 / 区县） */
+/** 地图足迹空间筛选粒度（城市 / 区县 / 景区） */
 enum class TrailSpaceTab {
     CITY,
-    DISTRICT
+    DISTRICT,
+    SCENIC
 }
 
 /** 地图足迹内置时间筛选状态（按年、按月与按天互斥：仅可择一粒度多选） */
@@ -119,18 +120,22 @@ data class TrailDistrictGroup(
     val districts: List<TrailRegionBucket>
 )
 
-/** 地图足迹空间筛选状态（城市与区县互斥：仅可按城市或按区县多选） */
+/** 地图足迹空间筛选状态（城市、区县与景区互斥：仅可择一粒度多选） */
 data class TrailSpaceFilter(
     val cities: Set<String> = emptySet(),
-    val districts: Set<String> = emptySet()
+    val districts: Set<String> = emptySet(),
+    val scenics: Set<String> = emptySet()
 ) {
-    val isAll: Boolean get() = cities.isEmpty() && districts.isEmpty()
+    val isAll: Boolean get() = cities.isEmpty() && districts.isEmpty() && scenics.isEmpty()
 
     fun withCities(next: Set<String>): TrailSpaceFilter =
-        if (next.isEmpty()) copy(cities = emptySet()) else TrailSpaceFilter(cities = next, districts = emptySet())
+        if (next.isEmpty()) copy(cities = emptySet()) else TrailSpaceFilter(cities = next, districts = emptySet(), scenics = emptySet())
 
     fun withDistricts(next: Set<String>): TrailSpaceFilter =
-        if (next.isEmpty()) copy(districts = emptySet()) else TrailSpaceFilter(cities = emptySet(), districts = next)
+        if (next.isEmpty()) copy(districts = emptySet()) else TrailSpaceFilter(cities = emptySet(), districts = next, scenics = emptySet())
+
+    fun withScenics(next: Set<String>): TrailSpaceFilter =
+        if (next.isEmpty()) copy(scenics = emptySet()) else TrailSpaceFilter(cities = emptySet(), districts = emptySet(), scenics = next)
 
     companion object {
         val All = TrailSpaceFilter()
@@ -430,7 +435,16 @@ object TrailGeometry {
         return DISTRICT_AFTER_PREFIX_RE.find(afterCity)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }
     }
 
-    /** 按已解析的地名将足迹停留点聚合为城市或区县筛选桶（按照片数降序） */
+    /**
+     * 从完整地名（`省市区街道 · 具体地名`）中提取景区/地标名称。
+     * 若具体地名为 `主景区·小景点` 组合，则提取主景区名称（如 `重庆园博园·龙王庙` → `重庆园博园`）。
+     */
+    fun extractScenicLabel(fullName: String?): String? {
+        val detail = GeoCoder.splitAreaAndDetail(fullName)?.second ?: return null
+        return detail.substringBefore('·').trim().takeIf { it.isNotEmpty() }
+    }
+
+    /** 按已解析的地名将足迹停留点聚合为城市、区县或景区筛选桶（按照片数降序） */
     fun buildRegionBuckets(
         track: TrailTrack.Track,
         placeNames: Map<String, String>,
@@ -442,10 +456,10 @@ object TrailGeometry {
         for (st in track.stops) {
             val key = "${st.wgs.lat},${st.wgs.lon}"
             val rawName = placeNames[key]
-            val region = if (level == TrailSpaceTab.DISTRICT) {
-                extractDistrictLabel(rawName)
-            } else {
-                extractRegionLabel(rawName)
+            val region = when (level) {
+                TrailSpaceTab.DISTRICT -> extractDistrictLabel(rawName)
+                TrailSpaceTab.SCENIC -> extractScenicLabel(rawName)
+                TrailSpaceTab.CITY -> extractRegionLabel(rawName)
             } ?: continue
             photoCounts[region] = (photoCounts[region] ?: 0) + st.photos.size
             stopCounts[region] = (stopCounts[region] ?: 0) + 1
@@ -511,7 +525,7 @@ object TrailGeometry {
             )
     }
 
-    /** 按 [TrailSpaceFilter]（多选城市/区县并集）过滤足迹 */
+    /** 按 [TrailSpaceFilter]（多选城市/区县/景区并集）过滤足迹 */
     fun filterBySpace(
         track: TrailTrack.Track,
         filter: TrailSpaceFilter,
@@ -524,6 +538,7 @@ object TrailGeometry {
             val rawName = placeNames[key]
             val city = extractRegionLabel(rawName)
             val district = extractDistrictLabel(rawName)
+            val scenic = extractScenicLabel(rawName)
             val cityHit = filter.cities.isNotEmpty() && city in filter.cities
             val districtHit = filter.districts.isNotEmpty() && district != null && filter.districts.any { dKey ->
                 val sep = dKey.indexOf('|')
@@ -535,7 +550,8 @@ object TrailGeometry {
                     district == dKey
                 }
             }
-            if (cityHit || districtHit) {
+            val scenicHit = filter.scenics.isNotEmpty() && scenic != null && scenic in filter.scenics
+            if (cityHit || districtHit || scenicHit) {
                 matchedPhotos.addAll(st.photos)
             }
         }
@@ -546,7 +562,7 @@ object TrailGeometry {
     fun formatSpaceFilterLabel(filter: TrailSpaceFilter): String? {
         if (filter.isAll) return null
         val displayDistricts = filter.districts.map { dKey -> dKey.substringAfter('|') }
-        val ordered = filter.cities.toList() + displayDistricts
+        val ordered = filter.cities.toList() + displayDistricts + filter.scenics.toList()
         return when (ordered.size) {
             0 -> null
             1 -> ordered.first()

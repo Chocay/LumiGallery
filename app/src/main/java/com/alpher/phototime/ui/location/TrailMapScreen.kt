@@ -322,6 +322,7 @@ fun TrailMapScreen(
     val filterDayListState = remember(track) { LazyListState() }
     val filterCityListState = remember(track) { LazyListState() }
     val filterDistrictListState = remember(track) { LazyListState() }
+    val filterScenicListState = remember(track) { LazyListState() }
     val filterExtraPx = remember { Animatable(0f) }
     var filterDragging by remember { mutableStateOf(false) }
     val filterSheetOpen = filterExtraPx.value > 1.5f
@@ -1279,6 +1280,9 @@ fun TrailMapScreen(
         val districtGroups = remember(timeFilteredTrack, regionPlaceNames.size) {
             TrailGeometry.buildDistrictGroups(timeFilteredTrack, regionPlaceNames)
         }
+        val scenicBuckets = remember(timeFilteredTrack, regionPlaceNames.size) {
+            TrailGeometry.buildRegionBuckets(timeFilteredTrack, regionPlaceNames, TrailSpaceTab.SCENIC)
+        }
 
         val barMetrics = rememberFloatingBarMetrics()
         val sheetCornerDp = rememberSheetCornerRadius()
@@ -1503,7 +1507,8 @@ fun TrailMapScreen(
                 monthListState = filterMonthListState,
                 dayListState = filterDayListState,
                 cityListState = filterCityListState,
-                districtListState = filterDistrictListState
+                districtListState = filterDistrictListState,
+                scenicListState = filterScenicListState
             )
 
             val filterNestedScroll = rememberTwoStepSheetNestedScroll(
@@ -1709,11 +1714,13 @@ fun TrailMapScreen(
                                         dayListState = filterDayListState,
                                         cityListState = filterCityListState,
                                         districtListState = filterDistrictListState,
+                                        scenicListState = filterScenicListState,
                                         yearBuckets = yearBuckets,
                                         dayBuckets = dayBuckets,
                                         monthBuckets = monthBuckets,
                                         cityBuckets = cityBuckets,
                                         districtGroups = districtGroups,
+                                        scenicBuckets = scenicBuckets,
                                         regionResolving = regionResolving,
                                         currentTimeFilter = timeFilter,
                                         currentSpaceFilter = spaceFilter,

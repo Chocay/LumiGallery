@@ -652,17 +652,13 @@ internal fun AppScreenState.AppDialogsOverlay() {
                         modifier = Modifier.padding(vertical = 16.dp)
                     )
                 } else {
-                    Column(
+                    LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = sheetExpanded)
-                            .animateContentSize(
-                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 400f)
-                            )
-                            .verticalScroll(rememberScrollState()),
+                            .weight(1f, fill = sheetExpanded),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        realAlbums.forEach { target ->
+                        items(realAlbums, key = { it.path }) { target ->
                             val allInTarget = sourceDirs.size == 1 && target.path in sourceDirs
                             val disabled = activeMode == MediaTransfer.Mode.MOVE && allInTarget
                             val isSelected = !disabled && target.path == selectedTargetPath

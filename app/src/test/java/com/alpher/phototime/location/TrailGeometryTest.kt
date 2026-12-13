@@ -378,4 +378,36 @@ class TrailGeometryTest {
         val onlyHandan = TrailGeometry.filterBySpace(track, TrailSpaceFilter(cities = setOf("邯郸市")), names)
         assertEquals(listOf(2026), TrailGeometry.buildYearBuckets(onlyHandan).map { it.year })
     }
+
+    @Test
+    fun scenicExtractionBucketsFilteringAndMutualExclusionWork() {
+        assertEquals("重庆园博园", TrailGeometry.extractScenicLabel("重庆市渝北区鸳鸯街道 · 重庆园博园·龙王庙"))
+        assertEquals("解放碑", TrailGeometry.extractScenicLabel("重庆市渝中区 · 解放碑"))
+        assertEquals(null, TrailGeometry.extractScenicLabel("重庆市两江新区鸳鸯街道"))
+
+        val p1 = TrailTrack.Photo("s1", "s1.jpg", GeoPoint(29.67, 106.56), LocalDateTime.of(2026, 6, 1, 9, 0))
+        val p2 = TrailTrack.Photo("s2", "s2.jpg", GeoPoint(29.68, 106.57), LocalDateTime.of(2026, 6, 1, 10, 0))
+        val p3 = TrailTrack.Photo("s3", "s3.jpg", GeoPoint(29.55, 106.57), LocalDateTime.of(2026, 6, 1, 11, 0))
+        val track = TrailTrack.of(listOf(p1, p2, p3), "景区测试")
+        val names = mapOf(
+            "${track.stops[0].wgs.lat},${track.stops[0].wgs.lon}" to "重庆市渝北区 · 重庆园博园·龙王庙",
+            "${track.stops[1].wgs.lat},${track.stops[1].wgs.lon}" to "重庆市渝北区 · 重庆园博园·巴渝园",
+            "${track.stops[2].wgs.lat},${track.stops[2].wgs.lon}" to "重庆市渝中区 · 洪崖洞"
+        )
+
+        val buckets = TrailGeometry.buildRegionBuckets(track, names, TrailSpaceTab.SCENIC)
+        assertEquals(listOf("重庆园博园", "洪崖洞"), buckets.map { it.label })
+        assertEquals(listOf(2, 1), buckets.map { it.photoCount })
+
+        val scenicOnly = TrailSpaceFilter.All.withScenics(setOf("重庆园博园"))
+        assertTrue(scenicOnly.cities.isEmpty())
+        assertTrue(scenicOnly.districts.isEmpty())
+        val filtered = TrailGeometry.filterBySpace(track, scenicOnly, names)
+        assertEquals(2, filtered.photos.size)
+        assertEquals("重庆园博园", TrailGeometry.formatSpaceFilterLabel(scenicOnly))
+
+        val switchedToCity = scenicOnly.withCities(setOf("重庆市"))
+        assertTrue(switchedToCity.scenics.isEmpty())
+        assertEquals(setOf("重庆市"), switchedToCity.cities)
+    }
 }

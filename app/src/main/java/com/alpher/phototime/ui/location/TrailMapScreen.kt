@@ -458,24 +458,28 @@ fun TrailMapScreen(
     }
     LaunchedEffect(selectedCluster?.id) {
         val c = selectedCluster ?: return@LaunchedEffect
-        // 使用真实照片坐标而非聚合质心查询地名，既杜绝跨城质心落到错误城市（如保定市），又直接复用详情页 GeoCoder 缓存
-        val realWgs = c.coverPhoto.wgs
-        val key = "${realWgs.lat},${realWgs.lon}"
-        if (key in placeNames) return@LaunchedEffect
-        GeoCoder.peek(ctx, realWgs)?.let {
-            placeNames[key] = it
-            if (key !in regionPlaceNames) regionPlaceNames[key] = it
-            GeoCoder.peekMeta(ctx, realWgs)?.let { m ->
-                if (key !in regionPlaceMetas) regionPlaceMetas[key] = m
+        // 解析簇内不同坐标的地名，便于跨街道/跨区县聚合卡片自动合并显示共同行政区前缀
+        val distinctPhotos = c.photos.distinctBy { "${it.wgs.lat},${it.wgs.lon}" }.take(12)
+        for (p in distinctPhotos) {
+            val realWgs = p.wgs
+            val key = "${realWgs.lat},${realWgs.lon}"
+            if (key in placeNames) continue
+            val peek = GeoCoder.peek(ctx, realWgs)
+            if (!peek.isNullOrBlank()) {
+                placeNames[key] = peek
+                if (key !in regionPlaceNames) regionPlaceNames[key] = peek
+                GeoCoder.peekMeta(ctx, realWgs)?.let { m ->
+                    if (key !in regionPlaceMetas) regionPlaceMetas[key] = m
+                }
+                continue
             }
-            return@LaunchedEffect
-        }
-        val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, realWgs) }
-        if (!resolved.isNullOrBlank()) {
-            placeNames[key] = resolved
-            if (key !in regionPlaceNames) regionPlaceNames[key] = resolved
-            GeoCoder.peekMeta(ctx, realWgs)?.let { m ->
-                if (key !in regionPlaceMetas) regionPlaceMetas[key] = m
+            val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, realWgs) }
+            if (!resolved.isNullOrBlank()) {
+                placeNames[key] = resolved
+                if (key !in regionPlaceNames) regionPlaceNames[key] = resolved
+                GeoCoder.peekMeta(ctx, realWgs)?.let { m ->
+                    if (key !in regionPlaceMetas) regionPlaceMetas[key] = m
+                }
             }
         }
     }
@@ -1500,10 +1504,18 @@ fun TrailMapScreen(
                 } else {
                     val c = selectedCluster ?: lastStopCluster
                     if (c != null) {
-                        val placeKey = "${c.coverPhoto.wgs.lat},${c.coverPhoto.wgs.lon}"
+                        val commonTitle = remember(c.id, c.photos.size, placeNames.size) {
+                            val rawNames = c.photos
+                                .asSequence()
+                                .map { "${it.wgs.lat},${it.wgs.lon}" }
+                                .distinct()
+                                .map { placeNames[it] }
+                                .toList()
+                            TrailGeometry.formatCommonAreaTitle(rawNames)
+                        }
                         StopPhotoPreviewCard(
                             cluster = c,
-                            placeName = placeNames[placeKey],
+                            placeName = commonTitle,
                             onClose = {
                                 selectedClusterId = null
                                 selectedClusterSnap = null

@@ -762,20 +762,41 @@ object TrailGeometry {
         }
     }
 
+    /**
+     * 合并多张照片的地名，提取共同行政区前缀（供聚合卡片/抽屉顶部标题使用）：
+     * - 全部同街道：返回完整「市区街道」（如 `重庆市两江新区鸳鸯街道`）；
+     * - 跨街道同区县：收敛为「市 + 区/县」（如 `重庆市两江新区`）；
+     * - 跨区县同城市：收敛为「城市」（如 `重庆市`）；
+     * - 跨城市：返回「城市A 等N地」。
+     */
+    fun formatCommonAreaTitle(rawPlaceNames: Collection<String?>): String? {
+        val valid = rawPlaceNames.mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } }
+        if (valid.isEmpty()) return null
+        val fullAreas = valid.mapNotNull { GeoCoder.formatAreaOnly(it) ?: it }.distinct()
+        if (fullAreas.size == 1) return fullAreas.first()
+        val cityDistricts = valid.mapNotNull { GeoCoder.formatCityDistrict(it) }.distinct()
+        if (cityDistricts.size == 1) return cityDistricts.first()
+        val cities = valid.mapNotNull { extractRegionLabel(it) }.distinct()
+        if (cities.size == 1) return cities.first()
+        if (cities.size > 1) return "${cities.first()} 等${cities.size}地"
+        return fullAreas.firstOrNull()
+    }
+
     /** 顶栏单行筛选胶囊组合文案（无相册名，直接呈现时间/空间多选筛选状态） */
     fun formatCombinedFilterLabel(
         timeFilter: TrailTimeFilter,
         spaceFilter: TrailSpaceFilter,
         fallbackDateRange: String
     ): String {
+        val cleanFallback = fallbackDateRange.takeUnless { it == "没有拍摄时间" }.orEmpty()
         val timeText = if (timeFilter.isAll) null
-        else formatTimeFilterLabel(timeFilter, fallbackDateRange)
+        else formatTimeFilterLabel(timeFilter, cleanFallback)
         val spaceText = formatSpaceFilterLabel(spaceFilter)
         return when {
             timeText != null && spaceText != null -> "$timeText · $spaceText"
             timeText != null -> timeText
             spaceText != null -> spaceText
-            else -> compactDateRangeText(fallbackDateRange).ifBlank { "全部足迹" }
+            else -> compactDateRangeText(cleanFallback).ifBlank { "全部足迹" }
         }
     }
 

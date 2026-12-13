@@ -417,12 +417,17 @@ fun MapStage(
             selectedRefPlaceName = null
             return@LaunchedEffect
         }
-        val wgs = cl.refs.firstOrNull()?.wgs ?: cl.wgs
-        val peek = GeoCoder.peek(ctx, wgs)
-        selectedRefPlaceName = peek
-        if (peek.isNullOrBlank()) {
-            selectedRefPlaceName = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, wgs) }
+        val distinctPts = cl.refs.distinctBy { "${it.wgs.lat},${it.wgs.lon}" }.take(12)
+        val rawNames = ArrayList<String?>(distinctPts.size)
+        for (ref in distinctPts) {
+            val peek = GeoCoder.peek(ctx, ref.wgs)
+            if (!peek.isNullOrBlank()) {
+                rawNames.add(peek)
+            } else {
+                rawNames.add(withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, ref.wgs) })
+            }
         }
+        selectedRefPlaceName = com.alpher.phototime.location.TrailGeometry.formatCommonAreaTitle(rawNames)
     }
     LaunchedEffect(overlayReady, hideRefs, showNearby) {
         latestMap[0]?.let { syncOverlayProjection(it) }
@@ -960,8 +965,7 @@ fun MapStage(
         val cl = selectedRefCluster ?: lastRefCluster
         if (cl != null) {
             val first = cl.refs.firstOrNull()
-            val areaTitle = GeoCoder.formatAreaOnly(selectedRefPlaceName)
-                ?: selectedRefPlaceName
+            val areaTitle = selectedRefPlaceName?.takeIf { it.isNotBlank() }
                 ?: Geo.formatHemi(first?.wgs ?: cl.wgs)
             val subtitle = when {
                 cl.refs.size <= 1 -> first?.timeText.orEmpty()
@@ -973,7 +977,7 @@ fun MapStage(
                 }
             }
             StopPhotoPreviewCard(
-                title = "$areaTitle · ${cl.refs.size} 张",
+                title = areaTitle,
                 subtitle = subtitle,
                 photoKeys = cl.refs.map { it.key },
                 onClose = { selectedRefCluster = null },

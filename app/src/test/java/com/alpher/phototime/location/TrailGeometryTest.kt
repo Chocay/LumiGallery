@@ -438,5 +438,27 @@ class TrailGeometryTest {
             poiTypeDes = "交通设施服务;火车站;火车站"
         )
         assertEquals(null, TrailGeometry.extractScenicLabel(stationMeta.fullName, stationMeta))
+
+        // 共同行政区前缀合并 + 顶栏胶囊不显示「没有拍摄时间」
+        assertEquals(
+            "重庆市两江新区鸳鸯街道",
+            TrailGeometry.formatCommonAreaTitle(listOf("重庆市两江新区鸳鸯街道 · 园博园", "重庆市两江新区鸳鸯街道"))
+        )
+        assertEquals(
+            "重庆市两江新区",
+            TrailGeometry.formatCommonAreaTitle(listOf("重庆市两江新区鸳鸯街道", "重庆市两江新区人和街道"))
+        )
+        assertEquals(
+            "重庆市",
+            TrailGeometry.formatCommonAreaTitle(listOf("重庆市两江新区鸳鸯街道", "重庆市渝中区解放碑街道"))
+        )
+        assertEquals(
+            "重庆市 等2地",
+            TrailGeometry.formatCommonAreaTitle(listOf("重庆市渝中区", "成都市武侯区"))
+        )
+        assertEquals(
+            "全部足迹",
+            TrailGeometry.formatCombinedFilterLabel(TrailTimeFilter.All, TrailSpaceFilter.All, "没有拍摄时间")
+        )
     }
 }

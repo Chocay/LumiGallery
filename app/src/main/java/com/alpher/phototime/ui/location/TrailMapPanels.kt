@@ -152,7 +152,9 @@ import com.alpher.phototime.ui.components.LocalBottomSheetDragGuard
 import com.alpher.phototime.ui.components.LocalSheetExpanded
 import com.alpher.phototime.ui.components.SolidPlayIcon
 import com.alpher.phototime.ui.components.SolidStopIcon
+import com.alpher.phototime.ui.components.TwoStepSheetScrollState
 import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
+import com.alpher.phototime.ui.components.rememberTwoStepSheetNestedScroll
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -637,8 +639,10 @@ internal fun StopPhotoPreviewCard(
     val maxExtraPx = with(density) { maxExtraDp.toPx() }
     val extraPx = remember { Animatable(0f) }
     var isDragging by remember { mutableStateOf(false) }
+    var gestureStartExtra by remember { mutableFloatStateOf(0f) }
     var collapsedHeightPx by remember { mutableFloatStateOf(with(density) { 154.dp.toPx() }) }
     val gridState = rememberLazyGridState()
+    val sheetScrollState = remember { TwoStepSheetScrollState() }
 
     LaunchedEffect(photoKeys) {
         if (gridState.firstVisibleItemIndex != 0 || gridState.firstVisibleItemScrollOffset != 0) {
@@ -646,14 +650,15 @@ internal fun StopPhotoPreviewCard(
         }
     }
 
-    fun settleDrawer(velocityY: Float = 0f) {
+    fun settleDrawer(velocityY: Float = 0f, startExtra: Float = gestureStartExtra) {
         isDragging = false
         scope.launch {
+            val cur = extraPx.value
             val target = when {
                 velocityY < -450f -> maxExtraPx
                 velocityY > 450f -> 0f
-                extraPx.value > maxExtraPx * 0.42f -> maxExtraPx
-                else -> 0f
+                startExtra < maxExtraPx * 0.5f -> if (cur > maxExtraPx * 0.18f) maxExtraPx else 0f
+                else -> if (cur < maxExtraPx * 0.82f) 0f else maxExtraPx
             }
             extraPx.animateTo(
                 targetValue = target,
@@ -684,40 +689,39 @@ internal fun StopPhotoPreviewCard(
         Modifier.height(with(density) { (collapsedHeightPx + extraPx.value).toDp() })
     }
 
-    val gridNestedScroll = remember(maxExtraPx) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput) return Offset.Zero
-                // 向上滑且抽屉尚未完全展开时，优先继续拉高抽屉
-                if (available.y < 0f && extraPx.value < maxExtraPx - 0.5f) {
-                    isDragging = true
-                    val next = (extraPx.value - available.y).coerceIn(0f, maxExtraPx)
-                    val consumed = -(next - extraPx.value)
-                    scope.launch { extraPx.snapTo(next) }
-                    return Offset(0f, consumed)
-                }
-                // 向下滑且网格已到达顶部时，拉低收起抽屉
-                val atTop = gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
-                if (available.y > 0f && atTop && extraPx.value > 0.5f) {
-                    isDragging = true
-                    val next = (extraPx.value - available.y).coerceIn(0f, maxExtraPx)
-                    val consumed = -(next - extraPx.value)
-                    scope.launch { extraPx.snapTo(next) }
-                    return Offset(0f, consumed)
-                }
-                return Offset.Zero
+    val gridNestedScroll = rememberTwoStepSheetNestedScroll(
+        scrollState = sheetScrollState,
+        isChildAtTop = {
+            gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
+        },
+        hasPendingSheetDrag = { extraPx.value < maxExtraPx - 0.5f },
+        onRecoverPullUp = { deltaUp ->
+            if (!isDragging) {
+                isDragging = true
+                gestureStartExtra = extraPx.value
             }
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (extraPx.value > 0.5f && extraPx.value < maxExtraPx - 0.5f) {
-                    settleDrawer(available.y)
-                } else {
-                    isDragging = false
-                }
-                return Velocity.Zero
+            val grow = deltaUp.coerceAtMost(maxExtraPx - extraPx.value)
+            if (grow > 0.01f) {
+                scope.launch { extraPx.snapTo((extraPx.value + grow).coerceIn(0f, maxExtraPx)) }
+                grow
+            } else 0f
+        },
+        onPullDownSheet = { deltaDown ->
+            if (!isDragging) {
+                isDragging = true
+                gestureStartExtra = extraPx.value
             }
+            val shrink = deltaDown.coerceAtMost(extraPx.value)
+            if (shrink > 0.01f) {
+                scope.launch { extraPx.snapTo((extraPx.value - shrink).coerceIn(0f, maxExtraPx)) }
+                shrink
+            } else 0f
+        },
+        onSettle = { velocityY ->
+            settleDrawer(velocityY, gestureStartExtra)
+            true
         }
-    }
+    )
 
     val countText = "${photoKeys.size} 张"
     val metaLine = if (subtitle.isNotBlank()) "$subtitle · $countText" else countText
@@ -740,6 +744,7 @@ internal fun StopPhotoPreviewCard(
                     detectVerticalDragGestures(
                         onDragStart = {
                             isDragging = true
+                            gestureStartExtra = extraPx.value
                             vt.resetTracking()
                         },
                         onVerticalDrag = { change, dragAmount ->
@@ -749,10 +754,10 @@ internal fun StopPhotoPreviewCard(
                             scope.launch { extraPx.snapTo(next) }
                         },
                         onDragEnd = {
-                            settleDrawer(vt.calculateVelocity().y)
+                            settleDrawer(vt.calculateVelocity().y, gestureStartExtra)
                         },
                         onDragCancel = {
-                            settleDrawer(0f)
+                            settleDrawer(0f, gestureStartExtra)
                         }
                     )
                 }

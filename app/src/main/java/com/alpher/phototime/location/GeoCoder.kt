@@ -35,6 +35,9 @@ object GeoCoder {
     /** 结构化逆地理元数据（供景区筛选等高精度分类/大景区归并使用，与 [cache] 同步落盘） */
     data class GeoMeta(
         val fullName: String,
+        val city: String? = null,
+        val district: String? = null,
+        val township: String? = null,
         val area: String? = null,
         val aoiName: String? = null,
         val majorScenic: String? = null,
@@ -212,6 +215,9 @@ object GeoCoder {
     private fun encodeMeta(m: GeoMeta): String? = runCatching {
         JSONObject().apply {
             put("fn", m.fullName)
+            m.city?.let { put("ct", it) }
+            m.district?.let { put("dt", it) }
+            m.township?.let { put("tw", it) }
             m.area?.let { put("ar", it) }
             m.aoiName?.let { put("ao", it) }
             m.majorScenic?.let { put("ms", it) }
@@ -227,6 +233,9 @@ object GeoCoder {
         fun opt(k: String): String? = if (obj.has(k)) obj.optString(k, "").takeIf { it.isNotBlank() } else null
         GeoMeta(
             fullName = fn,
+            city = opt("ct"),
+            district = opt("dt"),
+            township = opt("tw"),
             area = opt("ar"),
             aoiName = opt("ao"),
             majorScenic = opt("ms"),
@@ -297,6 +306,9 @@ object GeoCoder {
         val primaryPoi = scenicSubPoiItem ?: majorScenicPoiItem ?: cleanPoiItem ?: rawPoiItem
         return GeoMeta(
             fullName = fullName,
+            city = cityOrProvince,
+            district = addr.district.nz(),
+            township = addr.township.nz(),
             area = area.takeIf { it.isNotEmpty() },
             aoiName = aoiName,
             majorScenic = parentLandmark,

@@ -1536,7 +1536,7 @@ fun TrailMapScreen(
                 } else {
                     val c = selectedCluster ?: lastStopCluster
                     if (c != null) {
-                        val commonTitle = remember(c.id, c.photos.size, placeNames.size) {
+                        val commonTitle = remember(c.id, c.photos.size, placeNames.size, regionPlaceMetas.size) {
                             val rawNames = c.photos
                                 .asSequence()
                                 .map { "${it.wgs.lat},${it.wgs.lon}" }
@@ -1545,8 +1545,8 @@ fun TrailMapScreen(
                                 .toList()
                             TrailGeometry.formatCommonAreaTitle(rawNames)
                         }
-                        val photoGroups = remember(c.id, c.photos.size, placeNames.size) {
-                            TrailGeometry.buildClusterPhotoGroups(c.photos, placeNames)
+                        val photoGroups = remember(c.id, c.photos.size, placeNames.size, regionPlaceMetas.size) {
+                            TrailGeometry.buildClusterPhotoGroups(c.photos, placeNames, regionPlaceMetas)
                         }
                         StopPhotoPreviewCard(
                             cluster = c,

@@ -402,7 +402,7 @@ object TrailGeometry {
     private val REGION_CITY_RE = Regex("(?:^|省|自治区)([^省市区县旗盟州]{1,12}(?:市|自治州|地区|盟))")
     private val REGION_ADMIN_RE = Regex("^([^省市区县旗盟州]{1,10}(?:省|市|自治区|特别行政区))")
     private val REGION_DISTRICT_RE = Regex("([^省市区县旗盟州街道镇乡]{1,8}(?:新区|区|县|旗))")
-    private val DISTRICT_AFTER_PREFIX_RE = Regex("([^省市区县旗盟州街道镇乡]{1,8}(?:新区|区|县|旗|市))")
+    private val DISTRICT_AFTER_PREFIX_RE = Regex("([^省市区县旗盟州街道镇乡]{1,16}(?:自治县|自治旗|林区|新区|区|县|旗|市))")
 
     /**
      * 从完整逆地理地名中提取规整的城市级归属：
@@ -459,8 +459,17 @@ object TrailGeometry {
         val items: List<ClusterPhotoItem>
     )
 
+    fun resolveCity(fullPlaceName: String?, meta: GeoCoder.GeoMeta? = null): String? =
+        meta?.city?.trim()?.takeIf { it.isNotEmpty() } ?: extractRegionLabel(fullPlaceName)
+
+    fun resolveDistrict(fullPlaceName: String?, meta: GeoCoder.GeoMeta? = null): String? =
+        meta?.district?.trim()?.takeIf { it.isNotEmpty() } ?: extractDistrictLabel(fullPlaceName)
+
+    fun resolveStreet(fullPlaceName: String?, meta: GeoCoder.GeoMeta? = null): String? =
+        meta?.township?.trim()?.takeIf { it.isNotEmpty() } ?: extractStreetLabel(fullPlaceName)
+
     /**
-     * 根据聚合簇内照片的行政区层级，在展开抽屉中动态分组：
+     * 根据聚合簇内照片的行政区层级，在展开抽屉中动态分组（优先使用高德结构化元数据）：
      * - 含多个城市 → 按城市分组；
      * - 同一城市含多个区县 → 按区县分组；
      * - 同一区县含多个街道 → 按街道分组；
@@ -468,9 +477,10 @@ object TrailGeometry {
      */
     fun buildClusterPhotoGroups(
         photos: List<TrailTrack.Photo>,
-        placeNames: Map<String, String>
+        placeNames: Map<String, String>,
+        placeMetas: Map<String, GeoCoder.GeoMeta> = emptyMap()
     ): List<ClusterPhotoGroup> {
-        if (photos.size <= 1 || placeNames.isEmpty()) return emptyList()
+        if (photos.size <= 1 || (placeNames.isEmpty() && placeMetas.isEmpty())) return emptyList()
         data class Entry(
             val index: Int,
             val photo: TrailTrack.Photo,
@@ -479,19 +489,43 @@ object TrailGeometry {
             val district: String?,
             val street: String?
         )
-        val entries = photos.mapIndexed { idx, p ->
-            val raw = placeNames["${p.wgs.lat},${p.wgs.lon}"]?.trim()?.takeIf { it.isNotEmpty() }
+        val rawEntries = photos.mapIndexed { idx, p ->
+            val key = "${p.wgs.lat},${p.wgs.lon}"
+            val meta = placeMetas[key]
+            val raw = (meta?.fullName ?: placeNames[key])?.trim()?.takeIf { it.isNotEmpty() }
             Entry(
                 index = idx,
                 photo = p,
                 raw = raw,
-                city = extractRegionLabel(raw),
-                district = extractDistrictLabel(raw),
-                street = extractStreetLabel(raw)
+                city = resolveCity(raw, meta),
+                district = resolveDistrict(raw, meta),
+                street = resolveStreet(raw, meta)
             )
         }
+        // 若个别点尚未解析完成或离线失败，就近继承同簇内已解析点的行政区，避免误分到「其他城市/区县/街道」
+        val resolvedEntries = rawEntries.filter { it.city != null || it.district != null || it.street != null }
+        val entries = if (resolvedEntries.isEmpty() || resolvedEntries.size == rawEntries.size) {
+            rawEntries
+        } else {
+            rawEntries.map { e ->
+                if (e.raw != null) e
+                else {
+                    val nearest = resolvedEntries.minByOrNull { Geo.distanceMeters(e.photo.wgs, it.photo.wgs) }
+                    val distM = nearest?.let { Geo.distanceMeters(e.photo.wgs, it.photo.wgs) } ?: Double.MAX_VALUE
+                    e.copy(
+                        city = e.city ?: nearest?.city?.takeIf { distM <= 25_000.0 },
+                        district = e.district ?: nearest?.district?.takeIf { distM <= 5_000.0 },
+                        street = e.street ?: nearest?.street?.takeIf { distM <= 1_500.0 }
+                    )
+                }
+            }
+        }
         val distinctCities = entries.mapNotNull { it.city }.distinct()
-        val distinctCityDistricts = entries.mapNotNull { GeoCoder.formatCityDistrict(it.raw) }.distinct()
+        val distinctCityDistricts = entries.mapNotNull {
+            val c = it.city
+            val d = it.district
+            if (!c.isNullOrBlank() && !d.isNullOrBlank()) "$c$d" else GeoCoder.formatCityDistrict(it.raw)
+        }.distinct()
         val distinctDistricts = entries.mapNotNull { it.district }.distinct()
         val distinctStreets = entries.mapNotNull { it.street }.distinct()
 
@@ -700,10 +734,11 @@ object TrailGeometry {
         for (st in track.stops) {
             val key = "${st.wgs.lat},${st.wgs.lon}"
             val rawName = placeNames[key]
+            val meta = placeMetas[key]
             val region = when (level) {
-                TrailSpaceTab.DISTRICT -> extractDistrictLabel(rawName)
-                TrailSpaceTab.SCENIC -> extractScenicLabel(rawName, placeMetas[key])?.let { scenicCanon[it] ?: it }
-                TrailSpaceTab.CITY -> extractRegionLabel(rawName)
+                TrailSpaceTab.DISTRICT -> resolveDistrict(rawName, meta)
+                TrailSpaceTab.SCENIC -> extractScenicLabel(rawName, meta)?.let { scenicCanon[it] ?: it }
+                TrailSpaceTab.CITY -> resolveCity(rawName, meta)
             } ?: continue
             photoCounts[region] = (photoCounts[region] ?: 0) + st.photos.size
             stopCounts[region] = (stopCounts[region] ?: 0) + 1
@@ -784,9 +819,10 @@ object TrailGeometry {
         for (st in track.stops) {
             val key = "${st.wgs.lat},${st.wgs.lon}"
             val rawName = placeNames[key]
-            val city = extractRegionLabel(rawName)
-            val district = extractDistrictLabel(rawName)
-            val scenic = extractScenicLabel(rawName, placeMetas[key])?.let { scenicCanon[it] ?: it }
+            val meta = placeMetas[key]
+            val city = resolveCity(rawName, meta)
+            val district = resolveDistrict(rawName, meta)
+            val scenic = extractScenicLabel(rawName, meta)?.let { scenicCanon[it] ?: it }
             val cityHit = filter.cities.isNotEmpty() && city in filter.cities
             val districtHit = filter.districts.isNotEmpty() && district != null && filter.districts.any { dKey ->
                 val sep = dKey.indexOf('|')

@@ -524,5 +524,23 @@ class TrailGeometryTest {
             "${c2.wgs.lat},${c2.wgs.lon}" to "重庆市渝北区鸳鸯街道 · 南门"
         )
         assertTrue(TrailGeometry.buildClusterPhotoGroups(listOf(c1, c2), singleStreetNames).isEmpty())
+
+        // 高德结构化 GeoMeta(city/district/township) 优先于字符串正则，且超长区县名也能准确分组
+        val metas = mapOf(
+            "${c1.wgs.lat},${c1.wgs.lon}" to GeoCoder.GeoMeta(
+                fullName = "重庆市双桥经开区通桥街道 · 公园",
+                city = "重庆市",
+                district = "双桥经开区",
+                township = "通桥街道"
+            ),
+            "${c2.wgs.lat},${c2.wgs.lon}" to GeoCoder.GeoMeta(
+                fullName = "重庆市秀山土家族苗族自治县中和街道 · 广场",
+                city = "重庆市",
+                district = "秀山土家族苗族自治县",
+                township = "中和街道"
+            )
+        )
+        val metaDistGroups = TrailGeometry.buildClusterPhotoGroups(listOf(c1, c2), emptyMap(), metas)
+        assertEquals(listOf("双桥经开区", "秀山土家族苗族自治县"), metaDistGroups.map { it.title })
     }
 }

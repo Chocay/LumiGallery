@@ -1517,6 +1517,9 @@ fun TrailMapScreen(
                                 .toList()
                             TrailGeometry.formatCommonAreaTitle(rawNames)
                         }
+                        val photoGroups = remember(c.id, c.photos.size, placeNames.size) {
+                            TrailGeometry.buildClusterPhotoGroups(c.photos, placeNames)
+                        }
                         StopPhotoPreviewCard(
                             cluster = c,
                             placeName = commonTitle,
@@ -1527,7 +1530,8 @@ fun TrailMapScreen(
                             onOpenPhoto = { photoIdx ->
                                 onOpenPhoto(c.photos.map { it.key }, photoIdx)
                             },
-                            applyFloatingOuterMargins = true
+                            applyFloatingOuterMargins = true,
+                            photoGroups = photoGroups
                         )
                     }
                 }

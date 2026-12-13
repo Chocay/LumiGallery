@@ -424,15 +424,86 @@ object TrailGeometry {
         val raw = fullPlaceName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val area = raw.substringBefore(" · ").trim().removePrefix("中国").trim()
         if (area.isEmpty()) return null
-        val cityMatch = REGION_CITY_RE.find(area)
-        val afterCity = if (cityMatch != null) {
-            area.substring(cityMatch.range.last + 1).trim()
-        } else {
-            val adminMatch = REGION_ADMIN_RE.find(area)
-            if (adminMatch != null) area.substring(adminMatch.range.last + 1).trim() else area
-        }
+        val afterCity = stripCityPrefix(area)
         if (afterCity.isEmpty()) return null
         return DISTRICT_AFTER_PREFIX_RE.find(afterCity)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * 从完整逆地理地名中提取街道/乡镇级归属（如「重庆市两江新区鸳鸯街道 · 园博园」→「鸳鸯街道」）。
+     */
+    fun extractStreetLabel(fullPlaceName: String?): String? {
+        val raw = fullPlaceName?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val area = raw.substringBefore(" · ").trim().removePrefix("中国").trim()
+        if (area.isEmpty()) return null
+        val afterCity = stripCityPrefix(area)
+        if (afterCity.isEmpty()) return null
+        val distMatch = DISTRICT_AFTER_PREFIX_RE.find(afterCity)
+        val afterDist = if (distMatch != null) afterCity.substring(distMatch.range.last + 1).trim() else afterCity
+        return afterDist.takeIf { it.isNotEmpty() && it != area }
+    }
+
+    private fun stripCityPrefix(area: String): String {
+        val cityMatch = REGION_CITY_RE.find(area)
+        if (cityMatch != null) return area.substring(cityMatch.range.last + 1).trim()
+        val adminMatch = REGION_ADMIN_RE.find(area)
+        if (adminMatch != null) return area.substring(adminMatch.range.last + 1).trim()
+        return area
+    }
+
+    data class ClusterPhotoItem(val key: String, val originalIndex: Int)
+
+    data class ClusterPhotoGroup(val title: String, val items: List<ClusterPhotoItem>)
+
+    /**
+     * 根据聚合簇内照片的行政区层级，在展开抽屉中动态分组：
+     * - 含多个城市 → 按城市分组；
+     * - 同一城市含多个区县 → 按区县分组；
+     * - 同一区县含多个街道 → 按街道分组；
+     * - 仅单一街道或不足两组 → 返回空列表（平铺展示，不重复显示分组标题）。
+     */
+    fun buildClusterPhotoGroups(
+        photos: List<TrailTrack.Photo>,
+        placeNames: Map<String, String>
+    ): List<ClusterPhotoGroup> {
+        if (photos.size <= 1 || placeNames.isEmpty()) return emptyList()
+        data class Entry(
+            val index: Int,
+            val key: String,
+            val raw: String?,
+            val city: String?,
+            val district: String?,
+            val street: String?
+        )
+        val entries = photos.mapIndexed { idx, p ->
+            val raw = placeNames["${p.wgs.lat},${p.wgs.lon}"]?.trim()?.takeIf { it.isNotEmpty() }
+            Entry(
+                index = idx,
+                key = p.key,
+                raw = raw,
+                city = extractRegionLabel(raw),
+                district = extractDistrictLabel(raw),
+                street = extractStreetLabel(raw)
+            )
+        }
+        val distinctCities = entries.mapNotNull { it.city }.distinct()
+        val distinctCityDistricts = entries.mapNotNull { GeoCoder.formatCityDistrict(it.raw) }.distinct()
+        val distinctDistricts = entries.mapNotNull { it.district }.distinct()
+        val distinctStreets = entries.mapNotNull { it.street }.distinct()
+
+        val selector: (Entry) -> String = when {
+            distinctCities.size > 1 -> { e -> e.city ?: "其他城市" }
+            distinctCityDistricts.size > 1 || distinctDistricts.size > 1 -> { e -> e.district ?: "其他区县" }
+            distinctStreets.size > 1 -> { e -> e.street ?: "其他街道" }
+            else -> return emptyList()
+        }
+
+        val grouped = LinkedHashMap<String, MutableList<ClusterPhotoItem>>()
+        for (e in entries) {
+            grouped.getOrPut(selector(e)) { ArrayList() }.add(ClusterPhotoItem(e.key, e.index))
+        }
+        if (grouped.size <= 1) return emptyList()
+        return grouped.entries.map { ClusterPhotoGroup(it.key, it.value) }
     }
 
     private val SCENIC_PAREN_TAIL_RE = Regex("\\s*[（(][^）)]*[）)]$")
@@ -1042,10 +1113,12 @@ object TrailGeometry {
         }
     }
 
-    /** 格式化停留点拍摄时段（统一中文年月日与 `~` 连接符） */
+    /** 格式化停留点拍摄时段（无论照片如何排序，始终从小到大，统一中文年月日与 `~` 连接符） */
     fun formatClusterTimeRange(cluster: TrailPhotoCluster): String {
-        val first = cluster.firstTime ?: return "无拍摄时间"
-        val last = cluster.lastTime ?: first
+        val times = cluster.photos.mapNotNull { it.time }
+        if (times.isEmpty()) return "无拍摄时间"
+        val first = times.min()
+        val last = times.max()
         val firstDate = first.toLocalDate()
         val lastDate = last.toLocalDate()
         return when {

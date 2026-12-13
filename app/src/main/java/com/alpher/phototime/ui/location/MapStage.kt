@@ -971,8 +971,11 @@ fun MapStage(
             val subtitle = when {
                 cl.refs.size <= 1 -> first?.timeText.orEmpty()
                 else -> {
-                    val t1 = cl.refs.firstOrNull()?.timeText.orEmpty()
-                    val t2 = cl.refs.lastOrNull()?.timeText.orEmpty()
+                    val timed = cl.refs.filter { it.epochSeconds != null }
+                    val minRef = timed.minByOrNull { it.epochSeconds!! } ?: cl.refs.firstOrNull()
+                    val maxRef = timed.maxByOrNull { it.epochSeconds!! } ?: cl.refs.lastOrNull()
+                    val t1 = minRef?.timeText.orEmpty()
+                    val t2 = maxRef?.timeText.orEmpty()
                     if (t1.isNotEmpty() && t2.isNotEmpty() && t1 != t2) "$t1 ~ $t2"
                     else t1.ifEmpty { t2 }
                 }

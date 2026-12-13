@@ -43,7 +43,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
@@ -592,7 +594,8 @@ internal fun StopPhotoPreviewCard(
     onClose: () -> Unit,
     onOpenPhoto: (index: Int) -> Unit,
     modifier: Modifier = Modifier,
-    applyFloatingOuterMargins: Boolean = false
+    applyFloatingOuterMargins: Boolean = false,
+    photoGroups: List<TrailGeometry.ClusterPhotoGroup> = emptyList()
 ) {
     val areaTitle = placeName?.takeIf { it.isNotBlank() } ?: Geo.formatHemi(cluster.coverPhoto.wgs)
     StopPhotoPreviewCard(
@@ -602,7 +605,8 @@ internal fun StopPhotoPreviewCard(
         onClose = onClose,
         onOpenPhoto = onOpenPhoto,
         modifier = modifier,
-        applyFloatingOuterMargins = applyFloatingOuterMargins
+        applyFloatingOuterMargins = applyFloatingOuterMargins,
+        photoGroups = photoGroups
     )
 }
 
@@ -620,7 +624,8 @@ internal fun StopPhotoPreviewCard(
     onClose: () -> Unit,
     onOpenPhoto: (index: Int) -> Unit,
     modifier: Modifier = Modifier,
-    applyFloatingOuterMargins: Boolean = false
+    applyFloatingOuterMargins: Boolean = false,
+    photoGroups: List<TrailGeometry.ClusterPhotoGroup> = emptyList()
 ) {
     val appColors = AppColor.colors
     val barMetrics = rememberFloatingBarMetrics()
@@ -828,22 +833,79 @@ internal fun StopPhotoPreviewCard(
                                     .nestedScroll(gridNestedScroll)
                                     .graphicsLayer { alpha = gridAlpha }
                             ) {
-                                gridItemsIndexed(photoKeys, key = { idx, key -> "g_${idx}_$key" }) { idx, photoKey ->
-                                    Box(
-                                        modifier = Modifier
-                                            .aspectRatio(1f)
-                                            .clip(RoundedCornerShape(AppRadius.icon))
-                                            .background(appColors.surfaceChrome)
-                                            .clickable { onOpenPhoto(idx) }
-                                    ) {
-                                        val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
-                                        if (bmp != null) {
-                                            Image(
-                                                bitmap = bmp,
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
+                                if (photoGroups.size > 1) {
+                                    photoGroups.forEachIndexed { gIdx, group ->
+                                        item(
+                                            key = "hdr_${gIdx}_${group.title}",
+                                            span = { GridItemSpan(maxLineSpan) }
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(
+                                                        top = if (gIdx == 0) 2.dp else 10.dp,
+                                                        bottom = 2.dp
+                                                    )
+                                            ) {
+                                                Text(
+                                                    text = group.title,
+                                                    style = AppTnum.secondary.copy(fontWeight = FontWeight.Medium),
+                                                    color = appColors.text1,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = "${group.items.size} 张",
+                                                    style = AppTnum.micro,
+                                                    color = appColors.text3
+                                                )
+                                            }
+                                        }
+                                        gridItems(
+                                            items = group.items,
+                                            key = { item -> "g_${item.originalIndex}_${item.key}" }
+                                        ) { item ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .aspectRatio(1f)
+                                                    .clip(RoundedCornerShape(AppRadius.icon))
+                                                    .background(appColors.surfaceChrome)
+                                                    .clickable { onOpenPhoto(item.originalIndex) }
+                                            ) {
+                                                val bmp = rememberImage(item.key, ImageLoader.THUMB_PX)
+                                                if (bmp != null) {
+                                                    Image(
+                                                        bitmap = bmp,
+                                                        contentDescription = null,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    gridItemsIndexed(photoKeys, key = { idx, key -> "g_${idx}_$key" }) { idx, photoKey ->
+                                        Box(
+                                            modifier = Modifier
+                                                .aspectRatio(1f)
+                                                .clip(RoundedCornerShape(AppRadius.icon))
+                                                .background(appColors.surfaceChrome)
+                                                .clickable { onOpenPhoto(idx) }
+                                        ) {
+                                            val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
+                                            if (bmp != null) {
+                                                Image(
+                                                    bitmap = bmp,
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
                                         }
                                     }
                                 }

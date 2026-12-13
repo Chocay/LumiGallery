@@ -486,5 +486,42 @@ class TrailGeometryTest {
             newestFirst = false
         )
         assertEquals(listOf("b1", "a1"), ascOrdered.map { it.coverPhoto.key })
+
+        // 无论气泡内照片如何排序，formatClusterTimeRange 始终从小到大展示
+        assertEquals("2026年1月1日~6月1日", TrailGeometry.formatClusterTimeRange(descClusters.single()))
+        assertEquals("2026年1月1日~6月1日", TrailGeometry.formatClusterTimeRange(ascClusters.single()))
+
+        // 抽屉缩略图按行政区层级分组：多城市→按城市；同城市多区县→按区县；同区县多街道→按街道；单街道→不分组
+        val c1 = TrailTrack.Photo("c1", "c1.jpg", GeoPoint(29.67, 106.56), LocalDateTime.of(2026, 6, 1, 10, 0))
+        val c2 = TrailTrack.Photo("c2", "c2.jpg", GeoPoint(29.55, 106.57), LocalDateTime.of(2026, 6, 1, 11, 0))
+        val c3 = TrailTrack.Photo("c3", "c3.jpg", GeoPoint(30.65, 104.06), LocalDateTime.of(2026, 6, 1, 12, 0))
+        val multiCityNames = mapOf(
+            "${c1.wgs.lat},${c1.wgs.lon}" to "重庆市渝北区鸳鸯街道",
+            "${c2.wgs.lat},${c2.wgs.lon}" to "重庆市渝中区解放碑街道",
+            "${c3.wgs.lat},${c3.wgs.lon}" to "四川省成都市武侯区玉林街道"
+        )
+        val cityGroups = TrailGeometry.buildClusterPhotoGroups(listOf(c1, c2, c3), multiCityNames)
+        assertEquals(listOf("重庆市", "成都市"), cityGroups.map { it.title })
+        assertEquals(listOf(2, 1), cityGroups.map { it.items.size })
+
+        val multiDistNames = mapOf(
+            "${c1.wgs.lat},${c1.wgs.lon}" to "重庆市渝北区鸳鸯街道",
+            "${c2.wgs.lat},${c2.wgs.lon}" to "重庆市渝中区解放碑街道"
+        )
+        val distGroups = TrailGeometry.buildClusterPhotoGroups(listOf(c1, c2), multiDistNames)
+        assertEquals(listOf("渝北区", "渝中区"), distGroups.map { it.title })
+
+        val multiStreetNames = mapOf(
+            "${c1.wgs.lat},${c1.wgs.lon}" to "重庆市渝北区鸳鸯街道 · 园博园",
+            "${c2.wgs.lat},${c2.wgs.lon}" to "重庆市渝北区人和街道 · 人和"
+        )
+        val streetGroups = TrailGeometry.buildClusterPhotoGroups(listOf(c1, c2), multiStreetNames)
+        assertEquals(listOf("鸳鸯街道", "人和街道"), streetGroups.map { it.title })
+
+        val singleStreetNames = mapOf(
+            "${c1.wgs.lat},${c1.wgs.lon}" to "重庆市渝北区鸳鸯街道 · 东门",
+            "${c2.wgs.lat},${c2.wgs.lon}" to "重庆市渝北区鸳鸯街道 · 南门"
+        )
+        assertTrue(TrailGeometry.buildClusterPhotoGroups(listOf(c1, c2), singleStreetNames).isEmpty())
     }
 }

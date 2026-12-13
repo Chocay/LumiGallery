@@ -75,10 +75,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -525,7 +525,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         when {
                                             selectionMode -> AppTopBarIconButton(onClick = { exitSelection() }) {
                                                 Icon(
-                                                    Icons.Filled.Close,
+                                                    Icons.Rounded.Close,
                                                     contentDescription = "退出多选",
                                                     modifier = Modifier.size(AppSize.topBarIcon)
                                                 )
@@ -533,7 +533,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
 
                                             album != null -> AppTopBarIconButton(onClick = { backToAlbums() }) {
                                                 Icon(
-                                                    Icons.AutoMirrored.Filled.ArrowBack,
+                                                    Icons.AutoMirrored.Rounded.ArrowBack,
                                                     contentDescription = "返回相册",
                                                     modifier = Modifier.size(AppSize.topBarIcon)
                                                 )
@@ -679,7 +679,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                 Box {
                                                     AppTopBarIconButton(onClick = { albumMoreMenuOpen = true }) {
                                                         Icon(
-                                                            Icons.Filled.MoreVert,
+                                                            Icons.Rounded.MoreVert,
                                                             contentDescription = "更多选项",
                                                             tint = appColors.text1,
                                                             modifier = Modifier.size(AppSize.topBarIcon)
@@ -754,7 +754,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         createAlbumOpen = true
                                                     }) {
                                                         Icon(
-                                                            Icons.Filled.Add,
+                                                            Icons.Rounded.Add,
                                                             contentDescription = "新建相册",
                                                             tint = appColors.text1,
                                                             modifier = Modifier.size(AppSize.topBarIcon)

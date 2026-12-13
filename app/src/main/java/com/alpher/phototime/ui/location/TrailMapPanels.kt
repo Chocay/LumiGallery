@@ -34,13 +34,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -166,7 +166,7 @@ internal fun TrailTopFloatingBar(
     ) {
         FloatingGlassCircleButton(onClick = onClose) {
             Icon(
-                Icons.AutoMirrored.Filled.ArrowBack,
+                Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = "返回",
                 tint = appColors.text1,
                 modifier = Modifier.size(AppSize.topBarIcon)
@@ -210,7 +210,7 @@ internal fun TrailTopFloatingBar(
                     )
                     Spacer(Modifier.width(2.dp))
                     Icon(
-                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "时间与空间筛选",
                         tint = if (isFiltered) appColors.primary else appColors.text3,
                         modifier = Modifier.size(16.dp)
@@ -226,7 +226,7 @@ internal fun TrailTopFloatingBar(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Close,
+                                imageVector = Icons.Rounded.Close,
                                 contentDescription = "清除筛选",
                                 tint = appColors.primary,
                                 modifier = Modifier.size(12.dp)
@@ -240,7 +240,7 @@ internal fun TrailTopFloatingBar(
         Box {
             FloatingGlassCircleButton(onClick = { onMoreMenuOpenChange(true) }) {
                 Icon(
-                    Icons.Filled.MoreVert,
+                    Icons.Rounded.MoreVert,
                     contentDescription = "更多",
                     tint = appColors.text1,
                     modifier = Modifier.size(AppSize.topBarIcon)
@@ -485,7 +485,7 @@ internal fun TrailOverviewContent(
                         modifier = Modifier.weight(1f)
                     )
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         contentDescription = null,
                         tint = appColors.badgeSuccessFg,
                         modifier = Modifier.size(14.dp)
@@ -620,7 +620,7 @@ internal fun StopPhotoPreviewCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        Icons.Filled.Close,
+                        Icons.Rounded.Close,
                         contentDescription = "关闭",
                         tint = appColors.text2,
                         modifier = Modifier.size(15.dp)
@@ -767,7 +767,7 @@ internal fun TrailPlaybackCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        Icons.Filled.Close,
+                        Icons.Rounded.Close,
                         contentDescription = "退出回放",
                         tint = appColors.text2,
                         modifier = Modifier.size(15.dp)

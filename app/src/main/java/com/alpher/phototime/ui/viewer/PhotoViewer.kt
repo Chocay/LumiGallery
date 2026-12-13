@@ -72,9 +72,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -800,7 +800,7 @@ fun PhotoViewer(
                         navigationIcon = {
                         AppTopBarIconButton(onClick = onClose, enabled = !fullscreen) {
                             Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
+                                Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = "返回",
                                 modifier = Modifier.size(AppSize.topBarIcon)
                             )
@@ -926,7 +926,7 @@ fun PhotoViewer(
                                 enabled = !fullscreen
                             ) {
                                 Icon(
-                                    Icons.Filled.MoreVert,
+                                    Icons.Rounded.MoreVert,
                                     contentDescription = "更多",
                                     modifier = Modifier.size(AppSize.topBarIcon)
                                 )

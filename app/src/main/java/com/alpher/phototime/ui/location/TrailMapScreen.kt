@@ -43,7 +43,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -1691,7 +1691,7 @@ fun TrailMapScreen(
                                                 enabled = isAnyFiltered
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Filled.Refresh,
+                                                    imageVector = Icons.Rounded.Refresh,
                                                     contentDescription = "重置筛选",
                                                     tint = if (isAnyFiltered) appColors.primary else appColors.text4,
                                                     modifier = Modifier.size(AppSize.topBarIcon)

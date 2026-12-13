@@ -34,9 +34,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -467,7 +467,7 @@ fun GpsPreviewScreen(
                 if (selecting) {
                     AppTopBarIconButton(onClick = { exitSelection() }) {
                         Icon(
-                            Icons.Filled.Close,
+                            Icons.Rounded.Close,
                             contentDescription = "退出多选",
                             modifier = Modifier.size(AppSize.topBarIcon)
                         )
@@ -475,7 +475,7 @@ fun GpsPreviewScreen(
                 } else {
                     AppTopBarIconButton(onClick = onClose) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
+                            Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "返回",
                             modifier = Modifier.size(AppSize.topBarIcon)
                         )
@@ -1123,7 +1123,7 @@ private fun PreviewRow(
                     )
                     Spacer(Modifier.width(1.dp))
                     Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         contentDescription = null,
                         tint = colors.primary,
                         modifier = Modifier.size(14.dp)

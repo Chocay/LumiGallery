@@ -79,10 +79,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -390,7 +390,7 @@ internal fun BoxScope.AppCoverAndToastOverlay(state: AppScreenState) {
                             ) {
                                 AppTopBarIconButton(onClick = { coverPickerAlbum = null }) {
                                     Icon(
-                                        Icons.Filled.Close,
+                                        Icons.Rounded.Close,
                                         contentDescription = "关闭",
                                         tint = appColors.text1,
                                         modifier = Modifier.size(AppSize.topBarIcon)
@@ -616,11 +616,28 @@ internal fun AppScreenState.AppDialogsOverlay() {
                     height = AppSize.segmented,
                     surface = AppSelectSurface.OnChrome,
                     textStyle = AppTnum.secondary
-                ) { m, _ ->
-                    Text(
-                        text = if (m == MediaTransfer.Mode.MOVE) "移动" else "复制",
-                        maxLines = 1
-                    )
+                ) { m, sel ->
+                    val tint = if (sel) appColors.text1 else appColors.text2
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (m == MediaTransfer.Mode.MOVE) {
+                            MoveTransferVectorIcon(
+                                tint = tint,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        } else {
+                            CopyTransferVectorIcon(
+                                tint = tint,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        Text(
+                            text = if (m == MediaTransfer.Mode.MOVE) "移动" else "复制",
+                            maxLines = 1
+                        )
+                    }
                 }
 
                 Row(
@@ -1469,5 +1486,78 @@ internal fun AppScreenState.AppDialogsOverlay() {
                 )
             }
         )
+    }
+}
+
+/** 移动分段控制圆角矢量图标（文件夹 + 向右移出箭头） */
+@Composable
+private fun MoveTransferVectorIcon(
+    tint: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 1.6.dp.toPx(),
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round
+        )
+        val folderPath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.14f, h * 0.28f)
+            lineTo(w * 0.14f, h * 0.78f)
+            lineTo(w * 0.62f, h * 0.78f)
+            moveTo(w * 0.14f, h * 0.28f)
+            lineTo(w * 0.36f, h * 0.28f)
+            lineTo(w * 0.44f, h * 0.36f)
+            lineTo(w * 0.66f, h * 0.36f)
+        }
+        drawPath(folderPath, color = tint, style = stroke)
+        drawLine(
+            color = tint,
+            start = androidx.compose.ui.geometry.Offset(w * 0.42f, h * 0.58f),
+            end = androidx.compose.ui.geometry.Offset(w * 0.86f, h * 0.58f),
+            strokeWidth = 1.6.dp.toPx(),
+            cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+        val arrowHead = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.71f, h * 0.43f)
+            lineTo(w * 0.86f, h * 0.58f)
+            lineTo(w * 0.71f, h * 0.73f)
+        }
+        drawPath(arrowHead, color = tint, style = stroke)
+    }
+}
+
+/** 复制分段控制圆角矢量图标（双层圆角卡片） */
+@Composable
+private fun CopyTransferVectorIcon(
+    tint: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 1.6.dp.toPx(),
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round
+        )
+        val cr = androidx.compose.ui.geometry.CornerRadius(2.2.dp.toPx(), 2.2.dp.toPx())
+        drawRoundRect(
+            color = tint,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.34f, h * 0.32f),
+            size = androidx.compose.ui.geometry.Size(w * 0.52f, h * 0.54f),
+            cornerRadius = cr,
+            style = stroke
+        )
+        val backPath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.34f, h * 0.70f)
+            lineTo(w * 0.22f, h * 0.70f)
+            lineTo(w * 0.22f, h * 0.16f)
+            lineTo(w * 0.68f, h * 0.16f)
+            lineTo(w * 0.68f, h * 0.32f)
+        }
+        drawPath(backPath, color = tint, style = stroke)
     }
 }

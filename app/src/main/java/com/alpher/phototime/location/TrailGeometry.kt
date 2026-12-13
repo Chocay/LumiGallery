@@ -438,7 +438,13 @@ object TrailGeometry {
                 val sortedList = list.sortedWith(
                     compareByDescending<TrailRegionBucket> { it.photoCount }.thenBy { it.label }
                 )
-                TrailDistrictGroup(cityLabel = city, districts = sortedList)
+                TrailDistrictGroup(
+                    cityLabel = city,
+                    districts = sortedList.map { b ->
+                        val scopedKey = if (!city.isNullOrBlank()) "$city|${b.label}" else b.label
+                        b.copy(key = scopedKey)
+                    }
+                )
             }
             .sortedWith(
                 compareByDescending<TrailDistrictGroup> { grp ->
@@ -458,8 +464,19 @@ object TrailGeometry {
         for (st in track.stops) {
             val key = "${st.wgs.lat},${st.wgs.lon}"
             val rawName = placeNames[key]
-            val cityHit = filter.cities.isNotEmpty() && extractRegionLabel(rawName) in filter.cities
-            val districtHit = filter.districts.isNotEmpty() && extractDistrictLabel(rawName) in filter.districts
+            val city = extractRegionLabel(rawName)
+            val district = extractDistrictLabel(rawName)
+            val cityHit = filter.cities.isNotEmpty() && city in filter.cities
+            val districtHit = filter.districts.isNotEmpty() && district != null && filter.districts.any { dKey ->
+                val sep = dKey.indexOf('|')
+                if (sep >= 0) {
+                    val reqCity = dKey.substring(0, sep)
+                    val reqDist = dKey.substring(sep + 1)
+                    city == reqCity && district == reqDist
+                } else {
+                    district == dKey
+                }
+            }
             if (cityHit || districtHit) {
                 matchedPhotos.addAll(st.photos)
             }
@@ -470,7 +487,8 @@ object TrailGeometry {
     /** 空间筛选精简标签（未筛选时返回 null，多选时简洁聚合） */
     fun formatSpaceFilterLabel(filter: TrailSpaceFilter): String? {
         if (filter.isAll) return null
-        val ordered = filter.cities.toList() + filter.districts.toList()
+        val displayDistricts = filter.districts.map { dKey -> dKey.substringAfter('|') }
+        val ordered = filter.cities.toList() + displayDistricts
         return when (ordered.size) {
             0 -> null
             1 -> ordered.first()

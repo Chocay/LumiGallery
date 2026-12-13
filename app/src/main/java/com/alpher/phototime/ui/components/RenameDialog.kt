@@ -307,12 +307,12 @@ fun RenameDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (sheetExpanded) Modifier.fillMaxHeight() else Modifier.height(390.dp))
+                .then(if (sheetExpanded) Modifier.fillMaxHeight() else Modifier)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .weight(1f, fill = sheetExpanded)
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
@@ -456,7 +456,7 @@ fun RenameDialog(
                     )
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(18.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()

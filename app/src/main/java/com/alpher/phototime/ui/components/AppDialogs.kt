@@ -477,6 +477,8 @@ fun AppBottomSheet(
     val sheetCorner = rememberSheetCornerRadius()
     val dragGuard = remember { BottomSheetDragGuard() }
     val latestDismiss by rememberUpdatedState(onDismissRequest)
+    var gestureScrolledChild by remember { mutableStateOf(false) }
+    var gesturePullingSheet by remember { mutableStateOf(false) }
 
     val openProgress = remember { Animatable(0f) }
     val expandFraction = remember { Animatable(0f) }
@@ -590,24 +592,33 @@ fun AppBottomSheet(
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (dismissing || dragGuard.isLocked()) return Offset.Zero
-                if (source == NestedScrollSource.UserInput && available.y < 0f) {
-                    if (dragOffsetY.value > 0f) {
-                        val reduce = minOf(-available.y, dragOffsetY.value)
-                        val next = (dragOffsetY.value - reduce).coerceAtLeast(0f)
-                        scope.launch { dragOffsetY.snapTo(next) }
-                        return Offset(0f, -reduce)
-                    }
-                    // 内容已触及紧凑上限或正处于展开途中时，上滑优先把抽屉丝滑吸附到顶部
-                    val nearCompactCap = compactMaxPx > 1f && naturalCompactPx >= compactMaxPx - 12f
-                    if (canExpandMore() && expandFraction.value < 0.999f &&
-                        (expandFraction.value > 0.001f || nearCompactCap)
-                    ) {
-                        val span = currentExpandSpanPx()
-                        val remainingPx = (1f - expandFraction.value) * span
-                        val take = minOf(-available.y, remainingPx)
-                        val nextExp = (expandFraction.value + take / span).coerceIn(0f, 1f)
-                        scope.launch { expandFraction.snapTo(nextExp) }
-                        return Offset(0f, -take)
+                if (source == NestedScrollSource.UserInput) {
+                    if (available.y < 0f) {
+                        if (dragOffsetY.value > 0f) {
+                            val reduce = minOf(-available.y, dragOffsetY.value)
+                            val next = (dragOffsetY.value - reduce).coerceAtLeast(0f)
+                            scope.launch { dragOffsetY.snapTo(next) }
+                            return Offset(0f, -reduce)
+                        }
+                        if (gesturePullingSheet && expandFraction.value < 0.999f) {
+                            applyVerticalDrag(available.y)
+                            return Offset(0f, available.y)
+                        }
+                        // 内容已触及紧凑上限或正处于展开途中时，上滑优先把抽屉丝滑吸附到顶部
+                        val nearCompactCap = compactMaxPx > 1f && naturalCompactPx >= compactMaxPx - 12f
+                        if (canExpandMore() && expandFraction.value < 0.999f &&
+                            (expandFraction.value > 0.001f || nearCompactCap)
+                        ) {
+                            val span = currentExpandSpanPx()
+                            val remainingPx = (1f - expandFraction.value) * span
+                            val take = minOf(-available.y, remainingPx)
+                            val nextExp = (expandFraction.value + take / span).coerceIn(0f, 1f)
+                            scope.launch { expandFraction.snapTo(nextExp) }
+                            return Offset(0f, -take)
+                        }
+                    } else if (available.y > 0f && gesturePullingSheet) {
+                        applyVerticalDrag(available.y)
+                        return Offset(0f, available.y)
                     }
                 }
                 return Offset.Zero
@@ -619,7 +630,13 @@ fun AppBottomSheet(
                 source: NestedScrollSource
             ): Offset {
                 if (dismissing || dragGuard.isLocked()) return Offset.Zero
-                if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (consumed.y != 0f) {
+                    gestureScrolledChild = true
+                }
+                // 有滚动区域且本次手势先滚动了内部内容：到达顶部时先停住，必须二次下滑才能收起抽屉
+                if (available.y > 0f && (!gestureScrolledChild || gesturePullingSheet)) {
+                    gesturePullingSheet = true
                     applyVerticalDrag(available.y)
                     return Offset(0f, available.y)
                 }
@@ -627,15 +644,24 @@ fun AppBottomSheet(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (dragOffsetY.value > 0f || (expandFraction.value > 0.001f && expandFraction.value < 0.999f)) {
+                if (gesturePullingSheet || dragOffsetY.value > 0f ||
+                    (expandFraction.value > 0.001f && expandFraction.value < 0.999f)
+                ) {
                     settleAfterDrag(available.y)
+                    gesturePullingSheet = false
+                    gestureScrolledChild = false
                     return available
                 }
                 return Velocity.Zero
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (dragOffsetY.value > 0f || (expandFraction.value > 0.001f && expandFraction.value < 0.999f)) {
+                val pulling = gesturePullingSheet
+                gestureScrolledChild = false
+                gesturePullingSheet = false
+                if (pulling || dragOffsetY.value > 0f ||
+                    (expandFraction.value > 0.001f && expandFraction.value < 0.999f)
+                ) {
                     settleAfterDrag(available.y)
                     return available
                 }
@@ -746,8 +772,10 @@ fun AppBottomSheet(
                     .pointerInput(dragGuard) {
                         awaitPointerEventScope {
                             while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
                                 if (event.changes.any { it.pressed && !it.previousPressed }) {
+                                    gestureScrolledChild = false
+                                    gesturePullingSheet = false
                                     dragGuard.clearCooldownIfIdle()
                                 }
                             }
@@ -990,11 +1018,6 @@ fun TimeEditorDialog(
     ) {
         val sheetExpanded = LocalSheetExpanded.current
         val bodyScrollState = rememberScrollState()
-        val targetCompactHeight by animateDpAsState(
-            targetValue = if (shotExpanded || modifyExpanded) 560.dp else 390.dp,
-            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
-            label = "timeEditorCompactHeight"
-        )
         LaunchedEffect(modifyExpanded) {
             if (modifyExpanded) {
                 delay(140L)
@@ -1004,12 +1027,12 @@ fun TimeEditorDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (sheetExpanded) Modifier.fillMaxHeight() else Modifier.height(targetCompactHeight))
+                .then(if (sheetExpanded) Modifier.fillMaxHeight() else Modifier)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .weight(1f, fill = sheetExpanded)
                     .verticalScroll(bodyScrollState)
             ) {
                 if (subject.isNotBlank()) {

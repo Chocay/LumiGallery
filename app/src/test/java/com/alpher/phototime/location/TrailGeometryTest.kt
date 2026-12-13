@@ -246,10 +246,18 @@ class TrailGeometryTest {
         val districtGroups = TrailGeometry.buildDistrictGroups(track, names)
         assertEquals(listOf("重庆市", "成都市"), districtGroups.map { it.cityLabel })
         assertEquals(listOf("渝北区"), districtGroups[0].districts.map { it.label })
+        assertEquals(listOf("重庆市|渝北区"), districtGroups[0].districts.map { it.key })
         assertEquals(listOf("武侯区"), districtGroups[1].districts.map { it.label })
 
         val cdOnly = TrailGeometry.filterBySpace(track, TrailSpaceFilter(cities = setOf("成都市")), names)
         assertEquals(listOf("cd1"), cdOnly.photos.map { it.key })
+
+        val yubeiScoped = TrailGeometry.filterBySpace(
+            track,
+            TrailSpaceFilter(districts = setOf("重庆市|渝北区")),
+            names
+        )
+        assertEquals(listOf("cq1", "cq2"), yubeiScoped.photos.map { it.key })
 
         val yubeiOnly = TrailGeometry.filterBySpace(
             track,
@@ -297,5 +305,31 @@ class TrailGeometryTest {
         val dayFilter = TrailTimeFilter(days = setOf(LocalDate.of(2026, 5, 2)))
         assertEquals(listOf("cd1"), TrailGeometry.filterByTime(track, dayFilter).photos.map { it.key })
         assertEquals("2026年5月2日", TrailGeometry.formatTimeFilterLabel(dayFilter, ""))
+    }
+
+    @Test
+    fun sameDistrictNameInDifferentCitiesDoesNotLeak() {
+        val sjz = TrailTrack.Photo("sjz1", "sjz1.jpg", GeoPoint(38.042, 114.514), LocalDateTime.of(2026, 6, 1, 9, 0))
+        val hd = TrailTrack.Photo("hd1", "hd1.jpg", GeoPoint(36.625, 114.490), LocalDateTime.of(2026, 6, 2, 10, 0))
+        val track = TrailTrack.of(listOf(sjz, hd), "跨城同名区县")
+        val names = mapOf(
+            "${track.stops[0].wgs.lat},${track.stops[0].wgs.lon}" to "河北省石家庄市桥西区中山西路 · 新百广场",
+            "${track.stops[1].wgs.lat},${track.stops[1].wgs.lon}" to "河北省邯郸市桥西区中华北大街 · 某公园"
+        )
+        val groups = TrailGeometry.buildDistrictGroups(track, names)
+        assertEquals(listOf("石家庄市", "邯郸市"), groups.map { it.cityLabel })
+        assertEquals(listOf("石家庄市|桥西区"), groups[0].districts.map { it.key })
+        assertEquals(listOf("邯郸市|桥西区"), groups[1].districts.map { it.key })
+
+        val sjzQiaoxi = TrailGeometry.filterBySpace(
+            track,
+            TrailSpaceFilter(districts = setOf("石家庄市|桥西区")),
+            names
+        )
+        assertEquals(listOf("sjz1"), sjzQiaoxi.photos.map { it.key })
+        assertEquals(
+            "桥西区",
+            TrailGeometry.formatSpaceFilterLabel(TrailSpaceFilter(districts = setOf("石家庄市|桥西区")))
+        )
     }
 }

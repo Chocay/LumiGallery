@@ -14,6 +14,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,19 +22,34 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,13 +63,25 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -76,9 +104,15 @@ import com.alpher.phototime.media.ImageLoader
 import com.alpher.phototime.model.Geo
 import com.alpher.phototime.model.GeoPoint
 import com.alpher.phototime.model.PhotoItem
+import com.alpher.phototime.ui.components.AppTopBarIconButton
+import com.alpher.phototime.ui.components.BottomSheetDragGuard
+import com.alpher.phototime.ui.components.LiquidGlassSurface
+import com.alpher.phototime.ui.components.LocalBottomSheetDragGuard
 import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
+import com.alpher.phototime.ui.components.rememberSheetCornerRadius
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
+import com.alpher.phototime.ui.theme.AppSize
 import com.alpher.phototime.ui.theme.AppText
 import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
@@ -92,6 +126,9 @@ import com.amap.api.maps.model.PolylineOptions
 import java.time.ZoneId
 import java.util.IdentityHashMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -260,7 +297,13 @@ fun TrailMapScreen(
         selectedClusterSnap = null
     }
     var stopsSheetOpen by remember { mutableStateOf(false) }
-    var filterSheetOpen by remember { mutableStateOf(false) }
+    val filterMonthListState = remember(track) { LazyListState() }
+    val filterDayListState = remember(track) { LazyListState() }
+    val filterCityListState = remember(track) { LazyListState() }
+    val filterDistrictListState = remember(track) { LazyListState() }
+    val filterExtraPx = remember { Animatable(0f) }
+    var filterDragging by remember { mutableStateOf(false) }
+    val filterSheetOpen = filterExtraPx.value > 1.5f
     var filterSheetDimension by remember(track) { mutableStateOf(TrailFilterDimension.TIME) }
     var filterTimeTab by remember(track, dayBuckets.size, monthBuckets.size) {
         mutableStateOf(TrailGeometry.defaultTimeFilterTab(dayBuckets, monthBuckets))
@@ -404,7 +447,7 @@ fun TrailMapScreen(
         }
     }
     val attemptedRegionCells = remember(track) { HashSet<String>() }
-    // 打开筛选抽屉时按 ~5km 空间网格挑代表停留点解析城市，仅写入 regionPlaceNames 而不污染精确 placeNames
+    // 打开筛选抽屉时按 ~550m 精细空间网格挑代表停留点并行解析城市/区县，避免跨越城区行政边界串位
     LaunchedEffect(filterSheetOpen, track) {
         if (!filterSheetOpen) {
             regionResolving = false
@@ -415,11 +458,11 @@ fun TrailMapScreen(
         for (st in track.stops) {
             val key = "${st.wgs.lat},${st.wgs.lon}"
             if (key in regionPlaceNames) continue
-            val cell = "${(st.wgs.lat * 20).toInt()},${(st.wgs.lon * 20).toInt()}"
+            val cell = "${(st.wgs.lat * 200).toInt()},${(st.wgs.lon * 200).toInt()}"
             if (cell in attemptedRegionCells) continue
             if (seenCells.add(cell)) {
                 unresolved.add(st)
-                if (unresolved.size >= 24) break
+                if (unresolved.size >= 80) break
             }
         }
         if (unresolved.isEmpty()) {
@@ -428,22 +471,31 @@ fun TrailMapScreen(
         }
         regionResolving = true
         try {
-            for (st in unresolved) {
+            for (batch in unresolved.chunked(6)) {
                 if (!isActive) break
-                val key = "${st.wgs.lat},${st.wgs.lon}"
-                if (key in regionPlaceNames) continue
-                val cellLat = (st.wgs.lat * 20).toInt()
-                val cellLon = (st.wgs.lon * 20).toInt()
-                attemptedRegionCells.add("$cellLat,$cellLon")
-                val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, st.wgs) }
-                if (!resolved.isNullOrBlank()) {
+                val batchResults = coroutineScope {
+                    batch.mapNotNull { st ->
+                        val key = "${st.wgs.lat},${st.wgs.lon}"
+                        if (key in regionPlaceNames) return@mapNotNull null
+                        val cellLat = (st.wgs.lat * 200).toInt()
+                        val cellLon = (st.wgs.lon * 200).toInt()
+                        attemptedRegionCells.add("$cellLat,$cellLon")
+                        async(Dispatchers.IO) {
+                            Triple(st, cellLat to cellLon, GeoCoder.resolve(ctx, st.wgs))
+                        }
+                    }.awaitAll()
+                }
+                for ((st, cellPair, resolved) in batchResults) {
+                    if (resolved.isNullOrBlank()) continue
+                    val key = "${st.wgs.lat},${st.wgs.lon}"
+                    val (cellLat, cellLon) = cellPair
                     placeNames[key] = resolved
                     regionPlaceNames[key] = resolved
                     for (other in track.stops) {
                         val oKey = "${other.wgs.lat},${other.wgs.lon}"
                         if (oKey !in regionPlaceNames &&
-                            (other.wgs.lat * 20).toInt() == cellLat &&
-                            (other.wgs.lon * 20).toInt() == cellLon
+                            (other.wgs.lat * 200).toInt() == cellLat &&
+                            (other.wgs.lon * 200).toInt() == cellLon
                         ) {
                             regionPlaceNames[oKey] = resolved
                         }
@@ -530,7 +582,9 @@ fun TrailMapScreen(
     // ---- 退出层级返回处理 ----
     BackHandler {
         when {
-            filterSheetOpen -> filterSheetOpen = false
+            filterSheetOpen -> scope.launch {
+                filterExtraPx.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 400f))
+            }
             layersSheetOpen -> layersSheetOpen = false
             stopsSheetOpen -> stopsSheetOpen = false
             playbackActive -> {
@@ -660,7 +714,7 @@ fun TrailMapScreen(
         runCatching {
             map.clear()
             map.uiSettings.isZoomControlsEnabled = false
-            map.uiSettings.isCompassEnabled = false
+            map.uiSettings.isCompassEnabled = true
             map.uiSettings.isScaleControlsEnabled = true
             map.uiSettings.isRotateGesturesEnabled = true
             map.uiSettings.isTiltGesturesEnabled = true
@@ -1038,7 +1092,7 @@ fun TrailMapScreen(
     }
 
     // ---- 整体全屏容器 ----
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(appColors.surfaceChrome)
@@ -1199,6 +1253,55 @@ fun TrailMapScreen(
             TrailGeometry.buildDistrictGroups(track, regionPlaceNames)
         }
 
+        val barMetrics = rememberFloatingBarMetrics()
+        val sheetCornerDp = rememberSheetCornerRadius()
+        val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val navBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val maxSheetPx = with(density) { (maxHeight - statusTopDp - 16.dp).toPx().coerceAtLeast(360.dp.toPx()) }
+        var collapsedOverviewPx by remember { mutableFloatStateOf(with(density) { 148.dp.toPx() }) }
+        val medSheetPx = minOf(maxSheetPx * 0.66f, collapsedOverviewPx + with(density) { 460.dp.toPx() })
+            .coerceIn(collapsedOverviewPx + with(density) { 260.dp.toPx() }, maxSheetPx)
+        val medExtra = (medSheetPx - collapsedOverviewPx).coerceAtLeast(with(density) { 260.dp.toPx() })
+        val maxExtra = (maxSheetPx - collapsedOverviewPx).coerceAtLeast(medExtra)
+
+        val settleFilterSheet: (Float) -> Unit = { vy ->
+            scope.launch {
+                val cur = filterExtraPx.value
+                val target = when {
+                    vy < -700f -> if (cur > medExtra * 0.5f) maxExtra else medExtra
+                    vy > 700f -> if (cur > medExtra * 1.05f) medExtra else 0f
+                    cur < medExtra * 0.38f -> 0f
+                    cur < (medExtra + maxExtra) * 0.5f -> medExtra
+                    else -> maxExtra
+                }
+                filterExtraPx.animateTo(
+                    targetValue = target,
+                    initialVelocity = vy,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 400f)
+                )
+            }
+        }
+        val openFilterDrawer: () -> Unit = {
+            selectedClusterId = null
+            selectedClusterSnap = null
+            playbackActive = false
+            playbackPlaying = false
+            scope.launch {
+                filterExtraPx.animateTo(
+                    targetValue = medExtra,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 400f)
+                )
+            }
+        }
+        val closeFilterDrawer: () -> Unit = {
+            scope.launch {
+                filterExtraPx.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 400f)
+                )
+            }
+        }
+
         // 2. 方案 A 顶栏：通透悬浮三段（左圆返回 + 中间紧凑筛选胶囊 + 右圆更多），不显示相册名
         TrailTopFloatingBar(
             filterLabel = combinedFilterLabel,
@@ -1208,9 +1311,7 @@ fun TrailMapScreen(
             unlocatedCount = unlocatedCount,
             hasFixMissingGps = onFixMissingGps != null,
             onClose = onClose,
-            onOpenFilter = {
-                filterSheetOpen = true
-            },
+            onOpenFilter = openFilterDrawer,
             onClearFilter = {
                 timeFilter = TrailTimeFilter.All
                 spaceFilter = TrailSpaceFilter.All
@@ -1232,43 +1333,36 @@ fun TrailMapScreen(
             modifier = Modifier.align(Alignment.TopCenter)
         )
 
-        // 3. 右上角纯图标圆形玻璃浮钮（图层配置 + 全景复位）
+        // 3. 右上角纯图标圆形玻璃浮钮（图层配置，方向复位由左上角高德指南针承担）
         TrailTopRightControls(
             hasCustomLayers = mapStyle != TrailMapStyle.NORMAL || lineMode != TrailLineMode.SMART_ARC || importedGpx != null,
             roadLoading = roadLoading,
             onOpenLayers = { layersSheetOpen = true },
-            onFitAll = {
-                selectedClusterId = null
-                selectedClusterSnap = null
-                fitAllBounds(animate = true)
-            },
             modifier = Modifier.align(Alignment.TopEnd)
         )
 
-        // 4. 底部单层紧凑悬浮玻璃卡（概览卡 / 停留点照片预览卡 / 回放控制条）
-        val barMetrics = rememberFloatingBarMetrics()
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .padding(
-                    start = 12.dp,
-                    end = 12.dp,
-                    top = 8.dp,
-                    bottom = barMetrics.bottomMargin
-                )
-        ) {
-            AnimatedContent(
-                targetState = when {
-                    playbackActive -> "playback"
-                    selectedCluster != null -> "stop_${selectedCluster.id}"
-                    else -> "overview"
-                },
-                transitionSpec = { (fadeIn() togetherWith fadeOut()).using(SizeTransform(clip = false)) },
-                label = "trail_bottom_card"
-            ) { modeKey ->
-                when {
-                    modeKey == "playback" -> {
+        // 4. 非概览态底栏（停留点照片预览卡 / 回放控制条）
+        if ((playbackActive || selectedCluster != null) && !filterSheetOpen && !filterDragging) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = 8.dp,
+                        bottom = barMetrics.bottomMargin
+                    )
+            ) {
+                AnimatedContent(
+                    targetState = when {
+                        playbackActive -> "playback"
+                        else -> "stop_${selectedCluster?.id ?: ""}"
+                    },
+                    transitionSpec = { (fadeIn() togetherWith fadeOut()).using(SizeTransform(clip = false)) },
+                    label = "trail_bottom_card"
+                ) { modeKey ->
+                    if (modeKey == "playback") {
                         val curPhoto = activeTrack.photos.getOrNull(playbackPhotoIndex)
                         TrailPlaybackCard(
                             currentPhoto = curPhoto,
@@ -1305,8 +1399,7 @@ fun TrailMapScreen(
                                 playbackPlaying = false
                             }
                         )
-                    }
-                    selectedCluster != null -> {
+                    } else if (selectedCluster != null) {
                         val placeKey = "${selectedCluster.coverPhoto.wgs.lat},${selectedCluster.coverPhoto.wgs.lon}"
                         StopPhotoPreviewCard(
                             cluster = selectedCluster,
@@ -1320,62 +1413,369 @@ fun TrailMapScreen(
                             }
                         )
                     }
-                    else -> {
-                        TrailOverviewCard(
-                            stats = stats,
-                            importedGpx = importedGpx,
-                            gpxMatchedUnlocated = gpxMatchedUnlocated,
-                            canPlay = activeTrack.photos.size >= 2,
-                            onOpenLayers = { layersSheetOpen = true },
-                            onOpenFilter = { filterSheetOpen = true },
-                            onPlay = {
-                                selectedClusterId = null
-                                selectedClusterSnap = null
-                                playbackProgress = 0f
-                                playbackActive = true
-                                playbackPlaying = true
-                            },
-                            onOpenStopsList = { stopsSheetOpen = true }
-                        )
-                    }
                 }
             }
         }
 
-        // 5. 统一抽屉：时间 + 空间双维度多选筛选
-        if (filterSheetOpen) {
-            TrailFilterSheet(
-                dimension = filterSheetDimension,
-                onDimensionChange = { filterSheetDimension = it },
-                timeTab = filterTimeTab,
-                onTimeTabChange = { filterTimeTab = it },
-                spaceTab = filterSpaceTab,
-                onSpaceTabChange = { filterSpaceTab = it },
-                dayBuckets = dayBuckets,
-                monthBuckets = monthBuckets,
-                cityBuckets = cityBuckets,
-                districtGroups = districtGroups,
-                regionResolving = regionResolving,
-                currentTimeFilter = timeFilter,
-                currentSpaceFilter = spaceFilter,
-                onSelectTimeFilter = { next ->
-                    timeFilter = next
-                    selectedClusterId = null
-                    selectedClusterSnap = null
-                },
-                onSelectSpaceFilter = { next ->
-                    spaceFilter = next
-                    selectedClusterId = null
-                    selectedClusterSnap = null
-                },
-                onResetAll = {
-                    timeFilter = TrailTimeFilter.All
-                    spaceFilter = TrailSpaceFilter.All
-                    selectedClusterId = null
-                    selectedClusterSnap = null
-                },
-                onDismiss = { filterSheetOpen = false }
+        // 5. 连续形变底栏 → 「足迹筛选」抽屉（复用照片详情页三段吸附 + 严格二次下滑收起逻辑）
+        val openFrac = (filterExtraPx.value / medExtra).coerceIn(0f, 1f)
+        if (filterExtraPx.value > 0.5f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.42f * openFrac))
+                    .then(
+                        if (filterExtraPx.value > 2f) {
+                            Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = closeFilterDrawer
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
             )
+        }
+
+        if ((!playbackActive && selectedCluster == null) || filterExtraPx.value > 0.5f || filterDragging) {
+            val dragGuard = remember { BottomSheetDragGuard() }
+            var gestureScrolledChild by remember { mutableStateOf(false) }
+            var gesturePullingSheet by remember { mutableStateOf(false) }
+            val latestDimension by rememberUpdatedState(filterSheetDimension)
+            val latestTimeTab by rememberUpdatedState(filterTimeTab)
+            val latestSpaceTab by rememberUpdatedState(filterSpaceTab)
+
+            val filterNestedScroll = remember(medExtra, maxExtra) {
+                object : NestedScrollConnection {
+                    private fun isListAtTop(): Boolean = isTrailFilterListAtTop(
+                        dimension = latestDimension,
+                        timeTab = latestTimeTab,
+                        spaceTab = latestSpaceTab,
+                        monthListState = filterMonthListState,
+                        dayListState = filterDayListState,
+                        cityListState = filterCityListState,
+                        districtListState = filterDistrictListState
+                    )
+
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                        if (dragGuard.activeProtectedTouches > 0 || source != NestedScrollSource.UserInput) return Offset.Zero
+                        if (available.y < 0f && filterExtraPx.value < maxExtra - 0.5f) {
+                            val grow = (-available.y).coerceAtMost(maxExtra - filterExtraPx.value)
+                            if (grow > 0.01f) {
+                                gesturePullingSheet = true
+                                scope.launch {
+                                    filterExtraPx.snapTo((filterExtraPx.value + grow).coerceIn(0f, maxExtra))
+                                }
+                                return Offset(0f, -grow)
+                            }
+                        }
+                        if (available.y > 0f && !gestureScrolledChild && (gesturePullingSheet || isListAtTop())) {
+                            val shrink = available.y.coerceAtMost(filterExtraPx.value)
+                            if (shrink > 0.01f) {
+                                gesturePullingSheet = true
+                                scope.launch {
+                                    filterExtraPx.snapTo((filterExtraPx.value - shrink).coerceIn(0f, maxExtra))
+                                }
+                                return Offset(0f, shrink)
+                            }
+                        }
+                        return Offset.Zero
+                    }
+
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource
+                    ): Offset {
+                        if (dragGuard.activeProtectedTouches > 0) return Offset.Zero
+                        if (consumed.y != 0f) {
+                            gestureScrolledChild = true
+                            gesturePullingSheet = false
+                            return Offset.Zero
+                        }
+                        if (source == NestedScrollSource.UserInput &&
+                            available.y > 0f &&
+                            !gestureScrolledChild &&
+                            isListAtTop()
+                        ) {
+                            val shrink = available.y.coerceAtMost(filterExtraPx.value)
+                            if (shrink > 0.01f) {
+                                gesturePullingSheet = true
+                                scope.launch {
+                                    filterExtraPx.snapTo((filterExtraPx.value - shrink).coerceIn(0f, maxExtra))
+                                }
+                                return Offset(0f, shrink)
+                            }
+                        }
+                        return Offset.Zero
+                    }
+
+                    override suspend fun onPreFling(available: Velocity): Velocity {
+                        if (dragGuard.activeProtectedTouches > 0) return Velocity.Zero
+                        if (gesturePullingSheet) {
+                            gesturePullingSheet = false
+                            settleFilterSheet(available.y)
+                            return available
+                        }
+                        return Velocity.Zero
+                    }
+
+                    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                        if (dragGuard.activeProtectedTouches > 0) return Velocity.Zero
+                        if (gesturePullingSheet) {
+                            gesturePullingSheet = false
+                            settleFilterSheet(available.y)
+                            return available
+                        }
+                        return Velocity.Zero
+                    }
+                }
+            }
+
+            val outerHPad = lerp(12.dp, 0.dp, openFrac)
+            val outerBottomPad = lerp(barMetrics.bottomMargin, 0.dp, openFrac)
+            val topCorner = lerp(barMetrics.cornerRadius, sheetCornerDp, openFrac)
+            val botCorner = lerp(barMetrics.cornerRadius, 0.dp, openFrac)
+            val morphShape = RoundedCornerShape(
+                topStart = topCorner,
+                topEnd = topCorner,
+                bottomStart = botCorner,
+                bottomEnd = botCorner
+            )
+            val isCollapsedIdle = filterExtraPx.value <= 0.5f && !filterDragging
+            val sheetHeightMod = if (isCollapsedIdle) {
+                Modifier
+                    .wrapContentHeight()
+                    .onSizeChanged { sz ->
+                        if (sz.height > 0) collapsedOverviewPx = sz.height.toFloat()
+                    }
+            } else {
+                Modifier.height(with(density) { (collapsedOverviewPx + filterExtraPx.value).toDp() })
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .padding(start = outerHPad, end = outerHPad, bottom = outerBottomPad)
+            ) {
+                LiquidGlassSurface(
+                    shape = morphShape,
+                    shadowElevation = lerp(barMetrics.shadowElevation, 16.dp, openFrac),
+                    solidBackground = appColors.surfaceCard,
+                    glassFraction = 1f - openFrac * 0.92f,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(sheetHeightMod)
+                ) {
+                    CompositionLocalProvider(LocalBottomSheetDragGuard provides dragGuard) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            if (event.changes.all { it.changedToDown() }) {
+                                                gestureScrolledChild = false
+                                                gesturePullingSheet = false
+                                            }
+                                        }
+                                    }
+                                }
+                                .nestedScroll(filterNestedScroll)
+                        ) {
+                            if (filterExtraPx.value < 1.5f || filterDragging) {
+                                val overviewAlpha = (1f - openFrac * 1.7f).coerceIn(0f, 1f)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer { alpha = overviewAlpha }
+                                        .pointerInput(medExtra, maxExtra) {
+                                            val vt = VelocityTracker()
+                                            var cumulativeY = 0f
+                                            detectVerticalDragGestures(
+                                                onDragStart = {
+                                                    filterDragging = true
+                                                    vt.resetTracking()
+                                                    cumulativeY = 0f
+                                                },
+                                                onVerticalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    cumulativeY += dragAmount
+                                                    vt.addPosition(change.uptimeMillis, Offset(0f, cumulativeY))
+                                                    scope.launch {
+                                                        val next = (filterExtraPx.value - dragAmount).coerceIn(0f, maxExtra)
+                                                        filterExtraPx.snapTo(next)
+                                                    }
+                                                },
+                                                onDragEnd = {
+                                                    val vy = vt.calculateVelocity().y
+                                                    filterDragging = false
+                                                    settleFilterSheet(vy)
+                                                },
+                                                onDragCancel = {
+                                                    filterDragging = false
+                                                    settleFilterSheet(0f)
+                                                }
+                                            )
+                                        }
+                                ) {
+                                    TrailOverviewContent(
+                                        stats = stats,
+                                        importedGpx = importedGpx,
+                                        gpxMatchedUnlocated = gpxMatchedUnlocated,
+                                        canPlay = activeTrack.photos.size >= 2,
+                                        onOpenLayers = { layersSheetOpen = true },
+                                        onPlay = {
+                                            selectedClusterId = null
+                                            selectedClusterSnap = null
+                                            playbackProgress = 0f
+                                            playbackActive = true
+                                            playbackPlaying = true
+                                        },
+                                        onOpenStopsList = { stopsSheetOpen = true }
+                                    )
+                                }
+                            }
+
+                            if (filterExtraPx.value > 1f) {
+                                val filterAlpha = ((openFrac - 0.10f) / 0.65f).coerceIn(0f, 1f)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer { alpha = filterAlpha }
+                                        .padding(horizontal = 20.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .pointerInput(medExtra, maxExtra) {
+                                                val vt = VelocityTracker()
+                                                var cumulativeY = 0f
+                                                detectVerticalDragGestures(
+                                                    onDragStart = {
+                                                        filterDragging = true
+                                                        vt.resetTracking()
+                                                        cumulativeY = 0f
+                                                    },
+                                                    onVerticalDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        cumulativeY += dragAmount
+                                                        vt.addPosition(change.uptimeMillis, Offset(0f, cumulativeY))
+                                                        scope.launch {
+                                                            val next = (filterExtraPx.value - dragAmount).coerceIn(0f, maxExtra)
+                                                            filterExtraPx.snapTo(next)
+                                                        }
+                                                    },
+                                                    onDragEnd = {
+                                                        val vy = vt.calculateVelocity().y
+                                                        filterDragging = false
+                                                        settleFilterSheet(vy)
+                                                    },
+                                                    onDragCancel = {
+                                                        filterDragging = false
+                                                        settleFilterSheet(0f)
+                                                    }
+                                                )
+                                            }
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 10.dp, bottom = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(width = 36.dp, height = 4.dp)
+                                                    .clip(RoundedCornerShape(2.dp))
+                                                    .background(appColors.grabber)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(42.dp)
+                                        ) {
+                                            AppTopBarIconButton(
+                                                onClick = {
+                                                    timeFilter = TrailTimeFilter.All
+                                                    spaceFilter = TrailSpaceFilter.All
+                                                    selectedClusterId = null
+                                                    selectedClusterSnap = null
+                                                },
+                                                enabled = isAnyFiltered,
+                                                modifier = Modifier.align(Alignment.CenterStart)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Refresh,
+                                                    contentDescription = "重置筛选",
+                                                    tint = if (isAnyFiltered) appColors.primary else appColors.text4,
+                                                    modifier = Modifier.size(AppSize.topBarIcon)
+                                                )
+                                            }
+                                            Text(
+                                                text = "足迹筛选",
+                                                fontSize = AppText.Title,
+                                                lineHeight = AppText.TitleLine,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = appColors.text1,
+                                                maxLines = 1,
+                                                modifier = Modifier.align(Alignment.Center)
+                                            )
+                                            AppTopBarIconButton(
+                                                onClick = closeFilterDrawer,
+                                                modifier = Modifier.align(Alignment.CenterEnd)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Close,
+                                                    contentDescription = "关闭",
+                                                    modifier = Modifier.size(AppSize.topBarIcon)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    TrailFilterContent(
+                                        dimension = filterSheetDimension,
+                                        onDimensionChange = { filterSheetDimension = it },
+                                        timeTab = filterTimeTab,
+                                        onTimeTabChange = { filterTimeTab = it },
+                                        spaceTab = filterSpaceTab,
+                                        onSpaceTabChange = { filterSpaceTab = it },
+                                        monthListState = filterMonthListState,
+                                        dayListState = filterDayListState,
+                                        cityListState = filterCityListState,
+                                        districtListState = filterDistrictListState,
+                                        dayBuckets = dayBuckets,
+                                        monthBuckets = monthBuckets,
+                                        cityBuckets = cityBuckets,
+                                        districtGroups = districtGroups,
+                                        regionResolving = regionResolving,
+                                        currentTimeFilter = timeFilter,
+                                        currentSpaceFilter = spaceFilter,
+                                        onSelectTimeFilter = { next ->
+                                            timeFilter = next
+                                            selectedClusterId = null
+                                            selectedClusterSnap = null
+                                        },
+                                        onSelectSpaceFilter = { next ->
+                                            spaceFilter = next
+                                            selectedClusterId = null
+                                            selectedClusterSnap = null
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(bottom = (navBottomDp + 12.dp).coerceAtLeast(16.dp))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // 6. 统一抽屉：地图显示与图层配置（底图样式 + 轨迹连线 + 外部 GPX）

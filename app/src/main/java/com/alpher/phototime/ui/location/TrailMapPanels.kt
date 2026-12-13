@@ -1,7 +1,6 @@
 package com.alpher.phototime.ui.location
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -10,7 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +26,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -339,13 +338,12 @@ internal fun TrailTopFloatingBar(
     }
 }
 
-/** 右上角纯图标圆形玻璃浮钮组：图层配置 + 全景复位，与顶栏右按钮严格对齐 */
+/** 右上角纯图标圆形玻璃浮钮组：图层配置，与顶栏右按钮严格对齐（方向复位由地图左上角指南针承担） */
 @Composable
 internal fun TrailTopRightControls(
     hasCustomLayers: Boolean,
     roadLoading: Boolean,
     onOpenLayers: () -> Unit,
-    onFitAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val appColors = AppColor.colors
@@ -372,12 +370,6 @@ internal fun TrailTopRightControls(
                     modifier = Modifier.size(19.dp)
                 )
             }
-        }
-        TrailFloatingCircleButton(onClick = onFitAll) {
-            FitBoundsVectorIcon(
-                tint = appColors.text1,
-                modifier = Modifier.size(18.dp)
-            )
         }
     }
 }
@@ -412,94 +404,20 @@ private fun MapLayersVectorIcon(tint: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/** 极简四角全览复位矢量图标（全景） */
+/** 单层紧凑悬浮概览底卡内容（由外层可变形液态玻璃容器承载，支持连续上拖形变为「足迹筛选」抽屉） */
 @Composable
-private fun FitBoundsVectorIcon(tint: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val pad = w * 0.14f
-        val arm = w * 0.24f
-        val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val corners = Path().apply {
-            moveTo(pad, pad + arm)
-            lineTo(pad, pad)
-            lineTo(pad + arm, pad)
-
-            moveTo(w - pad - arm, pad)
-            lineTo(w - pad, pad)
-            lineTo(w - pad, pad + arm)
-
-            moveTo(w - pad, h - pad - arm)
-            lineTo(w - pad, h - pad)
-            lineTo(w - pad - arm, h - pad)
-
-            moveTo(pad + arm, h - pad)
-            lineTo(pad, h - pad)
-            lineTo(pad, h - pad - arm)
-        }
-        drawPath(corners, color = tint, style = stroke)
-        drawCircle(
-            color = tint,
-            radius = 2.dp.toPx(),
-            center = Offset(w * 0.5f, h * 0.5f)
-        )
-    }
-}
-
-/** 单层紧凑悬浮概览底卡：支持向上拖拽展开「足迹筛选」抽屉 */
-@Composable
-internal fun TrailOverviewCard(
+internal fun TrailOverviewContent(
     stats: TrailStats,
     importedGpx: GpxImporter.ImportedGpx?,
     gpxMatchedUnlocated: Int,
     canPlay: Boolean,
     onOpenLayers: () -> Unit,
-    onOpenFilter: () -> Unit,
     onPlay: () -> Unit,
-    onOpenStopsList: () -> Unit
+    onOpenStopsList: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val appColors = AppColor.colors
-    val barMetrics = rememberFloatingBarMetrics()
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val dragLift = remember { Animatable(0f) }
-    val triggerPx = with(density) { 26.dp.toPx() }
-    val maxLiftPx = with(density) { 28.dp.toPx() }
-    val latestOpenFilter by rememberUpdatedState(onOpenFilter)
-
-    FloatingGlassBarContainer(
-        metrics = barMetrics,
-        includeOuterMargins = false,
-        modifier = Modifier
-            .graphicsLayer { translationY = dragLift.value }
-            .pointerInput(Unit) {
-                var totalY = 0f
-                var triggered = false
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        totalY = 0f
-                        triggered = false
-                    },
-                    onVerticalDrag = { _, dragAmount ->
-                        totalY += dragAmount
-                        val lifted = totalY.coerceIn(-maxLiftPx, 0f)
-                        scope.launch { dragLift.snapTo(lifted) }
-                        if (!triggered && totalY <= -triggerPx) {
-                            triggered = true
-                            latestOpenFilter()
-                        }
-                    },
-                    onDragEnd = {
-                        scope.launch { dragLift.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 460f)) }
-                    },
-                    onDragCancel = {
-                        scope.launch { dragLift.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 460f)) }
-                    }
-                )
-            }
-    ) {
-        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 7.dp, bottom = 10.dp)) {
+    Column(modifier = modifier.padding(start = 14.dp, end = 14.dp, top = 7.dp, bottom = 10.dp)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -622,7 +540,6 @@ internal fun TrailOverviewCard(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -1156,15 +1073,41 @@ private fun MapStylePreviewCard(
     }
 }
 
-/** 统一抽屉 2：时间 + 空间双维度多选筛选抽屉（支持点击多选与长按滑动多选，顶部左侧带重置按钮） */
+internal fun isTrailFilterListAtTop(
+    dimension: TrailFilterDimension,
+    timeTab: TrailTimeFilterTab,
+    spaceTab: TrailSpaceTab,
+    monthListState: LazyListState,
+    dayListState: LazyListState,
+    cityListState: LazyListState,
+    districtListState: LazyListState
+): Boolean {
+    val active = when (dimension) {
+        TrailFilterDimension.TIME -> when (timeTab) {
+            TrailTimeFilterTab.MONTH -> monthListState
+            TrailTimeFilterTab.DAY -> dayListState
+        }
+        TrailFilterDimension.SPACE -> when (spaceTab) {
+            TrailSpaceTab.CITY -> cityListState
+            TrailSpaceTab.DISTRICT -> districtListState
+        }
+    }
+    return active.firstVisibleItemIndex == 0 && active.firstVisibleItemScrollOffset == 0
+}
+
+/** 统一抽屉内容：时间 + 空间双维度多选筛选（各列表状态由宿主持久化保留滚动位置，支持点击多选与长按滑动多选） */
 @Composable
-internal fun TrailFilterSheet(
+internal fun TrailFilterContent(
     dimension: TrailFilterDimension,
     onDimensionChange: (TrailFilterDimension) -> Unit,
     timeTab: TrailTimeFilterTab,
     onTimeTabChange: (TrailTimeFilterTab) -> Unit,
     spaceTab: TrailSpaceTab,
     onSpaceTabChange: (TrailSpaceTab) -> Unit,
+    monthListState: LazyListState,
+    dayListState: LazyListState,
+    cityListState: LazyListState,
+    districtListState: LazyListState,
     dayBuckets: List<TrailDayBucket>,
     monthBuckets: List<TrailMonthBucket>,
     cityBuckets: List<TrailRegionBucket>,
@@ -1174,38 +1117,15 @@ internal fun TrailFilterSheet(
     currentSpaceFilter: TrailSpaceFilter,
     onSelectTimeFilter: (TrailTimeFilter) -> Unit,
     onSelectSpaceFilter: (TrailSpaceFilter) -> Unit,
-    onResetAll: () -> Unit,
-    onDismiss: () -> Unit
+    modifier: Modifier = Modifier
 ) {
     val appColors = AppColor.colors
-    val hasAnySelection = !currentTimeFilter.isAll || !currentSpaceFilter.isAll
-
-    AppBottomSheet(
-        onDismissRequest = onDismiss,
-        title = "足迹筛选",
-        leadingAction = {
-            AppTopBarIconButton(
-                onClick = onResetAll,
-                enabled = hasAnySelection
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Refresh,
-                    contentDescription = "重置筛选",
-                    tint = if (hasAnySelection) appColors.primary else appColors.text4,
-                    modifier = Modifier.size(AppSize.topBarIcon)
-                )
-            }
-        }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        val isExpanded = LocalSheetExpanded.current
-        // 固定初始高度，切换维度/标签页时抽屉高度纹丝不动
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (isExpanded) Modifier.weight(1f) else Modifier.height(440.dp))
-                .padding(top = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
             // 一级切换：按时间 / 按空间
             AppSegmentedControl(
                 items = listOf(TrailFilterDimension.TIME, TrailFilterDimension.SPACE),
@@ -1266,6 +1186,7 @@ internal fun TrailFilterSheet(
                                 modifier = Modifier.fillMaxWidth().weight(1f)
                             ) { cardBoundsModifier ->
                                 LazyColumn(
+                                    state = monthListState,
                                     modifier = Modifier.fillMaxSize(),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                     contentPadding = PaddingValues(bottom = 8.dp)
@@ -1332,6 +1253,7 @@ internal fun TrailFilterSheet(
                                 modifier = Modifier.fillMaxWidth().weight(1f)
                             ) { cardBoundsModifier ->
                                 LazyColumn(
+                                    state = dayListState,
                                     modifier = Modifier.fillMaxSize(),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                     contentPadding = PaddingValues(bottom = 8.dp)
@@ -1442,6 +1364,7 @@ internal fun TrailFilterSheet(
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         ) { cardBoundsModifier ->
                             LazyColumn(
+                                state = cityListState,
                                 modifier = Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(bottom = 8.dp)
@@ -1501,6 +1424,7 @@ internal fun TrailFilterSheet(
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         ) { cardBoundsModifier ->
                             LazyColumn(
+                                state = districtListState,
                                 modifier = Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(bottom = 8.dp)
@@ -1549,7 +1473,6 @@ internal fun TrailFilterSheet(
                 }
             }
         }
-    }
 }
 
 /**

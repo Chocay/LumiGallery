@@ -155,6 +155,9 @@ import com.alpher.phototime.ui.components.FloatingGlassCircleButton
 import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.LocalBottomSheetDragGuard
 import com.alpher.phototime.ui.components.LocalSheetExpanded
+import com.alpher.phototime.ui.components.FastScrollBubbleInfo
+import com.alpher.phototime.ui.components.FastScrollYearAnchor
+import com.alpher.phototime.ui.components.GalleryFastScroller
 import com.alpher.phototime.ui.components.GalleryPathThumbnail
 import com.alpher.phototime.ui.components.GalleryThumbConfig
 import com.alpher.phototime.ui.components.MorphingFloatingSheet
@@ -670,6 +673,7 @@ internal fun StopPhotoPreviewCard(
     )
     val gridState = rememberLazyGridState()
     val sheetScrollState = remember { TwoStepSheetScrollState() }
+    var isDraggingFastScroller by remember { mutableStateOf(false) }
     val galleryImageLoader = rememberGalleryImageLoader()
     val screenWidthPx = with(density) { screenWidthDp.toPx() }.toInt()
     val thumbTierPx = remember(screenWidthPx) {
@@ -677,7 +681,7 @@ internal fun StopPhotoPreviewCard(
     }
     val isFastScrolling = rememberIsFastScrolling(
         gridState = gridState,
-        isDraggingFastScroller = false,
+        isDraggingFastScroller = isDraggingFastScroller,
         columns = 5
     )
 
@@ -778,8 +782,32 @@ internal fun StopPhotoPreviewCard(
                         }
                     }
                     if (sheetState.extraPx.value > 0.5f) {
+                        val totalGridCount = if (photoGroups.size > 1) {
+                            photoGroups.sumOf { 1 + it.items.size }
+                        } else {
+                            photoKeys.size
+                        }
+                        val groupAnchors = remember(photoGroups, totalGridCount) {
+                            if (photoGroups.size <= 1 || totalGridCount <= 1) {
+                                emptyList()
+                            } else {
+                                val denom = (totalGridCount - 1).coerceAtLeast(1).toFloat()
+                                var cursor = 0
+                                photoGroups.mapIndexed { gIdx, g ->
+                                    val anchor = FastScrollYearAnchor(
+                                        year = gIdx,
+                                        firstItemIndex = cursor,
+                                        ratio = (cursor.toFloat() / denom).coerceIn(0.02f, 0.98f),
+                                        label = g.title
+                                    )
+                                    cursor += 1 + g.items.size
+                                    anchor
+                                }
+                            }
+                        }
                         LazyVerticalGrid(
                             state = gridState,
+                            userScrollEnabled = !isDraggingFastScroller,
                             columns = GridCells.Fixed(5),
                             contentPadding = PaddingValues(horizontal = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -859,6 +887,41 @@ internal fun StopPhotoPreviewCard(
                                     )
                                 }
                             }
+                        }
+                        if (openFrac > 0.25f && totalGridCount > 15) {
+                            GalleryFastScroller(
+                                gridState = gridState,
+                                totalItemCount = totalGridCount,
+                                yearAnchors = groupAnchors,
+                                showYearTicks = groupAnchors.size > 1,
+                                bubbleInfoProvider = { itemIdx ->
+                                    if (photoGroups.size > 1) {
+                                        var cursor = 0
+                                        var hit: TrailGeometry.ClusterPhotoGroup? = null
+                                        for (g in photoGroups) {
+                                            val end = cursor + 1 + g.items.size
+                                            if (itemIdx < end) {
+                                                hit = g
+                                                break
+                                            }
+                                            cursor = end
+                                        }
+                                        FastScrollBubbleInfo(
+                                            dateText = hit?.title ?: title,
+                                            locationText = hit?.timeRange?.takeIf { it.isNotBlank() && it != "无拍摄时间" }
+                                        )
+                                    } else {
+                                        FastScrollBubbleInfo(
+                                            dateText = title,
+                                            locationText = "第 ${(itemIdx + 1).coerceAtMost(photoKeys.size)} / ${photoKeys.size} 张"
+                                        )
+                                    }
+                                },
+                                onDraggingChanged = { isDraggingFastScroller = it },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = gridAlpha }
+                            )
                         }
                     }
                 }

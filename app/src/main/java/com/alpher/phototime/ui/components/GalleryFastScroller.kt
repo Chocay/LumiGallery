@@ -82,7 +82,8 @@ import kotlinx.coroutines.launch
 data class FastScrollYearAnchor(
     val year: Int,
     val firstItemIndex: Int,
-    val ratio: Float // 0f..1f，按该年份首项在总列表中的位置计算
+    val ratio: Float, // 0f..1f，按该年份首项在总列表中的位置计算
+    val label: String = year.toString()
 )
 
 data class FastScrollBubbleInfo(
@@ -395,9 +396,15 @@ fun GalleryFastScroller(
         val activeInfo by remember(currentFocusIndex) {
             derivedStateOf { latestBubbleProvider(currentFocusIndex) }
         }
-        val activeYear = remember(activeInfo.dateText, yearAnchors, currentFocusIndex) {
-            yearOfDateText(activeInfo.dateText) ?: yearAnchors
-                .lastOrNull { currentFocusIndex >= it.firstItemIndex }?.year
+        val activeAnchor = remember(activeInfo.dateText, yearAnchors, currentFocusIndex) {
+            val hasCustomLabels = yearAnchors.any { it.label != it.year.toString() }
+            if (hasCustomLabels) {
+                yearAnchors.lastOrNull { currentFocusIndex >= it.firstItemIndex } ?: yearAnchors.firstOrNull()
+            } else {
+                val y = yearOfDateText(activeInfo.dateText) ?: yearAnchors
+                    .lastOrNull { currentFocusIndex >= it.firstItemIndex }?.year
+                yearAnchors.firstOrNull { it.year == y }
+            }
         }
 
         val nearFadePx = with(density) { 42.dp.toPx() }
@@ -442,7 +449,8 @@ fun GalleryFastScroller(
                 }
             }
             renderedPills.forEach { (anchor, tickCenterY, allowPill) ->
-                val isCurrentYear = activeYear == anchor.year
+                val isCurrentYear = activeAnchor?.firstItemIndex == anchor.firstItemIndex &&
+                    activeAnchor.label == anchor.label
                 val dist = abs(tickCenterY - thumbCenterY)
 
                 val dotScale by animateFloatAsState(
@@ -515,7 +523,7 @@ fun GalleryFastScroller(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = anchor.year.toString(),
+                                    text = anchor.label,
                                     style = AppTnum.micro,
                                     fontWeight = FontWeight.Medium,
                                     color = pillFg,

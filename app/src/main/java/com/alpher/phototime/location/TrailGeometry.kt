@@ -47,6 +47,14 @@ data class TrailDayBucket(
     val stopCount: Int
 )
 
+/** 按年分组的筛选桶 */
+data class TrailYearBucket(
+    val year: Int,
+    val label: String,
+    val photoCount: Int,
+    val stopCount: Int
+)
+
 /** 按月分组的筛选桶 */
 data class TrailMonthBucket(
     val yearMonth: YearMonth,
@@ -58,6 +66,7 @@ data class TrailMonthBucket(
 
 /** 地图足迹时间筛选维度 */
 enum class TrailTimeFilterTab {
+    YEAR,
     MONTH,
     DAY
 }
@@ -74,18 +83,22 @@ enum class TrailSpaceTab {
     DISTRICT
 }
 
-/** 地图足迹内置时间筛选状态（按月与按天互斥：仅可按月或按天多选） */
+/** 地图足迹内置时间筛选状态（按年、按月与按天互斥：仅可择一粒度多选） */
 data class TrailTimeFilter(
+    val years: Set<Int> = emptySet(),
     val months: Set<YearMonth> = emptySet(),
     val days: Set<LocalDate> = emptySet()
 ) {
-    val isAll: Boolean get() = months.isEmpty() && days.isEmpty()
+    val isAll: Boolean get() = years.isEmpty() && months.isEmpty() && days.isEmpty()
+
+    fun withYears(next: Set<Int>): TrailTimeFilter =
+        if (next.isEmpty()) copy(years = emptySet()) else TrailTimeFilter(years = next, months = emptySet(), days = emptySet())
 
     fun withMonths(next: Set<YearMonth>): TrailTimeFilter =
-        if (next.isEmpty()) copy(months = emptySet()) else TrailTimeFilter(months = next, days = emptySet())
+        if (next.isEmpty()) copy(months = emptySet()) else TrailTimeFilter(years = emptySet(), months = next, days = emptySet())
 
     fun withDays(next: Set<LocalDate>): TrailTimeFilter =
-        if (next.isEmpty()) copy(days = emptySet()) else TrailTimeFilter(months = emptySet(), days = next)
+        if (next.isEmpty()) copy(days = emptySet()) else TrailTimeFilter(years = emptySet(), months = emptySet(), days = next)
 
     companion object {
         val All = TrailTimeFilter()
@@ -241,6 +254,31 @@ object TrailGeometry {
             }
     }
 
+    /** 按拍摄年份拆出倒序年份桶（适合跨多年大相册按年快速筛选） */
+    fun buildYearBuckets(track: TrailTrack.Track): List<TrailYearBucket> {
+        val photoCounts = LinkedHashMap<Int, Int>()
+        for (p in track.photos) {
+            val d = p.time?.toLocalDate() ?: continue
+            photoCounts[d.year] = (photoCounts[d.year] ?: 0) + 1
+        }
+        if (photoCounts.isEmpty()) return emptyList()
+        val stopCounts = HashMap<Int, Int>()
+        for (st in track.stops) {
+            val d = st.photos.firstNotNullOfOrNull { it.time?.toLocalDate() } ?: continue
+            stopCounts[d.year] = (stopCounts[d.year] ?: 0) + 1
+        }
+        return photoCounts.entries
+            .sortedByDescending { it.key }
+            .map { (year, photoCount) ->
+                TrailYearBucket(
+                    year = year,
+                    label = "${year}年",
+                    photoCount = photoCount,
+                    stopCount = stopCounts[year] ?: 0
+                )
+            }
+    }
+
     /** 按拍摄年月拆出倒序月份桶（适合跨月/跨年的大相册一步直达） */
     fun buildMonthBuckets(track: TrailTrack.Track): List<TrailMonthBucket> {
         val photoCounts = LinkedHashMap<YearMonth, Int>()
@@ -307,12 +345,13 @@ object TrailGeometry {
         return TrailTrack.of(filtered, track.title)
     }
 
-    /** 统一按 [TrailTimeFilter]（多选年月/日期并集）过滤足迹 */
+    /** 统一按 [TrailTimeFilter]（多选年份/年月/日期）过滤足迹 */
     fun filterByTime(track: TrailTrack.Track, filter: TrailTimeFilter): TrailTrack.Track {
         if (filter.isAll) return track
         val filtered = track.photos.filter { p ->
             val d = p.time?.toLocalDate() ?: return@filter false
-            (filter.months.isNotEmpty() && YearMonth.from(d) in filter.months) ||
+            (filter.years.isNotEmpty() && d.year in filter.years) ||
+                (filter.months.isNotEmpty() && YearMonth.from(d) in filter.months) ||
                 (filter.days.isNotEmpty() && d in filter.days)
         }
         return TrailTrack.of(filtered, track.title)
@@ -324,18 +363,23 @@ object TrailGeometry {
         fallbackDateRange: String
     ): String {
         if (filter.isAll) return compactDateRangeText(fallbackDateRange).ifBlank { "全部时间" }
+        val sortedYears = filter.years.sortedDescending()
         val sortedMonths = filter.months.sortedDescending()
         val sortedDays = filter.days.sortedDescending()
         return when {
-            sortedMonths.isNotEmpty() && sortedDays.isEmpty() -> {
+            sortedYears.isNotEmpty() && sortedMonths.isEmpty() && sortedDays.isEmpty() -> {
+                val first = "${sortedYears.first()}年"
+                if (sortedYears.size == 1) first else "$first 等${sortedYears.size}年"
+            }
+            sortedMonths.isNotEmpty() && sortedYears.isEmpty() && sortedDays.isEmpty() -> {
                 val first = "%02d年%d月".format(sortedMonths.first().year % 100, sortedMonths.first().monthValue)
                 if (sortedMonths.size == 1) first else "$first 等${sortedMonths.size}个月"
             }
-            sortedDays.isNotEmpty() && sortedMonths.isEmpty() -> {
+            sortedDays.isNotEmpty() && sortedYears.isEmpty() && sortedMonths.isEmpty() -> {
                 val first = sortedDays.first().format(DATE_CN_FULL_FMT)
                 if (sortedDays.size == 1) first else "$first 等${sortedDays.size}天"
             }
-            else -> "已选${sortedMonths.size + sortedDays.size}个时段"
+            else -> "已选${sortedYears.size + sortedMonths.size + sortedDays.size}个时段"
         }
     }
 

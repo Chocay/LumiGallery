@@ -96,6 +96,7 @@ import com.alpher.phototime.location.TrailStats
 import com.alpher.phototime.location.TrailTimeFilter
 import com.alpher.phototime.location.TrailTimeFilterTab
 import com.alpher.phototime.location.TrailTrack
+import com.alpher.phototime.location.TrailYearBucket
 import com.alpher.phototime.media.ImageLoader
 import com.alpher.phototime.media.rememberImage
 import com.alpher.phototime.model.Geo
@@ -1057,6 +1058,7 @@ internal fun isTrailFilterListAtTop(
     dimension: TrailFilterDimension,
     timeTab: TrailTimeFilterTab,
     spaceTab: TrailSpaceTab,
+    yearListState: LazyListState,
     monthListState: LazyListState,
     dayListState: LazyListState,
     cityListState: LazyListState,
@@ -1064,6 +1066,7 @@ internal fun isTrailFilterListAtTop(
 ): Boolean {
     val active = when (dimension) {
         TrailFilterDimension.TIME -> when (timeTab) {
+            TrailTimeFilterTab.YEAR -> yearListState
             TrailTimeFilterTab.MONTH -> monthListState
             TrailTimeFilterTab.DAY -> dayListState
         }
@@ -1075,7 +1078,7 @@ internal fun isTrailFilterListAtTop(
     return active.firstVisibleItemIndex == 0 && active.firstVisibleItemScrollOffset == 0
 }
 
-/** 统一抽屉内容：时间 + 空间双维度多选筛选（各列表状态由宿主持久化保留滚动位置，支持点击多选与长按滑动多选） */
+/** 统一抽屉内容：时间 + 空间双维度多选筛选（时间×空间取交集联动，各列表状态由宿主持久化保留滚动位置） */
 @Composable
 internal fun TrailFilterContent(
     dimension: TrailFilterDimension,
@@ -1084,10 +1087,12 @@ internal fun TrailFilterContent(
     onTimeTabChange: (TrailTimeFilterTab) -> Unit,
     spaceTab: TrailSpaceTab,
     onSpaceTabChange: (TrailSpaceTab) -> Unit,
+    yearListState: LazyListState,
     monthListState: LazyListState,
     dayListState: LazyListState,
     cityListState: LazyListState,
     districtListState: LazyListState,
+    yearBuckets: List<TrailYearBucket>,
     dayBuckets: List<TrailDayBucket>,
     monthBuckets: List<TrailMonthBucket>,
     cityBuckets: List<TrailRegionBucket>,
@@ -1126,9 +1131,9 @@ internal fun TrailFilterContent(
             }
 
             if (dimension == TrailFilterDimension.TIME) {
-                // 时间二级切换器：按月 / 按天（二者互斥，选中任一项自动清空另一粒度）
+                // 时间二级切换器：按年 / 按月 / 按天（三者互斥，选中任一项自动清空其余粒度）
                 AppSegmentedControl(
-                    items = listOf(TrailTimeFilterTab.MONTH, TrailTimeFilterTab.DAY),
+                    items = listOf(TrailTimeFilterTab.YEAR, TrailTimeFilterTab.MONTH, TrailTimeFilterTab.DAY),
                     selected = timeTab,
                     onSelect = onTimeTabChange,
                     modifier = Modifier.fillMaxWidth(),
@@ -1138,6 +1143,7 @@ internal fun TrailFilterContent(
                 ) { tab, _ ->
                     Text(
                         text = when (tab) {
+                            TrailTimeFilterTab.YEAR -> "按年"
                             TrailTimeFilterTab.MONTH -> "按月"
                             TrailTimeFilterTab.DAY -> "按天"
                         },
@@ -1146,6 +1152,58 @@ internal fun TrailFilterContent(
                 }
 
                 when (timeTab) {
+                    TrailTimeFilterTab.YEAR -> {
+                        val orderedKeys = remember(yearBuckets) { yearBuckets.map { it.year } }
+                        if (yearBuckets.isEmpty()) {
+                            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                EmptyTimeFilterHint()
+                            }
+                        } else {
+                            SwipeMultiSelectGridHost(
+                                orderedKeys = orderedKeys,
+                                selectedKeys = currentTimeFilter.years,
+                                onUpdateSelection = { next ->
+                                    onSelectTimeFilter(currentTimeFilter.withYears(next))
+                                },
+                                modifier = Modifier.fillMaxWidth().weight(1f)
+                            ) { cardBoundsModifier ->
+                                LazyColumn(
+                                    state = yearListState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    contentPadding = PaddingValues(bottom = 8.dp)
+                                ) {
+                                    val rows = yearBuckets.chunked(3)
+                                    items(rows, key = { row -> "yr_row_${row.first().year}" }) { row ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            row.forEach { b ->
+                                                val sel = b.year in currentTimeFilter.years
+                                                TimeBucketCard(
+                                                    title = b.label,
+                                                    subtitle = formatBucketMeta(b.photoCount, b.stopCount),
+                                                    selected = sel,
+                                                    onClick = {
+                                                        val next = currentTimeFilter.years.toMutableSet().apply {
+                                                            if (sel) remove(b.year) else add(b.year)
+                                                        }
+                                                        onSelectTimeFilter(currentTimeFilter.withYears(next))
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .then(cardBoundsModifier(b.year))
+                                                )
+                                            }
+                                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     TrailTimeFilterTab.MONTH -> {
                         val byYear = remember(monthBuckets) {
                             monthBuckets.groupBy { it.yearMonth.year }

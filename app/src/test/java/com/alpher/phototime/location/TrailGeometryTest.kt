@@ -352,5 +352,30 @@ class TrailGeometryTest {
         val switchedBackToCity = switchedToDist.withCities(setOf("成都市"))
         assertTrue(switchedBackToCity.districts.isEmpty())
         assertEquals(setOf("成都市"), switchedBackToCity.cities)
+
+        val yearFilter = switchedBackToMonth.withYears(setOf(2026))
+        assertTrue(yearFilter.months.isEmpty())
+        assertTrue(yearFilter.days.isEmpty())
+        assertEquals(setOf(2026), yearFilter.years)
+        assertEquals("2026年", TrailGeometry.formatTimeFilterLabel(yearFilter, ""))
+    }
+
+    @Test
+    fun yearBucketsAndTimeSpaceCrossFilteringWork() {
+        val p25 = TrailTrack.Photo("p25", "p25.jpg", GeoPoint(38.04, 114.51), LocalDateTime.of(2025, 4, 1, 9, 0))
+        val p26 = TrailTrack.Photo("p26", "p26.jpg", GeoPoint(36.62, 114.49), LocalDateTime.of(2026, 5, 1, 10, 0))
+        val track = TrailTrack.of(listOf(p25, p26), "跨年行程")
+        val names = mapOf(
+            "${track.stops[0].wgs.lat},${track.stops[0].wgs.lon}" to "河北省石家庄市桥西区",
+            "${track.stops[1].wgs.lat},${track.stops[1].wgs.lon}" to "河北省邯郸市丛台区"
+        )
+        val years = TrailGeometry.buildYearBuckets(track)
+        assertEquals(listOf(2026, 2025), years.map { it.year })
+
+        val only2025 = TrailGeometry.filterByTime(track, TrailTimeFilter(years = setOf(2025)))
+        assertEquals(listOf("石家庄市"), TrailGeometry.buildRegionBuckets(only2025, names, TrailSpaceTab.CITY).map { it.label })
+
+        val onlyHandan = TrailGeometry.filterBySpace(track, TrailSpaceFilter(cities = setOf("邯郸市")), names)
+        assertEquals(listOf(2026), TrailGeometry.buildYearBuckets(onlyHandan).map { it.year })
     }
 }

@@ -462,12 +462,14 @@ internal fun Modifier.blockSheetDismissInNestedArea(): Modifier {
  */
 class SheetPullBridge {
     var activeDragging by mutableStateOf(false)
+    var hasLiveControl by mutableStateOf(false)
     var pulledPx by mutableFloatStateOf(0f)
     var releaseVelocityY by mutableFloatStateOf(0f)
 
     fun beginDrag() {
         pulledPx = 0f
         releaseVelocityY = 0f
+        hasLiveControl = true
         activeDragging = true
     }
 
@@ -480,7 +482,15 @@ class SheetPullBridge {
         activeDragging = false
     }
 
+    fun handoffToSheet() {
+        hasLiveControl = false
+        activeDragging = false
+        pulledPx = 0f
+        releaseVelocityY = 0f
+    }
+
     fun reset() {
+        hasLiveControl = false
         activeDragging = false
         pulledPx = 0f
         releaseVelocityY = 0f
@@ -638,8 +648,12 @@ fun AppBottomSheet(
 
     fun canExpandMore(): Boolean = currentExpandSpanPx() > with(density) { 24.dp.toPx() }
 
+    val barMetrics = rememberFloatingBarMetrics()
+    val morphFromBar = pullBridge != null
+    val barHeightPx = with(density) { barMetrics.barHeight.toPx() }
+
     LaunchedEffect(Unit) {
-        if (pullBridge?.activeDragging != true) {
+        if (pullBridge?.hasLiveControl != true) {
             openProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f)
@@ -656,22 +670,23 @@ fun AppBottomSheet(
         }
         if (!sawLivePull) return@LaunchedEffect
         sawLivePull = false
-        val h = sheetHeightPx.coerceAtLeast(with(density) { 260.dp.toPx() })
+        val targetH = if (naturalCompactPx > 1f) naturalCompactPx else with(density) { 320.dp.toPx() }
+        val liveSpan = (targetH - barHeightPx).coerceAtLeast(with(density) { 140.dp.toPx() })
         val pulled = bridge.pulledPx
         val vy = bridge.releaseVelocityY
-        val shouldOpen = vy < -500f || (vy <= 350f && pulled >= minOf(h * 0.28f, with(density) { 105.dp.toPx() }))
-        val startFrac = (pulled / h).coerceIn(0f, 1f)
+        val shouldOpen = vy < -500f || (vy <= 350f && pulled >= minOf(liveSpan * 0.28f, with(density) { 105.dp.toPx() }))
+        val startFrac = (pulled / liveSpan).coerceIn(0f, 1f)
         openProgress.snapTo(startFrac)
-        if (shouldOpen && canExpandMore() && pulled > h) {
+        if (shouldOpen && canExpandMore() && pulled > liveSpan) {
             val span = currentExpandSpanPx()
-            expandFraction.snapTo(((pulled - h) / span).coerceIn(0f, 1f))
+            expandFraction.snapTo(((pulled - liveSpan) / span).coerceIn(0f, 1f))
         }
-        bridge.reset()
+        bridge.handoffToSheet()
         if (shouldOpen) {
             scope.launch {
                 openProgress.animateTo(
                     targetValue = 1f,
-                    initialVelocity = if (vy < 0f && h > 1f) (-vy / h).coerceAtMost(8f) else 0f,
+                    initialVelocity = if (vy < 0f && liveSpan > 1f) (-vy / liveSpan).coerceAtMost(8f) else 0f,
                     animationSpec = spring(dampingRatio = 0.88f, stiffness = 440f)
                 )
             }
@@ -855,15 +870,20 @@ fun AppBottomSheet(
         compactMaxPx = with(density) { compactMaxH.toPx() }
         topSnappedPx = with(density) { topSnappedH.toPx() }
 
-        val pullingLive = pullBridge?.activeDragging == true
-        val liveBaseH = sheetHeightPx.coerceAtLeast(with(density) { 260.dp.toPx() })
+        val pullingLive = pullBridge?.hasLiveControl == true
+        val liveCompactH = if (naturalCompactPx > 1f) naturalCompactPx else with(density) { 320.dp.toPx() }
+        val liveSpan = if (morphFromBar) {
+            (liveCompactH - barHeightPx).coerceAtLeast(with(density) { 140.dp.toPx() })
+        } else {
+            sheetHeightPx.coerceAtLeast(with(density) { 260.dp.toPx() })
+        }
         val visualOpen = if (pullingLive) {
-            if (sheetHeightPx > 1f) (pullBridge!!.pulledPx / liveBaseH).coerceIn(0f, 1f) else 0f
+            (pullBridge!!.pulledPx / liveSpan).coerceIn(0f, 1f)
         } else {
             openProgress.value.coerceIn(0f, 1f)
         }
-        val expFrac = if (pullingLive && canExpandMore() && sheetHeightPx > 1f && pullBridge!!.pulledPx > liveBaseH) {
-            ((pullBridge.pulledPx - liveBaseH) / currentExpandSpanPx()).coerceIn(0f, 1f)
+        val expFrac = if (pullingLive && canExpandMore() && pullBridge!!.pulledPx > liveSpan) {
+            ((pullBridge.pulledPx - liveSpan) / currentExpandSpanPx()).coerceIn(0f, 1f)
         } else {
             expandFraction.value.coerceIn(0f, 1f)
         }
@@ -897,40 +917,56 @@ fun AppBottomSheet(
                 )
         )
 
-        // 2) 底部抽屉本体（顶部对齐手机物理 R 角、标题居中、支持上滑吸附顶部且底部按钮始终固定在最底）
+        // 2) 底部抽屉本体（若从底栏拖出/点击打开，复用悬浮液态玻璃胶囊→抽屉连续形变；其余入口从底部滑出）
+        val outerHPad = if (morphFromBar) lerpDp(barMetrics.horizontalMargin, 0.dp, visualOpen) else 0.dp
+        val outerBotPad = if (morphFromBar) lerpDp(barMetrics.bottomMargin, 0.dp, visualOpen) else 0.dp
+        val topCorner = if (morphFromBar) lerpDp(barMetrics.cornerRadius, sheetCorner, visualOpen) else sheetCorner
+        val botCorner = if (morphFromBar) lerpDp(barMetrics.cornerRadius, 0.dp, visualOpen) else 0.dp
         val sheetShape = RoundedCornerShape(
-            topStart = sheetCorner,
-            topEnd = sheetCorner,
-            bottomStart = 0.dp,
-            bottomEnd = 0.dp
+            topStart = topCorner,
+            topEnd = topCorner,
+            bottomStart = botCorner,
+            bottomEnd = botCorner
         )
+        val preMeasuringMorph = morphFromBar && naturalCompactPx <= 1f
+        val morphHeightMod = when {
+            sheetExpanded -> Modifier.height(expandedHeightDp)
+            morphFromBar && !preMeasuringMorph && visualOpen < 0.999f ->
+                Modifier.height(lerpDp(barMetrics.barHeight, baseCompactDp, visualOpen))
+            else -> Modifier.heightIn(max = compactMaxH)
+        }
+        val morphContainerAlpha = when {
+            preMeasuringMorph -> 0f
+            morphFromBar -> (visualOpen / 0.06f).coerceIn(0f, 1f)
+            else -> 1f
+        }
+        val morphContentAlpha = if (morphFromBar) ((visualOpen - 0.08f) / 0.55f).coerceIn(0f, 1f) else 1f
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .padding(start = outerHPad, end = outerHPad, bottom = outerBotPad)
                 .imePadding()
         ) {
-            Surface(
+            LiquidGlassSurface(
                 shape = sheetShape,
-                color = colors.surfaceChrome,
-                contentColor = colors.text1,
-                tonalElevation = 0.dp,
-                shadowElevation = 16.dp,
+                shadowElevation = if (morphFromBar) lerpDp(barMetrics.shadowElevation, 16.dp, visualOpen) else 16.dp,
+                solidBackground = colors.surfaceChrome,
+                glassFraction = if (morphFromBar) (1f - visualOpen * 0.92f) else 0f,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(
-                        if (sheetExpanded) Modifier.height(expandedHeightDp)
-                        else Modifier.heightIn(max = compactMaxH)
-                    )
+                    .then(morphHeightMod)
                     .onSizeChanged { sz ->
                         sheetHeightPx = sz.height.toFloat()
-                        if (!sheetExpanded && !dismissing) {
+                        if (!sheetExpanded && !dismissing && (!morphFromBar || preMeasuringMorph || visualOpen >= 0.999f)) {
                             naturalCompactPx = sz.height.toFloat()
                         }
                     }
                     .graphicsLayer {
-                        val slideFromBottom = (1f - visualOpen) *
-                            (if (sheetHeightPx > 1f) sheetHeightPx else size.height)
+                        alpha = morphContainerAlpha
+                        val slideFromBottom = if (morphFromBar) 0f else {
+                            (1f - visualOpen) * (if (sheetHeightPx > 1f) sheetHeightPx else size.height)
+                        }
                         translationY = slideFromBottom + dragOffsetY.value
                     }
                     .nestedScroll(sheetNestedScroll)
@@ -946,6 +982,7 @@ fun AppBottomSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .graphicsLayer { alpha = morphContentAlpha }
                             .navigationBarsPadding()
                     ) {
                         // 顶部把手 + 居中标题栏（支持上拉吸附顶部 / 下拉收起关闭）

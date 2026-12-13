@@ -260,11 +260,11 @@ fun TrailMapScreen(
         }
     }
 
-    // ---- 分层时间 + 空间双维度筛选（后台线程过滤，万张照片零阻塞） ----
-    val dayBuckets = remember(track) { TrailGeometry.buildDayBuckets(track) }
-    val monthBuckets = remember(track) { TrailGeometry.buildMonthBuckets(track) }
+    // ---- 分层时间 + 空间交集联动筛选（后台线程过滤，万张照片零阻塞） ----
     var timeFilter by remember(track) { mutableStateOf<TrailTimeFilter>(TrailTimeFilter.All) }
     var spaceFilter by remember(track) { mutableStateOf<TrailSpaceFilter>(TrailSpaceFilter.All) }
+    var timeFilteredTrack by remember(track) { mutableStateOf(track) }
+    var spaceFilteredTrack by remember(track) { mutableStateOf(track) }
     var activeTrack by remember(track) { mutableStateOf(track) }
     // 精确坐标 -> 完整地名（绝不跨坐标覆盖，保证底部卡片与地点列表 100% 准确）
     val placeNames = remember { mutableStateMapOf<String, String>() }
@@ -277,15 +277,29 @@ fun TrailMapScreen(
         val tf = timeFilter
         val sf = spaceFilter
         if (tf.isAll && sf.isAll) {
+            timeFilteredTrack = track
+            spaceFilteredTrack = track
             activeTrack = track
         } else {
             val namesSnap = if (!sf.isAll) HashMap(regionPlaceNames) else emptyMap()
-            activeTrack = withContext(Dispatchers.Default) {
-                val byTime = TrailGeometry.filterByTime(track, tf)
-                TrailGeometry.filterBySpace(byTime, sf, namesSnap)
+            val (byTime, bySpace, both) = withContext(Dispatchers.Default) {
+                val t = if (tf.isAll) track else TrailGeometry.filterByTime(track, tf)
+                val s = if (sf.isAll) track else TrailGeometry.filterBySpace(track, sf, namesSnap)
+                val b = when {
+                    tf.isAll -> s
+                    sf.isAll -> t
+                    else -> TrailGeometry.filterBySpace(t, sf, namesSnap)
+                }
+                Triple(t, s, b)
             }
+            timeFilteredTrack = byTime
+            spaceFilteredTrack = bySpace
+            activeTrack = both
         }
     }
+    val yearBuckets = remember(spaceFilteredTrack) { TrailGeometry.buildYearBuckets(spaceFilteredTrack) }
+    val monthBuckets = remember(spaceFilteredTrack) { TrailGeometry.buildMonthBuckets(spaceFilteredTrack) }
+    val dayBuckets = remember(spaceFilteredTrack) { TrailGeometry.buildDayBuckets(spaceFilteredTrack) }
     val stats = remember(activeTrack) { TrailGeometry.computeStats(activeTrack) }
 
     // ---- 地图与交互状态 ----
@@ -303,6 +317,7 @@ fun TrailMapScreen(
         selectedClusterSnap = null
     }
     var stopsSheetOpen by remember { mutableStateOf(false) }
+    val filterYearListState = remember(track) { LazyListState() }
     val filterMonthListState = remember(track) { LazyListState() }
     val filterDayListState = remember(track) { LazyListState() }
     val filterCityListState = remember(track) { LazyListState() }
@@ -311,8 +326,13 @@ fun TrailMapScreen(
     var filterDragging by remember { mutableStateOf(false) }
     val filterSheetOpen = filterExtraPx.value > 1.5f
     var filterSheetDimension by remember(track) { mutableStateOf(TrailFilterDimension.TIME) }
-    var filterTimeTab by remember(track, dayBuckets.size, monthBuckets.size) {
-        mutableStateOf(TrailGeometry.defaultTimeFilterTab(dayBuckets, monthBuckets))
+    var filterTimeTab by remember(track) {
+        mutableStateOf(
+            TrailGeometry.defaultTimeFilterTab(
+                TrailGeometry.buildDayBuckets(track),
+                TrailGeometry.buildMonthBuckets(track)
+            )
+        )
     }
     var filterSpaceTab by remember(track) { mutableStateOf(TrailSpaceTab.CITY) }
     var layersSheetOpen by remember { mutableStateOf(false) }
@@ -1253,11 +1273,11 @@ fun TrailMapScreen(
             )
         }
         val isAnyFiltered = !timeFilter.isAll || !spaceFilter.isAll
-        val cityBuckets = remember(track, regionPlaceNames.size) {
-            TrailGeometry.buildRegionBuckets(track, regionPlaceNames, TrailSpaceTab.CITY)
+        val cityBuckets = remember(timeFilteredTrack, regionPlaceNames.size) {
+            TrailGeometry.buildRegionBuckets(timeFilteredTrack, regionPlaceNames, TrailSpaceTab.CITY)
         }
-        val districtGroups = remember(track, regionPlaceNames.size) {
-            TrailGeometry.buildDistrictGroups(track, regionPlaceNames)
+        val districtGroups = remember(timeFilteredTrack, regionPlaceNames.size) {
+            TrailGeometry.buildDistrictGroups(timeFilteredTrack, regionPlaceNames)
         }
 
         val barMetrics = rememberFloatingBarMetrics()
@@ -1479,6 +1499,7 @@ fun TrailMapScreen(
                 dimension = latestDimension,
                 timeTab = latestTimeTab,
                 spaceTab = latestSpaceTab,
+                yearListState = filterYearListState,
                 monthListState = filterMonthListState,
                 dayListState = filterDayListState,
                 cityListState = filterCityListState,
@@ -1683,10 +1704,12 @@ fun TrailMapScreen(
                                         onTimeTabChange = { filterTimeTab = it },
                                         spaceTab = filterSpaceTab,
                                         onSpaceTabChange = { filterSpaceTab = it },
+                                        yearListState = filterYearListState,
                                         monthListState = filterMonthListState,
                                         dayListState = filterDayListState,
                                         cityListState = filterCityListState,
                                         districtListState = filterDistrictListState,
+                                        yearBuckets = yearBuckets,
                                         dayBuckets = dayBuckets,
                                         monthBuckets = monthBuckets,
                                         cityBuckets = cityBuckets,

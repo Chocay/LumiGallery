@@ -466,22 +466,46 @@ fun TrailMapScreen(
     }
     LaunchedEffect(selectedCluster?.id) {
         val c = selectedCluster ?: return@LaunchedEffect
-        // 解析簇内全部不同坐标的地名，避免多城市/多区县分组时未解析点落入「其他城市」
+        // 解析簇内全部不同坐标的地名；批量写入 SnapshotStateMap 避免逐点触发抽屉整树重组卡顿
         val distinctPhotos = c.photos.distinctBy { "${it.wgs.lat},${it.wgs.lon}" }
-        val needResolve = ArrayList<TrailTrack.Photo>()
-        for (p in distinctPhotos) {
-            val realWgs = p.wgs
-            val key = "${realWgs.lat},${realWgs.lon}"
-            if (key in placeNames) continue
-            val peek = GeoCoder.peek(ctx, realWgs)
-            if (!peek.isNullOrBlank()) {
-                placeNames[key] = peek
-                if (key !in regionPlaceNames) regionPlaceNames[key] = peek
-                GeoCoder.peekMeta(ctx, realWgs)?.let { m ->
-                    if (key !in regionPlaceMetas) regionPlaceMetas[key] = m
+        val (peekNames, peekMetas, needResolve) = withContext(Dispatchers.IO) {
+            val namesOut = LinkedHashMap<String, String>()
+            val metasOut = LinkedHashMap<String, GeoCoder.GeoMeta>()
+            val missing = ArrayList<TrailTrack.Photo>()
+            for (p in distinctPhotos) {
+                val realWgs = p.wgs
+                val key = "${realWgs.lat},${realWgs.lon}"
+                if (key in placeNames) continue
+                val peek = GeoCoder.peek(ctx, realWgs)
+                if (!peek.isNullOrBlank()) {
+                    namesOut[key] = peek
+                    GeoCoder.peekMeta(ctx, realWgs)?.let { metasOut[key] = it }
+                } else {
+                    missing.add(p)
                 }
-            } else {
-                needResolve.add(p)
+            }
+            Triple(namesOut, metasOut, missing)
+        }
+        if (peekNames.isNotEmpty()) {
+            placeNames.putAll(peekNames)
+            peekNames.forEach { (k, v) -> if (k !in regionPlaceNames) regionPlaceNames[k] = v }
+        }
+        if (peekMetas.isNotEmpty()) {
+            peekMetas.forEach { (k, m) -> if (k !in regionPlaceMetas) regionPlaceMetas[k] = m }
+        }
+        if (needResolve.isEmpty()) return@LaunchedEffect
+
+        val batchNames = LinkedHashMap<String, String>(16)
+        val batchMetas = LinkedHashMap<String, GeoCoder.GeoMeta>(16)
+        fun flushBatch() {
+            if (batchNames.isNotEmpty()) {
+                placeNames.putAll(batchNames)
+                batchNames.forEach { (k, v) -> if (k !in regionPlaceNames) regionPlaceNames[k] = v }
+                batchNames.clear()
+            }
+            if (batchMetas.isNotEmpty()) {
+                batchMetas.forEach { (k, m) -> if (k !in regionPlaceMetas) regionPlaceMetas[k] = m }
+                batchMetas.clear()
             }
         }
         for (p in needResolve) {
@@ -491,13 +515,12 @@ fun TrailMapScreen(
             if (key in placeNames) continue
             val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, realWgs) }
             if (!resolved.isNullOrBlank()) {
-                placeNames[key] = resolved
-                if (key !in regionPlaceNames) regionPlaceNames[key] = resolved
-                GeoCoder.peekMeta(ctx, realWgs)?.let { m ->
-                    if (key !in regionPlaceMetas) regionPlaceMetas[key] = m
-                }
+                batchNames[key] = resolved
+                GeoCoder.peekMeta(ctx, realWgs)?.let { batchMetas[key] = it }
+                if (batchNames.size >= 16) flushBatch()
             }
         }
+        flushBatch()
     }
     LaunchedEffect(stopsSheetOpen, activeTrack) {
         if (!stopsSheetOpen) return@LaunchedEffect
@@ -1009,21 +1032,32 @@ fun TrailMapScreen(
         val map = amapRef[0] ?: return@LaunchedEffect
         if (!overlayReady) return@LaunchedEffect
 
-        // 若新旧视口的气泡 ID 集合及叠放顺序完全一致，直接复用现有 Marker，小幅平移零闪烁
-        if (clusterMarkers.size == clusters.size &&
-            clusterMarkers.keys.toList() == clusters.map { it.id }
-        ) {
-            return@LaunchedEffect
+        // 增量 Diff 复用现有 Marker（不全部销毁重建），缩放/平移零卡顿；同时按封面时间顺序分配唯一整数 zIndex
+        val newIds = clusters.map { it.id }.toHashSet()
+        val removedIds = clusterMarkers.keys.filter { it !in newIds }
+        for (rid in removedIds) {
+            clusterMarkers.remove(rid)?.let { oldM ->
+                markerToCluster.remove(oldM.id)
+                runCatching { oldM.remove() }
+            }
         }
-
-        clusterMarkers.values.forEach { runCatching { it.remove() } }
-        clusterMarkers.clear()
-        markerToCluster.clear()
         highlightedIdRef[0] = selectedClusterId
 
         val needBuild = ArrayList<Pair<TrailPhotoCluster, Marker>>(clusters.size)
         for ((idx, c) in clusters.withIndex()) {
             val isSel = c.id == selectedClusterId
+            val targetZ = if (isSel) 100f else 10f + idx
+            val existing = clusterMarkers[c.id]
+            if (existing != null) {
+                runCatching {
+                    existing.`object` = c
+                    markerToCluster[existing.id] = c
+                    if (existing.zIndex != targetZ) {
+                        existing.zIndex = targetZ
+                    }
+                }
+                continue
+            }
             val coverPath = c.coverPhoto.key
             val cachedIcon = TrailPhotoPinRenderer.getCached(
                 coverKey = coverPath,
@@ -1045,7 +1079,7 @@ fun TrailMapScreen(
             val opts = MarkerOptions()
                 .position(wgsToGcjLatLng(c.wgs))
                 .anchor(0.5f, 0.5f)
-                .zIndex(if (isSel) 20f else 5f + idx * 0.1f)
+                .zIndex(targetZ)
             initIcon?.let { opts.icon(it) }
             val marker = runCatching { map.addMarker(opts) }.getOrNull() ?: continue
             runCatching {
@@ -1108,8 +1142,8 @@ fun TrailMapScreen(
             }
             if (icon != null && clusterMarkers[id] === marker) {
                 val idx = latestClusters.indexOfFirst { it.id == id }.coerceAtLeast(0)
-                val targetZ = if (selected) 20f else 5f + idx * 0.1f
-                // 高德 Marker 在降低 zIndex 后不会稳定重排 GL 绘制层，重建并替换 Marker 可确保严格还原层级
+                val targetZ = if (selected) 100f else 10f + idx
+                // 高德 Marker 在降低 zIndex 后不会稳定重排 GL 绘制层，重建并替换 Marker 可确保严格还原到 10f + idx 整数层级
                 runCatching {
                     val map = amapRef[0]
                     val opts = MarkerOptions()
@@ -1175,7 +1209,7 @@ fun TrailMapScreen(
                         .width(with(density) { 5.dp.toPx() })
                         .lineCapType(PolylineOptions.LineCapType.LineCapRound)
                         .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
-                        .zIndex(12f)
+                        .zIndex(55f)
                 )
             }.getOrNull()
         } else {
@@ -1185,7 +1219,7 @@ fun TrailMapScreen(
         val cursor = playbackCursorRef[0]
         if (cursor == null) {
             val icon = TrailPhotoPinRenderer.buildPlaybackCursor(density.density)
-            val opts = MarkerOptions().position(curPos).anchor(0.5f, 0.5f).zIndex(25f)
+            val opts = MarkerOptions().position(curPos).anchor(0.5f, 0.5f).zIndex(60f)
             icon?.let { opts.icon(it) }
             playbackCursorRef[0] = runCatching { map.addMarker(opts) }.getOrNull()
         } else {

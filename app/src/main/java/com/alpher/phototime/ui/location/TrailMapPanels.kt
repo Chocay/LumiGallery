@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -79,6 +80,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -703,10 +705,12 @@ internal fun StopPhotoPreviewCard(
             ) {
                 val cellSize = ((maxWidth - 28.dp - 5.dp * 4) / 5f).coerceIn(48.dp, 68.dp)
                 val rowAlpha = 1f - gridAlpha
+                val allowGridThumbLoad = !gridState.isScrollInProgress && !sheetState.isDragging
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (!isCollapsedIdle) Modifier.fillMaxHeight() else Modifier.height(cellSize))
+                        .clipToBounds()
                 ) {
                     if (openFrac < 0.20f) {
                         LazyRow(
@@ -746,7 +750,9 @@ internal fun StopPhotoPreviewCard(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp),
                             modifier = Modifier
-                                .fillMaxSize()
+                                .fillMaxWidth()
+                                .requiredHeight(cellSize + maxExtraDp)
+                                .align(Alignment.TopCenter)
                                 .nestedScroll(gridNestedScroll)
                                 .graphicsLayer { alpha = gridAlpha }
                         ) {
@@ -773,16 +779,19 @@ internal fun StopPhotoPreviewCard(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false)
                                             )
-                                            if (group.timeRange.isNotBlank() && group.timeRange != "无拍摄时间") {
-                                                Spacer(Modifier.width(8.dp))
-                                                Text(
-                                                    text = group.timeRange,
-                                                    style = AppTnum.secondary,
-                                                    color = appColors.text3,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                            val metaText = if (group.timeRange.isNotBlank() && group.timeRange != "无拍摄时间") {
+                                                "${group.timeRange} · ${group.items.size} 张"
+                                            } else {
+                                                "${group.items.size} 张"
                                             }
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = metaText,
+                                                style = AppTnum.secondary,
+                                                color = appColors.text3,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                     gridItems(
@@ -796,7 +805,7 @@ internal fun StopPhotoPreviewCard(
                                                 .background(appColors.surfaceChrome)
                                                 .clickable { onOpenPhoto(item.originalIndex) }
                                         ) {
-                                            val bmp = rememberImage(item.key, ImageLoader.THUMB_PX)
+                                            val bmp = rememberImage(item.key, ImageLoader.THUMB_PX, allowLoad = allowGridThumbLoad)
                                             if (bmp != null) {
                                                 Image(
                                                     bitmap = bmp,
@@ -817,7 +826,7 @@ internal fun StopPhotoPreviewCard(
                                             .background(appColors.surfaceChrome)
                                             .clickable { onOpenPhoto(idx) }
                                     ) {
-                                        val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
+                                        val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX, allowLoad = allowGridThumbLoad)
                                         if (bmp != null) {
                                             Image(
                                                 bitmap = bmp,

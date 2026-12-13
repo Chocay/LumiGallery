@@ -889,7 +889,7 @@ object TrailGeometry {
      * - 全部同街道：返回完整「市区街道」（如 `重庆市两江新区鸳鸯街道`）；
      * - 跨街道同区县：收敛为「市 + 区/县」（如 `重庆市两江新区`）；
      * - 跨区县同城市：收敛为「城市」（如 `重庆市`）；
-     * - 跨城市：返回「城市A 等N地」。
+     * - 跨城市：最多展示前 3 个城市名（2~3 个展示「城市A、城市B、城市C」，超过 3 个展示「城市A、城市B、城市C等N地」）。
      */
     fun formatCommonAreaTitle(rawPlaceNames: Collection<String?>): String? {
         val valid = rawPlaceNames.mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } }
@@ -900,7 +900,8 @@ object TrailGeometry {
         if (cityDistricts.size == 1) return cityDistricts.first()
         val cities = valid.mapNotNull { extractRegionLabel(it) }.distinct()
         if (cities.size == 1) return cities.first()
-        if (cities.size > 1) return "${cities.first()} 等${cities.size}地"
+        if (cities.size in 2..3) return cities.joinToString("、")
+        if (cities.size > 3) return "${cities.take(3).joinToString("、")}等${cities.size}地"
         return fullAreas.firstOrNull()
     }
 

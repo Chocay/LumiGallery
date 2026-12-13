@@ -453,8 +453,12 @@ class TrailGeometryTest {
             TrailGeometry.formatCommonAreaTitle(listOf("重庆市两江新区鸳鸯街道", "重庆市渝中区解放碑街道"))
         )
         assertEquals(
-            "重庆市 等2地",
+            "重庆市、成都市",
             TrailGeometry.formatCommonAreaTitle(listOf("重庆市渝中区", "成都市武侯区"))
+        )
+        assertEquals(
+            "重庆市、成都市、北京市等4地",
+            TrailGeometry.formatCommonAreaTitle(listOf("重庆市渝中区", "成都市武侯区", "北京市朝阳区", "上海市黄浦区"))
         )
         assertEquals(
             "全部足迹",

@@ -779,7 +779,7 @@ fun TrailMapScreen(
             if (proj != null) {
                 fun hitsCluster(cand: TrailPhotoCluster): Boolean {
                     val pt = runCatching { proj.toScreenLocation(wgsToGcjLatLng(cand.wgs)) }.getOrNull() ?: return false
-                    val halfPx = ((if (cand.id == selectedClusterId) 54f else 48f) * 0.5f + 4f) * density.density
+                    val halfPx = (48f * 0.5f + 4f) * density.density
                     return kotlin.math.abs(tap.x - pt.x) <= halfPx && kotlin.math.abs(tap.y - pt.y) <= halfPx
                 }
                 val sel = selectedClusterId?.let { sid -> latestClusters.firstOrNull { it.id == sid } }
@@ -1058,38 +1058,37 @@ fun TrailMapScreen(
         }
     }
 
-    // ---- 效果 2：当前视口照片气泡 Marker（上限 38 个；集合不变时跳过重建；主线程 0 位图绘制） ----
+    // ---- 效果 2：当前视口照片气泡 Marker（按封面时间叠放顺序 + selectedClusterId 置顶，确保绘制与点击层级一致） ----
     val highlightedIdRef = remember { arrayOfNulls<String>(1) }
     LaunchedEffect(overlayReady, clusters, amapReadyTick) {
         val map = amapRef[0] ?: return@LaunchedEffect
         if (!overlayReady) return@LaunchedEffect
 
-        // 增量 Diff 复用现有 Marker（不全部销毁重建），缩放/平移零卡顿；同时按封面时间顺序分配唯一整数 zIndex
-        val newIds = clusters.map { it.id }.toHashSet()
-        val removedIds = clusterMarkers.keys.filter { it !in newIds }
-        for (rid in removedIds) {
-            clusterMarkers.remove(rid)?.let { oldM ->
-                markerToCluster.remove(oldM.id)
-                runCatching { oldM.remove() }
-            }
+        // 将当前选中气泡排在最后，确保 addMarker 插入顺序与 zIndex 双重严格一致
+        val orderedForMap = if (selectedClusterId != null && clusters.any { it.id == selectedClusterId }) {
+            clusters.filter { it.id != selectedClusterId } + clusters.filter { it.id == selectedClusterId }
+        } else {
+            clusters
+        }
+
+        if (clusterMarkers.size == orderedForMap.size &&
+            clusterMarkers.keys.toList() == orderedForMap.map { it.id }
+        ) {
+            return@LaunchedEffect
+        }
+
+        // 高德 GL Marker 在某些机型上会按 addMarker 插入顺序绘制；顺序变化时用已缓存 BitmapDescriptor 零耗时按序重排
+        if (clusterMarkers.isNotEmpty()) {
+            clusterMarkers.values.forEach { runCatching { it.remove() } }
+            clusterMarkers.clear()
+            markerToCluster.clear()
         }
         highlightedIdRef[0] = selectedClusterId
 
-        val needBuild = ArrayList<Pair<TrailPhotoCluster, Marker>>(clusters.size)
-        for ((idx, c) in clusters.withIndex()) {
+        val needBuild = ArrayList<Pair<TrailPhotoCluster, Marker>>(orderedForMap.size)
+        for ((idx, c) in orderedForMap.withIndex()) {
             val isSel = c.id == selectedClusterId
             val targetZ = if (isSel) 100f else 10f + idx
-            val existing = clusterMarkers[c.id]
-            if (existing != null) {
-                runCatching {
-                    existing.`object` = c
-                    markerToCluster[existing.id] = c
-                    if (existing.zIndex != targetZ) {
-                        existing.zIndex = targetZ
-                    }
-                }
-                continue
-            }
             val coverPath = c.coverPhoto.key
             val cachedIcon = TrailPhotoPinRenderer.getCached(
                 coverKey = coverPath,
@@ -1148,59 +1147,56 @@ fun TrailMapScreen(
         }
     }
 
-    // ---- 效果 3：点击选中高亮（只刷新前后 2 个 Marker，绝不重绘折线或其他气泡） ----
+    // ---- 效果 3：点击选中高亮（按 latestClusters 顺序 + 选中置顶重排 Marker，确保旧选中气泡严格回到原层级） ----
     LaunchedEffect(selectedClusterId) {
         val prevId = highlightedIdRef[0]
         val nextId = selectedClusterId
         if (prevId == nextId) return@LaunchedEffect
         highlightedIdRef[0] = nextId
+        val map = amapRef[0] ?: return@LaunchedEffect
+        if (latestClusters.isEmpty()) return@LaunchedEffect
 
-        suspend fun refreshMarker(id: String?, selected: Boolean) {
-            if (id == null) return
-            val marker = clusterMarkers[id] ?: return
-            val c = latestClusters.firstOrNull { it.id == id } ?: return
-            val bmp = ImageLoader.peek(c.coverPhoto.key, 160)?.asAndroidBitmap()
-                ?: ImageLoader.load(c.coverPhoto.key, 160)?.asAndroidBitmap()
-            val icon = withContext(Dispatchers.Default) {
+        val orderedForMap = if (nextId != null && latestClusters.any { it.id == nextId }) {
+            latestClusters.filter { it.id != nextId } + latestClusters.filter { it.id == nextId }
+        } else {
+            latestClusters
+        }
+        clusterMarkers.values.forEach { runCatching { it.remove() } }
+        clusterMarkers.clear()
+        markerToCluster.clear()
+
+        for ((idx, c) in orderedForMap.withIndex()) {
+            val isSel = c.id == nextId
+            val targetZ = if (isSel) 100f else 10f + idx
+            val cached = TrailPhotoPinRenderer.getCached(
+                c.coverPhoto.key, c.totalPhotos, isSel, c.isStart, c.isEnd, density.density
+            )
+            val icon = cached ?: run {
+                val bmp = ImageLoader.peek(c.coverPhoto.key, 160)?.asAndroidBitmap()
+                    ?: ImageLoader.load(c.coverPhoto.key, 160)?.asAndroidBitmap()
                 TrailPhotoPinRenderer.buildPhotoPin(
                     coverKey = c.coverPhoto.key,
                     photo = bmp,
                     count = c.totalPhotos,
-                    selected = selected,
+                    selected = isSel,
                     isStart = c.isStart,
                     isEnd = c.isEnd,
                     density = density.density
                 )
             }
-            if (icon != null && clusterMarkers[id] === marker) {
-                val idx = latestClusters.indexOfFirst { it.id == id }.coerceAtLeast(0)
-                val targetZ = if (selected) 100f else 10f + idx
-                // 高德 Marker 在降低 zIndex 后不会稳定重排 GL 绘制层，重建并替换 Marker 可确保严格还原到 10f + idx 整数层级
-                runCatching {
-                    val map = amapRef[0]
-                    val opts = MarkerOptions()
-                        .position(wgsToGcjLatLng(c.wgs))
-                        .anchor(0.5f, 0.5f)
-                        .zIndex(targetZ)
-                        .icon(icon)
-                    val newMarker = map?.addMarker(opts)
-                    if (newMarker != null) {
-                        newMarker.isInfoWindowEnable = false
-                        newMarker.`object` = c
-                        markerToCluster.remove(marker.id)
-                        marker.remove()
-                        clusterMarkers[id] = newMarker
-                        markerToCluster[newMarker.id] = c
-                    } else {
-                        marker.setIcon(icon)
-                        marker.zIndex = targetZ
-                    }
-                }
+            val opts = MarkerOptions()
+                .position(wgsToGcjLatLng(c.wgs))
+                .anchor(0.5f, 0.5f)
+                .zIndex(targetZ)
+            icon?.let { opts.icon(it) }
+            val newMarker = runCatching { map.addMarker(opts) }.getOrNull() ?: continue
+            runCatching {
+                newMarker.isInfoWindowEnable = false
+                newMarker.`object` = c
             }
+            clusterMarkers[c.id] = newMarker
+            markerToCluster[newMarker.id] = c
         }
-
-        refreshMarker(prevId, selected = false)
-        refreshMarker(nextId, selected = true)
     }
 
     // ---- 回放动态光点与已走高亮线 ----

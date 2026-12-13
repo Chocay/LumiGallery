@@ -71,8 +71,8 @@ internal object TrailPhotoPinRenderer {
         isEnd: Boolean,
         density: Float
     ): BitmapDescriptor? = runCatching {
-        // 复用拍摄位置页 [photoCardRenderBitmap] 的 48dp 圆角双层边框（外白 + 内环）与磨砂计数角标，保持全应用地图视觉统一
-        val boxDp = if (selected) 54f else MARKER_DP.toFloat()
+        // 复用拍摄位置页 [photoCardRenderBitmap] 的 48dp 圆角双层边框（外白 + 内环）与磨砂计数角标；选中态保持 48dp 不放大，仅高亮边框
+        val boxDp = MARKER_DP.toFloat()
         val boxPx = (boxDp * density).toInt().coerceAtLeast(36)
         val ringColor = when {
             selected -> Color.parseColor("#2F6BFF")

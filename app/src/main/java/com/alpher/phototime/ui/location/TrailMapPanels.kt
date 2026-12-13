@@ -1,6 +1,7 @@
 package com.alpher.phototime.ui.location
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -10,12 +11,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +32,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -70,13 +77,19 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -565,7 +578,7 @@ internal fun StopPhotoPreviewCard(
     )
 }
 
-/** 通用地图停留点照片预览浮卡（供地图足迹、拍摄位置、修改/添加位置共同复用） */
+/** 通用地图停留点照片预览浮卡（支持上拖展开为每行 5 列的网格抽屉，供地图足迹、拍摄位置、修改/添加位置共同复用） */
 @Composable
 internal fun StopPhotoPreviewCard(
     title: String,
@@ -577,12 +590,104 @@ internal fun StopPhotoPreviewCard(
 ) {
     val appColors = AppColor.colors
     val barMetrics = rememberFloatingBarMetrics()
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
+    val maxExtraDp = (screenHeightDp * 0.48f).coerceIn(220.dp, 380.dp)
+    val maxExtraPx = with(density) { maxExtraDp.toPx() }
+    val extraPx = remember { Animatable(0f) }
+    val gridState = rememberLazyGridState()
+
+    LaunchedEffect(photoKeys) {
+        if (gridState.firstVisibleItemIndex != 0 || gridState.firstVisibleItemScrollOffset != 0) {
+            gridState.scrollToItem(0)
+        }
+    }
+
+    fun settleDrawer(velocityY: Float = 0f) {
+        scope.launch {
+            val target = when {
+                velocityY < -450f -> maxExtraPx
+                velocityY > 450f -> 0f
+                extraPx.value > maxExtraPx * 0.42f -> maxExtraPx
+                else -> 0f
+            }
+            extraPx.animateTo(
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
+            )
+        }
+    }
+
+    val isExpanded = extraPx.value > 4f
+    val extraDp = with(density) { extraPx.value.coerceIn(0f, maxExtraPx).toDp() }
+    val gridNestedScroll = remember(maxExtraPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                // 向上滑且抽屉尚未完全展开时，优先继续拉高抽屉
+                if (available.y < 0f && extraPx.value < maxExtraPx - 0.5f) {
+                    val next = (extraPx.value - available.y).coerceIn(0f, maxExtraPx)
+                    val consumed = -(next - extraPx.value)
+                    scope.launch { extraPx.snapTo(next) }
+                    return Offset(0f, consumed)
+                }
+                // 向下滑且网格已到达顶部时，拉低收起抽屉
+                val atTop = gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
+                if (available.y > 0f && atTop && extraPx.value > 0.5f) {
+                    val next = (extraPx.value - available.y).coerceIn(0f, maxExtraPx)
+                    val consumed = -(next - extraPx.value)
+                    scope.launch { extraPx.snapTo(next) }
+                    return Offset(0f, consumed)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (extraPx.value > 0.5f && extraPx.value < maxExtraPx - 0.5f) {
+                    settleDrawer(available.y)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
     FloatingGlassBarContainer(
         metrics = barMetrics,
         includeOuterMargins = false,
-        modifier = modifier
+        modifier = modifier.pointerInput(maxExtraPx) {
+            val vt = VelocityTracker()
+            detectVerticalDragGestures(
+                onDragStart = { vt.resetTracking() },
+                onVerticalDrag = { change, dragAmount ->
+                    change.consume()
+                    vt.addPosition(change.uptimeMillis, change.position)
+                    val next = (extraPx.value - dragAmount).coerceIn(0f, maxExtraPx)
+                    scope.launch { extraPx.snapTo(next) }
+                },
+                onDragEnd = {
+                    settleDrawer(vt.calculateVelocity().y)
+                },
+                onDragCancel = {
+                    settleDrawer(0f)
+                }
+            )
+        }
     ) {
-        Column(Modifier.padding(vertical = 11.dp)) {
+        Column(Modifier.padding(top = 6.dp, bottom = 11.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 34.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(appColors.text3.copy(alpha = 0.28f))
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -628,26 +733,60 @@ internal fun StopPhotoPreviewCard(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                itemsIndexed(photoKeys, key = { idx, key -> "${idx}_$key" }) { idx, photoKey ->
-                    Box(
-                        modifier = Modifier
-                            .size(68.dp)
-                            .clip(RoundedCornerShape(AppRadius.icon))
-                            .background(appColors.surfaceChrome)
-                            .clickable { onOpenPhoto(idx) }
-                    ) {
-                        val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
+            if (!isExpanded) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    itemsIndexed(photoKeys, key = { idx, key -> "${idx}_$key" }) { idx, photoKey ->
+                        Box(
+                            modifier = Modifier
+                                .size(68.dp)
+                                .clip(RoundedCornerShape(AppRadius.icon))
+                                .background(appColors.surfaceChrome)
+                                .clickable { onOpenPhoto(idx) }
+                        ) {
+                            val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(5),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(68.dp + extraDp)
+                        .nestedScroll(gridNestedScroll)
+                ) {
+                    gridItemsIndexed(photoKeys, key = { idx, key -> "g_${idx}_$key" }) { idx, photoKey ->
+                        Box(
+                            modifier = Modifier
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(AppRadius.icon))
+                                .background(appColors.surfaceChrome)
+                                .clickable { onOpenPhoto(idx) }
+                        ) {
+                            val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
                     }
                 }

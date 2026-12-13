@@ -709,7 +709,7 @@ fun MapStage(
                             prefs.edit().putBoolean(KEY_SHOW_NEARBY, next).apply()
                         }
                     ) {
-                        NearbyTimeVectorIcon(
+                        RefPhotosVectorIcon(
                             active = showNearby,
                             tint = if (showNearby) appColors.primary else appColors.text2,
                             modifier = Modifier.size(AppSize.topBarIcon)

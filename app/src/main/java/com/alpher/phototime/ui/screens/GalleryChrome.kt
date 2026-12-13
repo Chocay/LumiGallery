@@ -82,6 +82,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -828,47 +829,29 @@ internal fun SearchOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(1
 /** 极简线性设置图标：圆润六齿极简轮廓，替换厚重实心齿轮 */
 @Composable
 internal fun SettingsOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(AppSize.topBarIcon)) {
-    Canvas(modifier) {
-        val s = size.minDimension
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val sw = (s * 0.082f).coerceAtLeast(1.6f)
-        val innerR = s * 0.15f
-        val baseR = s * 0.31f
-        val tipR = s * 0.40f
-        drawCircle(color = tint, radius = innerR, center = Offset(cx, cy), style = Stroke(width = sw))
-        val teeth = 6
-        val gear = Path().apply {
-            val steps = teeth * 4
-            for (i in 0 until steps) {
-                val a = (i.toDouble() / steps) * 2.0 * kotlin.math.PI - kotlin.math.PI / 2.0
-                val phase = i % 4
-                val rr = if (phase == 0 || phase == 1) tipR else baseR
-                val x = cx + (rr * kotlin.math.cos(a)).toFloat()
-                val y = cy + (rr * kotlin.math.sin(a)).toFloat()
-                if (i == 0) moveTo(x, y) else lineTo(x, y)
-            }
-            close()
-        }
-        drawPath(gear, color = tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
+    Icon(
+        imageVector = Icons.Rounded.Settings,
+        contentDescription = "设置",
+        tint = tint,
+        modifier = modifier
+    )
 }
 
-/** 极简线性地图足迹图标：三折地图轮廓 + 折痕线 */
+/** 极简圆角地图图标：三折地图轮廓 + 折痕线（光学边距对齐 24dp 标准圆角图标） */
 @Composable
 internal fun TrailMapOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(AppSize.topBarIcon)) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val sw = (size.minDimension * 0.082f).coerceAtLeast(1.6f)
-        val x0 = w * 0.14f
-        val x1 = w * 0.38f
-        val x2 = w * 0.62f
-        val x3 = w * 0.86f
-        val topL = h * 0.23f
-        val topH = h * 0.16f
-        val botH = h * 0.84f
-        val botL = h * 0.77f
+        val sw = (size.minDimension * 0.078f).coerceAtLeast(1.6f)
+        val x0 = w * 0.17f
+        val x1 = w * 0.39f
+        val x2 = w * 0.61f
+        val x3 = w * 0.83f
+        val topL = h * 0.24f
+        val topH = h * 0.18f
+        val botH = h * 0.82f
+        val botL = h * 0.76f
         val outline = Path().apply {
             moveTo(x0, topL)
             lineTo(x1, topH)

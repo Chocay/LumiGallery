@@ -301,10 +301,27 @@ fun TrailMapScreen(
             activeTrack = both
         }
     }
-    val yearBuckets = remember(spaceFilteredTrack) { TrailGeometry.buildYearBuckets(spaceFilteredTrack) }
-    val monthBuckets = remember(spaceFilteredTrack) { TrailGeometry.buildMonthBuckets(spaceFilteredTrack) }
-    val dayBuckets = remember(spaceFilteredTrack) { TrailGeometry.buildDayBuckets(spaceFilteredTrack) }
-    val stats = remember(activeTrack) { TrailGeometry.computeStats(activeTrack) }
+    var yearBuckets by remember(track) { mutableStateOf<List<com.alpher.phototime.location.TrailYearBucket>>(emptyList()) }
+    var monthBuckets by remember(track) { mutableStateOf<List<com.alpher.phototime.location.TrailMonthBucket>>(emptyList()) }
+    var dayBuckets by remember(track) { mutableStateOf<List<com.alpher.phototime.location.TrailDayBucket>>(emptyList()) }
+    LaunchedEffect(spaceFilteredTrack) {
+        val src = spaceFilteredTrack
+        val (y, m, d) = withContext(Dispatchers.Default) {
+            Triple(
+                TrailGeometry.buildYearBuckets(src),
+                TrailGeometry.buildMonthBuckets(src),
+                TrailGeometry.buildDayBuckets(src)
+            )
+        }
+        yearBuckets = y
+        monthBuckets = m
+        dayBuckets = d
+    }
+    var stats by remember(track) { mutableStateOf(TrailGeometry.computeStats(track)) }
+    LaunchedEffect(activeTrack) {
+        val src = activeTrack
+        stats = withContext(Dispatchers.Default) { TrailGeometry.computeStats(src) }
+    }
 
     // ---- 地图与交互状态 ----
     val amapRef = remember { arrayOfNulls<AMap>(1) }

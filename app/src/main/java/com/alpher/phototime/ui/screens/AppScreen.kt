@@ -569,11 +569,8 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                         onClick = { if (locEnabled) locMenuOpen = true },
                                                         enabled = locEnabled
                                                     ) {
-                                                        Icon(
-                                                            painter = painterResource(R.drawable.ic_badge_gps),
-                                                            contentDescription = "位置",
-                                                            tint = if (locEnabled) appColors.text1 else appColors.text4,
-                                                            modifier = Modifier.size(AppSize.topBarIcon)
+                                                        TrailMapOutlineIcon(
+                                                            tint = if (locEnabled) appColors.text1 else appColors.text4
                                                         )
                                                     }
                                                     AppDropdownMenu(

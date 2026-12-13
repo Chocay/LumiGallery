@@ -753,50 +753,59 @@ internal class AppScreenState(
      */
     fun openTrail(items: List<PhotoItem>, title: String) {
         val snapshot = items.toList()
-        if (snapshot.none { it.params.lat != null && it.params.lon != null }) {
+        if (!snapshot.any { it.params.lat != null && it.params.lon != null }) {
             toast("相册里没有带位置的照片")
             return
         }
         trailSourcePhotos = snapshot
         trailSourceTitle = title
-        val dates = snapshot.mapNotNull { p ->
-            val lat = p.params.lat ?: return@mapNotNull null
-            val lon = p.params.lon ?: return@mapNotNull null
-            if (!GeoPoint(lat, lon).isValid) return@mapNotNull null
-            (p.exifTime ?: p.mediaModify)?.toLocalDate()
-        }
-        val minD = dates.minOrNull()
-        val maxD = dates.maxOrNull()
-        trailMinDate = minD
-        trailMaxDate = maxD
-        trailRangeStart = minD
-        trailRangeEnd = maxD
+        trailMinDate = null
+        trailMaxDate = null
+        trailRangeStart = null
+        trailRangeEnd = null
         trailTimeRangeOpen = false
         trailTrack = null
         MapCameraMemo.clear()
         go(AppRoute.TRAIL)
         scope.launch {
-            val track = withContext(Dispatchers.Default) {
+            val startedAt = android.os.SystemClock.uptimeMillis()
+            val (track, minD, maxD) = withContext(Dispatchers.Default) {
+                var minDate: LocalDate? = null
+                var maxDate: LocalDate? = null
                 val photos = snapshot.mapNotNull { p ->
                     val lat = p.params.lat ?: return@mapNotNull null
                     val lon = p.params.lon ?: return@mapNotNull null
                     val g = GeoPoint(lat, lon)
                     if (!g.isValid) return@mapNotNull null
+                    val t = p.exifTime ?: p.mediaModify
+                    val d = t?.toLocalDate()
+                    if (d != null) {
+                        if (minDate == null || d.isBefore(minDate)) minDate = d
+                        if (maxDate == null || d.isAfter(maxDate)) maxDate = d
+                    }
                     TrailTrack.Photo(
                         key = p.path,
                         name = p.name,
                         wgs = g,
                         // 只信 EXIF 时间，没有才退到文件时间：足迹是时间轴，不能乱
-                        time = p.exifTime ?: p.mediaModify
+                        time = t
                     )
                 }
-                TrailTrack.of(photos, title)
+                Triple(TrailTrack.of(photos, title), minDate, maxDate)
             }
+            // 等待页面滑入转场动画完成后再注入轨迹数据，避免转场途中主线程重组掉帧
+            val elapsed = android.os.SystemClock.uptimeMillis() - startedAt
+            val remainMs = (NAV_MS.toLong() + 20L) - elapsed
+            if (remainMs > 0L) kotlinx.coroutines.delay(remainMs)
             if (track.isEmpty) {
                 toast("相册里没有带位置的照片")
                 if (currentRoute == AppRoute.TRAIL) back()
                 return@launch
             }
+            trailMinDate = minD
+            trailMaxDate = maxD
+            trailRangeStart = minD
+            trailRangeEnd = maxD
             trailTrack = track
         }
     }

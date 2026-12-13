@@ -1257,22 +1257,32 @@ fun TrailMapScreen(
         val sheetCornerDp = rememberSheetCornerRadius()
         val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val maxSheetPx = with(density) { (maxHeight - statusTopDp - 16.dp).toPx().coerceAtLeast(360.dp.toPx()) }
+        // 吸顶态顶边紧贴状态栏下沿，刚好完整覆盖顶栏而不侵入系统状态栏
+        val maxSheetPx = with(density) { (maxHeight - statusTopDp).toPx().coerceAtLeast(360.dp.toPx()) }
         var collapsedOverviewPx by remember { mutableFloatStateOf(with(density) { 148.dp.toPx() }) }
         val medSheetPx = minOf(maxSheetPx * 0.66f, collapsedOverviewPx + with(density) { 460.dp.toPx() })
             .coerceIn(collapsedOverviewPx + with(density) { 260.dp.toPx() }, maxSheetPx)
         val medExtra = (medSheetPx - collapsedOverviewPx).coerceAtLeast(with(density) { 260.dp.toPx() })
         val maxExtra = (maxSheetPx - collapsedOverviewPx).coerceAtLeast(medExtra)
 
-        val settleFilterSheet: (Float) -> Unit = { vy ->
+        val settleFilterSheet: (Float, Float) -> Unit = { vy, maxAllowed ->
             scope.launch {
-                val cur = filterExtraPx.value
-                val target = when {
-                    vy < -700f -> if (cur > medExtra * 0.5f) maxExtra else medExtra
-                    vy > 700f -> if (cur > medExtra * 1.05f) medExtra else 0f
-                    cur < medExtra * 0.38f -> 0f
-                    cur < (medExtra + maxExtra) * 0.5f -> medExtra
-                    else -> maxExtra
+                val cur = filterExtraPx.value.coerceAtMost(maxAllowed)
+                val target = if (maxAllowed <= medExtra + 1f) {
+                    when {
+                        vy < -550f -> medExtra
+                        vy > 550f -> 0f
+                        cur >= medExtra * 0.35f -> medExtra
+                        else -> 0f
+                    }
+                } else {
+                    when {
+                        vy < -650f -> if (cur > medExtra * 0.5f) maxExtra else medExtra
+                        vy > 650f -> if (cur > medExtra * 1.05f) medExtra else 0f
+                        cur < medExtra * 0.38f -> 0f
+                        cur < (medExtra + maxExtra) * 0.5f -> medExtra
+                        else -> maxExtra
+                    }
                 }
                 filterExtraPx.animateTo(
                     targetValue = target,
@@ -1442,35 +1452,39 @@ fun TrailMapScreen(
             val dragGuard = remember { BottomSheetDragGuard() }
             var gestureScrolledChild by remember { mutableStateOf(false) }
             var gesturePullingSheet by remember { mutableStateOf(false) }
+            var gestureStartExtra by remember { mutableFloatStateOf(0f) }
             val latestDimension by rememberUpdatedState(filterSheetDimension)
             val latestTimeTab by rememberUpdatedState(filterTimeTab)
             val latestSpaceTab by rememberUpdatedState(filterSpaceTab)
 
+            fun currentFilterListAtTop(): Boolean = isTrailFilterListAtTop(
+                dimension = latestDimension,
+                timeTab = latestTimeTab,
+                spaceTab = latestSpaceTab,
+                monthListState = filterMonthListState,
+                dayListState = filterDayListState,
+                cityListState = filterCityListState,
+                districtListState = filterDistrictListState
+            )
+
             val filterNestedScroll = remember(medExtra, maxExtra) {
                 object : NestedScrollConnection {
-                    private fun isListAtTop(): Boolean = isTrailFilterListAtTop(
-                        dimension = latestDimension,
-                        timeTab = latestTimeTab,
-                        spaceTab = latestSpaceTab,
-                        monthListState = filterMonthListState,
-                        dayListState = filterDayListState,
-                        cityListState = filterCityListState,
-                        districtListState = filterDistrictListState
-                    )
-
                     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                         if (dragGuard.activeProtectedTouches > 0 || source != NestedScrollSource.UserInput) return Offset.Zero
-                        if (available.y < 0f && filterExtraPx.value < maxExtra - 0.5f) {
-                            val grow = (-available.y).coerceAtMost(maxExtra - filterExtraPx.value)
-                            if (grow > 0.01f) {
-                                gesturePullingSheet = true
-                                scope.launch {
-                                    filterExtraPx.snapTo((filterExtraPx.value + grow).coerceIn(0f, maxExtra))
+                        // 滚动列表向上滑动时绝不联动改变抽屉高度；仅当本次已在列表顶部下拉收起抽屉又回拉时才恢复到起拖高度
+                        if (available.y < 0f && gesturePullingSheet) {
+                            val ceiling = gestureStartExtra.coerceIn(medExtra, maxExtra)
+                            if (filterExtraPx.value < ceiling - 0.5f) {
+                                val grow = (-available.y).coerceAtMost(ceiling - filterExtraPx.value)
+                                if (grow > 0.01f) {
+                                    scope.launch {
+                                        filterExtraPx.snapTo((filterExtraPx.value + grow).coerceIn(0f, ceiling))
+                                    }
+                                    return Offset(0f, -grow)
                                 }
-                                return Offset(0f, -grow)
                             }
                         }
-                        if (available.y > 0f && !gestureScrolledChild && (gesturePullingSheet || isListAtTop())) {
+                        if (available.y > 0f && !gestureScrolledChild && (gesturePullingSheet || currentFilterListAtTop())) {
                             val shrink = available.y.coerceAtMost(filterExtraPx.value)
                             if (shrink > 0.01f) {
                                 gesturePullingSheet = true
@@ -1497,7 +1511,7 @@ fun TrailMapScreen(
                         if (source == NestedScrollSource.UserInput &&
                             available.y > 0f &&
                             !gestureScrolledChild &&
-                            isListAtTop()
+                            currentFilterListAtTop()
                         ) {
                             val shrink = available.y.coerceAtMost(filterExtraPx.value)
                             if (shrink > 0.01f) {
@@ -1515,7 +1529,7 @@ fun TrailMapScreen(
                         if (dragGuard.activeProtectedTouches > 0) return Velocity.Zero
                         if (gesturePullingSheet) {
                             gesturePullingSheet = false
-                            settleFilterSheet(available.y)
+                            settleFilterSheet(available.y, gestureStartExtra.coerceAtLeast(medExtra))
                             return available
                         }
                         return Velocity.Zero
@@ -1525,7 +1539,7 @@ fun TrailMapScreen(
                         if (dragGuard.activeProtectedTouches > 0) return Velocity.Zero
                         if (gesturePullingSheet) {
                             gesturePullingSheet = false
-                            settleFilterSheet(available.y)
+                            settleFilterSheet(available.y, gestureStartExtra.coerceAtLeast(medExtra))
                             return available
                         }
                         return Velocity.Zero
@@ -1563,7 +1577,7 @@ fun TrailMapScreen(
                 LiquidGlassSurface(
                     shape = morphShape,
                     shadowElevation = lerp(barMetrics.shadowElevation, 16.dp, openFrac),
-                    solidBackground = appColors.surfaceCard,
+                    solidBackground = appColors.surfaceChrome,
                     glassFraction = 1f - openFrac * 0.92f,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1578,7 +1592,8 @@ fun TrailMapScreen(
                                         while (true) {
                                             val event = awaitPointerEvent(PointerEventPass.Initial)
                                             if (event.changes.all { it.changedToDown() }) {
-                                                gestureScrolledChild = false
+                                                gestureStartExtra = filterExtraPx.value
+                                                gestureScrolledChild = !currentFilterListAtTop()
                                                 gesturePullingSheet = false
                                             }
                                         }
@@ -1592,7 +1607,7 @@ fun TrailMapScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .graphicsLayer { alpha = overviewAlpha }
-                                        .pointerInput(medExtra, maxExtra) {
+                                        .pointerInput(medExtra) {
                                             val vt = VelocityTracker()
                                             var cumulativeY = 0f
                                             detectVerticalDragGestures(
@@ -1606,18 +1621,19 @@ fun TrailMapScreen(
                                                     cumulativeY += dragAmount
                                                     vt.addPosition(change.uptimeMillis, Offset(0f, cumulativeY))
                                                     scope.launch {
-                                                        val next = (filterExtraPx.value - dragAmount).coerceIn(0f, maxExtra)
+                                                        // 从收起态底栏上拉形变时，严格封顶在中等展开态 medExtra
+                                                        val next = (filterExtraPx.value - dragAmount).coerceIn(0f, medExtra)
                                                         filterExtraPx.snapTo(next)
                                                     }
                                                 },
                                                 onDragEnd = {
                                                     val vy = vt.calculateVelocity().y
                                                     filterDragging = false
-                                                    settleFilterSheet(vy)
+                                                    settleFilterSheet(vy, medExtra)
                                                 },
                                                 onDragCancel = {
                                                     filterDragging = false
-                                                    settleFilterSheet(0f)
+                                                    settleFilterSheet(0f, medExtra)
                                                 }
                                             )
                                         }
@@ -1646,7 +1662,7 @@ fun TrailMapScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .graphicsLayer { alpha = filterAlpha }
-                                        .padding(horizontal = 20.dp)
+                                        .padding(horizontal = 16.dp)
                                 ) {
                                     Column(
                                         modifier = Modifier
@@ -1669,15 +1685,15 @@ fun TrailMapScreen(
                                                             filterExtraPx.snapTo(next)
                                                         }
                                                     },
-                                                    onDragEnd = {
-                                                        val vy = vt.calculateVelocity().y
-                                                        filterDragging = false
-                                                        settleFilterSheet(vy)
-                                                    },
-                                                    onDragCancel = {
-                                                        filterDragging = false
-                                                        settleFilterSheet(0f)
-                                                    }
+                                                onDragEnd = {
+                                                    val vy = vt.calculateVelocity().y
+                                                    filterDragging = false
+                                                    settleFilterSheet(vy, maxExtra)
+                                                },
+                                                onDragCancel = {
+                                                    filterDragging = false
+                                                    settleFilterSheet(0f, maxExtra)
+                                                }
                                                 )
                                             }
                                     ) {

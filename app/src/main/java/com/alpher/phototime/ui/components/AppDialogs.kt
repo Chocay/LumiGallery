@@ -479,6 +479,7 @@ fun AppBottomSheet(
     val latestDismiss by rememberUpdatedState(onDismissRequest)
     var gestureScrolledChild by remember { mutableStateOf(false) }
     var gesturePullingSheet by remember { mutableStateOf(false) }
+    var gestureStartExpand by remember { mutableFloatStateOf(0f) }
 
     val openProgress = remember { Animatable(0f) }
     val expandFraction = remember { Animatable(0f) }
@@ -600,19 +601,12 @@ fun AppBottomSheet(
                             scope.launch { dragOffsetY.snapTo(next) }
                             return Offset(0f, -reduce)
                         }
-                        if (gesturePullingSheet && expandFraction.value < 0.999f) {
-                            applyVerticalDrag(available.y)
-                            return Offset(0f, available.y)
-                        }
-                        // 内容已触及紧凑上限或正处于展开途中时，上滑优先把抽屉丝滑吸附到顶部
-                        val nearCompactCap = compactMaxPx > 1f && naturalCompactPx >= compactMaxPx - 12f
-                        if (canExpandMore() && expandFraction.value < 0.999f &&
-                            (expandFraction.value > 0.001f || nearCompactCap)
-                        ) {
+                        // 仅回退本次从列表顶部下拉产生的收缩量；正常上滑滚动列表绝不拉高/改变抽屉形态
+                        if (gesturePullingSheet && expandFraction.value < gestureStartExpand - 0.001f) {
                             val span = currentExpandSpanPx()
-                            val remainingPx = (1f - expandFraction.value) * span
+                            val remainingPx = (gestureStartExpand - expandFraction.value) * span
                             val take = minOf(-available.y, remainingPx)
-                            val nextExp = (expandFraction.value + take / span).coerceIn(0f, 1f)
+                            val nextExp = (expandFraction.value + take / span).coerceIn(0f, gestureStartExpand)
                             scope.launch { expandFraction.snapTo(nextExp) }
                             return Offset(0f, -take)
                         }
@@ -690,7 +684,8 @@ fun AppBottomSheet(
         val defaultCompactMaxH = (maxHeight - imeBottom - statusTop - 72.dp)
             .coerceAtMost(maxHeight * 0.78f)
             .coerceAtLeast(260.dp)
-        val topSnappedH = (maxHeight - imeBottom - statusTop - 16.dp)
+        // 吸顶态顶边紧贴系统状态栏下沿，完整覆盖应用顶栏而不侵入状态栏
+        val topSnappedH = (maxHeight - imeBottom - statusTop)
             .coerceAtLeast(defaultCompactMaxH)
         val compactMaxH by animateDpAsState(
             targetValue = if (allowTallCompact) topSnappedH else defaultCompactMaxH,
@@ -776,6 +771,7 @@ fun AppBottomSheet(
                                 if (event.changes.any { it.pressed && !it.previousPressed }) {
                                     gestureScrolledChild = false
                                     gesturePullingSheet = false
+                                    gestureStartExpand = expandFraction.value
                                     dragGuard.clearCooldownIfIdle()
                                 }
                             }
@@ -1209,7 +1205,7 @@ fun TimeEditorDialog(
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(28.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AppButton(
                     text = "取消",

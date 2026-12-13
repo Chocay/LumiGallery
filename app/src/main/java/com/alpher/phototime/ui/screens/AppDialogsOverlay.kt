@@ -193,6 +193,7 @@ import com.alpher.phototime.ui.components.AppDropdownDivider
 import com.alpher.phototime.ui.components.AppDropdownMenu
 import com.alpher.phototime.ui.components.AppDropdownMenuItem
 import com.alpher.phototime.ui.components.AppPullToRefreshBox
+import com.alpher.phototime.ui.components.AppSegmentedControl
 import com.alpher.phototime.ui.components.AppTextField
 import com.alpher.phototime.ui.components.AppTextLink
 import com.alpher.phototime.ui.components.AppToastData
@@ -603,34 +604,19 @@ internal fun AppScreenState.AppDialogsOverlay() {
                     .then(if (sheetExpanded) Modifier.fillMaxHeight() else Modifier),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(AppRadius.ctrl))
-                        .background(appColors.surfacePressed)
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    MediaTransfer.Mode.entries.forEach { m ->
-                        val active = m == activeMode
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(AppRadius.icon))
-                                .background(if (active) appColors.surfaceCard else Color.Transparent)
-                                .clickable { activeMode = m },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (m == MediaTransfer.Mode.MOVE) "移动" else "复制",
-                                fontSize = AppText.Secondary,
-                                lineHeight = AppText.SecondaryLine,
-                                fontWeight = FontWeight.Medium,
-                                color = if (active) appColors.primary else appColors.text2
-                            )
-                        }
-                    }
+                AppSegmentedControl(
+                    items = MediaTransfer.Mode.entries,
+                    selected = activeMode,
+                    onSelect = { activeMode = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    height = AppSize.segmented,
+                    surface = AppSelectSurface.OnChrome,
+                    textStyle = AppTnum.secondary
+                ) { m, _ ->
+                    Text(
+                        text = if (m == MediaTransfer.Mode.MOVE) "移动" else "复制",
+                        maxLines = 1
+                    )
                 }
 
                 Row(
@@ -750,7 +736,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
                     }
                 }
 
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()

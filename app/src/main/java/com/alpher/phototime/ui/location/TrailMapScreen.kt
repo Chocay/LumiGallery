@@ -767,8 +767,38 @@ fun TrailMapScreen(
     val playbackCursorRef = remember { arrayOfNulls<Marker>(1) }
     val playbackLineRef = remember { arrayOfNulls<Polyline>(1) }
     val latestClusters by rememberUpdatedState(clusters)
+    val lastMapTouchRef = remember { arrayOfNulls<Offset>(1) }
     val latestOnMarkerClick by rememberUpdatedState<(Marker) -> Boolean> { marker ->
-        val c = markerToCluster[marker.id] ?: (marker.`object` as? TrailPhotoCluster)
+        val rawCluster = markerToCluster[marker.id] ?: (marker.`object` as? TrailPhotoCluster)
+        val map = amapRef[0]
+        val tap = lastMapTouchRef[0]
+        // 高德原生 Marker 点击命中不严格遵循 zIndex，重迭时按屏幕坐标从最顶层往下命中，杜绝穿透到下层气泡
+        val c = if (map != null && tap != null && latestClusters.isNotEmpty()) {
+            val proj = runCatching { map.projection }.getOrNull()
+            var topHit: TrailPhotoCluster? = null
+            if (proj != null) {
+                fun hitsCluster(cand: TrailPhotoCluster): Boolean {
+                    val pt = runCatching { proj.toScreenLocation(wgsToGcjLatLng(cand.wgs)) }.getOrNull() ?: return false
+                    val halfPx = ((if (cand.id == selectedClusterId) 54f else 48f) * 0.5f + 4f) * density.density
+                    return kotlin.math.abs(tap.x - pt.x) <= halfPx && kotlin.math.abs(tap.y - pt.y) <= halfPx
+                }
+                val sel = selectedClusterId?.let { sid -> latestClusters.firstOrNull { it.id == sid } }
+                if (sel != null && hitsCluster(sel)) {
+                    topHit = sel
+                } else {
+                    for (i in latestClusters.lastIndex downTo 0) {
+                        val cand = latestClusters[i]
+                        if (cand.id != selectedClusterId && hitsCluster(cand)) {
+                            topHit = cand
+                            break
+                        }
+                    }
+                }
+            }
+            topHit ?: rawCluster
+        } else {
+            rawCluster
+        }
         if (c != null) {
             playbackActive = false
             playbackPlaying = false
@@ -1344,7 +1374,20 @@ fun TrailMapScreen(
                 )
             }
             else -> {
-                Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                    ev.changes.firstOrNull { it.changedToDown() }?.let {
+                                        lastMapTouchRef[0] = it.position
+                                    }
+                                }
+                            }
+                        }
+                ) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { viewCtx ->

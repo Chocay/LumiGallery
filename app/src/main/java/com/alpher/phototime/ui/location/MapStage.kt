@@ -636,12 +636,14 @@ fun MapStage(
     }
 
     val appColors = AppColor.colors
-    Column(
+    val barMetrics = rememberFloatingBarMetrics()
+    Box(
         Modifier
             .fillMaxSize()
             .background(appColors.surfaceChrome)
             .statusBarsPadding()
     ) {
+    Column(Modifier.fillMaxSize()) {
         // 52dp 冷灰顶栏 + 0.5dp 分割线 + 44dp 图标热区 + 15sp 右侧文字操作
         AppTopBar(
             navigationIcon = {
@@ -920,51 +922,64 @@ fun MapStage(
                 ) {
                     MapStageAndroidView()
                     MapStageMapOverlays(state)
-                    // 复用地图足迹底部预览卡：单击同位置缩略图在底栏上方平滑展开，切换位置不闪烁
-                    val barMetrics = rememberFloatingBarMetrics()
-                    var lastRefCluster by remember { mutableStateOf<RefCluster?>(null) }
-                    if (selectedRefCluster != null) lastRefCluster = selectedRefCluster
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = selectedRefCluster != null,
-                        enter = androidx.compose.animation.fadeIn(tween(180)) +
-                            androidx.compose.animation.slideInVertically(tween(220)) { it / 3 },
-                        exit = androidx.compose.animation.fadeOut(tween(140)) +
-                            androidx.compose.animation.slideOutVertically(tween(180)) { it / 3 },
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(horizontal = barMetrics.horizontalMargin, vertical = 10.dp)
-                    ) {
-                        val cl = selectedRefCluster ?: lastRefCluster
-                        if (cl != null) {
-                            val first = cl.refs.firstOrNull()
-                            val areaTitle = GeoCoder.formatAreaOnly(selectedRefPlaceName)
-                                ?: selectedRefPlaceName
-                                ?: Geo.formatHemi(first?.wgs ?: cl.wgs)
-                            val subtitle = when {
-                                cl.refs.size <= 1 -> first?.timeText.orEmpty()
-                                else -> {
-                                    val t1 = cl.refs.firstOrNull()?.timeText.orEmpty()
-                                    val t2 = cl.refs.lastOrNull()?.timeText.orEmpty()
-                                    if (t1.isNotEmpty() && t2.isNotEmpty() && t1 != t2) "$t1 ~ $t2"
-                                    else t1.ifEmpty { t2 }
-                                }
-                            }
-                            StopPhotoPreviewCard(
-                                title = "$areaTitle · ${cl.refs.size} 张",
-                                subtitle = subtitle,
-                                photoKeys = cl.refs.map { it.key },
-                                onClose = { selectedRefCluster = null },
-                                onOpenPhoto = { idx ->
-                                    val targetKey = cl.refs.getOrNull(idx)?.key ?: return@StopPhotoPreviewCard
-                                    onOpenPhoto?.invoke(targetKey)
-                                }
-                            )
-                        }
-                    }
                 }
             }
         }
-        MapStageBottomBar()
+        androidx.compose.animation.AnimatedVisibility(
+            visible = selectedRefCluster == null,
+            enter = androidx.compose.animation.fadeIn(tween(180)) +
+                androidx.compose.animation.expandVertically(tween(220)),
+            exit = androidx.compose.animation.fadeOut(tween(140)) +
+                androidx.compose.animation.shrinkVertically(tween(180))
+        ) {
+            MapStageBottomBar()
+        }
+    }
+    // 复用地图足迹底部预览卡：直接贴合屏幕底部位置，与原有底栏通过收缩/展开平滑过渡
+    var lastRefCluster by remember { mutableStateOf<RefCluster?>(null) }
+    if (selectedRefCluster != null) lastRefCluster = selectedRefCluster
+    androidx.compose.animation.AnimatedVisibility(
+        visible = selectedRefCluster != null,
+        enter = androidx.compose.animation.fadeIn(tween(180)) +
+            androidx.compose.animation.slideInVertically(tween(220)) { it / 3 },
+        exit = androidx.compose.animation.fadeOut(tween(140)) +
+            androidx.compose.animation.slideOutVertically(tween(180)) { it / 3 },
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(
+                start = barMetrics.horizontalMargin,
+                end = barMetrics.horizontalMargin,
+                top = 8.dp,
+                bottom = barMetrics.bottomMargin
+            )
+    ) {
+        val cl = selectedRefCluster ?: lastRefCluster
+        if (cl != null) {
+            val first = cl.refs.firstOrNull()
+            val areaTitle = GeoCoder.formatAreaOnly(selectedRefPlaceName)
+                ?: selectedRefPlaceName
+                ?: Geo.formatHemi(first?.wgs ?: cl.wgs)
+            val subtitle = when {
+                cl.refs.size <= 1 -> first?.timeText.orEmpty()
+                else -> {
+                    val t1 = cl.refs.firstOrNull()?.timeText.orEmpty()
+                    val t2 = cl.refs.lastOrNull()?.timeText.orEmpty()
+                    if (t1.isNotEmpty() && t2.isNotEmpty() && t1 != t2) "$t1 ~ $t2"
+                    else t1.ifEmpty { t2 }
+                }
+            }
+            StopPhotoPreviewCard(
+                title = "$areaTitle · ${cl.refs.size} 张",
+                subtitle = subtitle,
+                photoKeys = cl.refs.map { it.key },
+                onClose = { selectedRefCluster = null },
+                onOpenPhoto = { idx ->
+                    val targetKey = cl.refs.getOrNull(idx)?.key ?: return@StopPhotoPreviewCard
+                    onOpenPhoto?.invoke(targetKey)
+                }
+            )
+        }
+    }
     }
     }
 }

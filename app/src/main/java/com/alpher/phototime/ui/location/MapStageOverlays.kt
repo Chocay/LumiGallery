@@ -315,6 +315,8 @@ internal fun BoxScope.MapStageMapOverlays(state: MapStageState) {
                         }
                         val cardBg = appColors.surfaceCard
                         val borderColor = appColors.line
+                        val haptic = LocalHapticFeedback.current
+                        @OptIn(ExperimentalFoundationApi::class)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
@@ -328,7 +330,19 @@ internal fun BoxScope.MapStageMapOverlays(state: MapStageState) {
                                         (activePinPt.y.toInt() - pinTopOffsetPx - gapPx - bubbleH)
                                     )
                                 }
-                                .clickable { pinBubbleOpen = false }
+                                .combinedClickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { pinBubbleOpen = false },
+                                    onLongClick = {
+                                        val wgs = pinGeoRef[0]?.let {
+                                            Geo.gcj02ToWgs84(GeoPoint(it.latitude, it.longitude))
+                                        } ?: pin?.wgs ?: picking?.current ?: evidence?.inferred?.wgs
+                                        if (wgs != null && wgs.isValid) {
+                                            copyWgsToClipboard(ctx, haptic, wgs)
+                                        }
+                                    }
+                                )
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
@@ -696,11 +710,7 @@ internal fun MapStageState.MapStageBottomBar() {
                         indication = null,
                         onClick = {},
                         onLongClick = {
-                            val coordText = String.format(Locale.US, "%.6f, %.6f", p.wgs.lat, p.wgs.lon)
-                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("经纬度", coordText))
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            Toast.makeText(ctx, "已复制经纬度：$coordText", Toast.LENGTH_SHORT).show()
+                            copyWgsToClipboard(ctx, haptic, p.wgs)
                         }
                     )
             ) {
@@ -830,4 +840,16 @@ internal fun MapStageState.MapStageBottomBar() {
             }
         }
     }
+}
+
+private fun copyWgsToClipboard(
+    ctx: Context,
+    haptic: androidx.compose.ui.hapticfeedback.HapticFeedback,
+    wgs: GeoPoint
+) {
+    val coordText = String.format(Locale.US, "%.6f, %.6f", wgs.lat, wgs.lon)
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    cm?.setPrimaryClip(ClipData.newPlainText("经纬度", coordText))
+    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    Toast.makeText(ctx, "已复制经纬度", Toast.LENGTH_SHORT).show()
 }

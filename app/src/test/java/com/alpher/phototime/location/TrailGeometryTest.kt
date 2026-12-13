@@ -503,6 +503,7 @@ class TrailGeometryTest {
         val cityGroups = TrailGeometry.buildClusterPhotoGroups(listOf(c1, c2, c3), multiCityNames)
         assertEquals(listOf("重庆市", "成都市"), cityGroups.map { it.title })
         assertEquals(listOf(2, 1), cityGroups.map { it.items.size })
+        assertEquals(listOf("2026年6月1日 10:00~11:00", "2026年6月1日 12:00"), cityGroups.map { it.timeRange })
 
         val multiDistNames = mapOf(
             "${c1.wgs.lat},${c1.wgs.lon}" to "重庆市渝北区鸳鸯街道",

@@ -461,8 +461,9 @@ fun TrailMapScreen(
     }
     LaunchedEffect(selectedCluster?.id) {
         val c = selectedCluster ?: return@LaunchedEffect
-        // 解析簇内不同坐标的地名，便于跨街道/跨区县聚合卡片自动合并显示共同行政区前缀
-        val distinctPhotos = c.photos.distinctBy { "${it.wgs.lat},${it.wgs.lon}" }.take(12)
+        // 解析簇内全部不同坐标的地名，避免多城市/多区县分组时未解析点落入「其他城市」
+        val distinctPhotos = c.photos.distinctBy { "${it.wgs.lat},${it.wgs.lon}" }
+        val needResolve = ArrayList<TrailTrack.Photo>()
         for (p in distinctPhotos) {
             val realWgs = p.wgs
             val key = "${realWgs.lat},${realWgs.lon}"
@@ -474,8 +475,15 @@ fun TrailMapScreen(
                 GeoCoder.peekMeta(ctx, realWgs)?.let { m ->
                     if (key !in regionPlaceMetas) regionPlaceMetas[key] = m
                 }
-                continue
+            } else {
+                needResolve.add(p)
             }
+        }
+        for (p in needResolve) {
+            if (!isActive) break
+            val realWgs = p.wgs
+            val key = "${realWgs.lat},${realWgs.lon}"
+            if (key in placeNames) continue
             val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, realWgs) }
             if (!resolved.isNullOrBlank()) {
                 placeNames[key] = resolved
@@ -998,8 +1006,10 @@ fun TrailMapScreen(
         val map = amapRef[0] ?: return@LaunchedEffect
         if (!overlayReady) return@LaunchedEffect
 
-        // 若新旧视口的气泡 ID 集合完全一致，直接复用现有 Marker，小幅平移零闪烁
-        if (clusterMarkers.size == clusters.size && clusters.all { it.id in clusterMarkers }) {
+        // 若新旧视口的气泡 ID 集合及叠放顺序完全一致，直接复用现有 Marker，小幅平移零闪烁
+        if (clusterMarkers.size == clusters.size &&
+            clusterMarkers.keys.toList() == clusters.map { it.id }
+        ) {
             return@LaunchedEffect
         }
 
@@ -1032,7 +1042,7 @@ fun TrailMapScreen(
             val opts = MarkerOptions()
                 .position(wgsToGcjLatLng(c.wgs))
                 .anchor(0.5f, 0.5f)
-                .zIndex(if (isSel) 20f else 5f + idx * 0.001f)
+                .zIndex(if (isSel) 20f else 5f + idx * 0.1f)
             initIcon?.let { opts.icon(it) }
             val marker = runCatching { map.addMarker(opts) }.getOrNull() ?: continue
             runCatching {
@@ -1095,9 +1105,27 @@ fun TrailMapScreen(
             }
             if (icon != null && clusterMarkers[id] === marker) {
                 val idx = latestClusters.indexOfFirst { it.id == id }.coerceAtLeast(0)
+                val targetZ = if (selected) 20f else 5f + idx * 0.1f
+                // 高德 Marker 在降低 zIndex 后不会稳定重排 GL 绘制层，重建并替换 Marker 可确保严格还原层级
                 runCatching {
-                    marker.setIcon(icon)
-                    marker.zIndex = if (selected) 20f else 5f + idx * 0.001f
+                    val map = amapRef[0]
+                    val opts = MarkerOptions()
+                        .position(wgsToGcjLatLng(c.wgs))
+                        .anchor(0.5f, 0.5f)
+                        .zIndex(targetZ)
+                        .icon(icon)
+                    val newMarker = map?.addMarker(opts)
+                    if (newMarker != null) {
+                        newMarker.isInfoWindowEnable = false
+                        newMarker.`object` = c
+                        markerToCluster.remove(marker.id)
+                        marker.remove()
+                        clusterMarkers[id] = newMarker
+                        markerToCluster[newMarker.id] = c
+                    } else {
+                        marker.setIcon(icon)
+                        marker.zIndex = targetZ
+                    }
                 }
             }
         }

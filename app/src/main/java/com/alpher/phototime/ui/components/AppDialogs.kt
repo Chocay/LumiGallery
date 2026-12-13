@@ -1163,11 +1163,7 @@ fun TimeEditorDialog(
             DateTimeQuickAction(
                 label = "使用推算时间",
                 targetDateTime = shotFallback,
-                explanation = if (stepByOneSecond) {
-                    "以所选照片中最早的推算时间开始递进"
-                } else {
-                    "每张照片将使用各自对应的推算时间"
-                }
+                explanation = ""
             )
         } else {
             val dt = guessFill?.let { DateTimeSmartParser.parse(it) } ?: shotFallback
@@ -1185,11 +1181,7 @@ fun TimeEditorDialog(
             DateTimeQuickAction(
                 label = "跟随拍摄时间",
                 targetDateTime = modifyFallback,
-                explanation = if (stepByOneSecond) {
-                    "每张照片将跟随各自递进后的拍摄时间"
-                } else {
-                    "每张照片将跟随各自对应的拍摄时间"
-                }
+                explanation = ""
             )
         } else {
             val dt = parsedShot ?: followFill?.let { DateTimeSmartParser.parse(it) } ?: modifyFallback

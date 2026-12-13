@@ -453,7 +453,11 @@ object TrailGeometry {
 
     data class ClusterPhotoItem(val key: String, val originalIndex: Int)
 
-    data class ClusterPhotoGroup(val title: String, val items: List<ClusterPhotoItem>)
+    data class ClusterPhotoGroup(
+        val title: String,
+        val timeRange: String,
+        val items: List<ClusterPhotoItem>
+    )
 
     /**
      * 根据聚合簇内照片的行政区层级，在展开抽屉中动态分组：
@@ -469,7 +473,7 @@ object TrailGeometry {
         if (photos.size <= 1 || placeNames.isEmpty()) return emptyList()
         data class Entry(
             val index: Int,
-            val key: String,
+            val photo: TrailTrack.Photo,
             val raw: String?,
             val city: String?,
             val district: String?,
@@ -479,7 +483,7 @@ object TrailGeometry {
             val raw = placeNames["${p.wgs.lat},${p.wgs.lon}"]?.trim()?.takeIf { it.isNotEmpty() }
             Entry(
                 index = idx,
-                key = p.key,
+                photo = p,
                 raw = raw,
                 city = extractRegionLabel(raw),
                 district = extractDistrictLabel(raw),
@@ -498,12 +502,19 @@ object TrailGeometry {
             else -> return emptyList()
         }
 
-        val grouped = LinkedHashMap<String, MutableList<ClusterPhotoItem>>()
+        val grouped = LinkedHashMap<String, MutableList<Entry>>()
         for (e in entries) {
-            grouped.getOrPut(selector(e)) { ArrayList() }.add(ClusterPhotoItem(e.key, e.index))
+            grouped.getOrPut(selector(e)) { ArrayList() }.add(e)
         }
         if (grouped.size <= 1) return emptyList()
-        return grouped.entries.map { ClusterPhotoGroup(it.key, it.value) }
+        return grouped.entries.map { (title, list) ->
+            val range = formatTimeRangeFromTimes(list.mapNotNull { it.photo.time })
+            ClusterPhotoGroup(
+                title = title,
+                timeRange = range,
+                items = list.map { ClusterPhotoItem(it.photo.key, it.index) }
+            )
+        }
     }
 
     private val SCENIC_PAREN_TAIL_RE = Regex("\\s*[（(][^）)]*[）)]$")
@@ -1115,7 +1126,10 @@ object TrailGeometry {
 
     /** 格式化停留点拍摄时段（无论照片如何排序，始终从小到大，统一中文年月日与 `~` 连接符） */
     fun formatClusterTimeRange(cluster: TrailPhotoCluster): String {
-        val times = cluster.photos.mapNotNull { it.time }
+        return formatTimeRangeFromTimes(cluster.photos.mapNotNull { it.time })
+    }
+
+    private fun formatTimeRangeFromTimes(times: List<java.time.LocalDateTime>): String {
         if (times.isEmpty()) return "无拍摄时间"
         val first = times.min()
         val last = times.max()

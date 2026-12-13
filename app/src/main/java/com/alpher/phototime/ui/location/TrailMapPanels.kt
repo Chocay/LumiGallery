@@ -767,16 +767,23 @@ internal fun StopPhotoPreviewCard(
                     title = title,
                     onClose = onClose
                 )
-                Text(
-                    text = metaLine,
-                    style = AppTnum.secondary,
-                    color = appColors.text3,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(horizontal = 24.dp)
-                )
+                val gridAlpha = (openFrac / 0.16f).coerceIn(0f, 1f)
+                val showHeaderMeta = photoGroups.size <= 1 || openFrac < 0.16f
+                if (showHeaderMeta) {
+                    Text(
+                        text = metaLine,
+                        style = AppTnum.secondary,
+                        color = appColors.text3,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(horizontal = 24.dp)
+                            .graphicsLayer {
+                                alpha = if (photoGroups.size > 1) 1f - gridAlpha else 1f
+                            }
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 BoxWithConstraints(
                     modifier = Modifier
@@ -784,7 +791,6 @@ internal fun StopPhotoPreviewCard(
                         .then(if (!isCollapsedIdle) Modifier.weight(1f) else Modifier)
                 ) {
                     val cellSize = ((maxWidth - 28.dp - 5.dp * 4) / 5f).coerceIn(48.dp, 68.dp)
-                    val gridAlpha = (openFrac / 0.16f).coerceIn(0f, 1f)
                     val rowAlpha = 1f - gridAlpha
                     Box(
                         modifier = Modifier
@@ -841,7 +847,6 @@ internal fun StopPhotoPreviewCard(
                                         ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .padding(
@@ -851,18 +856,22 @@ internal fun StopPhotoPreviewCard(
                                             ) {
                                                 Text(
                                                     text = group.title,
-                                                    style = AppTnum.secondary.copy(fontWeight = FontWeight.Medium),
+                                                    style = AppTnum.primary.copy(fontWeight = FontWeight.Medium),
                                                     color = appColors.text1,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f, fill = false)
                                                 )
-                                                Spacer(Modifier.width(8.dp))
-                                                Text(
-                                                    text = "${group.items.size} 张",
-                                                    style = AppTnum.micro,
-                                                    color = appColors.text3
-                                                )
+                                                if (group.timeRange.isNotBlank() && group.timeRange != "无拍摄时间") {
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(
+                                                        text = group.timeRange,
+                                                        style = AppTnum.secondary,
+                                                        color = appColors.text3,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                         }
                                         gridItems(

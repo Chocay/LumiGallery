@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +38,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -152,10 +155,14 @@ import com.alpher.phototime.ui.components.FloatingGlassCircleButton
 import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.LocalBottomSheetDragGuard
 import com.alpher.phototime.ui.components.LocalSheetExpanded
+import com.alpher.phototime.ui.components.FastScrollBubbleInfo
+import com.alpher.phototime.ui.components.GalleryFastScroller
 import com.alpher.phototime.ui.components.MorphingFloatingSheet
 import com.alpher.phototime.ui.components.SolidPlayIcon
 import com.alpher.phototime.ui.components.SolidStopIcon
+import com.alpher.phototime.ui.components.TOP_BAR_HEIGHT
 import com.alpher.phototime.ui.components.TwoStepSheetScrollState
+import com.alpher.phototime.ui.components.computeStandardMediumSheetHeightPx
 import com.alpher.phototime.ui.components.morphingSheetDragHandle
 import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
 import com.alpher.phototime.ui.components.rememberMorphingFloatingSheetState
@@ -636,15 +643,31 @@ internal fun StopPhotoPreviewCard(
 ) {
     val appColors = AppColor.colors
     val scope = rememberCoroutineScope()
-    val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
-    val maxExtraDp = (screenHeightDp * 0.48f).coerceIn(220.dp, 380.dp)
+    val density = LocalDensity.current
+    val cfg = LocalConfiguration.current
+    val screenHeightDp = cfg.screenHeightDp.dp
+    val screenWidthDp = cfg.screenWidthDp.dp
+    val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val maxSheetDp = (screenHeightDp - statusTopDp).coerceAtLeast(360.dp)
+    val collapsedApproxDp = 154.dp
+    val medSheetPx = computeStandardMediumSheetHeightPx(
+        screenHeightPx = with(density) { screenHeightDp.toPx() },
+        screenWidthPx = with(density) { screenWidthDp.toPx() },
+        statusBarHeightPx = with(density) { statusTopDp.toPx() },
+        topBarHeightPx = with(density) { TOP_BAR_HEIGHT.toPx() },
+        minHeightPx = with(density) { (collapsedApproxDp + 180.dp).coerceAtMost(maxSheetDp).toPx() },
+        maxHeightPx = with(density) { maxSheetDp.toPx() }
+    )
+    val medExtraDp = with(density) { (medSheetPx - collapsedApproxDp.toPx()).toDp() }.coerceAtLeast(180.dp)
+    val maxExtraDp = (maxSheetDp - collapsedApproxDp).coerceAtLeast(medExtraDp)
     val sheetState = rememberMorphingFloatingSheetState(
-        medExtraDp = maxExtraDp,
+        medExtraDp = medExtraDp,
         maxExtraDp = maxExtraDp,
-        defaultCollapsedDp = 154.dp
+        defaultCollapsedDp = collapsedApproxDp
     )
     val gridState = rememberLazyGridState()
     val sheetScrollState = remember { TwoStepSheetScrollState() }
+    var isDraggingFastScroller by remember { mutableStateOf(false) }
 
     LaunchedEffect(photoKeys) {
         if (gridState.firstVisibleItemIndex != 0 || gridState.firstVisibleItemScrollOffset != 0) {
@@ -705,7 +728,7 @@ internal fun StopPhotoPreviewCard(
             ) {
                 val cellSize = ((maxWidth - 28.dp - 5.dp * 4) / 5f).coerceIn(48.dp, 68.dp)
                 val rowAlpha = 1f - gridAlpha
-                val allowGridThumbLoad = !gridState.isScrollInProgress && !sheetState.isDragging
+                val allowGridThumbLoad = !gridState.isScrollInProgress && !sheetState.isDragging && !isDraggingFastScroller
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -743,8 +766,14 @@ internal fun StopPhotoPreviewCard(
                         }
                     }
                     if (sheetState.extraPx.value > 0.5f) {
+                        val totalGridCount = if (photoGroups.size > 1) {
+                            photoGroups.sumOf { 1 + it.items.size }
+                        } else {
+                            photoKeys.size
+                        }
                         LazyVerticalGrid(
                             state = gridState,
+                            userScrollEnabled = !isDraggingFastScroller,
                             columns = GridCells.Fixed(5),
                             contentPadding = PaddingValues(horizontal = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -838,6 +867,41 @@ internal fun StopPhotoPreviewCard(
                                     }
                                 }
                             }
+                        }
+                        if (openFrac > 0.25f && totalGridCount > 15) {
+                            GalleryFastScroller(
+                                gridState = gridState,
+                                totalItemCount = totalGridCount,
+                                yearAnchors = emptyList(),
+                                showYearTicks = false,
+                                bubbleInfoProvider = { itemIdx ->
+                                    if (photoGroups.size > 1) {
+                                        var cursor = 0
+                                        var hit: TrailGeometry.ClusterPhotoGroup? = null
+                                        for (g in photoGroups) {
+                                            val end = cursor + 1 + g.items.size
+                                            if (itemIdx < end) {
+                                                hit = g
+                                                break
+                                            }
+                                            cursor = end
+                                        }
+                                        FastScrollBubbleInfo(
+                                            dateText = hit?.title ?: title,
+                                            locationText = hit?.timeRange?.takeIf { it.isNotBlank() && it != "无拍摄时间" }
+                                        )
+                                    } else {
+                                        FastScrollBubbleInfo(
+                                            dateText = title,
+                                            locationText = "第 ${(itemIdx + 1).coerceAtMost(photoKeys.size)} / ${photoKeys.size} 张"
+                                        )
+                                    }
+                                },
+                                onDraggingChanged = { isDraggingFastScroller = it },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = gridAlpha }
+                            )
                         }
                     }
                 }

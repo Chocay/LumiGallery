@@ -502,15 +502,19 @@ object TrailGeometry {
                 street = resolveStreet(raw, meta)
             )
         }
-        // 若个别点尚未解析完成或离线失败，就近继承同簇内已解析点的行政区，避免误分到「其他城市/区县/街道」
-        val resolvedEntries = rawEntries.filter { it.city != null || it.district != null || it.street != null }
-        val entries = if (resolvedEntries.isEmpty() || resolvedEntries.size == rawEntries.size) {
+        // 若个别点尚未解析完成或离线失败，仅对去重后的已解析坐标就近继承，避免千张同点照片退化为 O(N^2)
+        val resolvedDistinct = rawEntries
+            .asSequence()
+            .filter { it.city != null || it.district != null || it.street != null }
+            .distinctBy { "${it.photo.wgs.lat},${it.photo.wgs.lon}" }
+            .toList()
+        val entries = if (resolvedDistinct.isEmpty() || resolvedDistinct.size == rawEntries.size) {
             rawEntries
         } else {
             rawEntries.map { e ->
                 if (e.raw != null) e
                 else {
-                    val nearest = resolvedEntries.minByOrNull { Geo.distanceMeters(e.photo.wgs, it.photo.wgs) }
+                    val nearest = resolvedDistinct.minByOrNull { Geo.distanceMeters(e.photo.wgs, it.photo.wgs) }
                     val distM = nearest?.let { Geo.distanceMeters(e.photo.wgs, it.photo.wgs) } ?: Double.MAX_VALUE
                     e.copy(
                         city = e.city ?: nearest?.city?.takeIf { distM <= 25_000.0 },

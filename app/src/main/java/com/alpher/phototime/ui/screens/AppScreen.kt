@@ -419,8 +419,10 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
      */
     LaunchedEffect(hasAccess) {
         if (!hasAccess) return@LaunchedEffect
-        val prefs = ctx.getSharedPreferences("map_stage", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("amap_consent", false) || !MapConfig.keyReady) return@LaunchedEffect
+        val stagePrefs = ctx.getSharedPreferences("map_stage", Context.MODE_PRIVATE)
+        val trailPrefs = ctx.getSharedPreferences("amap_prefs", Context.MODE_PRIVATE)
+        val hasConsent = stagePrefs.getBoolean("amap_consent", false) || trailPrefs.getBoolean("amap_consent", false)
+        if (!hasConsent || !MapConfig.keyReady) return@LaunchedEffect
         // 先让首页把活干完（读缓存、起扫描），再把主线程借给地图引擎
         delay(1_500)
         // 已经建过了（用户手快、先开了地图页）就什么都别做：

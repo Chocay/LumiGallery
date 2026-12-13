@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -230,34 +231,35 @@ fun TrailMapScreen(
         )
     }
 
-    // 转场期间暂缓挂载 TextureMapView（避免 MapCore.obtain + GL 同步吞掉 320ms 滑入动画帧）
-    var mapSettled by remember { mutableStateOf(settleMs <= 0L) }
+    // 若地图实例已预热，转场首帧直接挂载并显示底图与气泡，消除进场空白等待
+    val prewarmed = remember { MapCore.current != null }
+    var mapSettled by remember { mutableStateOf(settleMs <= 0L || prewarmed) }
     var mapLoaded by remember { mutableStateOf(false) }
-    var mapCovered by remember { mutableStateOf(true) }
-    val mapCoverAlpha = remember { Animatable(1f) }
+    var mapCovered by remember { mutableStateOf(!prewarmed) }
+    val mapCoverAlpha = remember { Animatable(if (prewarmed) 0f else 1f) }
     var amapReadyTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(settleMs) {
         if (!mapSettled) {
-            delay(settleMs)
+            delay(settleMs.coerceAtMost(80L))
             mapSettled = true
         }
     }
     LaunchedEffect(mapSettled) {
-        if (!mapSettled) return@LaunchedEffect
+        if (!mapSettled || !mapCovered) return@LaunchedEffect
         var waited = 0L
-        val maxWaitMs = if (MapCore.loadedOnce) 60L else 140L
+        val maxWaitMs = if (MapCore.loadedOnce) 40L else 100L
         while (waited < maxWaitMs && !mapLoaded) {
-            delay(35L)
-            waited += 35L
+            delay(30L)
+            waited += 30L
         }
-        mapCoverAlpha.animateTo(0f, tween(150, easing = LinearEasing))
+        mapCoverAlpha.animateTo(0f, tween(90, easing = LinearEasing))
         mapCovered = false
     }
 
-    var overlayReady by remember { mutableStateOf(overlayMs <= 0L) }
+    var overlayReady by remember { mutableStateOf(overlayMs <= 0L || prewarmed) }
     LaunchedEffect(overlayMs) {
-        if (overlayMs > 0L) {
-            delay(overlayMs)
+        if (!overlayReady && overlayMs > 0L) {
+            delay(overlayMs.coerceAtMost(80L))
             overlayReady = true
         }
     }
@@ -1547,21 +1549,29 @@ fun TrailMapScreen(
                 } else {
                     val c = selectedCluster ?: lastStopCluster
                     if (c != null) {
-                        val commonTitle = remember(c.id, c.photos.size, placeNames.size, regionPlaceMetas.size) {
-                            val rawNames = c.photos
-                                .asSequence()
-                                .map { "${it.wgs.lat},${it.wgs.lon}" }
-                                .distinct()
-                                .map { placeNames[it] }
-                                .toList()
-                            TrailGeometry.formatCommonAreaTitle(rawNames)
-                        }
-                        val photoGroups = remember(c.id, c.photos.size, placeNames.size, regionPlaceMetas.size) {
-                            TrailGeometry.buildClusterPhotoGroups(c.photos, placeNames, regionPlaceMetas)
+                        val cardMeta by produceState(
+                            initialValue = (null as String?) to emptyList<TrailGeometry.ClusterPhotoGroup>(),
+                            key1 = c.id,
+                            key2 = c.photos.size,
+                            key3 = placeNames.size + regionPlaceMetas.size * 10000
+                        ) {
+                            val namesSnap = HashMap(placeNames)
+                            val metasSnap = HashMap(regionPlaceMetas)
+                            value = withContext(Dispatchers.Default) {
+                                val rawNames = c.photos
+                                    .asSequence()
+                                    .map { "${it.wgs.lat},${it.wgs.lon}" }
+                                    .distinct()
+                                    .map { namesSnap[it] }
+                                    .toList()
+                                val title = TrailGeometry.formatCommonAreaTitle(rawNames)
+                                val groups = TrailGeometry.buildClusterPhotoGroups(c.photos, namesSnap, metasSnap)
+                                title to groups
+                            }
                         }
                         StopPhotoPreviewCard(
                             cluster = c,
-                            placeName = commonTitle,
+                            placeName = cardMeta.first,
                             onClose = {
                                 selectedClusterId = null
                                 selectedClusterSnap = null
@@ -1570,7 +1580,7 @@ fun TrailMapScreen(
                                 onOpenPhoto(c.photos.map { it.key }, photoIdx)
                             },
                             applyFloatingOuterMargins = true,
-                            photoGroups = photoGroups
+                            photoGroups = cardMeta.second
                         )
                     }
                 }

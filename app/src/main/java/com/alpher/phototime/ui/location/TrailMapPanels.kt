@@ -150,11 +150,14 @@ import com.alpher.phototime.ui.components.FloatingGlassCircleButton
 import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.LocalBottomSheetDragGuard
 import com.alpher.phototime.ui.components.LocalSheetExpanded
+import com.alpher.phototime.ui.components.MorphingFloatingSheet
 import com.alpher.phototime.ui.components.SolidPlayIcon
 import com.alpher.phototime.ui.components.SolidStopIcon
 import com.alpher.phototime.ui.components.TwoStepSheetScrollState
+import com.alpher.phototime.ui.components.morphingSheetDragHandle
 import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
-import com.alpher.phototime.ui.components.rememberTwoStepSheetNestedScroll
+import com.alpher.phototime.ui.components.rememberMorphingFloatingSheetState
+import com.alpher.phototime.ui.components.rememberMorphingSheetNestedScroll
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -630,17 +633,14 @@ internal fun StopPhotoPreviewCard(
     photoGroups: List<TrailGeometry.ClusterPhotoGroup> = emptyList()
 ) {
     val appColors = AppColor.colors
-    val barMetrics = rememberFloatingBarMetrics()
-    val sheetCornerDp = rememberSheetCornerRadius()
-    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
     val maxExtraDp = (screenHeightDp * 0.48f).coerceIn(220.dp, 380.dp)
-    val maxExtraPx = with(density) { maxExtraDp.toPx() }
-    val extraPx = remember { Animatable(0f) }
-    var isDragging by remember { mutableStateOf(false) }
-    var gestureStartExtra by remember { mutableFloatStateOf(0f) }
-    var collapsedHeightPx by remember { mutableFloatStateOf(with(density) { 154.dp.toPx() }) }
+    val sheetState = rememberMorphingFloatingSheetState(
+        medExtraDp = maxExtraDp,
+        maxExtraDp = maxExtraDp,
+        defaultCollapsedDp = 154.dp
+    )
     val gridState = rememberLazyGridState()
     val sheetScrollState = remember { TwoStepSheetScrollState() }
 
@@ -650,171 +650,169 @@ internal fun StopPhotoPreviewCard(
         }
     }
 
-    fun settleDrawer(velocityY: Float = 0f, startExtra: Float = gestureStartExtra) {
-        isDragging = false
-        scope.launch {
-            val cur = extraPx.value
-            val target = when {
-                velocityY < -450f -> maxExtraPx
-                velocityY > 450f -> 0f
-                startExtra < maxExtraPx * 0.5f -> if (cur > maxExtraPx * 0.18f) maxExtraPx else 0f
-                else -> if (cur < maxExtraPx * 0.82f) 0f else maxExtraPx
-            }
-            extraPx.animateTo(
-                targetValue = target,
-                animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f)
-            )
-        }
-    }
-
-    val openFrac = (extraPx.value / maxExtraPx).coerceIn(0f, 1f)
-    val isCollapsedIdle = extraPx.value <= 0.5f && !isDragging
-    val outerHPad = if (applyFloatingOuterMargins) lerp(barMetrics.horizontalMargin, 0.dp, openFrac) else 0.dp
-    val outerBottomPad = if (applyFloatingOuterMargins) lerp(barMetrics.bottomMargin, 0.dp, openFrac) else 0.dp
-    val topCorner = lerp(barMetrics.cornerRadius, sheetCornerDp, openFrac)
-    val botCorner = lerp(barMetrics.cornerRadius, 0.dp, openFrac)
-    val morphShape = RoundedCornerShape(
-        topStart = topCorner,
-        topEnd = topCorner,
-        bottomStart = botCorner,
-        bottomEnd = botCorner
-    )
-    val sheetHeightMod = if (isCollapsedIdle) {
-        Modifier
-            .wrapContentHeight()
-            .onSizeChanged { sz ->
-                if (sz.height > 0) collapsedHeightPx = sz.height.toFloat()
-            }
-    } else {
-        Modifier.height(with(density) { (collapsedHeightPx + extraPx.value).toDp() })
-    }
-
-    val gridNestedScroll = rememberTwoStepSheetNestedScroll(
+    val gridNestedScroll = rememberMorphingSheetNestedScroll(
+        state = sheetState,
         scrollState = sheetScrollState,
         isChildAtTop = {
             gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
         },
-        hasPendingSheetDrag = { extraPx.value < maxExtraPx - 0.5f },
-        onRecoverPullUp = { deltaUp ->
-            if (!isDragging) {
-                isDragging = true
-                gestureStartExtra = extraPx.value
-            }
-            val grow = deltaUp.coerceAtMost(maxExtraPx - extraPx.value)
-            if (grow > 0.01f) {
-                scope.launch { extraPx.snapTo((extraPx.value + grow).coerceIn(0f, maxExtraPx)) }
-                grow
-            } else 0f
-        },
-        onPullDownSheet = { deltaDown ->
-            if (!isDragging) {
-                isDragging = true
-                gestureStartExtra = extraPx.value
-            }
-            val shrink = deltaDown.coerceAtMost(extraPx.value)
-            if (shrink > 0.01f) {
-                scope.launch { extraPx.snapTo((extraPx.value - shrink).coerceIn(0f, maxExtraPx)) }
-                shrink
-            } else 0f
-        },
-        onSettle = { velocityY ->
-            settleDrawer(velocityY, gestureStartExtra)
-            true
-        }
+        hasPendingSheetDrag = { sheetState.extraPx.value < sheetState.maxExtraPx - 0.5f }
     )
 
     val countText = "${photoKeys.size} 张"
     val metaLine = if (subtitle.isNotBlank()) "$subtitle · $countText" else countText
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = outerHPad, end = outerHPad, bottom = outerBottomPad)
-    ) {
-        LiquidGlassSurface(
-            shape = morphShape,
-            shadowElevation = lerp(barMetrics.shadowElevation, 16.dp, openFrac),
-            solidBackground = appColors.surfaceChrome,
-            glassFraction = 1f - openFrac * 0.92f,
-            modifier = Modifier
+    MorphingFloatingSheet(
+        state = sheetState,
+        modifier = modifier,
+        applyFloatingOuterMargins = applyFloatingOuterMargins
+    ) { openFrac, isCollapsedIdle ->
+        Column(
+            Modifier
                 .fillMaxWidth()
-                .then(sheetHeightMod)
-                .pointerInput(maxExtraPx) {
-                    val vt = VelocityTracker()
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            isDragging = true
-                            gestureStartExtra = extraPx.value
-                            vt.resetTracking()
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            vt.addPosition(change.uptimeMillis, change.position)
-                            val next = (extraPx.value - dragAmount).coerceIn(0f, maxExtraPx)
-                            scope.launch { extraPx.snapTo(next) }
-                        },
-                        onDragEnd = {
-                            settleDrawer(vt.calculateVelocity().y, gestureStartExtra)
-                        },
-                        onDragCancel = {
-                            settleDrawer(0f, gestureStartExtra)
-                        }
-                    )
-                }
+                .then(if (!isCollapsedIdle) Modifier.fillMaxHeight() else Modifier)
+                .morphingSheetDragHandle(sheetState, scope)
+                .padding(bottom = if (applyFloatingOuterMargins) lerp(12.dp, 16.dp, openFrac) else 12.dp)
         ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .then(if (!isCollapsedIdle) Modifier.fillMaxHeight() else Modifier)
-                    .padding(bottom = if (applyFloatingOuterMargins) lerp(12.dp, 16.dp, openFrac) else 12.dp)
-            ) {
-                AppSheetHeader(
-                    title = title,
-                    onClose = onClose
+            AppSheetHeader(
+                title = title,
+                onClose = onClose
+            )
+            val gridAlpha = (openFrac / 0.16f).coerceIn(0f, 1f)
+            val showHeaderMeta = photoGroups.size <= 1 || openFrac < 0.16f
+            if (showHeaderMeta) {
+                Text(
+                    text = metaLine,
+                    style = AppTnum.secondary,
+                    color = appColors.text3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(horizontal = 24.dp)
+                        .graphicsLayer {
+                            alpha = if (photoGroups.size > 1) 1f - gridAlpha else 1f
+                        }
                 )
-                val gridAlpha = (openFrac / 0.16f).coerceIn(0f, 1f)
-                val showHeaderMeta = photoGroups.size <= 1 || openFrac < 0.16f
-                if (showHeaderMeta) {
-                    Text(
-                        text = metaLine,
-                        style = AppTnum.secondary,
-                        color = appColors.text3,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .padding(horizontal = 24.dp)
-                            .graphicsLayer {
-                                alpha = if (photoGroups.size > 1) 1f - gridAlpha else 1f
-                            }
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                BoxWithConstraints(
+            }
+            Spacer(Modifier.height(10.dp))
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (!isCollapsedIdle) Modifier.weight(1f) else Modifier)
+            ) {
+                val cellSize = ((maxWidth - 28.dp - 5.dp * 4) / 5f).coerceIn(48.dp, 68.dp)
+                val rowAlpha = 1f - gridAlpha
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (!isCollapsedIdle) Modifier.weight(1f) else Modifier)
+                        .then(if (!isCollapsedIdle) Modifier.fillMaxHeight() else Modifier.height(cellSize))
                 ) {
-                    val cellSize = ((maxWidth - 28.dp - 5.dp * 4) / 5f).coerceIn(48.dp, 68.dp)
-                    val rowAlpha = 1f - gridAlpha
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (!isCollapsedIdle) Modifier.fillMaxHeight() else Modifier.height(cellSize))
-                    ) {
-                        if (openFrac < 0.20f) {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(cellSize)
-                                    .graphicsLayer { alpha = rowAlpha }
-                            ) {
-                                itemsIndexed(photoKeys, key = { idx, key -> "${idx}_$key" }) { idx, photoKey ->
+                    if (openFrac < 0.20f) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(cellSize)
+                                .graphicsLayer { alpha = rowAlpha }
+                        ) {
+                            itemsIndexed(photoKeys, key = { idx, key -> "${idx}_$key" }) { idx, photoKey ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(cellSize)
+                                        .clip(RoundedCornerShape(AppRadius.icon))
+                                        .background(appColors.surfaceChrome)
+                                        .clickable { onOpenPhoto(idx) }
+                                ) {
+                                    val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (sheetState.extraPx.value > 0.5f) {
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(5),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .nestedScroll(gridNestedScroll)
+                                .graphicsLayer { alpha = gridAlpha }
+                        ) {
+                            if (photoGroups.size > 1) {
+                                photoGroups.forEachIndexed { gIdx, group ->
+                                    item(
+                                        key = "hdr_${gIdx}_${group.title}",
+                                        span = { GridItemSpan(maxLineSpan) }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(
+                                                    top = if (gIdx == 0) 2.dp else 10.dp,
+                                                    bottom = 2.dp
+                                                )
+                                        ) {
+                                            Text(
+                                                text = group.title,
+                                                style = AppTnum.primary.copy(fontWeight = FontWeight.Medium),
+                                                color = appColors.text1,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (group.timeRange.isNotBlank() && group.timeRange != "无拍摄时间") {
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = group.timeRange,
+                                                    style = AppTnum.secondary,
+                                                    color = appColors.text3,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    gridItems(
+                                        items = group.items,
+                                        key = { item -> "g_${item.originalIndex}_${item.key}" }
+                                    ) { item ->
+                                        Box(
+                                            modifier = Modifier
+                                                .aspectRatio(1f)
+                                                .clip(RoundedCornerShape(AppRadius.icon))
+                                                .background(appColors.surfaceChrome)
+                                                .clickable { onOpenPhoto(item.originalIndex) }
+                                        ) {
+                                            val bmp = rememberImage(item.key, ImageLoader.THUMB_PX)
+                                            if (bmp != null) {
+                                                Image(
+                                                    bitmap = bmp,
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                gridItemsIndexed(photoKeys, key = { idx, key -> "g_${idx}_$key" }) { idx, photoKey ->
                                     Box(
                                         modifier = Modifier
-                                            .size(cellSize)
+                                            .aspectRatio(1f)
                                             .clip(RoundedCornerShape(AppRadius.icon))
                                             .background(appColors.surfaceChrome)
                                             .clickable { onOpenPhoto(idx) }
@@ -827,99 +825,6 @@ internal fun StopPhotoPreviewCard(
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize()
                                             )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (extraPx.value > 0.5f) {
-                            LazyVerticalGrid(
-                                state = gridState,
-                                columns = GridCells.Fixed(5),
-                                contentPadding = PaddingValues(horizontal = 14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .nestedScroll(gridNestedScroll)
-                                    .graphicsLayer { alpha = gridAlpha }
-                            ) {
-                                if (photoGroups.size > 1) {
-                                    photoGroups.forEachIndexed { gIdx, group ->
-                                        item(
-                                            key = "hdr_${gIdx}_${group.title}",
-                                            span = { GridItemSpan(maxLineSpan) }
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(
-                                                        top = if (gIdx == 0) 2.dp else 10.dp,
-                                                        bottom = 2.dp
-                                                    )
-                                            ) {
-                                                Text(
-                                                    text = group.title,
-                                                    style = AppTnum.primary.copy(fontWeight = FontWeight.Medium),
-                                                    color = appColors.text1,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                                if (group.timeRange.isNotBlank() && group.timeRange != "无拍摄时间") {
-                                                    Spacer(Modifier.width(8.dp))
-                                                    Text(
-                                                        text = group.timeRange,
-                                                        style = AppTnum.secondary,
-                                                        color = appColors.text3,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        gridItems(
-                                            items = group.items,
-                                            key = { item -> "g_${item.originalIndex}_${item.key}" }
-                                        ) { item ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .aspectRatio(1f)
-                                                    .clip(RoundedCornerShape(AppRadius.icon))
-                                                    .background(appColors.surfaceChrome)
-                                                    .clickable { onOpenPhoto(item.originalIndex) }
-                                            ) {
-                                                val bmp = rememberImage(item.key, ImageLoader.THUMB_PX)
-                                                if (bmp != null) {
-                                                    Image(
-                                                        bitmap = bmp,
-                                                        contentDescription = null,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    gridItemsIndexed(photoKeys, key = { idx, key -> "g_${idx}_$key" }) { idx, photoKey ->
-                                        Box(
-                                            modifier = Modifier
-                                                .aspectRatio(1f)
-                                                .clip(RoundedCornerShape(AppRadius.icon))
-                                                .background(appColors.surfaceChrome)
-                                                .clickable { onOpenPhoto(idx) }
-                                        ) {
-                                            val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
-                                            if (bmp != null) {
-                                                Image(
-                                                    bitmap = bmp,
-                                                    contentDescription = null,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
                                         }
                                     }
                                 }

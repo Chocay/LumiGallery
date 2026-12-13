@@ -435,13 +435,131 @@ object TrailGeometry {
         return DISTRICT_AFTER_PREFIX_RE.find(afterCity)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }
     }
 
+    private val SCENIC_PAREN_TAIL_RE = Regex("\\s*[（(][^）)]*[）)]$")
+    private val SCENIC_DASH_TAIL_RE = Regex("\\s*[-—–－]\\s*[^-—–－]+$")
+    private val SCENIC_ENTRANCE_TAIL_RE = Regex(
+        "(?:游客中心|旅客中心|旅游中心|售票处|检票口|观景台|停车场|索道站|缆车站|服务区|出入口|[东南西北正侧后前]门|\\d+号门|入口|出口|码头)$"
+    )
+
+    private val NON_SCENIC_CONTAINS = listOf(
+        "火车站", "高铁站", "地铁站", "轻轨站", "公交站", "汽车站", "客运站", "机场", "航站楼",
+        "服务区", "收费站", "立交", "高架", "路口", "停车场", "停车楼", "加油站", "充电站",
+        "小区", "家园", "公寓", "雅苑", "华庭", "名苑", "新村", "宿舍", "家属院", "住宅", "别墅", "社区",
+        "大厦", "写字楼", "办公楼", "工业园", "产业园", "科技园", "软件园", "物流园", "创业园", "孵化器",
+        "万达广场", "购物广场", "金融广场", "城市广场", "购物中心", "百货", "商场", "超市",
+        "酒店", "宾馆", "民宿", "山庄", "农庄", "饭店", "餐厅", "火锅", "茶楼", "咖啡",
+        "医院", "诊所", "药店", "银行", "公司", "工厂", "幼儿园", "小学", "中学", "大学", "学院",
+        "号楼", "单元"
+    )
+
+    private val NON_SCENIC_ENDINGS = listOf("站", "路", "街", "巷", "道", "号", "栋", "楼", "室", "口", "桥")
+
+    private val SCENIC_CONTAINS_KEYWORDS = listOf(
+        "风景名胜区", "风景区", "风貌区", "旅游度假区", "度假区", "旅游区", "景区", "名胜区", "自然保护区", "风景",
+        "森林公园", "湿地公园", "主题公园", "地质公园", "遗址公园", "郊野公园", "滨江公园", "体育公园", "儿童公园", "文化公园", "生态公园", "公园",
+        "植物园", "动物园", "园博园", "游乐园", "乐园", "欢乐谷", "海洋馆", "水族馆", "方特", "迪士尼", "影视城", "旅游城",
+        "博物院", "博物馆", "纪念馆", "美术馆", "艺术馆", "科技馆", "展览馆", "陈列馆",
+        "古城", "古镇", "古村", "老街", "古街", "历史街区", "民俗村",
+        "遗址", "故居", "陵园", "石窟", "长城", "牌坊", "纪念碑",
+        "瀑布", "溶洞", "温泉", "草原", "冰川", "栈道", "索道", "步道", "湿地", "广场"
+    )
+
+    private val SCENIC_SINGLE_SUFFIXES = listOf(
+        "山", "峰", "峡", "谷", "洞", "泉", "瀑", "湖", "岛", "屿", "湾", "沟",
+        "寺", "庙", "观", "宫", "祠", "塔", "阁", "碑", "滩", "陵"
+    )
+
+    /** 属于「大景区」级别的骨干后缀（用于把附着的小景点截断归并到所属大景区） */
+    private val MAJOR_SCENIC_ANCHOR_SUFFIXES = listOf(
+        "风景名胜区", "风景区", "旅游度假区", "度假区", "旅游区", "风貌区", "景区",
+        "森林公园", "湿地公园", "主题公园", "地质公园", "园博园", "植物园", "动物园", "公园",
+        "博物院", "博物馆", "古城", "古镇", "游乐园"
+    )
+
+    private fun isNonScenicPlace(name: String): Boolean {
+        if (NON_SCENIC_CONTAINS.any { name.contains(it) }) return true
+        // 「xx花园」多为住宅小区，仅保留明确非住宅且偏景区的「御花园」「百花园」
+        if (name.contains("花园") && !name.contains("御花园") && !name.contains("百花园")) return true
+        // 过滤以交通站点/道路/楼栋结尾的普通地点（保留「老街」「古街」「栈道」「索道」「步道」）
+        if (NON_SCENIC_ENDINGS.any { name.endsWith(it) } &&
+            !name.endsWith("老街") && !name.endsWith("古街") &&
+            !name.endsWith("栈道") && !name.endsWith("索道") && !name.endsWith("步道")
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private fun isScenicPlace(name: String): Boolean {
+        if (name.length < 2 || isNonScenicPlace(name)) return false
+        if (SCENIC_CONTAINS_KEYWORDS.any { name.contains(it) }) return true
+        return SCENIC_SINGLE_SUFFIXES.any { name.endsWith(it) }
+    }
+
+    private fun normalizeMajorScenicName(raw: String): String {
+        var cur = raw.trim()
+        cur = cur.replace(SCENIC_PAREN_TAIL_RE, "").trim()
+        val dashPrefix = cur.replace(SCENIC_DASH_TAIL_RE, "").trim()
+        if (dashPrefix.length >= 3 && dashPrefix != cur && isScenicPlace(dashPrefix)) {
+            cur = dashPrefix
+        }
+        val gateStripped = cur.replace(SCENIC_ENTRANCE_TAIL_RE, "").trim()
+        if (gateStripped.length >= 2 && gateStripped != cur && isScenicPlace(gateStripped)) {
+            cur = gateStripped
+        }
+        // 若名称为「大景区名 + 内部小景点」（如「重庆园博园巴渝园」），归并到所属大景区
+        for (suffix in MAJOR_SCENIC_ANCHOR_SUFFIXES) {
+            val idx = cur.indexOf(suffix)
+            if (idx > 0) {
+                val endIdx = idx + suffix.length
+                if (cur.length - endIdx >= 2) {
+                    val anchor = cur.substring(0, endIdx).trim()
+                    if (isScenicPlace(anchor)) {
+                        cur = anchor
+                        break
+                    }
+                }
+            }
+        }
+        return cur
+    }
+
     /**
-     * 从完整地名（`省市区街道 · 具体地名`）中提取景区/地标名称。
-     * 若具体地名为 `主景区·小景点` 组合，则提取主景区名称（如 `重庆园博园·龙王庙` → `重庆园博园`）。
+     * 从完整地名（`省市区街道 · 具体地名`）中提取并归并后的「景区」名称。
+     * - 过滤车站、住宅小区、写字楼、商超等非景区地点；
+     * - 若具体地名为 `主景区·小景点`、带门区后缀或包含大景区前缀，统一归并到所属大景区名称。
      */
     fun extractScenicLabel(fullName: String?): String? {
         val detail = GeoCoder.splitAreaAndDetail(fullName)?.second ?: return null
-        return detail.substringBefore('·').trim().takeIf { it.isNotEmpty() }
+        val base = detail.substringBefore('·').trim().takeIf { it.isNotEmpty() } ?: return null
+        val normalized = normalizeMajorScenicName(base)
+        return normalized.takeIf { isScenicPlace(it) }
+    }
+
+    /** 将同一轨迹内互为前缀的大景区与子景区名称归并到最短大景区名称 */
+    private fun buildCanonicalScenicMap(
+        track: TrailTrack.Track,
+        placeNames: Map<String, String>
+    ): Map<String, String> {
+        val rawSet = LinkedHashSet<String>()
+        for (st in track.stops) {
+            val key = "${st.wgs.lat},${st.wgs.lon}"
+            extractScenicLabel(placeNames[key])?.let { rawSet.add(it) }
+        }
+        if (rawSet.size <= 1) return emptyMap()
+        val sorted = rawSet.sortedBy { it.length }
+        val canonicals = ArrayList<String>()
+        val mapping = HashMap<String, String>()
+        for (name in sorted) {
+            val parent = canonicals.firstOrNull { p -> p.length >= 3 && name.startsWith(p) }
+            if (parent != null) {
+                mapping[name] = parent
+            } else {
+                canonicals.add(name)
+                mapping[name] = name
+            }
+        }
+        return mapping
     }
 
     /** 按已解析的地名将足迹停留点聚合为城市、区县或景区筛选桶（按照片数降序） */
@@ -451,6 +569,7 @@ object TrailGeometry {
         level: TrailSpaceTab = TrailSpaceTab.CITY
     ): List<TrailRegionBucket> {
         if (track.stops.isEmpty() || placeNames.isEmpty()) return emptyList()
+        val scenicCanon = if (level == TrailSpaceTab.SCENIC) buildCanonicalScenicMap(track, placeNames) else emptyMap()
         val photoCounts = LinkedHashMap<String, Int>()
         val stopCounts = HashMap<String, Int>()
         for (st in track.stops) {
@@ -458,7 +577,7 @@ object TrailGeometry {
             val rawName = placeNames[key]
             val region = when (level) {
                 TrailSpaceTab.DISTRICT -> extractDistrictLabel(rawName)
-                TrailSpaceTab.SCENIC -> extractScenicLabel(rawName)
+                TrailSpaceTab.SCENIC -> extractScenicLabel(rawName)?.let { scenicCanon[it] ?: it }
                 TrailSpaceTab.CITY -> extractRegionLabel(rawName)
             } ?: continue
             photoCounts[region] = (photoCounts[region] ?: 0) + st.photos.size
@@ -532,13 +651,14 @@ object TrailGeometry {
         placeNames: Map<String, String>
     ): TrailTrack.Track {
         if (filter.isAll) return track
+        val scenicCanon = if (filter.scenics.isNotEmpty()) buildCanonicalScenicMap(track, placeNames) else emptyMap()
         val matchedPhotos = ArrayList<TrailTrack.Photo>()
         for (st in track.stops) {
             val key = "${st.wgs.lat},${st.wgs.lon}"
             val rawName = placeNames[key]
             val city = extractRegionLabel(rawName)
             val district = extractDistrictLabel(rawName)
-            val scenic = extractScenicLabel(rawName)
+            val scenic = extractScenicLabel(rawName)?.let { scenicCanon[it] ?: it }
             val cityHit = filter.cities.isNotEmpty() && city in filter.cities
             val districtHit = filter.districts.isNotEmpty() && district != null && filter.districts.any { dKey ->
                 val sep = dKey.indexOf('|')

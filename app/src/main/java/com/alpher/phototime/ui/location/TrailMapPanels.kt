@@ -1548,7 +1548,7 @@ internal fun TrailFilterContent(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                     contentPadding = PaddingValues(bottom = 8.dp)
                                 ) {
-                                    val rows = scenicBuckets.chunked(3)
+                                    val rows = scenicBuckets.chunked(2)
                                     items(rows, key = { row -> "scenic_row_${row.first().key}" }) { row ->
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -1571,7 +1571,7 @@ internal fun TrailFilterContent(
                                                         .then(cardBoundsModifier(b.key))
                                                 )
                                             }
-                                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                                            repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
                                         }
                                     }
                                 }

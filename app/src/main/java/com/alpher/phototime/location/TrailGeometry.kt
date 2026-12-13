@@ -895,6 +895,35 @@ object TrailGeometry {
         return result
     }
 
+    /**
+     * 按每组封面照片（第一张）的拍摄时间决定绘制叠放顺序（列表越靠后，zIndex 越高、越在最上层）：
+     * - newestFirst = true（降序）：封面时间越新越靠后（最新压在最上面），无时间的压在最底下；
+     * - newestFirst = false（升序）：封面时间越旧越靠后（最旧压在最上面），无时间的压在最底下。
+     */
+    fun sortClustersForDrawOrder(
+        clusters: List<TrailPhotoCluster>,
+        newestFirst: Boolean
+    ): List<TrailPhotoCluster> {
+        if (clusters.size <= 1) return clusters
+        return clusters.sortedWith { a, b ->
+            val ta = a.coverPhoto.time
+            val tb = b.coverPhoto.time
+            when {
+                ta == null && tb == null -> a.stopIndex.compareTo(b.stopIndex)
+                ta == null -> -1
+                tb == null -> 1
+                newestFirst -> {
+                    val cmp = ta.compareTo(tb)
+                    if (cmp != 0) cmp else a.stopIndex.compareTo(b.stopIndex)
+                }
+                else -> {
+                    val cmp = tb.compareTo(ta)
+                    if (cmp != 0) cmp else a.stopIndex.compareTo(b.stopIndex)
+                }
+            }
+        }
+    }
+
     private fun clusterIndexedStops(
         indexedStops: List<Pair<Int, TrailTrack.Stop>>,
         totalStopsCount: Int,

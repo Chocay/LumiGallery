@@ -851,13 +851,25 @@ internal fun clusterRefs(
             anchors.add(r.wgs)
         }
     }
-    return groups.map { g ->
+    val clusters = groups.map { g ->
         val ordered = if (g.size <= 1) g else if (newestFirst) {
             g.sortedWith(compareByDescending<GpsEvidence.RefPoint> { it.epochSeconds ?: Long.MIN_VALUE })
         } else {
             g.sortedWith(compareBy<GpsEvidence.RefPoint> { it.epochSeconds ?: Long.MAX_VALUE })
         }
         RefCluster(ordered.first().wgs, ordered)
+    }
+    // 按每组封面照片（第一张）的拍摄时间决定绘制叠放顺序（越靠后 zIndex 越高、越在最上层）
+    return if (clusters.size <= 1) clusters else clusters.sortedWith { a, b ->
+        val ta = a.refs.firstOrNull()?.epochSeconds
+        val tb = b.refs.firstOrNull()?.epochSeconds
+        when {
+            ta == null && tb == null -> 0
+            ta == null -> -1
+            tb == null -> 1
+            newestFirst -> ta.compareTo(tb)
+            else -> tb.compareTo(ta)
+        }
     }
 }
 

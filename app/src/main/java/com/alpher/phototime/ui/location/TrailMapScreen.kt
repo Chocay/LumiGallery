@@ -430,7 +430,7 @@ fun TrailMapScreen(
                 inView
             }
         }
-        clusters = computed
+        clusters = TrailGeometry.sortClustersForDrawOrder(computed, newestFirst)
     }
     val selectedCluster = remember(clusters, selectedClusterId, selectedClusterSnap) {
         val id = selectedClusterId ?: return@remember null
@@ -1009,7 +1009,7 @@ fun TrailMapScreen(
         highlightedIdRef[0] = selectedClusterId
 
         val needBuild = ArrayList<Pair<TrailPhotoCluster, Marker>>(clusters.size)
-        for (c in clusters) {
+        for ((idx, c) in clusters.withIndex()) {
             val isSel = c.id == selectedClusterId
             val coverPath = c.coverPhoto.key
             val cachedIcon = TrailPhotoPinRenderer.getCached(
@@ -1032,7 +1032,7 @@ fun TrailMapScreen(
             val opts = MarkerOptions()
                 .position(wgsToGcjLatLng(c.wgs))
                 .anchor(0.5f, 0.5f)
-                .zIndex(if (isSel) 20f else 5f + c.stopIndex * 0.001f)
+                .zIndex(if (isSel) 20f else 5f + idx * 0.001f)
             initIcon?.let { opts.icon(it) }
             val marker = runCatching { map.addMarker(opts) }.getOrNull() ?: continue
             runCatching {
@@ -1094,9 +1094,10 @@ fun TrailMapScreen(
                 )
             }
             if (icon != null && clusterMarkers[id] === marker) {
+                val idx = latestClusters.indexOfFirst { it.id == id }.coerceAtLeast(0)
                 runCatching {
                     marker.setIcon(icon)
-                    marker.zIndex = if (selected) 20f else 5f + c.stopIndex * 0.001f
+                    marker.zIndex = if (selected) 20f else 5f + idx * 0.001f
                 }
             }
         }

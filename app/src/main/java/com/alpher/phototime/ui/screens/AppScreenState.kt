@@ -777,11 +777,7 @@ internal class AppScreenState(
                     val lon = p.params.lon ?: return@mapNotNull null
                     val g = GeoPoint(lat, lon)
                     if (!g.isValid) return@mapNotNull null
-                    val t = if (sortKey == SortKey.ADDED) {
-                        p.mediaModify ?: p.exifTime
-                    } else {
-                        p.exifTime ?: p.mediaModify
-                    }
+                    val t = p.exifTime ?: p.mediaModify
                     val d = t?.toLocalDate()
                     if (d != null) {
                         if (minDate == null || d.isBefore(minDate)) minDate = d
@@ -841,11 +837,7 @@ internal class AppScreenState(
                     val lon = p.params.lon ?: return@mapNotNull null
                     val g = GeoPoint(lat, lon)
                     if (!g.isValid) return@mapNotNull null
-                    val t = if (sortKey == SortKey.ADDED) {
-                        p.mediaModify ?: p.exifTime
-                    } else {
-                        p.exifTime ?: p.mediaModify
-                    }
+                    val t = p.exifTime ?: p.mediaModify
                     if (!fullRange) {
                         val d = t?.toLocalDate() ?: return@mapNotNull null
                         if (d.isBefore(s) || d.isAfter(e)) return@mapNotNull null

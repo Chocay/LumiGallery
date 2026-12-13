@@ -469,5 +469,22 @@ class TrailGeometryTest {
         assertEquals("new", descClusters.single().coverPhoto.key)
         val ascClusters = TrailGeometry.buildPhotoClusters(clusterTrack.stops, cellMeters = 50.0, newestFirst = false)
         assertEquals("old", ascClusters.single().coverPhoto.key)
+
+        // 各位置气泡的叠放顺序（列表越靠后 zIndex 越高，越压在最上面）由每组封面照片的时间决定：
+        // 即使组 A 含更早的照片（09:00），只要其封面照片（18:00）比组 B（12:00）更晚，降序时组 A 必须排在最后压住组 B
+        val gA1 = TrailTrack.Photo("a1", "a1.jpg", GeoPoint(29.67, 106.56), LocalDateTime.of(2026, 6, 1, 9, 0))
+        val gA2 = TrailTrack.Photo("a2", "a2.jpg", GeoPoint(29.67, 106.56), LocalDateTime.of(2026, 6, 1, 18, 0))
+        val gB = TrailTrack.Photo("b1", "b1.jpg", GeoPoint(29.70, 106.60), LocalDateTime.of(2026, 6, 1, 12, 0))
+        val zTrack = TrailTrack.of(listOf(gA1, gB, gA2), "叠放顺序")
+        val descOrdered = TrailGeometry.sortClustersForDrawOrder(
+            TrailGeometry.buildPhotoClusters(zTrack.stops, cellMeters = 50.0, newestFirst = true),
+            newestFirst = true
+        )
+        assertEquals(listOf("b1", "a2"), descOrdered.map { it.coverPhoto.key })
+        val ascOrdered = TrailGeometry.sortClustersForDrawOrder(
+            TrailGeometry.buildPhotoClusters(zTrack.stops, cellMeters = 50.0, newestFirst = false),
+            newestFirst = false
+        )
+        assertEquals(listOf("b1", "a1"), ascOrdered.map { it.coverPhoto.key })
     }
 }

@@ -694,32 +694,41 @@ fun MapStage(
             },
             actions = {
                 if (evidence?.refs?.isNotEmpty() == true || evidence?.contextRefs?.isNotEmpty() == true) {
-                    AppTopBarTextAction(
-                        text = if (hideRefs) "显示参考" else "隐藏参考",
-                        color = if (hideRefs) appColors.primary else appColors.text2,
-                        onClick = { hideRefs = !hideRefs }
-                    )
+                    AppTopBarIconButton(onClick = { hideRefs = !hideRefs }) {
+                        RefPhotosVectorIcon(
+                            active = !hideRefs,
+                            tint = if (!hideRefs) appColors.primary else appColors.text2,
+                            modifier = Modifier.size(AppSize.topBarIcon)
+                        )
+                    }
                 } else if ((pin != null || picking?.isModify == true) && (nearbyRefs.isNotEmpty() || onNearbyMaxChange != null)) {
-                    AppTopBarTextAction(
-                        text = if (showNearby) "隐藏周边" else "显示周边",
-                        color = if (showNearby) appColors.primary else appColors.text2,
+                    AppTopBarIconButton(
                         onClick = {
                             val next = !showNearby
                             showNearby = next
                             prefs.edit().putBoolean(KEY_SHOW_NEARBY, next).apply()
                         }
-                    )
+                    ) {
+                        NearbyTimeVectorIcon(
+                            active = showNearby,
+                            tint = if (showNearby) appColors.primary else appColors.text2,
+                            modifier = Modifier.size(AppSize.topBarIcon)
+                        )
+                    }
                 }
                 if (MapConfig.keyReady && consented && !crashedBefore) {
-                    AppTopBarTextAction(
-                        text = if (satellite) "普通图" else "卫星图",
-                        color = if (satellite) appColors.primary else appColors.text2,
+                    AppTopBarIconButton(
                         onClick = {
                             val next = !satellite
                             satellite = next
                             prefs.edit().putBoolean(KEY_SATELLITE, next).apply()
                         }
-                    )
+                    ) {
+                        SatelliteMapVectorIcon(
+                            tint = if (satellite) appColors.primary else appColors.text2,
+                            modifier = Modifier.size(AppSize.topBarIcon)
+                        )
+                    }
                 }
             }
         )
@@ -981,5 +990,130 @@ fun MapStage(
         }
     }
     }
+    }
+}
+
+/** 前后时段周边照片矢量图标（时间回溯弧 + 指针） */
+@Composable
+private fun NearbyTimeVectorIcon(
+    active: Boolean,
+    tint: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.52f
+        val cy = h * 0.50f
+        val r = minOf(w, h) * 0.34f
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 1.8.dp.toPx(),
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round
+        )
+        drawArc(
+            color = tint,
+            startAngle = -140f,
+            sweepAngle = 290f,
+            useCenter = false,
+            topLeft = androidx.compose.ui.geometry.Offset(cx - r, cy - r),
+            size = androidx.compose.ui.geometry.Size(r * 2f, r * 2f),
+            style = stroke
+        )
+        val arrowPath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.16f, h * 0.25f)
+            lineTo(w * 0.17f, h * 0.42f)
+            lineTo(w * 0.34f, h * 0.41f)
+        }
+        drawPath(arrowPath, color = tint, style = stroke)
+        val hands = androidx.compose.ui.graphics.Path().apply {
+            moveTo(cx, cy - r * 0.48f)
+            lineTo(cx, cy)
+            lineTo(cx + r * 0.42f, cy + r * 0.22f)
+        }
+        drawPath(hands, color = tint, style = stroke)
+        if (active) {
+            drawCircle(
+                color = tint,
+                radius = 2.dp.toPx(),
+                center = androidx.compose.ui.geometry.Offset(w * 0.84f, h * 0.20f)
+            )
+        }
+    }
+}
+
+/** 参考照片叠层矢量图标（添加位置显隐参考） */
+@Composable
+private fun RefPhotosVectorIcon(
+    active: Boolean,
+    tint: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 1.75.dp.toPx(),
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round
+        )
+        val cr = androidx.compose.ui.geometry.CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+        drawRoundRect(
+            color = tint,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.28f, h * 0.26f),
+            size = androidx.compose.ui.geometry.Size(w * 0.56f, h * 0.56f),
+            cornerRadius = cr,
+            style = stroke
+        )
+        val backPath = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.28f, h * 0.70f)
+            lineTo(w * 0.18f, h * 0.70f)
+            lineTo(w * 0.18f, h * 0.18f)
+            lineTo(w * 0.70f, h * 0.18f)
+            lineTo(w * 0.70f, h * 0.26f)
+        }
+        drawPath(backPath, color = tint, style = stroke)
+        if (!active) {
+            drawLine(
+                color = tint,
+                start = androidx.compose.ui.geometry.Offset(w * 0.16f, h * 0.84f),
+                end = androidx.compose.ui.geometry.Offset(w * 0.86f, h * 0.14f),
+                strokeWidth = 1.8.dp.toPx(),
+                cap = androidx.compose.ui.graphics.StrokeCap.Round
+            )
+        }
+    }
+}
+
+/** 卫星/地图切换矢量图标（地球经纬） */
+@Composable
+private fun SatelliteMapVectorIcon(
+    tint: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val r = minOf(w, h) * 0.36f
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 1.75.dp.toPx(),
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round
+        )
+        drawCircle(color = tint, radius = r, center = androidx.compose.ui.geometry.Offset(cx, cy), style = stroke)
+        drawLine(
+            color = tint,
+            start = androidx.compose.ui.geometry.Offset(cx - r, cy),
+            end = androidx.compose.ui.geometry.Offset(cx + r, cy),
+            strokeWidth = 1.5.dp.toPx()
+        )
+        drawOval(
+            color = tint,
+            topLeft = androidx.compose.ui.geometry.Offset(cx - r * 0.48f, cy - r),
+            size = androidx.compose.ui.geometry.Size(r * 0.96f, r * 2f),
+            style = stroke
+        )
     }
 }

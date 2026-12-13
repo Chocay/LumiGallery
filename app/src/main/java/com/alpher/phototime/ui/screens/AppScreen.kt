@@ -564,21 +564,18 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         } else {
                                             if (album != null) {
                                                 Box {
-                                                    AppTopBarTextAction(
-                                                        text = "位置",
-                                                        enabled = albumPhotos.isNotEmpty() && !applying && !renaming && !gpsWorking,
-                                                        color = appColors.text1,
-                                                        leadingIcon = {
-                                                            Icon(
-                                                                painter = painterResource(R.drawable.ic_badge_gps),
-                                                                contentDescription = null,
-                                                                tint = if (albumPhotos.isNotEmpty() && !applying && !renaming && !gpsWorking)
-                                                                    appColors.text1 else appColors.text4,
-                                                                modifier = Modifier.size(17.dp)
-                                                            )
-                                                        },
-                                                        onClick = { locMenuOpen = true }
-                                                    )
+                                                    val locEnabled = albumPhotos.isNotEmpty() && !applying && !renaming && !gpsWorking
+                                                    AppTopBarIconButton(
+                                                        onClick = { if (locEnabled) locMenuOpen = true },
+                                                        enabled = locEnabled
+                                                    ) {
+                                                        Icon(
+                                                            painter = painterResource(R.drawable.ic_badge_gps),
+                                                            contentDescription = "位置",
+                                                            tint = if (locEnabled) appColors.text1 else appColors.text4,
+                                                            modifier = Modifier.size(AppSize.topBarIcon)
+                                                        )
+                                                    }
                                                     AppDropdownMenu(
                                                         expanded = locMenuOpen,
                                                         onDismissRequest = { locMenuOpen = false }

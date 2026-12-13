@@ -769,7 +769,7 @@ internal fun MapStageState.MapStageBottomBar() {
                                 )
                             }
                         }
-                        if (nearbyMaxTotal != null && onNearbyMaxChange != null) {
+                        if (showNearby && nearbyMaxTotal != null && onNearbyMaxChange != null) {
                             Spacer(Modifier.height(8.dp))
                             AppDivider(color = appColors.line.copy(alpha = 0.6f))
                             Spacer(Modifier.height(8.dp))
@@ -778,11 +778,8 @@ internal fun MapStageState.MapStageBottomBar() {
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    when {
-                                        !showNearby -> "点击顶部「显示周边」查看前后照片"
-                                        pinNearbyClusters.isEmpty() -> "拍摄时间前后暂无邻近定位照片"
-                                        else -> "拍摄时间前后邻近 ${pinNearbyClusters.size} 处位置"
-                                    },
+                                    if (pinNearbyClusters.isEmpty()) "拍摄时间前后暂无邻近定位照片"
+                                    else "拍摄时间前后邻近 ${pinNearbyClusters.size} 处位置",
                                     style = AppTnum.secondary,
                                     color = appColors.text3,
                                     maxLines = 1,
@@ -793,7 +790,7 @@ internal fun MapStageState.MapStageBottomBar() {
                                 NearbyLimitStepper(
                                     value = nearbyMaxTotal,
                                     onChange = onNearbyMaxChange,
-                                    enabled = showNearby
+                                    enabled = true
                                 )
                             }
                         }

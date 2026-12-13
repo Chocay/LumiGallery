@@ -169,7 +169,7 @@ internal fun TrailTopFloatingBar(
                 Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "返回",
                 tint = appColors.text1,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(AppSize.topBarIcon)
             )
         }
 
@@ -243,7 +243,7 @@ internal fun TrailTopFloatingBar(
                     Icons.Filled.MoreVert,
                     contentDescription = "更多",
                     tint = appColors.text1,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(AppSize.topBarIcon)
                 )
             }
             AppDropdownMenu(

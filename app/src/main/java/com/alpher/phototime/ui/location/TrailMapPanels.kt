@@ -167,6 +167,7 @@ import com.alpher.phototime.ui.components.morphingSheetDragHandle
 import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
 import com.alpher.phototime.ui.components.rememberMorphingFloatingSheetState
 import com.alpher.phototime.ui.components.rememberMorphingSheetNestedScroll
+import com.alpher.phototime.ui.components.twoStepSheetPointerReset
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -681,7 +682,9 @@ internal fun StopPhotoPreviewCard(
         isChildAtTop = {
             gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
         },
-        hasPendingSheetDrag = { sheetState.extraPx.value < sheetState.maxExtraPx - 0.5f }
+        hasPendingSheetDrag = { sheetState.extraPx.value < sheetState.medExtraPx - 0.5f },
+        recoverUpCeiling = { sheetState.gestureStartExtra.coerceIn(sheetState.medExtraPx, sheetState.maxExtraPx) },
+        settleCeiling = { sheetState.gestureStartExtra.coerceAtLeast(sheetState.medExtraPx) }
     )
 
     val countText = "${photoKeys.size} 张"
@@ -696,6 +699,11 @@ internal fun StopPhotoPreviewCard(
             Modifier
                 .fillMaxWidth()
                 .then(if (!isCollapsedIdle) Modifier.fillMaxHeight() else Modifier)
+                .twoStepSheetPointerReset(sheetScrollState) {
+                    sheetState.gestureStartExtra = sheetState.extraPx.value
+                    sheetScrollState.gestureScrolledChild =
+                        !(gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0)
+                }
                 .morphingSheetDragHandle(sheetState, scope)
                 .padding(bottom = if (applyFloatingOuterMargins) lerp(12.dp, 16.dp, openFrac) else 12.dp)
         ) {
@@ -749,7 +757,7 @@ internal fun StopPhotoPreviewCard(
                                     modifier = Modifier
                                         .size(cellSize)
                                         .clip(RoundedCornerShape(AppRadius.icon))
-                                        .background(appColors.surfaceChrome)
+                                        .background(appColors.surfacePressed)
                                         .clickable { onOpenPhoto(idx) }
                                 ) {
                                     val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
@@ -779,9 +787,7 @@ internal fun StopPhotoPreviewCard(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .requiredHeight(cellSize + maxExtraDp)
-                                .align(Alignment.TopCenter)
+                                .fillMaxSize()
                                 .nestedScroll(gridNestedScroll)
                                 .graphicsLayer { alpha = gridAlpha }
                         ) {
@@ -831,7 +837,7 @@ internal fun StopPhotoPreviewCard(
                                             modifier = Modifier
                                                 .aspectRatio(1f)
                                                 .clip(RoundedCornerShape(AppRadius.icon))
-                                                .background(appColors.surfaceChrome)
+                                                .background(appColors.surfacePressed)
                                                 .clickable { onOpenPhoto(item.originalIndex) }
                                         ) {
                                             val bmp = rememberImage(item.key, ImageLoader.THUMB_PX, allowLoad = allowGridThumbLoad)
@@ -852,7 +858,7 @@ internal fun StopPhotoPreviewCard(
                                         modifier = Modifier
                                             .aspectRatio(1f)
                                             .clip(RoundedCornerShape(AppRadius.icon))
-                                            .background(appColors.surfaceChrome)
+                                            .background(appColors.surfacePressed)
                                             .clickable { onOpenPhoto(idx) }
                                     ) {
                                         val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX, allowLoad = allowGridThumbLoad)

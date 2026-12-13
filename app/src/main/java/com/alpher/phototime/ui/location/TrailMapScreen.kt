@@ -178,6 +178,7 @@ fun TrailMapScreen(
     sourcePhotos: List<PhotoItem>,
     unlocatedCount: Int,
     dateRangeText: String?,
+    newestFirst: Boolean = true,
     settleMs: Long = 320L,
     overlayMs: Long = 320L,
     onClose: () -> Unit,
@@ -395,7 +396,7 @@ fun TrailMapScreen(
 
     // ---- 照片聚合气泡（视口裁剪 + 硬上限 38 个 + 后台线程计算，万张照片始终 O(1) 渲染） ----
     var clusters by remember(activeTrack) { mutableStateOf<List<TrailPhotoCluster>>(emptyList()) }
-    LaunchedEffect(overlayReady, activeTrack, viewportTick, amapReadyTick) {
+    LaunchedEffect(overlayReady, activeTrack, viewportTick, amapReadyTick, newestFirst) {
         if (!overlayReady || amapReadyTick == 0) return@LaunchedEffect
         val map = amapRef[0]
         val zoomNow = runCatching { map?.cameraPosition?.zoom }.getOrNull() ?: mapZoom
@@ -413,7 +414,8 @@ fun TrailMapScreen(
                 stops = activeTrack.stops,
                 cellMeters = cellMeters,
                 bounds = paddedBoundsWgs,
-                maxClusters = 38
+                maxClusters = 38,
+                newestFirst = newestFirst
             )
             // 如果刚初始化时投影还未就绪导致视口为空，退回全局聚合（同样硬上限 38）
             if (inView.isEmpty() && activeTrack.stops.isNotEmpty() && paddedBoundsWgs != null) {
@@ -421,7 +423,8 @@ fun TrailMapScreen(
                     stops = activeTrack.stops,
                     cellMeters = cellMeters,
                     bounds = null,
-                    maxClusters = 38
+                    maxClusters = 38,
+                    newestFirst = newestFirst
                 )
             } else {
                 inView

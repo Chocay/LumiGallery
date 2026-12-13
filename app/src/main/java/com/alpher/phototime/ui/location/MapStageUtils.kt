@@ -828,7 +828,8 @@ internal data class RefCluster(
  */
 internal fun clusterRefs(
     refs: List<GpsEvidence.RefPoint>,
-    cellMeters: Double = 30.0
+    cellMeters: Double = 30.0,
+    newestFirst: Boolean = true
 ): List<RefCluster> {
     if (refs.isEmpty()) return emptyList()
     val groups = ArrayList<MutableList<GpsEvidence.RefPoint>>(refs.size.coerceAtMost(32))
@@ -850,7 +851,14 @@ internal fun clusterRefs(
             anchors.add(r.wgs)
         }
     }
-    return groups.map { g -> RefCluster(g.first().wgs, g) }
+    return groups.map { g ->
+        val ordered = if (g.size <= 1) g else if (newestFirst) {
+            g.sortedWith(compareByDescending<GpsEvidence.RefPoint> { it.epochSeconds ?: Long.MIN_VALUE })
+        } else {
+            g.sortedWith(compareBy<GpsEvidence.RefPoint> { it.epochSeconds ?: Long.MAX_VALUE })
+        }
+        RefCluster(ordered.first().wgs, ordered)
+    }
 }
 
 /**

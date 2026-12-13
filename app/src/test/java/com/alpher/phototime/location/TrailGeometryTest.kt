@@ -460,5 +460,14 @@ class TrailGeometryTest {
             "全部足迹",
             TrailGeometry.formatCombinedFilterLabel(TrailTimeFilter.All, TrailSpaceFilter.All, "没有拍摄时间")
         )
+
+        // 同位置多张照片气泡封面顺序遵循相册升序/降序
+        val older = TrailTrack.Photo("old", "old.jpg", GeoPoint(29.67, 106.56), LocalDateTime.of(2026, 1, 1, 9, 0))
+        val newer = TrailTrack.Photo("new", "new.jpg", GeoPoint(29.67, 106.56), LocalDateTime.of(2026, 6, 1, 18, 0))
+        val clusterTrack = TrailTrack.of(listOf(older, newer), "排序测试")
+        val descClusters = TrailGeometry.buildPhotoClusters(clusterTrack.stops, cellMeters = 50.0, newestFirst = true)
+        assertEquals("new", descClusters.single().coverPhoto.key)
+        val ascClusters = TrailGeometry.buildPhotoClusters(clusterTrack.stops, cellMeters = 50.0, newestFirst = false)
+        assertEquals("old", ascClusters.single().coverPhoto.key)
     }
 }

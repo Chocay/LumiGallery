@@ -822,11 +822,24 @@ object TrailGeometry {
      * 2. 按 [cellMeters] 网格聚合，并迭代放大网格直到结果不超过 [maxClusters]（默认 40 个），
      *    保证 1 万张乃至 10 万张照片在任何缩放级别下都只创建常数级 Marker，地图始终 60fps。
      */
+    private fun orderClusterPhotos(
+        photos: List<TrailTrack.Photo>,
+        newestFirst: Boolean
+    ): List<TrailTrack.Photo> {
+        if (photos.size <= 1) return photos
+        return if (newestFirst) {
+            photos.sortedWith(compareByDescending<TrailTrack.Photo> { it.time ?: LocalDateTime.MIN })
+        } else {
+            photos.sortedWith(compareBy<TrailTrack.Photo> { it.time ?: LocalDateTime.MAX })
+        }
+    }
+
     fun buildPhotoClusters(
         stops: List<TrailTrack.Stop>,
         cellMeters: Double,
         bounds: DoubleArray? = null,
-        maxClusters: Int = 40
+        maxClusters: Int = 40,
+        newestFirst: Boolean = false
     ): List<TrailPhotoCluster> {
         if (stops.isEmpty()) return emptyList()
         val indexedVisible = ArrayList<Pair<Int, TrailTrack.Stop>>(stops.size.coerceAtMost(256))
@@ -850,11 +863,12 @@ object TrailGeometry {
         val limit = maxClusters.coerceAtLeast(1)
         if ((cellMeters <= 0.0 || indexedVisible.size == 1) && indexedVisible.size <= limit) {
             return indexedVisible.map { (idx, st) ->
+                val ordered = orderClusterPhotos(st.photos, newestFirst)
                 TrailPhotoCluster(
-                    id = "stop_${idx}_${st.photos.first().key}",
+                    id = "stop_${idx}_${ordered.first().key}",
                     stopIndex = idx,
                     wgs = st.wgs,
-                    photos = st.photos,
+                    photos = ordered,
                     stopCount = 1,
                     isStart = idx == 0,
                     isEnd = stops.size > 1 && idx == stops.lastIndex
@@ -865,7 +879,7 @@ object TrailGeometry {
         var stepMeters = if (cellMeters > 0.0) cellMeters else 80.0
         var result: List<TrailPhotoCluster> = emptyList()
         for (attempt in 0 until 10) {
-            result = clusterIndexedStops(indexedVisible, stops.size, stepMeters)
+            result = clusterIndexedStops(indexedVisible, stops.size, stepMeters, newestFirst)
             if (result.size <= limit) break
             stepMeters *= 1.85
         }
@@ -884,7 +898,8 @@ object TrailGeometry {
     private fun clusterIndexedStops(
         indexedStops: List<Pair<Int, TrailTrack.Stop>>,
         totalStopsCount: Int,
-        cellMeters: Double
+        cellMeters: Double,
+        newestFirst: Boolean = false
     ): List<TrailPhotoCluster> {
         val cellLat = cellMeters / 111_320.0
         val byCell = LinkedHashMap<Long, MutableList<Pair<Int, TrailTrack.Stop>>>(indexedStops.size.coerceAtMost(128))
@@ -915,13 +930,14 @@ object TrailGeometry {
                 if (idx == 0) hasStart = true
                 if (totalStopsCount > 1 && idx == totalStopsCount - 1) hasEnd = true
             }
+            val orderedPhotos = orderClusterPhotos(mergedPhotos, newestFirst)
             val center = GeoPoint(sumLat / weightSum, sumLon / weightSum)
             out.add(
                 TrailPhotoCluster(
-                    id = "cluster_${firstIdx}_${mergedPhotos.first().key}_${mergedPhotos.size}",
+                    id = "cluster_${firstIdx}_${orderedPhotos.first().key}_${orderedPhotos.size}",
                     stopIndex = firstIdx,
                     wgs = center,
-                    photos = mergedPhotos,
+                    photos = orderedPhotos,
                     stopCount = bucket.size,
                     isStart = hasStart,
                     isEnd = hasEnd

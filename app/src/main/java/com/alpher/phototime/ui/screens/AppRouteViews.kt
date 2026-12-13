@@ -264,6 +264,7 @@ internal fun AppScreenState.AppRouteViews(
                             pin = curPin,
                             onClose = { back() },
                             onOpenPhoto = { key -> openPhotoFromEvidence(key) },
+                            newestFirst = newestFirst,
                             nearbyMaxTotal = pinNearbyMaxTotal,
                             onNearbyMaxChange = { nextX -> updateSharedPinNearbyMax(nextX) }
                         )
@@ -301,6 +302,7 @@ internal fun AppScreenState.AppRouteViews(
                             sourcePhotos = trailSourcePhotos,
                             unlocatedCount = unlocated,
                             dateRangeText = trailDateRangeDisplay(),
+                            newestFirst = newestFirst,
                             settleMs = NAV_MS.toLong(),
                             overlayMs = NAV_MS.toLong(),
                             onClose = {
@@ -360,6 +362,7 @@ internal fun AppScreenState.AppRouteViews(
                                 onClose = { if (backStack.last() == AppRoute.PICK) back() },
                                 evidence = evidence,
                                 onOpenPhoto = { key -> openPhotoFromEvidence(key) },
+                                newestFirst = newestFirst,
                                 nearbyMaxTotal = gpsParams.nearbyContextMaxTotal,
                                 onNearbyMaxChange = { nextX ->
                                     val nextParams = gpsParams.copy(nearbyContextMaxTotal = nextX)
@@ -412,6 +415,7 @@ internal fun AppScreenState.AppRouteViews(
                             },
                             evidence = evidence,
                             onOpenPhoto = { key -> openPhotoFromEvidence(key) },
+                            newestFirst = newestFirst,
                             nearbyMaxTotal = when {
                                 positionModifying -> pinNearbyMaxTotal
                                 evidence != null -> gpsParams.nearbyContextMaxTotal

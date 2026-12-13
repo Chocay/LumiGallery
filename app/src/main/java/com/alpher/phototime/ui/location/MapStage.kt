@@ -247,6 +247,7 @@ fun MapStage(
      * 底部给「重置 / 确认」。这一页同时显示推断依据，看完直接定位置。
      */
     picking: PickState? = null,
+    newestFirst: Boolean = true,
     /**
      * 进入这一页后，**等多久才真正建图**（ms）。
      *
@@ -397,15 +398,15 @@ fun MapStage(
         DoubleArray(1) { 30.0 }
     }
     // 参考照片按当前缩放比例尺自适应合并：远景按屏幕占地自动合并防重叠，放大时单调拆分成单张
-    state.refClusters = remember(evidence, clusterCellMeters) {
-        clusterRefs(evidence?.refs ?: emptyList(), cellMeters = clusterCellMeters)
+    state.refClusters = remember(evidence, clusterCellMeters, newestFirst) {
+        clusterRefs(evidence?.refs ?: emptyList(), cellMeters = clusterCellMeters, newestFirst = newestFirst)
     }
-    state.contextRefClusters = remember(evidence, clusterCellMeters) {
-        clusterRefs(evidence?.contextRefs ?: emptyList(), cellMeters = clusterCellMeters)
+    state.contextRefClusters = remember(evidence, clusterCellMeters, newestFirst) {
+        clusterRefs(evidence?.contextRefs ?: emptyList(), cellMeters = clusterCellMeters, newestFirst = newestFirst)
     }
     state.nearbyRefs = pin?.nearby ?: picking?.nearby ?: emptyList()
-    state.pinNearbyClusters = remember(nearbyRefs, clusterCellMeters) {
-        clusterRefs(nearbyRefs, cellMeters = clusterCellMeters)
+    state.pinNearbyClusters = remember(nearbyRefs, clusterCellMeters, newestFirst) {
+        clusterRefs(nearbyRefs, cellMeters = clusterCellMeters, newestFirst = newestFirst)
     }
     LaunchedEffect(pin?.path, picking?.photoPath, evidence?.targetKey, showNearby, hideRefs) {
         selectedRefCluster = null

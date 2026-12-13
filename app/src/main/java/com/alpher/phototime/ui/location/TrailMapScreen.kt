@@ -268,9 +268,11 @@ fun TrailMapScreen(
     var activeTrack by remember(track) { mutableStateOf(track) }
     // 精确坐标 -> 完整地名（绝不跨坐标覆盖，保证底部卡片与地点列表 100% 准确）
     val placeNames = remember { mutableStateMapOf<String, String>() }
-    // 仅用于「按空间」城市/区域聚合的地名映射
+    // 仅用于「按空间」城市/区域聚合的地名映射与高德结构化元数据映射
     val regionPlaceNames = remember { mutableStateMapOf<String, String>() }
+    val regionPlaceMetas = remember { mutableStateMapOf<String, GeoCoder.GeoMeta>() }
     var regionResolving by remember { mutableStateOf(false) }
+    var skipNextAutoFit by remember { mutableStateOf(false) }
 
     val regionNamesVersion = if (!spaceFilter.isAll) regionPlaceNames.size else 0
     LaunchedEffect(track, timeFilter, spaceFilter, regionNamesVersion) {
@@ -282,13 +284,14 @@ fun TrailMapScreen(
             activeTrack = track
         } else {
             val namesSnap = if (!sf.isAll) HashMap(regionPlaceNames) else emptyMap()
+            val metasSnap = if (!sf.isAll) HashMap(regionPlaceMetas) else emptyMap()
             val (byTime, bySpace, both) = withContext(Dispatchers.Default) {
                 val t = if (tf.isAll) track else TrailGeometry.filterByTime(track, tf)
-                val s = if (sf.isAll) track else TrailGeometry.filterBySpace(track, sf, namesSnap)
+                val s = if (sf.isAll) track else TrailGeometry.filterBySpace(track, sf, namesSnap, metasSnap)
                 val b = when {
                     tf.isAll -> s
                     sf.isAll -> t
-                    else -> TrailGeometry.filterBySpace(t, sf, namesSnap)
+                    else -> TrailGeometry.filterBySpace(t, sf, namesSnap, metasSnap)
                 }
                 Triple(t, s, b)
             }
@@ -423,18 +426,23 @@ fun TrailMapScreen(
     // ---- 地名异步解析缓存（供停留点卡片、足迹列表与空间筛选复用） ----
     // 进入页面时零网络成本同步预热本地已缓存的地名
     LaunchedEffect(track) {
-        val cached = withContext(Dispatchers.IO) {
-            val out = LinkedHashMap<String, String>()
+        val (cachedNames, cachedMetas) = withContext(Dispatchers.IO) {
+            val namesOut = LinkedHashMap<String, String>()
+            val metasOut = LinkedHashMap<String, GeoCoder.GeoMeta>()
             for (st in track.stops) {
                 val key = "${st.wgs.lat},${st.wgs.lon}"
-                if (key in out) continue
-                GeoCoder.peek(ctx, st.wgs)?.let { out[key] = it }
+                if (key in namesOut) continue
+                GeoCoder.peek(ctx, st.wgs)?.let { namesOut[key] = it }
+                GeoCoder.peekMeta(ctx, st.wgs)?.let { metasOut[key] = it }
             }
-            out
+            namesOut to metasOut
         }
-        cached.forEach { (k, v) ->
+        cachedNames.forEach { (k, v) ->
             if (k !in placeNames) placeNames[k] = v
             if (k !in regionPlaceNames) regionPlaceNames[k] = v
+        }
+        cachedMetas.forEach { (k, m) ->
+            if (k !in regionPlaceMetas) regionPlaceMetas[k] = m
         }
     }
     LaunchedEffect(selectedCluster?.id) {
@@ -446,12 +454,18 @@ fun TrailMapScreen(
         GeoCoder.peek(ctx, realWgs)?.let {
             placeNames[key] = it
             if (key !in regionPlaceNames) regionPlaceNames[key] = it
+            GeoCoder.peekMeta(ctx, realWgs)?.let { m ->
+                if (key !in regionPlaceMetas) regionPlaceMetas[key] = m
+            }
             return@LaunchedEffect
         }
         val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, realWgs) }
         if (!resolved.isNullOrBlank()) {
             placeNames[key] = resolved
             if (key !in regionPlaceNames) regionPlaceNames[key] = resolved
+            GeoCoder.peekMeta(ctx, realWgs)?.let { m ->
+                if (key !in regionPlaceMetas) regionPlaceMetas[key] = m
+            }
         }
     }
     LaunchedEffect(stopsSheetOpen, activeTrack) {
@@ -464,12 +478,18 @@ fun TrailMapScreen(
             if (!peek.isNullOrBlank()) {
                 placeNames[key] = peek
                 if (key !in regionPlaceNames) regionPlaceNames[key] = peek
+                GeoCoder.peekMeta(ctx, st.wgs)?.let { m ->
+                    if (key !in regionPlaceMetas) regionPlaceMetas[key] = m
+                }
                 continue
             }
             val resolved = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, st.wgs) }
             if (!resolved.isNullOrBlank()) {
                 placeNames[key] = resolved
                 if (key !in regionPlaceNames) regionPlaceNames[key] = resolved
+                GeoCoder.peekMeta(ctx, st.wgs)?.let { m ->
+                    if (key !in regionPlaceMetas) regionPlaceMetas[key] = m
+                }
             }
         }
     }
@@ -516,8 +536,10 @@ fun TrailMapScreen(
                     if (resolved.isNullOrBlank()) continue
                     val key = "${st.wgs.lat},${st.wgs.lon}"
                     val (cellLat, cellLon) = cellPair
+                    val meta = GeoCoder.peekMeta(ctx, st.wgs)
                     placeNames[key] = resolved
                     regionPlaceNames[key] = resolved
+                    if (meta != null) regionPlaceMetas[key] = meta
                     for (other in track.stops) {
                         val oKey = "${other.wgs.lat},${other.wgs.lon}"
                         if (oKey !in regionPlaceNames &&
@@ -525,6 +547,7 @@ fun TrailMapScreen(
                             (other.wgs.lon * 200).toInt() == cellLon
                         ) {
                             regionPlaceNames[oKey] = resolved
+                            if (meta != null) regionPlaceMetas[oKey] = meta
                         }
                     }
                 }
@@ -811,9 +834,13 @@ fun TrailMapScreen(
         }
     }
 
-    // 切换时间/空间筛选或首次加载完毕时自动缩放视野
+    // 切换时间/空间筛选或首次加载完毕时自动缩放视野（点击顶栏胶囊叉叉清空筛选时保持当前视野不重置）
     LaunchedEffect(activeTrack, importedGpx, overlayReady, amapReadyTick) {
         if (!overlayReady || amapReadyTick == 0) return@LaunchedEffect
+        if (skipNextAutoFit) {
+            skipNextAutoFit = false
+            return@LaunchedEffect
+        }
         fitAllBounds(
             animate = !timeFilter.isAll ||
                 !spaceFilter.isAll ||
@@ -1280,8 +1307,8 @@ fun TrailMapScreen(
         val districtGroups = remember(timeFilteredTrack, regionPlaceNames.size) {
             TrailGeometry.buildDistrictGroups(timeFilteredTrack, regionPlaceNames)
         }
-        val scenicBuckets = remember(timeFilteredTrack, regionPlaceNames.size) {
-            TrailGeometry.buildRegionBuckets(timeFilteredTrack, regionPlaceNames, TrailSpaceTab.SCENIC)
+        val scenicBuckets = remember(timeFilteredTrack, regionPlaceNames.size, regionPlaceMetas.size) {
+            TrailGeometry.buildRegionBuckets(timeFilteredTrack, regionPlaceNames, TrailSpaceTab.SCENIC, regionPlaceMetas)
         }
 
         val barMetrics = rememberFloatingBarMetrics()
@@ -1355,6 +1382,7 @@ fun TrailMapScreen(
             onClose = onClose,
             onOpenFilter = openFilterDrawer,
             onClearFilter = {
+                skipNextAutoFit = true
                 timeFilter = TrailTimeFilter.All
                 spaceFilter = TrailSpaceFilter.All
                 selectedClusterId = null

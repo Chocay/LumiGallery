@@ -419,5 +419,24 @@ class TrailGeometryTest {
         val switchedToCity = scenicOnly.withCities(setOf("重庆市"))
         assertTrue(switchedToCity.scenics.isEmpty())
         assertEquals(setOf("重庆市"), switchedToCity.cities)
+
+        // 高德结构化元数据优先：无景区后缀的「锦里」凭 11xxxx 分类码命中；15xxxx/12xxxx 排除
+        val jinliMeta = GeoCoder.GeoMeta(
+            fullName = "成都市武侯区 · 锦里",
+            aoiName = "武侯祠博物馆",
+            majorScenic = "武侯祠博物馆",
+            poiTitle = "锦里",
+            poiTypeCode = "110200",
+            poiTypeDes = "风景名胜;风景名胜;国家级景点"
+        )
+        assertEquals("武侯祠博物馆", TrailGeometry.extractScenicLabel(jinliMeta.fullName, jinliMeta))
+
+        val stationMeta = GeoCoder.GeoMeta(
+            fullName = "成都市成华区 · 成都东站",
+            poiTitle = "成都东站",
+            poiTypeCode = "150200",
+            poiTypeDes = "交通设施服务;火车站;火车站"
+        )
+        assertEquals(null, TrailGeometry.extractScenicLabel(stationMeta.fullName, stationMeta))
     }
 }

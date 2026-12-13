@@ -524,14 +524,53 @@ object TrailGeometry {
         return cur
     }
 
+    private val AMAP_SCENIC_TYPE_DES = listOf(
+        "风景名胜", "公园", "景点", "植物园", "动物园", "游乐场", "博物馆", "博物院", "纪念馆", "美术馆"
+    )
+
+    private fun isMetaNonScenicCode(typeCode: String?): Boolean {
+        val code = typeCode?.trim() ?: return false
+        return code.startsWith("12") || // 商务住宅
+            code.startsWith("15") || // 交通设施服务
+            code.startsWith("05") || // 餐饮服务
+            code.startsWith("06") || // 购物服务
+            code.startsWith("09") || // 医疗保健
+            code.startsWith("10") || // 住宿服务
+            code.startsWith("16") || // 金融保险
+            code.startsWith("17")    // 公司企业
+    }
+
+    private fun isMetaScenic(meta: GeoCoder.GeoMeta): Boolean {
+        val code = meta.poiTypeCode?.trim().orEmpty()
+        if (code.startsWith("11") || code.startsWith("1401")) return true
+        val des = meta.poiTypeDes.orEmpty()
+        return AMAP_SCENIC_TYPE_DES.any { des.contains(it) }
+    }
+
     /**
-     * 从完整地名（`省市区街道 · 具体地名`）中提取并归并后的「景区」名称。
-     * - 过滤车站、住宅小区、写字楼、商超等非景区地点；
-     * - 若具体地名为 `主景区·小景点`、带门区后缀或包含大景区前缀，统一归并到所属大景区名称。
+     * 从完整地名（`省市区街道 · 具体地名`）与可选高德结构化元数据 [meta] 中提取并归并后的「景区」名称。
+     * - 优先使用高德原始 AOI 与 POI 分类码（如 `11xxxx` 风景名胜、`15xxxx` 交通设施、`12xxxx` 商务住宅）；
+     * - 旧缓存无 [meta] 时自动降级为地名文本规则；
+     * - 统一剥离门区/小景点后缀并归并到大景区名称。
      */
-    fun extractScenicLabel(fullName: String?): String? {
-        val detail = GeoCoder.splitAreaAndDetail(fullName)?.second ?: return null
-        val base = detail.substringBefore('·').trim().takeIf { it.isNotEmpty() } ?: return null
+    fun extractScenicLabel(fullName: String?, meta: GeoCoder.GeoMeta? = null): String? {
+        val detail = GeoCoder.splitAreaAndDetail(fullName)?.second
+        if (meta != null) {
+            val aoiNormalized = meta.aoiName?.let { normalizeMajorScenicName(it) }
+            val aoiIsScenic = aoiNormalized != null && isScenicPlace(aoiNormalized)
+            if (isMetaScenic(meta) || aoiIsScenic) {
+                val rawCandidate = when {
+                    aoiIsScenic -> aoiNormalized
+                    !meta.majorScenic.isNullOrBlank() && !isNonScenicPlace(meta.majorScenic) -> meta.majorScenic
+                    !meta.poiTitle.isNullOrBlank() && !isNonScenicPlace(meta.poiTitle) -> meta.poiTitle
+                    else -> detail?.substringBefore('·')?.trim()
+                } ?: return null
+                val normalized = normalizeMajorScenicName(rawCandidate)
+                if (!isNonScenicPlace(normalized) && normalized.length >= 2) return normalized
+            }
+            if (isMetaNonScenicCode(meta.poiTypeCode) && !aoiIsScenic) return null
+        }
+        val base = detail?.substringBefore('·')?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val normalized = normalizeMajorScenicName(base)
         return normalized.takeIf { isScenicPlace(it) }
     }
@@ -539,12 +578,13 @@ object TrailGeometry {
     /** 将同一轨迹内互为前缀的大景区与子景区名称归并到最短大景区名称 */
     private fun buildCanonicalScenicMap(
         track: TrailTrack.Track,
-        placeNames: Map<String, String>
+        placeNames: Map<String, String>,
+        placeMetas: Map<String, GeoCoder.GeoMeta> = emptyMap()
     ): Map<String, String> {
         val rawSet = LinkedHashSet<String>()
         for (st in track.stops) {
             val key = "${st.wgs.lat},${st.wgs.lon}"
-            extractScenicLabel(placeNames[key])?.let { rawSet.add(it) }
+            extractScenicLabel(placeNames[key], placeMetas[key])?.let { rawSet.add(it) }
         }
         if (rawSet.size <= 1) return emptyMap()
         val sorted = rawSet.sortedBy { it.length }
@@ -566,10 +606,13 @@ object TrailGeometry {
     fun buildRegionBuckets(
         track: TrailTrack.Track,
         placeNames: Map<String, String>,
-        level: TrailSpaceTab = TrailSpaceTab.CITY
+        level: TrailSpaceTab = TrailSpaceTab.CITY,
+        placeMetas: Map<String, GeoCoder.GeoMeta> = emptyMap()
     ): List<TrailRegionBucket> {
         if (track.stops.isEmpty() || placeNames.isEmpty()) return emptyList()
-        val scenicCanon = if (level == TrailSpaceTab.SCENIC) buildCanonicalScenicMap(track, placeNames) else emptyMap()
+        val scenicCanon = if (level == TrailSpaceTab.SCENIC) {
+            buildCanonicalScenicMap(track, placeNames, placeMetas)
+        } else emptyMap()
         val photoCounts = LinkedHashMap<String, Int>()
         val stopCounts = HashMap<String, Int>()
         for (st in track.stops) {
@@ -577,7 +620,7 @@ object TrailGeometry {
             val rawName = placeNames[key]
             val region = when (level) {
                 TrailSpaceTab.DISTRICT -> extractDistrictLabel(rawName)
-                TrailSpaceTab.SCENIC -> extractScenicLabel(rawName)?.let { scenicCanon[it] ?: it }
+                TrailSpaceTab.SCENIC -> extractScenicLabel(rawName, placeMetas[key])?.let { scenicCanon[it] ?: it }
                 TrailSpaceTab.CITY -> extractRegionLabel(rawName)
             } ?: continue
             photoCounts[region] = (photoCounts[region] ?: 0) + st.photos.size
@@ -648,17 +691,20 @@ object TrailGeometry {
     fun filterBySpace(
         track: TrailTrack.Track,
         filter: TrailSpaceFilter,
-        placeNames: Map<String, String>
+        placeNames: Map<String, String>,
+        placeMetas: Map<String, GeoCoder.GeoMeta> = emptyMap()
     ): TrailTrack.Track {
         if (filter.isAll) return track
-        val scenicCanon = if (filter.scenics.isNotEmpty()) buildCanonicalScenicMap(track, placeNames) else emptyMap()
+        val scenicCanon = if (filter.scenics.isNotEmpty()) {
+            buildCanonicalScenicMap(track, placeNames, placeMetas)
+        } else emptyMap()
         val matchedPhotos = ArrayList<TrailTrack.Photo>()
         for (st in track.stops) {
             val key = "${st.wgs.lat},${st.wgs.lon}"
             val rawName = placeNames[key]
             val city = extractRegionLabel(rawName)
             val district = extractDistrictLabel(rawName)
-            val scenic = extractScenicLabel(rawName)?.let { scenicCanon[it] ?: it }
+            val scenic = extractScenicLabel(rawName, placeMetas[key])?.let { scenicCanon[it] ?: it }
             val cityHit = filter.cities.isNotEmpty() && city in filter.cities
             val districtHit = filter.districts.isNotEmpty() && district != null && filter.districts.any { dKey ->
                 val sep = dKey.indexOf('|')

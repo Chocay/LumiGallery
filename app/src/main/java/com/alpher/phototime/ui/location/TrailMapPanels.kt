@@ -111,6 +111,7 @@ import com.alpher.phototime.ui.components.AppSelectSurface
 import com.alpher.phototime.ui.components.AppSelectablePill
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.FloatingGlassBarContainer
+import com.alpher.phototime.ui.components.FloatingGlassCircleButton
 import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.LocalBottomSheetDragGuard
 import com.alpher.phototime.ui.components.LocalSheetExpanded
@@ -126,49 +127,9 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
-private val TRAIL_FAB_SIZE: Dp = 42.dp
 private val PLAYBACK_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 private val STOP_DATE_HEADER_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日")
 private val DAY_CARD_SHORT_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
-
-/** 地图足迹统一圆形液态玻璃浮钮（顶栏返回/更多、右上角图层/全景共用同一规格） */
-@Composable
-internal fun TrailFloatingCircleButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    badgeActive: Boolean = false,
-    content: @Composable () -> Unit
-) {
-    val appColors = AppColor.colors
-    Box(modifier = modifier.size(TRAIL_FAB_SIZE)) {
-        LiquidGlassSurface(
-            shape = CircleShape,
-            shadowElevation = 5.dp,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
-                    .clickable(onClick = onClick)
-            ) {
-                content()
-            }
-        }
-        if (badgeActive) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 6.dp, end = 6.dp)
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(appColors.primary)
-                    .border(1.2.dp, appColors.surfaceCard, CircleShape)
-            )
-        }
-    }
-}
 
 /** 方案 A 顶栏：通透悬浮三段（左圆返回 + 中间自适应紧凑筛选胶囊 + 右圆更多），不显示相册名 */
 @Composable
@@ -198,7 +159,7 @@ internal fun TrailTopFloatingBar(
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TrailFloatingCircleButton(onClick = onClose) {
+        FloatingGlassCircleButton(onClick = onClose) {
             Icon(
                 Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "返回",
@@ -216,7 +177,7 @@ internal fun TrailTopFloatingBar(
             LiquidGlassSurface(
                 shape = CircleShape,
                 shadowElevation = 5.dp,
-                modifier = Modifier.height(TRAIL_FAB_SIZE)
+                modifier = Modifier.height(42.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -272,7 +233,7 @@ internal fun TrailTopFloatingBar(
         }
 
         Box {
-            TrailFloatingCircleButton(onClick = { onMoreMenuOpenChange(true) }) {
+            FloatingGlassCircleButton(onClick = { onMoreMenuOpenChange(true) }) {
                 Icon(
                     Icons.Filled.MoreVert,
                     contentDescription = "更多",
@@ -355,7 +316,7 @@ internal fun TrailTopRightControls(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        TrailFloatingCircleButton(
+        FloatingGlassCircleButton(
             onClick = onOpenLayers,
             badgeActive = hasCustomLayers && !roadLoading
         ) {
@@ -372,7 +333,7 @@ internal fun TrailTopRightControls(
                 )
             }
         }
-        TrailFloatingCircleButton(onClick = onFitAll) {
+        FloatingGlassCircleButton(onClick = onFitAll) {
             FitBoundsVectorIcon(
                 tint = appColors.text1,
                 modifier = Modifier.size(18.dp)
@@ -531,54 +492,31 @@ internal fun TrailOverviewContent(
             }
 
             Spacer(Modifier.height(9.dp))
+            val btnShape = RoundedCornerShape(14.dp)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
+                AppButton(
+                    text = "地点列表",
                     onClick = onOpenStopsList,
-                    shape = RoundedCornerShape(14.dp),
-                    color = appColors.surfaceChrome.copy(alpha = if (appColors.isDark) 0.85f else 0.92f),
-                    border = BorderStroke(0.5.dp, appColors.line),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(38.dp)
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "地点列表",
-                            fontSize = AppText.Secondary,
-                            lineHeight = AppText.SecondaryLine,
-                            fontWeight = FontWeight.Medium,
-                            color = appColors.text1
-                        )
-                    }
-                }
+                    style = AppButtonStyle.Secondary,
+                    height = 38.dp,
+                    shape = btnShape,
+                    modifier = Modifier.weight(1f)
+                )
                 if (canPlay) {
-                    Surface(
+                    AppButton(
+                        text = "播放足迹",
                         onClick = onPlay,
-                        shape = RoundedCornerShape(14.dp),
-                        color = appColors.primary,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SolidPlayIcon(tint = Color.White, modifier = Modifier.size(11.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "播放足迹",
-                                fontSize = AppText.Secondary,
-                                lineHeight = AppText.SecondaryLine,
-                                fontWeight = FontWeight.Medium,
-                                color = Color.White
-                            )
-                        }
-                    }
+                        style = AppButtonStyle.Primary,
+                        height = 38.dp,
+                        shape = btnShape,
+                        leadingIcon = { tint ->
+                            SolidPlayIcon(tint = tint, modifier = Modifier.size(11.dp))
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }

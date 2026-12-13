@@ -279,6 +279,7 @@ fun RenameDialog(
     skipCount: Int,
     allowReorder: Boolean,
     newestFirst: Boolean = true,
+    pullBridge: SheetPullBridge? = null,
     onTemplate: (String) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (template: String, orderedPaths: List<String>) -> Unit
@@ -301,7 +302,8 @@ fun RenameDialog(
 
     AppBottomSheet(
         onDismissRequest = onDismiss,
-        title = "按拍摄时间重命名（${orderedItems.size} 项）"
+        title = "按拍摄时间重命名（${orderedItems.size} 项）",
+        pullBridge = pullBridge
     ) {
         val sheetExpanded = LocalSheetExpanded.current
         Column(

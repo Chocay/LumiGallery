@@ -66,6 +66,7 @@ import com.alpher.phototime.ui.components.AppSegmentedControl
 import com.alpher.phototime.ui.components.AppDivider
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
+import com.alpher.phototime.ui.components.SelectionBadge
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -493,23 +494,12 @@ private fun DedupThumbTile(
                     .padding(top = 6.dp, end = 6.dp),
                 contentAlignment = Alignment.TopEnd
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(if (selectedForDelete) colors.danger else Color.Black.copy(alpha = 0.35f))
-                        .border(1.5.dp, Color.White, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (selectedForDelete) {
-                        Icon(
-                            Icons.Filled.Check,
-                            contentDescription = "已选中删除",
-                            tint = Color.White,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    }
-                }
+                SelectionBadge(
+                    selected = selectedForDelete,
+                    unselectedDarkScrim = true,
+                    selectedColor = colors.danger,
+                    unselectedBorderColor = Color.White
+                )
             }
         }
         Spacer(Modifier.height(5.dp))

@@ -1032,43 +1032,23 @@ private fun TrashPreviewOverlay(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (currentEntry.canRestore) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(AppRadius.ctrl))
-                                .background(Color.White.copy(alpha = 0.16f))
-                                .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(AppRadius.ctrl))
-                                .clickable(enabled = !working) { onRequestRestore(currentEntry) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "恢复",
-                                fontSize = AppText.Primary,
-                                lineHeight = AppText.PrimaryLine,
-                                fontWeight = FontWeight.Medium,
-                                color = Color.White
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(AppRadius.ctrl))
-                            .background(Color(0xFFEF4444).copy(alpha = 0.24f))
-                            .border(0.5.dp, Color(0xFFEF4444).copy(alpha = 0.48f), RoundedCornerShape(AppRadius.ctrl))
-                            .clickable(enabled = !working) { onRequestPurge(currentEntry) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "彻底删除",
-                            fontSize = AppText.Primary,
-                            lineHeight = AppText.PrimaryLine,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFFFF8A8A)
+                        AppButton(
+                            text = "恢复",
+                            onClick = { onRequestRestore(currentEntry) },
+                            enabled = !working,
+                            style = AppButtonStyle.StageGlass,
+                            height = 42.dp,
+                            modifier = Modifier.weight(1f)
                         )
                     }
+                    AppButton(
+                        text = "彻底删除",
+                        onClick = { onRequestPurge(currentEntry) },
+                        enabled = !working,
+                        style = AppButtonStyle.StageDanger,
+                        height = 42.dp,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }

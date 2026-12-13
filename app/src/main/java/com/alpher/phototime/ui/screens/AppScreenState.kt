@@ -202,6 +202,7 @@ import com.alpher.phototime.ui.components.RenameDialog
 import com.alpher.phototime.ui.components.RenameSample
 import com.alpher.phototime.ui.components.SectionCard
 import com.alpher.phototime.ui.components.SelectionBadge
+import com.alpher.phototime.ui.components.SheetPullBridge
 import com.alpher.phototime.ui.components.SortDirectionIcon
 import com.alpher.phototime.ui.components.TOP_BAR_HEIGHT
 import com.alpher.phototime.ui.components.TimeEditorDialog
@@ -480,6 +481,7 @@ internal class AppScreenState(
     var createAlbumParentPath by mutableStateOf("")
     var transferPending by mutableStateOf<Pair<List<PhotoItem>, MediaTransfer.Mode>?>(null)
     var transferring by mutableStateOf(false)
+    internal val gallerySheetPullBridge = SheetPullBridge()
 
     // ---- 批量重命名 ----
     var renameOpen by mutableStateOf(false)

@@ -89,6 +89,7 @@ import com.alpher.phototime.ui.components.DualLayerPinchController
 import com.alpher.phototime.ui.components.DualLayerPinchHost
 import com.alpher.phototime.ui.components.GalleryFastScroller
 import com.alpher.phototime.ui.components.GalleryThumbConfig
+import com.alpher.phototime.ui.components.SelectionBadge
 import com.alpher.phototime.ui.components.animateZoomToTier
 import com.alpher.phototime.ui.components.buildFastScrollYearAnchors
 import com.alpher.phototime.ui.components.computeTierAnchorScrollTarget
@@ -1155,43 +1156,15 @@ internal fun MediaGridTile(
         }
 
         if (selectionMode) {
-            val badgeText = if (selected && selectedOrder != null && selectedOrder > 0) {
-                formatSelectionBadgeOrder(selectedOrder)
-            } else null
-            val multiDigit = badgeText != null && badgeText.length >= 2
-            Box(
+            SelectionBadge(
+                selected = selected,
+                order = selectedOrder,
+                unselectedDarkScrim = true,
+                unselectedBorderColor = Color.White.copy(alpha = 0.9f),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(4.dp)
-                    .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
-                    .height(20.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) AppColor.colors.primary else Color.Black.copy(alpha = 0.35f))
-                    .border(1.5.dp, if (selected) AppColor.colors.primary else Color.White.copy(alpha = 0.9f), CircleShape)
-                    .padding(horizontal = if (multiDigit) 5.dp else 0.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                if (selected) {
-                    if (badgeText != null) {
-                        Text(
-                            text = badgeText,
-                            color = Color.White,
-                            fontSize = if (badgeText.length == 1) 11.sp else 9.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
-                            style = TextStyle(fontFeatureSettings = "tnum")
-                        )
-                    } else {
-                        Icon(
-                            Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(12.dp)
-                        )
-                    }
-                }
-            }
+            )
             if (selected) {
                 Box(
                     Modifier

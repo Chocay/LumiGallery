@@ -699,6 +699,48 @@ fun BoxScope.FloatingGlassBar(
     )
 }
 
+/**
+ * 全应用统一的液态玻璃圆形浮钮（42dp 默认规格，支持右上角状态红/蓝点徽章）。
+ */
+@Composable
+fun FloatingGlassCircleButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 42.dp,
+    badgeActive: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val colors = AppColor.colors
+    Box(modifier = modifier.size(size)) {
+        LiquidGlassSurface(
+            shape = CircleShape,
+            shadowElevation = 5.dp,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .clickable(onClick = onClick)
+            ) {
+                content()
+            }
+        }
+        if (badgeActive) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 6.dp)
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(colors.primary)
+                    .border(1.2.dp, colors.surfaceCard, CircleShape)
+            )
+        }
+    }
+}
+
 /** 通用独立卡片：#FFFFFF 底、14dp 圆角、14dp×12dp 内边距、零厚重阴影 */
 @Composable
 fun SectionCard(
@@ -1230,20 +1272,24 @@ fun formatSelectionBadgeOrder(order: Int): String =
 fun SelectionBadge(
     selected: Boolean,
     modifier: Modifier = Modifier,
-    order: Int? = null
+    order: Int? = null,
+    unselectedDarkScrim: Boolean = false,
+    selectedColor: Color = AppColor.colors.primary,
+    unselectedBorderColor: Color = AppColor.colors.text4
 ) {
     val colors = AppColor.colors
     val badgeText = if (selected && order != null && order > 0) formatSelectionBadgeOrder(order) else null
     val multiDigit = badgeText != null && badgeText.length >= 2
+    val unselectedBg = if (unselectedDarkScrim) Color.Black.copy(alpha = 0.35f) else colors.surfaceCard
     Box(
         modifier
             .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
             .height(20.dp)
             .clip(CircleShape)
-            .background(if (selected) colors.primary else colors.surfaceCard)
+            .background(if (selected) selectedColor else unselectedBg)
             .border(
                 1.5.dp,
-                if (selected) colors.primary else colors.text4,
+                if (selected) selectedColor else unselectedBorderColor,
                 CircleShape
             )
             .padding(horizontal = if (multiDigit) 5.dp else 0.dp),
@@ -1622,13 +1668,14 @@ fun ParamRow(
 
 
 /** 按钮的三种语义：主操作实心主色、次操作白底描边、破坏性操作实心红色 */
-enum class AppButtonStyle { Primary, Secondary, Danger }
+enum class AppButtonStyle { Primary, Secondary, Danger, StageGlass, StageDanger }
 
 /**
- * 标准按钮：46dp 高、12dp 圆角、15sp Medium。
- * - Primary: #2F6BFF 白字（禁用态 #E3E6EB 底 + #8A9099 字）
- * - Secondary: #FFFFFF 底 + 1dp #E3E6EB 边框 + #14161A 字
+ * 标准按钮（默认 46dp 高、12dp 圆角，支持自定义高度、圆角、前导图标及深色舞台磨砂变体）：
+ * - Primary: 主题蓝实底 + 白字
+ * - Secondary: 卡片白底 + 1dp 线框 + 主文本色
  * - Danger: 实心红色底 + 白字
+ * - StageGlass / StageDanger: 全屏暗色舞台上的半透磨砂操作按钮
  */
 @Composable
 fun AppButton(
@@ -1637,44 +1684,59 @@ fun AppButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     style: AppButtonStyle = AppButtonStyle.Primary,
-    fillWidth: Boolean = false
+    fillWidth: Boolean = false,
+    height: Dp = AppSize.button,
+    shape: Shape = RoundedCornerShape(AppRadius.ctrl),
+    leadingIcon: (@Composable (tint: Color) -> Unit)? = null
 ) {
     val colors = AppColor.colors
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(AppRadius.ctrl)
     val dangerFill = colors.danger
     val baseBg = when {
+        !enabled && (style == AppButtonStyle.StageGlass || style == AppButtonStyle.StageDanger) ->
+            Color.White.copy(alpha = 0.08f)
         !enabled -> colors.line
         style == AppButtonStyle.Primary -> colors.primary
         style == AppButtonStyle.Danger -> dangerFill
+        style == AppButtonStyle.StageGlass -> Color.White.copy(alpha = 0.16f)
+        style == AppButtonStyle.StageDanger -> Color(0xFFEF4444).copy(alpha = 0.24f)
         else -> colors.surfaceCard
     }
     val bg = when {
         !enabled || !pressed -> baseBg
         style == AppButtonStyle.Primary -> lerp(colors.primary, Color.Black, 0.08f)
         style == AppButtonStyle.Danger -> lerp(dangerFill, Color.Black, 0.08f)
+        style == AppButtonStyle.StageGlass -> Color.White.copy(alpha = 0.24f)
+        style == AppButtonStyle.StageDanger -> Color(0xFFEF4444).copy(alpha = 0.34f)
         else -> colors.surfacePressed
     }
     val fg = when {
+        !enabled && (style == AppButtonStyle.StageGlass || style == AppButtonStyle.StageDanger) ->
+            Color.White.copy(alpha = 0.42f)
         !enabled -> colors.text4
         style == AppButtonStyle.Primary -> Color.White
         style == AppButtonStyle.Danger -> Color.White
+        style == AppButtonStyle.StageGlass -> Color.White
+        style == AppButtonStyle.StageDanger -> Color(0xFFFF8A8A)
         else -> colors.text1
     }
     val stroke = when {
         !enabled -> Color.Transparent
         style == AppButtonStyle.Primary -> colors.primary
         style == AppButtonStyle.Danger -> dangerFill
+        style == AppButtonStyle.StageGlass -> Color.White.copy(alpha = 0.22f)
+        style == AppButtonStyle.StageDanger -> Color(0xFFEF4444).copy(alpha = 0.48f)
         else -> colors.line
     }
+    val borderW = if (style == AppButtonStyle.StageGlass || style == AppButtonStyle.StageDanger) 0.5.dp else 1.dp
     Box(
         modifier
             .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
-            .height(AppSize.button)
+            .height(height)
             .clip(shape)
             .background(bg)
-            .border(1.dp, stroke, shape)
+            .border(borderW, stroke, shape)
             .clickable(
                 enabled = enabled,
                 interactionSource = interaction,
@@ -1684,15 +1746,33 @@ fun AppButton(
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text,
-            fontSize = AppText.Primary,
-            lineHeight = AppText.PrimaryLine,
-            fontWeight = FontWeight.SemiBold,
-            color = fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        if (leadingIcon != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                leadingIcon(fg)
+                Text(
+                    text,
+                    fontSize = if (height < 42.dp) AppText.Secondary else AppText.Primary,
+                    lineHeight = if (height < 42.dp) AppText.SecondaryLine else AppText.PrimaryLine,
+                    fontWeight = if (height < 42.dp) FontWeight.Medium else FontWeight.SemiBold,
+                    color = fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            Text(
+                text,
+                fontSize = if (height < 42.dp) AppText.Secondary else AppText.Primary,
+                lineHeight = if (height < 42.dp) AppText.SecondaryLine else AppText.PrimaryLine,
+                fontWeight = if (height < 42.dp) FontWeight.Medium else FontWeight.SemiBold,
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

@@ -456,18 +456,160 @@ internal fun Modifier.blockSheetDismissInNestedArea(): Modifier {
 }
 
 /**
+ * 底部悬浮栏向抽屉连续拖出的实时桥接状态：
+ * 用户在底栏按钮（「复制 / 重命名 / 设置时间」）按住并上滑时，立即挂载对应抽屉并 1:1 跟随手指向上拖出；
+ * 松手时根据位移与速度自动补完展开或回落关闭。
+ */
+class SheetPullBridge {
+    var activeDragging by mutableStateOf(false)
+    var pulledPx by mutableFloatStateOf(0f)
+    var releaseVelocityY by mutableFloatStateOf(0f)
+
+    fun beginDrag() {
+        pulledPx = 0f
+        releaseVelocityY = 0f
+        activeDragging = true
+    }
+
+    fun updatePull(px: Float) {
+        pulledPx = px.coerceAtLeast(0f)
+    }
+
+    fun endDrag(velocityY: Float) {
+        releaseVelocityY = velocityY
+        activeDragging = false
+    }
+
+    fun reset() {
+        activeDragging = false
+        pulledPx = 0f
+        releaseVelocityY = 0f
+    }
+}
+
+/** 抽屉「滚动到顶后再二次下滑才能收起」共享手势状态 */
+internal class TwoStepSheetScrollState {
+    var gestureScrolledChild by mutableStateOf(false)
+    var gesturePullingSheet by mutableStateOf(false)
+}
+
+internal fun Modifier.twoStepSheetPointerReset(
+    scrollState: TwoStepSheetScrollState,
+    key: Any? = Unit,
+    onPointerDown: () -> Unit = {}
+): Modifier = pointerInput(key, scrollState) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.changes.any { it.pressed && !it.previousPressed }) {
+                scrollState.gestureScrolledChild = false
+                scrollState.gesturePullingSheet = false
+                onPointerDown()
+            }
+        }
+    }
+}
+
+/**
+ * 全应用统一的抽屉二次下滑 NestedScroll 协调器（供 AppBottomSheet 与地图足迹筛选抽屉共用）：
+ * - 内部滚动区域未到顶时，下滑仅回滚内容并在触顶瞬间停住；
+ * - 仅当内容原本处于顶部（未消费子滚动），再次下滑才会接管抽屉收起；
+ * - 正常上滑滚动列表内容时绝不联动拉高抽屉，仅回退同一次手势产生的下拉收缩量。
+ */
+@Composable
+internal fun rememberTwoStepSheetNestedScroll(
+    scrollState: TwoStepSheetScrollState,
+    isLocked: () -> Boolean = { false },
+    isChildAtTop: () -> Boolean = { true },
+    hasPendingSheetDrag: () -> Boolean = { false },
+    onRecoverPullUp: (deltaUp: Float) -> Float = { 0f },
+    onPullDownSheet: (deltaDown: Float) -> Float = { 0f },
+    onSettle: (velocityY: Float) -> Boolean = { false }
+): NestedScrollConnection {
+    val latestLocked by rememberUpdatedState(isLocked)
+    val latestAtTop by rememberUpdatedState(isChildAtTop)
+    val latestPending by rememberUpdatedState(hasPendingSheetDrag)
+    val latestRecoverUp by rememberUpdatedState(onRecoverPullUp)
+    val latestPullDown by rememberUpdatedState(onPullDownSheet)
+    val latestSettle by rememberUpdatedState(onSettle)
+
+    return remember(scrollState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (latestLocked() || source != NestedScrollSource.UserInput) return Offset.Zero
+                if (available.y < 0f && (scrollState.gesturePullingSheet || latestPending())) {
+                    val consumedUp = latestRecoverUp(-available.y)
+                    if (consumedUp > 0.01f) return Offset(0f, -consumedUp)
+                } else if (available.y > 0f &&
+                    !scrollState.gestureScrolledChild &&
+                    scrollState.gesturePullingSheet
+                ) {
+                    val consumedDown = latestPullDown(available.y)
+                    if (consumedDown > 0.01f) return Offset(0f, consumedDown)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (latestLocked() || source != NestedScrollSource.UserInput) return Offset.Zero
+                if (consumed.y != 0f) {
+                    scrollState.gestureScrolledChild = true
+                    scrollState.gesturePullingSheet = false
+                    return Offset.Zero
+                }
+                if (available.y > 0f && !scrollState.gestureScrolledChild && latestAtTop()) {
+                    val consumedDown = latestPullDown(available.y)
+                    if (consumedDown > 0.01f) {
+                        scrollState.gesturePullingSheet = true
+                        return Offset(0f, consumedDown)
+                    }
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (latestLocked()) return Velocity.Zero
+                if (scrollState.gesturePullingSheet || latestPending()) {
+                    val handled = latestSettle(available.y)
+                    scrollState.gesturePullingSheet = false
+                    scrollState.gestureScrolledChild = false
+                    if (handled) return available
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (latestLocked()) return Velocity.Zero
+                val wasPulling = scrollState.gesturePullingSheet
+                scrollState.gestureScrolledChild = false
+                scrollState.gesturePullingSheet = false
+                if (wasPulling || latestPending()) {
+                    if (latestSettle(available.y)) return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+}
+
+/**
  * 全应用统一的底部抽屉（Bottom Sheet）：
  * - 顶部圆角自动对齐手机物理屏幕 R 角（API 31+ `Display.getRoundedCorner`，兜底 `30.dp`）；
  * - 标题严格居中，右侧复用多选顶栏关闭图标；
- * - 支持两档交互：默认紧凑态（按内容自适应，上限 78% 屏高）⇄ 上滑吸附顶部态（紧贴状态栏下方 16dp，
+ * - 支持两档交互：默认紧凑态（按内容自适应，上限 78% 屏高）⇄ 上滑吸附顶部态（紧贴状态栏下方，
  *   内部相册列表/重命名缩略图等滚动区随面板同步放大，底部操作按钮始终固定在最底部）；
- * - 全屏沉浸式浮层渲染（含状态栏均匀暗化），完整联动 [BottomSheetDragGuard] 防止日历/滚轮/重命名拖拽误关。
+ * - 支持传入 [pullBridge] 实现从底栏按钮向上 1:1 实时跟手拖出。
  */
 @Composable
 fun AppBottomSheet(
     onDismissRequest: () -> Unit,
     title: String,
     allowTallCompact: Boolean = false,
+    pullBridge: SheetPullBridge? = null,
     leadingAction: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -477,8 +619,7 @@ fun AppBottomSheet(
     val sheetCorner = rememberSheetCornerRadius()
     val dragGuard = remember { BottomSheetDragGuard() }
     val latestDismiss by rememberUpdatedState(onDismissRequest)
-    var gestureScrolledChild by remember { mutableStateOf(false) }
-    var gesturePullingSheet by remember { mutableStateOf(false) }
+    val sheetScrollState = remember { TwoStepSheetScrollState() }
     var gestureStartExpand by remember { mutableFloatStateOf(0f) }
 
     val openProgress = remember { Animatable(0f) }
@@ -490,19 +631,77 @@ fun AppBottomSheet(
     var topSnappedPx by remember { mutableFloatStateOf(0f) }
     var dismissing by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        openProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f)
-        )
-    }
-
     fun currentExpandSpanPx(): Float {
         val base = if (naturalCompactPx > 1f) minOf(naturalCompactPx, compactMaxPx) else compactMaxPx
         return (topSnappedPx - base).coerceAtLeast(1f)
     }
 
     fun canExpandMore(): Boolean = currentExpandSpanPx() > with(density) { 24.dp.toPx() }
+
+    LaunchedEffect(Unit) {
+        if (pullBridge?.activeDragging != true) {
+            openProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f)
+            )
+        }
+    }
+
+    var sawLivePull by remember { mutableStateOf(false) }
+    LaunchedEffect(pullBridge?.activeDragging) {
+        val bridge = pullBridge ?: return@LaunchedEffect
+        if (bridge.activeDragging) {
+            sawLivePull = true
+            return@LaunchedEffect
+        }
+        if (!sawLivePull) return@LaunchedEffect
+        sawLivePull = false
+        val h = sheetHeightPx.coerceAtLeast(with(density) { 260.dp.toPx() })
+        val pulled = bridge.pulledPx
+        val vy = bridge.releaseVelocityY
+        val shouldOpen = vy < -500f || (vy <= 350f && pulled >= minOf(h * 0.28f, with(density) { 105.dp.toPx() }))
+        val startFrac = (pulled / h).coerceIn(0f, 1f)
+        openProgress.snapTo(startFrac)
+        if (shouldOpen && canExpandMore() && pulled > h) {
+            val span = currentExpandSpanPx()
+            expandFraction.snapTo(((pulled - h) / span).coerceIn(0f, 1f))
+        }
+        bridge.reset()
+        if (shouldOpen) {
+            scope.launch {
+                openProgress.animateTo(
+                    targetValue = 1f,
+                    initialVelocity = if (vy < 0f && h > 1f) (-vy / h).coerceAtMost(8f) else 0f,
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 440f)
+                )
+            }
+            if (expandFraction.value > 0f) {
+                val span = currentExpandSpanPx()
+                val targetExp = (resolveSheetSnapTarget(
+                    currentPx = expandFraction.value * span,
+                    velocityY = vy,
+                    minPx = 0f,
+                    defaultPx = 0f,
+                    maxPx = span
+                ) / span).coerceIn(0f, 1f)
+                scope.launch {
+                    expandFraction.animateTo(
+                        targetValue = targetExp,
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f)
+                    )
+                }
+            }
+        } else {
+            dismissing = true
+            scope.launch {
+                openProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
+                )
+                latestDismiss()
+            }
+        }
+    }
 
     fun dismissWithAnimation() {
         if (dismissing) return
@@ -589,80 +788,40 @@ fun AppBottomSheet(
         }
     }
 
-    val sheetNestedScroll = remember(dragGuard) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (dismissing || dragGuard.isLocked()) return Offset.Zero
-                if (source == NestedScrollSource.UserInput) {
-                    if (available.y < 0f) {
-                        if (dragOffsetY.value > 0f) {
-                            val reduce = minOf(-available.y, dragOffsetY.value)
-                            val next = (dragOffsetY.value - reduce).coerceAtLeast(0f)
-                            scope.launch { dragOffsetY.snapTo(next) }
-                            return Offset(0f, -reduce)
-                        }
-                        // 仅回退本次从列表顶部下拉产生的收缩量；正常上滑滚动列表绝不拉高/改变抽屉形态
-                        if (gesturePullingSheet && expandFraction.value < gestureStartExpand - 0.001f) {
-                            val span = currentExpandSpanPx()
-                            val remainingPx = (gestureStartExpand - expandFraction.value) * span
-                            val take = minOf(-available.y, remainingPx)
-                            val nextExp = (expandFraction.value + take / span).coerceIn(0f, gestureStartExpand)
-                            scope.launch { expandFraction.snapTo(nextExp) }
-                            return Offset(0f, -take)
-                        }
-                    } else if (available.y > 0f && gesturePullingSheet) {
-                        applyVerticalDrag(available.y)
-                        return Offset(0f, available.y)
-                    }
-                }
-                return Offset.Zero
+    val sheetNestedScroll = rememberTwoStepSheetNestedScroll(
+        scrollState = sheetScrollState,
+        isLocked = { dismissing || dragGuard.isLocked() },
+        hasPendingSheetDrag = {
+            dragOffsetY.value > 0f || (expandFraction.value > 0.001f && expandFraction.value < 0.999f)
+        },
+        onRecoverPullUp = { deltaUp ->
+            var consumed = 0f
+            if (dragOffsetY.value > 0f) {
+                val reduce = minOf(deltaUp, dragOffsetY.value)
+                val next = (dragOffsetY.value - reduce).coerceAtLeast(0f)
+                scope.launch { dragOffsetY.snapTo(next) }
+                consumed += reduce
             }
-
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                if (dismissing || dragGuard.isLocked()) return Offset.Zero
-                if (source != NestedScrollSource.UserInput) return Offset.Zero
-                if (consumed.y != 0f) {
-                    gestureScrolledChild = true
-                }
-                // 有滚动区域且本次手势先滚动了内部内容：到达顶部时先停住，必须二次下滑才能收起抽屉
-                if (available.y > 0f && (!gestureScrolledChild || gesturePullingSheet)) {
-                    gesturePullingSheet = true
-                    applyVerticalDrag(available.y)
-                    return Offset(0f, available.y)
-                }
-                return Offset.Zero
+            val rem = deltaUp - consumed
+            if (rem > 0f && sheetScrollState.gesturePullingSheet && expandFraction.value < gestureStartExpand - 0.001f) {
+                val span = currentExpandSpanPx()
+                val remainingPx = (gestureStartExpand - expandFraction.value) * span
+                val take = minOf(rem, remainingPx)
+                val nextExp = (expandFraction.value + take / span).coerceIn(0f, gestureStartExpand)
+                scope.launch { expandFraction.snapTo(nextExp) }
+                consumed += take
             }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (gesturePullingSheet || dragOffsetY.value > 0f ||
-                    (expandFraction.value > 0.001f && expandFraction.value < 0.999f)
-                ) {
-                    settleAfterDrag(available.y)
-                    gesturePullingSheet = false
-                    gestureScrolledChild = false
-                    return available
-                }
-                return Velocity.Zero
-            }
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                val pulling = gesturePullingSheet
-                gestureScrolledChild = false
-                gesturePullingSheet = false
-                if (pulling || dragOffsetY.value > 0f ||
-                    (expandFraction.value > 0.001f && expandFraction.value < 0.999f)
-                ) {
-                    settleAfterDrag(available.y)
-                    return available
-                }
-                return Velocity.Zero
-            }
+            consumed
+        },
+        onPullDownSheet = { deltaDown ->
+            applyVerticalDrag(deltaDown)
+            deltaDown
+        },
+        onSettle = { velocityY ->
+            settleAfterDrag(velocityY)
+            true
         }
-    }
+    )
 
     val headerDragState = rememberDraggableState { delta ->
         applyVerticalDrag(delta)
@@ -696,7 +855,18 @@ fun AppBottomSheet(
         compactMaxPx = with(density) { compactMaxH.toPx() }
         topSnappedPx = with(density) { topSnappedH.toPx() }
 
-        val expFrac = expandFraction.value.coerceIn(0f, 1f)
+        val pullingLive = pullBridge?.activeDragging == true
+        val liveBaseH = sheetHeightPx.coerceAtLeast(with(density) { 260.dp.toPx() })
+        val visualOpen = if (pullingLive) {
+            if (sheetHeightPx > 1f) (pullBridge!!.pulledPx / liveBaseH).coerceIn(0f, 1f) else 0f
+        } else {
+            openProgress.value.coerceIn(0f, 1f)
+        }
+        val expFrac = if (pullingLive && canExpandMore() && sheetHeightPx > 1f && pullBridge!!.pulledPx > liveBaseH) {
+            ((pullBridge.pulledPx - liveBaseH) / currentExpandSpanPx()).coerceIn(0f, 1f)
+        } else {
+            expandFraction.value.coerceIn(0f, 1f)
+        }
         val sheetExpanded = expFrac > 0.001f
         val baseCompactDp = if (naturalCompactPx > 1f) {
             with(density) { naturalCompactPx.toDp() }.coerceAtMost(compactMaxH)
@@ -708,7 +878,7 @@ fun AppBottomSheet(
         val dragFrac = if (sheetHeightPx > 1f) {
             (dragOffsetY.value / sheetHeightPx).coerceIn(0f, 1f)
         } else 0f
-        val scrimProgress = (openProgress.value * (1f - dragFrac)).coerceIn(0f, 1f)
+        val scrimProgress = (visualOpen * (1f - dragFrac)).coerceIn(0f, 1f)
         val scrimColor = if (colors.isDark) {
             Color.Black.copy(alpha = 0.62f * scrimProgress)
         } else {
@@ -759,23 +929,14 @@ fun AppBottomSheet(
                         }
                     }
                     .graphicsLayer {
-                        val slideFromBottom = (1f - openProgress.value) *
+                        val slideFromBottom = (1f - visualOpen) *
                             (if (sheetHeightPx > 1f) sheetHeightPx else size.height)
                         translationY = slideFromBottom + dragOffsetY.value
                     }
                     .nestedScroll(sheetNestedScroll)
-                    .pointerInput(dragGuard) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                if (event.changes.any { it.pressed && !it.previousPressed }) {
-                                    gestureScrolledChild = false
-                                    gesturePullingSheet = false
-                                    gestureStartExpand = expandFraction.value
-                                    dragGuard.clearCooldownIfIdle()
-                                }
-                            }
-                        }
+                    .twoStepSheetPointerReset(sheetScrollState, key = dragGuard) {
+                        gestureStartExpand = expandFraction.value
+                        dragGuard.clearCooldownIfIdle()
                     }
             ) {
                 CompositionLocalProvider(
@@ -907,6 +1068,7 @@ fun TimeEditorDialog(
     warning: String? = null,
     initialShot: String,
     initialModify: String,
+    pullBridge: SheetPullBridge? = null,
     onDismiss: () -> Unit,
     onConfirm: (LocalDateTime?, LocalDateTime?, Boolean, Boolean, Boolean) -> Unit
 ) {
@@ -1023,7 +1185,8 @@ fun TimeEditorDialog(
     AppBottomSheet(
         onDismissRequest = onDismiss,
         title = title,
-        allowTallCompact = shotExpanded || modifyExpanded
+        allowTallCompact = shotExpanded || modifyExpanded,
+        pullBridge = pullBridge
     ) {
         val sheetExpanded = LocalSheetExpanded.current
         val bodyScrollState = rememberScrollState()

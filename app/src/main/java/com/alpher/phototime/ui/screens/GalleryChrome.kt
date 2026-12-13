@@ -214,6 +214,7 @@ import com.alpher.phototime.ui.components.RenameDialog
 import com.alpher.phototime.ui.components.RenameSample
 import com.alpher.phototime.ui.components.SectionCard
 import com.alpher.phototime.ui.components.SelectionBadge
+import com.alpher.phototime.ui.components.SheetPullBridge
 import com.alpher.phototime.ui.components.SortDirectionIcon
 import com.alpher.phototime.ui.components.TOP_BAR_HEIGHT
 import com.alpher.phototime.ui.components.TimeEditorDialog
@@ -1018,6 +1019,7 @@ internal fun GalleryBottomBar(
     willApply: Int,
     applying: Boolean,
     renaming: Boolean,
+    pullBridge: SheetPullBridge? = null,
     onRename: () -> Unit,
     onCopy: () -> Unit,
     onSetTime: () -> Unit,
@@ -1029,7 +1031,7 @@ internal fun GalleryBottomBar(
     val density = LocalDensity.current
     val dragLift = remember { Animatable(0f) }
     val triggerPx = with(density) { 22.dp.toPx() }
-    val maxLiftPx = with(density) { 26.dp.toPx() }
+    val maxLiftPx = with(density) { 20.dp.toPx() }
 
     FloatingGlassBarContainer(
         modifier = modifier.graphicsLayer { translationY = dragLift.value },
@@ -1056,6 +1058,7 @@ internal fun GalleryBottomBar(
                 enabled = canAct,
                 onClick = onCopy,
                 onSwipeUp = onCopy,
+                pullBridge = pullBridge,
                 dragLift = dragLift,
                 triggerPx = triggerPx,
                 maxLiftPx = maxLiftPx,
@@ -1067,6 +1070,7 @@ internal fun GalleryBottomBar(
                 enabled = canAct && !renaming,
                 onClick = onRename,
                 onSwipeUp = onRename,
+                pullBridge = pullBridge,
                 dragLift = dragLift,
                 triggerPx = triggerPx,
                 maxLiftPx = maxLiftPx,
@@ -1078,6 +1082,7 @@ internal fun GalleryBottomBar(
                 enabled = canAct,
                 onClick = onSetTime,
                 onSwipeUp = onSetTime,
+                pullBridge = pullBridge,
                 dragLift = dragLift,
                 triggerPx = triggerPx,
                 maxLiftPx = maxLiftPx,
@@ -1105,6 +1110,7 @@ internal fun BottomBarAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onSwipeUp: (() -> Unit)? = null,
+    pullBridge: SheetPullBridge? = null,
     dragLift: Animatable<Float, *>? = null,
     triggerPx: Float = 0f,
     maxLiftPx: Float = 0f,
@@ -1113,6 +1119,7 @@ internal fun BottomBarAction(
     val colors = AppColor.colors
     val scope = rememberCoroutineScope()
     val latestSwipeUp by rememberUpdatedState(onSwipeUp)
+    val latestBridge by rememberUpdatedState(pullBridge)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val shape = RoundedCornerShape(AppRadius.ctrl)
@@ -1121,29 +1128,55 @@ internal fun BottomBarAction(
         Modifier.pointerInput(enabled) {
             val vt = VelocityTracker()
             var totalY = 0f
+            var cumulativeY = 0f
             var triggered = false
+            var pullStarted = false
             detectVerticalDragGestures(
                 onDragStart = {
                     totalY = 0f
+                    cumulativeY = 0f
                     triggered = false
+                    pullStarted = false
                     vt.resetTracking()
                 },
                 onVerticalDrag = { change, dragAmount ->
                     change.consume()
                     totalY += dragAmount
-                    vt.addPosition(change.uptimeMillis, Offset(0f, totalY))
-                    if (dragLift != null && maxLiftPx > 0f) {
-                        val lifted = (totalY * 0.45f).coerceIn(-maxLiftPx, 0f)
-                        scope.launch { dragLift.snapTo(lifted) }
-                    }
-                    if (!triggered && triggerPx > 0f && totalY <= -triggerPx) {
-                        triggered = true
-                        latestSwipeUp?.invoke()
+                    cumulativeY += dragAmount
+                    vt.addPosition(change.uptimeMillis, Offset(0f, cumulativeY))
+                    val bridge = latestBridge
+                    if (bridge != null) {
+                        if (!pullStarted && totalY < -2f) {
+                            pullStarted = true
+                            bridge.beginDrag()
+                            latestSwipeUp?.invoke()
+                        }
+                        if (pullStarted) {
+                            bridge.updatePull((-totalY).coerceAtLeast(0f))
+                        }
+                        if (dragLift != null && maxLiftPx > 0f) {
+                            val lifted = (totalY * 0.18f).coerceIn(-maxLiftPx, 0f)
+                            scope.launch { dragLift.snapTo(lifted) }
+                        }
+                    } else {
+                        if (dragLift != null && maxLiftPx > 0f) {
+                            val lifted = (totalY * 0.45f).coerceIn(-maxLiftPx, 0f)
+                            scope.launch { dragLift.snapTo(lifted) }
+                        }
+                        if (!triggered && triggerPx > 0f && totalY <= -triggerPx) {
+                            triggered = true
+                            latestSwipeUp?.invoke()
+                        }
                     }
                 },
                 onDragEnd = {
                     val vy = vt.calculateVelocity().y
-                    if (!triggered && ((triggerPx > 0f && totalY <= -triggerPx) || vy < -450f)) {
+                    val bridge = latestBridge
+                    if (bridge != null && pullStarted) {
+                        bridge.endDrag(vy)
+                    } else if (bridge == null && !triggered &&
+                        ((triggerPx > 0f && totalY <= -triggerPx) || vy < -450f)
+                    ) {
                         triggered = true
                         latestSwipeUp?.invoke()
                     }
@@ -1154,6 +1187,10 @@ internal fun BottomBarAction(
                     }
                 },
                 onDragCancel = {
+                    val bridge = latestBridge
+                    if (bridge != null && pullStarted) {
+                        bridge.endDrag(0f)
+                    }
                     if (dragLift != null) {
                         scope.launch {
                             dragLift.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 460f))

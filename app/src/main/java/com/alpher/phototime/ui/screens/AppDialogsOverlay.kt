@@ -594,8 +594,12 @@ internal fun AppScreenState.AppDialogsOverlay() {
             !disabled && target.path == selectedTargetPath
         }
         AppBottomSheet(
-            onDismissRequest = { transferPending = null },
-            title = "${activeMode.label}（${itemsToTransfer.size} 项）"
+            onDismissRequest = {
+                gallerySheetPullBridge.reset()
+                transferPending = null
+            },
+            title = "${activeMode.label}（${itemsToTransfer.size} 项）",
+            pullBridge = gallerySheetPullBridge
         ) {
             val sheetExpanded = LocalSheetExpanded.current
             Column(
@@ -990,7 +994,11 @@ internal fun AppScreenState.AppDialogsOverlay() {
             },
             initialShot = "",
             initialModify = "",
-            onDismiss = { batchEditing = false },
+            pullBridge = gallerySheetPullBridge,
+            onDismiss = {
+                gallerySheetPullBridge.reset()
+                batchEditing = false
+            },
             onConfirm = { shot, modify, followShot, useGuess, stepOneSecond ->
                 batchEditing = false
                 if (!followShot && !useGuess && shot == null && modify == null) {
@@ -1035,8 +1043,12 @@ internal fun AppScreenState.AppDialogsOverlay() {
             skipCount = scoped.size - withTime.size,
             allowReorder = dialogItems.size > 1,
             newestFirst = newestFirst,
+            pullBridge = gallerySheetPullBridge,
             onTemplate = { renameTemplate = it },
-            onDismiss = { renameOpen = false },
+            onDismiss = {
+                gallerySheetPullBridge.reset()
+                renameOpen = false
+            },
             onConfirm = { tpl, orderedPaths -> runRename(tpl, orderedPaths) }
         )
     }

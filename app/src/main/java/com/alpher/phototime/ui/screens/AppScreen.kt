@@ -1084,6 +1084,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         willApply = pageScopeCount,
                                         applying = applying || transferring || deleting,
                                         renaming = renaming,
+                                        pullBridge = gallerySheetPullBridge,
                                         onRename = { renameOpen = true },
                                         onCopy = {
                                             val picked = ordered.filter { it.path in selectionState.pathSet }

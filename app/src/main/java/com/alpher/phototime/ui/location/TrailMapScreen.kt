@@ -109,10 +109,13 @@ import com.alpher.phototime.ui.components.BottomSheetDragGuard
 import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.LocalBottomSheetDragGuard
 import com.alpher.phototime.ui.components.TOP_BAR_HEIGHT
+import com.alpher.phototime.ui.components.TwoStepSheetScrollState
 import com.alpher.phototime.ui.components.computeStandardMediumSheetHeightPx
 import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
 import com.alpher.phototime.ui.components.rememberSheetCornerRadius
+import com.alpher.phototime.ui.components.rememberTwoStepSheetNestedScroll
 import com.alpher.phototime.ui.components.resolveSheetSnapTarget
+import com.alpher.phototime.ui.components.twoStepSheetPointerReset
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -1367,15 +1370,15 @@ fun TrailMapScreen(
             modifier = Modifier.align(Alignment.TopEnd)
         )
 
-        // 4. 非概览态底栏（停留点照片预览卡 / 回放控制条）
+        // 4. 非概览态底栏（停留点照片预览卡 / 回放控制条，水平边距与全应用悬浮栏统一使用 barMetrics.horizontalMargin）
         if ((playbackActive || selectedCluster != null) && !filterSheetOpen && !filterDragging) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
                     .padding(
-                        start = 12.dp,
-                        end = 12.dp,
+                        start = barMetrics.horizontalMargin,
+                        end = barMetrics.horizontalMargin,
                         top = 8.dp,
                         bottom = barMetrics.bottomMargin
                     )
@@ -1466,8 +1469,7 @@ fun TrailMapScreen(
 
         if ((!playbackActive && selectedCluster == null) || filterExtraPx.value > 0.5f || filterDragging) {
             val dragGuard = remember { BottomSheetDragGuard() }
-            var gestureScrolledChild by remember { mutableStateOf(false) }
-            var gesturePullingSheet by remember { mutableStateOf(false) }
+            val sheetScrollState = remember { TwoStepSheetScrollState() }
             var gestureStartExtra by remember { mutableFloatStateOf(0f) }
             val latestDimension by rememberUpdatedState(filterSheetDimension)
             val latestTimeTab by rememberUpdatedState(filterTimeTab)
@@ -1483,87 +1485,39 @@ fun TrailMapScreen(
                 districtListState = filterDistrictListState
             )
 
-            val filterNestedScroll = remember(medExtra, maxExtra) {
-                object : NestedScrollConnection {
-                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                        if (dragGuard.activeProtectedTouches > 0 || source != NestedScrollSource.UserInput) return Offset.Zero
-                        // 滚动列表向上滑动时绝不联动改变抽屉高度；仅当本次已在列表顶部下拉收起抽屉又回拉时才恢复到起拖高度
-                        if (available.y < 0f && gesturePullingSheet) {
-                            val ceiling = gestureStartExtra.coerceIn(medExtra, maxExtra)
-                            if (filterExtraPx.value < ceiling - 0.5f) {
-                                val grow = (-available.y).coerceAtMost(ceiling - filterExtraPx.value)
-                                if (grow > 0.01f) {
-                                    scope.launch {
-                                        filterExtraPx.snapTo((filterExtraPx.value + grow).coerceIn(0f, ceiling))
-                                    }
-                                    return Offset(0f, -grow)
-                                }
+            val filterNestedScroll = rememberTwoStepSheetNestedScroll(
+                scrollState = sheetScrollState,
+                isLocked = { dragGuard.activeProtectedTouches > 0 },
+                isChildAtTop = { currentFilterListAtTop() },
+                onRecoverPullUp = { deltaUp ->
+                    val ceiling = gestureStartExtra.coerceIn(medExtra, maxExtra)
+                    if (filterExtraPx.value < ceiling - 0.5f) {
+                        val grow = deltaUp.coerceAtMost(ceiling - filterExtraPx.value)
+                        if (grow > 0.01f) {
+                            scope.launch {
+                                filterExtraPx.snapTo((filterExtraPx.value + grow).coerceIn(0f, ceiling))
                             }
+                            return@rememberTwoStepSheetNestedScroll grow
                         }
-                        if (available.y > 0f && !gestureScrolledChild && (gesturePullingSheet || currentFilterListAtTop())) {
-                            val shrink = available.y.coerceAtMost(filterExtraPx.value)
-                            if (shrink > 0.01f) {
-                                gesturePullingSheet = true
-                                scope.launch {
-                                    filterExtraPx.snapTo((filterExtraPx.value - shrink).coerceIn(0f, maxExtra))
-                                }
-                                return Offset(0f, shrink)
-                            }
-                        }
-                        return Offset.Zero
                     }
-
-                    override fun onPostScroll(
-                        consumed: Offset,
-                        available: Offset,
-                        source: NestedScrollSource
-                    ): Offset {
-                        if (dragGuard.activeProtectedTouches > 0) return Offset.Zero
-                        if (consumed.y != 0f) {
-                            gestureScrolledChild = true
-                            gesturePullingSheet = false
-                            return Offset.Zero
+                    0f
+                },
+                onPullDownSheet = { deltaDown ->
+                    val shrink = deltaDown.coerceAtMost(filterExtraPx.value)
+                    if (shrink > 0.01f) {
+                        scope.launch {
+                            filterExtraPx.snapTo((filterExtraPx.value - shrink).coerceIn(0f, maxExtra))
                         }
-                        if (source == NestedScrollSource.UserInput &&
-                            available.y > 0f &&
-                            !gestureScrolledChild &&
-                            currentFilterListAtTop()
-                        ) {
-                            val shrink = available.y.coerceAtMost(filterExtraPx.value)
-                            if (shrink > 0.01f) {
-                                gesturePullingSheet = true
-                                scope.launch {
-                                    filterExtraPx.snapTo((filterExtraPx.value - shrink).coerceIn(0f, maxExtra))
-                                }
-                                return Offset(0f, shrink)
-                            }
-                        }
-                        return Offset.Zero
-                    }
-
-                    override suspend fun onPreFling(available: Velocity): Velocity {
-                        if (dragGuard.activeProtectedTouches > 0) return Velocity.Zero
-                        if (gesturePullingSheet) {
-                            gesturePullingSheet = false
-                            settleFilterSheet(available.y, gestureStartExtra.coerceAtLeast(medExtra))
-                            return available
-                        }
-                        return Velocity.Zero
-                    }
-
-                    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                        if (dragGuard.activeProtectedTouches > 0) return Velocity.Zero
-                        if (gesturePullingSheet) {
-                            gesturePullingSheet = false
-                            settleFilterSheet(available.y, gestureStartExtra.coerceAtLeast(medExtra))
-                            return available
-                        }
-                        return Velocity.Zero
-                    }
+                        shrink
+                    } else 0f
+                },
+                onSettle = { velocityY ->
+                    settleFilterSheet(velocityY, gestureStartExtra.coerceAtLeast(medExtra))
+                    true
                 }
-            }
+            )
 
-            val outerHPad = lerp(12.dp, 0.dp, openFrac)
+            val outerHPad = lerp(barMetrics.horizontalMargin, 0.dp, openFrac)
             val outerBottomPad = lerp(barMetrics.bottomMargin, 0.dp, openFrac)
             val topCorner = lerp(barMetrics.cornerRadius, sheetCornerDp, openFrac)
             val botCorner = lerp(barMetrics.cornerRadius, 0.dp, openFrac)
@@ -1603,17 +1557,9 @@ fun TrailMapScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .pointerInput(Unit) {
-                                    awaitPointerEventScope {
-                                        while (true) {
-                                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                                            if (event.changes.all { it.changedToDown() }) {
-                                                gestureStartExtra = filterExtraPx.value
-                                                gestureScrolledChild = !currentFilterListAtTop()
-                                                gesturePullingSheet = false
-                                            }
-                                        }
-                                    }
+                                .twoStepSheetPointerReset(sheetScrollState) {
+                                    gestureStartExtra = filterExtraPx.value
+                                    sheetScrollState.gestureScrolledChild = !currentFilterListAtTop()
                                 }
                                 .nestedScroll(filterNestedScroll)
                         ) {

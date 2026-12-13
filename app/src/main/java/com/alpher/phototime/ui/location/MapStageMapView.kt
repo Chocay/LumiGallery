@@ -1257,6 +1257,7 @@ internal fun MapStageState.MapStageAndroidView() {
                                                 }
                                                 map.setOnMapClickListener { latLng ->
                                                     pinBubbleOpen = false
+                                                    selectedRefCluster = null
                                                     picking.onPoint(toWgs(latLng))
                                                 }
                                                 // 点到「建筑名 / 地点名」这类 POI 时，高德**不会**回调 onMapClick，
@@ -1264,22 +1265,34 @@ internal fun MapStageState.MapStageAndroidView() {
                                                 // 低缩放级别下这些标签又大又密，所以感觉是"不放大就点不动"。
                                                 map.setOnPOIClickListener { poi ->
                                                     pinBubbleOpen = false
+                                                    selectedRefCluster = null
                                                     poi?.coordinate?.let { picking.onPoint(toWgs(it)) }
                                                 }
                                             } else {
-                                                map.setOnMapClickListener { pinBubbleOpen = false }
+                                                map.setOnMapClickListener {
+                                                    pinBubbleOpen = false
+                                                    selectedRefCluster = null
+                                                }
                                                 // 同一个 MapView 一直复用，POI 监听不清就会留着上一页的回调
                                                 map.setOnPOIClickListener(null)
                                             }
-                                            // 点红针切换内置 Compose 气泡（严格画在脉冲连线上方），仅点中缩略图本体才打开照片（时间胶囊/锚点不跳转）
+                                            // 点红针切换内置 Compose 气泡；点选缩略图簇则在底部展开复用预览卡（不直接跳走）
                                             map.setOnMarkerClickListener { marker ->
                                                 if (marker == inferMarker) {
+                                                    selectedRefCluster = null
                                                     pinBubbleOpen = !pinBubbleOpen
                                                     true
                                                 } else {
                                                     pinBubbleOpen = false
                                                     val key = resolveTopMarkerKey(marker)
-                                                    if (key != null && onOpenPhoto != null) {
+                                                    val clickedCluster = if (key != null) {
+                                                        (refClusters + contextRefClusters + pinNearbyClusters)
+                                                            .firstOrNull { cl -> cl.refs.firstOrNull()?.key == key }
+                                                    } else null
+                                                    if (clickedCluster != null) {
+                                                        selectedRefCluster = clickedCluster
+                                                        true
+                                                    } else if (key != null && onOpenPhoto != null) {
                                                         onOpenPhoto.invoke(key)
                                                         true
                                                     } else if (marker in markerKeys) {
@@ -1480,12 +1493,20 @@ internal fun MapStageState.MapStageAndroidView() {
                                             if (!pickingMode) {
                                                 map.setOnMarkerClickListener { marker ->
                                                     if (marker == inferMarker) {
+                                                        selectedRefCluster = null
                                                         pinBubbleOpen = !pinBubbleOpen
                                                         true
                                                     } else {
                                                         pinBubbleOpen = false
                                                         val key = resolveTopMarkerKey(marker)
-                                                        if (key != null && onOpenPhoto != null) {
+                                                        val clickedCluster = if (key != null) {
+                                                            (refClusters + contextRefClusters + pinNearbyClusters)
+                                                                .firstOrNull { cl -> cl.refs.firstOrNull()?.key == key }
+                                                        } else null
+                                                        if (clickedCluster != null) {
+                                                            selectedRefCluster = clickedCluster
+                                                            true
+                                                        } else if (key != null && onOpenPhoto != null) {
                                                             onOpenPhoto.invoke(key)
                                                             true
                                                         } else if (marker in markerKeys) {

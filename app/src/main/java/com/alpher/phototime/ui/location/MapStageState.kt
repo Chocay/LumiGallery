@@ -262,6 +262,8 @@ internal class MapStageState(
     var pinScreenPt by mutableStateOf<PointF?>(null)
     var pinBubbleTitle by mutableStateOf("")
     var pinBubbleSnippet by mutableStateOf("")
+    var selectedRefCluster by mutableStateOf<RefCluster?>(null)
+    var selectedRefPlaceName by mutableStateOf<String?>(null)
     val latestMap = arrayOfNulls<AMap>(1)
     val latestMapView = arrayOfNulls<TextureMapView>(1)
     val nativePulseTrack = NativePulseTrackController()

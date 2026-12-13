@@ -112,6 +112,7 @@ import com.alpher.phototime.ui.components.AppTextLink
 import com.alpher.phototime.ui.components.AppTopBar
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.AppTopBarTextAction
+import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -405,6 +406,23 @@ fun MapStage(
     state.nearbyRefs = pin?.nearby ?: picking?.nearby ?: emptyList()
     state.pinNearbyClusters = remember(nearbyRefs, clusterCellMeters) {
         clusterRefs(nearbyRefs, cellMeters = clusterCellMeters)
+    }
+    LaunchedEffect(pin?.path, picking?.photoPath, evidence?.targetKey, showNearby, hideRefs) {
+        selectedRefCluster = null
+        selectedRefPlaceName = null
+    }
+    LaunchedEffect(selectedRefCluster) {
+        val cl = selectedRefCluster
+        if (cl == null) {
+            selectedRefPlaceName = null
+            return@LaunchedEffect
+        }
+        val wgs = cl.refs.firstOrNull()?.wgs ?: cl.wgs
+        val peek = GeoCoder.peek(ctx, wgs)
+        selectedRefPlaceName = peek
+        if (peek.isNullOrBlank()) {
+            selectedRefPlaceName = withContext(Dispatchers.IO) { GeoCoder.resolve(ctx, wgs) }
+        }
     }
     LaunchedEffect(overlayReady, hideRefs, showNearby) {
         latestMap[0]?.let { syncOverlayProjection(it) }
@@ -902,6 +920,47 @@ fun MapStage(
                 ) {
                     MapStageAndroidView()
                     MapStageMapOverlays(state)
+                    // 复用地图足迹底部预览卡：单击同位置缩略图在底栏上方平滑展开，切换位置不闪烁
+                    val barMetrics = rememberFloatingBarMetrics()
+                    var lastRefCluster by remember { mutableStateOf<RefCluster?>(null) }
+                    if (selectedRefCluster != null) lastRefCluster = selectedRefCluster
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = selectedRefCluster != null,
+                        enter = androidx.compose.animation.fadeIn(tween(180)) +
+                            androidx.compose.animation.slideInVertically(tween(220)) { it / 3 },
+                        exit = androidx.compose.animation.fadeOut(tween(140)) +
+                            androidx.compose.animation.slideOutVertically(tween(180)) { it / 3 },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = barMetrics.horizontalMargin, vertical = 10.dp)
+                    ) {
+                        val cl = selectedRefCluster ?: lastRefCluster
+                        if (cl != null) {
+                            val first = cl.refs.firstOrNull()
+                            val areaTitle = GeoCoder.formatAreaOnly(selectedRefPlaceName)
+                                ?: selectedRefPlaceName
+                                ?: Geo.formatHemi(first?.wgs ?: cl.wgs)
+                            val subtitle = when {
+                                cl.refs.size <= 1 -> first?.timeText.orEmpty()
+                                else -> {
+                                    val t1 = cl.refs.firstOrNull()?.timeText.orEmpty()
+                                    val t2 = cl.refs.lastOrNull()?.timeText.orEmpty()
+                                    if (t1.isNotEmpty() && t2.isNotEmpty() && t1 != t2) "$t1 ~ $t2"
+                                    else t1.ifEmpty { t2 }
+                                }
+                            }
+                            StopPhotoPreviewCard(
+                                title = "$areaTitle · ${cl.refs.size} 张",
+                                subtitle = subtitle,
+                                photoKeys = cl.refs.map { it.key },
+                                onClose = { selectedRefCluster = null },
+                                onOpenPhoto = { idx ->
+                                    val targetKey = cl.refs.getOrNull(idx)?.key ?: return@StopPhotoPreviewCard
+                                    onOpenPhoto?.invoke(targetKey)
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }

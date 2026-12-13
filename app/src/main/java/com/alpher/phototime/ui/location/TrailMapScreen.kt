@@ -1397,94 +1397,99 @@ fun TrailMapScreen(
             modifier = Modifier.align(Alignment.TopCenter)
         )
 
-        // 3. 右上角纯图标圆形玻璃浮钮（图层配置 + 全景复位）
+        // 3. 右上角纯图标圆形玻璃浮钮（图层配置 + 指南针复位正方向）
         TrailTopRightControls(
             hasCustomLayers = mapStyle != TrailMapStyle.NORMAL || lineMode != TrailLineMode.SMART_ARC || importedGpx != null,
             roadLoading = roadLoading,
             onOpenLayers = { layersSheetOpen = true },
             onFitAll = {
-                selectedClusterId = null
-                selectedClusterSnap = null
                 amapRef[0]?.let { m ->
                     runCatching {
-                        m.moveCamera(CameraUpdateFactory.changeBearing(0f))
-                        m.moveCamera(CameraUpdateFactory.changeTilt(0f))
+                        val cur = m.cameraPosition
+                        val resetPos = CameraPosition.Builder(cur)
+                            .bearing(0f)
+                            .tilt(0f)
+                            .build()
+                        m.animateCamera(CameraUpdateFactory.newCameraPosition(resetPos), 260, null)
                     }
                 }
-                fitAllBounds(animate = true)
             },
             modifier = Modifier.align(Alignment.TopEnd)
         )
 
-        // 4. 非概览态底栏（停留点照片预览卡 / 回放控制条，水平边距与全应用悬浮栏统一使用 barMetrics.horizontalMargin）
-        if ((playbackActive || selectedCluster != null) && !filterSheetOpen && !filterDragging) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .padding(
-                        start = barMetrics.horizontalMargin,
-                        end = barMetrics.horizontalMargin,
-                        top = 8.dp,
-                        bottom = barMetrics.bottomMargin
-                    )
-            ) {
-                AnimatedContent(
-                    targetState = when {
-                        playbackActive -> "playback"
-                        else -> "stop_${selectedCluster?.id ?: ""}"
-                    },
-                    transitionSpec = { (fadeIn() togetherWith fadeOut()).using(SizeTransform(clip = false)) },
-                    label = "trail_bottom_card"
-                ) { modeKey ->
-                    if (modeKey == "playback") {
-                        val curPhoto = activeTrack.photos.getOrNull(playbackPhotoIndex)
-                        TrailPlaybackCard(
-                            currentPhoto = curPhoto,
-                            progress = playbackProgress,
-                            playing = playbackPlaying,
-                            speed = playbackSpeed,
-                            followCamera = playbackFollowCamera,
-                            onProgressChange = { v ->
-                                playbackPlaying = false
-                                playbackProgress = v
-                            },
-                            onTogglePlay = {
-                                if (playbackProgress >= 1f) playbackProgress = 0f
-                                playbackPlaying = !playbackPlaying
-                            },
-                            onCycleSpeed = {
-                                playbackSpeed = when (playbackSpeed) {
-                                    1f -> 2f
-                                    2f -> 4f
-                                    else -> 1f
-                                }
-                            },
-                            onToggleFollow = {
-                                playbackFollowCamera = !playbackFollowCamera
-                                if (!playbackFollowCamera) fitAllBounds(animate = true)
-                            },
-                            onOpenPhoto = { key ->
-                                val keys = activeTrack.photos.map { it.key }
-                                val idx = keys.indexOf(key).coerceAtLeast(0)
-                                onOpenPhoto(keys, idx)
-                            },
-                            onExit = {
-                                playbackActive = false
-                                playbackPlaying = false
+        // 4. 非概览态底栏（停留点照片预览卡 / 回放控制条，切换不同停留点时保持卡片容器不销毁重建，避免闪烁）
+        var lastStopCluster by remember(track) { mutableStateOf<TrailPhotoCluster?>(null) }
+        if (selectedCluster != null) lastStopCluster = selectedCluster
+        val showBottomCard = (playbackActive || selectedCluster != null) && !filterSheetOpen && !filterDragging
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showBottomCard,
+            enter = fadeIn(tween(180)) + androidx.compose.animation.slideInVertically(tween(220)) { it / 3 },
+            exit = fadeOut(tween(140)) + androidx.compose.animation.slideOutVertically(tween(180)) { it / 3 },
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .padding(
+                    start = barMetrics.horizontalMargin,
+                    end = barMetrics.horizontalMargin,
+                    top = 8.dp,
+                    bottom = barMetrics.bottomMargin
+                )
+        ) {
+            AnimatedContent(
+                targetState = if (playbackActive) "playback" else "stop",
+                transitionSpec = { (fadeIn() togetherWith fadeOut()).using(SizeTransform(clip = false)) },
+                label = "trail_bottom_card"
+            ) { modeKey ->
+                if (modeKey == "playback") {
+                    val curPhoto = activeTrack.photos.getOrNull(playbackPhotoIndex)
+                    TrailPlaybackCard(
+                        currentPhoto = curPhoto,
+                        progress = playbackProgress,
+                        playing = playbackPlaying,
+                        speed = playbackSpeed,
+                        followCamera = playbackFollowCamera,
+                        onProgressChange = { v ->
+                            playbackPlaying = false
+                            playbackProgress = v
+                        },
+                        onTogglePlay = {
+                            if (playbackProgress >= 1f) playbackProgress = 0f
+                            playbackPlaying = !playbackPlaying
+                        },
+                        onCycleSpeed = {
+                            playbackSpeed = when (playbackSpeed) {
+                                1f -> 2f
+                                2f -> 4f
+                                else -> 1f
                             }
-                        )
-                    } else if (selectedCluster != null) {
-                        val placeKey = "${selectedCluster.coverPhoto.wgs.lat},${selectedCluster.coverPhoto.wgs.lon}"
+                        },
+                        onToggleFollow = {
+                            playbackFollowCamera = !playbackFollowCamera
+                            if (!playbackFollowCamera) fitAllBounds(animate = true)
+                        },
+                        onOpenPhoto = { key ->
+                            val keys = activeTrack.photos.map { it.key }
+                            val idx = keys.indexOf(key).coerceAtLeast(0)
+                            onOpenPhoto(keys, idx)
+                        },
+                        onExit = {
+                            playbackActive = false
+                            playbackPlaying = false
+                        }
+                    )
+                } else {
+                    val c = selectedCluster ?: lastStopCluster
+                    if (c != null) {
+                        val placeKey = "${c.coverPhoto.wgs.lat},${c.coverPhoto.wgs.lon}"
                         StopPhotoPreviewCard(
-                            cluster = selectedCluster,
+                            cluster = c,
                             placeName = placeNames[placeKey],
                             onClose = {
                                 selectedClusterId = null
                                 selectedClusterSnap = null
                             },
                             onOpenPhoto = { photoIdx ->
-                                onOpenPhoto(selectedCluster.photos.map { it.key }, photoIdx)
+                                onOpenPhoto(c.photos.map { it.key }, photoIdx)
                             }
                         )
                     }

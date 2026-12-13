@@ -339,9 +339,9 @@ internal fun TrailTopRightControls(
             }
         }
         FloatingGlassCircleButton(onClick = onFitAll) {
-            FitBoundsVectorIcon(
+            CompassVectorIcon(
                 tint = appColors.text1,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(19.dp)
             )
         }
     }
@@ -377,38 +377,35 @@ private fun MapLayersVectorIcon(tint: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/** 极简四角全览复位矢量图标（全景） */
+/** 极简指南针矢量图标（点击恢复正北正方向） */
 @Composable
-private fun FitBoundsVectorIcon(tint: Color, modifier: Modifier = Modifier) {
+private fun CompassVectorIcon(tint: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val pad = w * 0.14f
-        val arm = w * 0.24f
-        val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val corners = Path().apply {
-            moveTo(pad, pad + arm)
-            lineTo(pad, pad)
-            lineTo(pad + arm, pad)
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val r = minOf(w, h) * 0.40f
+        val stroke = Stroke(width = 1.65.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawCircle(color = tint, radius = r, center = Offset(cx, cy), style = stroke)
 
-            moveTo(w - pad - arm, pad)
-            lineTo(w - pad, pad)
-            lineTo(w - pad, pad + arm)
-
-            moveTo(w - pad, h - pad - arm)
-            lineTo(w - pad, h - pad)
-            lineTo(w - pad - arm, h - pad)
-
-            moveTo(pad + arm, h - pad)
-            lineTo(pad, h - pad)
-            lineTo(pad, h - pad - arm)
+        val needleLen = r * 0.68f
+        val needleHalfW = r * 0.24f
+        val north = Path().apply {
+            moveTo(cx, cy - needleLen)
+            lineTo(cx + needleHalfW, cy)
+            lineTo(cx - needleHalfW, cy)
+            close()
         }
-        drawPath(corners, color = tint, style = stroke)
-        drawCircle(
-            color = tint,
-            radius = 2.dp.toPx(),
-            center = Offset(w * 0.5f, h * 0.5f)
-        )
+        drawPath(north, color = tint)
+
+        val south = Path().apply {
+            moveTo(cx, cy + needleLen)
+            lineTo(cx + needleHalfW, cy)
+            lineTo(cx - needleHalfW, cy)
+            close()
+        }
+        drawPath(south, color = tint, style = Stroke(width = 1.35.dp.toPx(), join = StrokeJoin.Round))
     }
 }
 
@@ -548,19 +545,42 @@ private fun MetricCell(value: String, label: String, modifier: Modifier = Modifi
     }
 }
 
-/** 停留点照片预览浮卡 */
+/** 停留点照片预览浮卡（地图足迹复用入口） */
 @Composable
 internal fun StopPhotoPreviewCard(
     cluster: TrailPhotoCluster,
     placeName: String?,
     onClose: () -> Unit,
-    onOpenPhoto: (index: Int) -> Unit
+    onOpenPhoto: (index: Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val areaTitle = GeoCoder.formatAreaOnly(placeName) ?: placeName ?: Geo.formatHemi(cluster.coverPhoto.wgs)
+    StopPhotoPreviewCard(
+        title = "$areaTitle · ${cluster.totalPhotos} 张",
+        subtitle = TrailGeometry.formatClusterTimeRange(cluster),
+        photoKeys = cluster.photos.map { it.key },
+        onClose = onClose,
+        onOpenPhoto = onOpenPhoto,
+        modifier = modifier
+    )
+}
+
+/** 通用地图停留点照片预览浮卡（供地图足迹、拍摄位置、修改/添加位置共同复用） */
+@Composable
+internal fun StopPhotoPreviewCard(
+    title: String,
+    subtitle: String,
+    photoKeys: List<String>,
+    onClose: () -> Unit,
+    onOpenPhoto: (index: Int) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val appColors = AppColor.colors
     val barMetrics = rememberFloatingBarMetrics()
     FloatingGlassBarContainer(
         metrics = barMetrics,
-        includeOuterMargins = false
+        includeOuterMargins = false,
+        modifier = modifier
     ) {
         Column(Modifier.padding(vertical = 11.dp)) {
             Row(
@@ -570,9 +590,8 @@ internal fun StopPhotoPreviewCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    val areaTitle = GeoCoder.formatAreaOnly(placeName) ?: placeName ?: Geo.formatHemi(cluster.coverPhoto.wgs)
                     Text(
-                        text = "$areaTitle · ${cluster.totalPhotos} 张",
+                        text = title,
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
                         fontWeight = FontWeight.Medium,
@@ -580,14 +599,16 @@ internal fun StopPhotoPreviewCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = TrailGeometry.formatClusterTimeRange(cluster),
-                        style = AppTnum.secondary,
-                        color = appColors.text3,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (subtitle.isNotEmpty()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = subtitle,
+                            style = AppTnum.secondary,
+                            color = appColors.text3,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 Box(
@@ -611,7 +632,7 @@ internal fun StopPhotoPreviewCard(
                 contentPadding = PaddingValues(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                itemsIndexed(cluster.photos) { idx, photo ->
+                itemsIndexed(photoKeys, key = { idx, key -> "${idx}_$key" }) { idx, photoKey ->
                     Box(
                         modifier = Modifier
                             .size(68.dp)
@@ -619,11 +640,11 @@ internal fun StopPhotoPreviewCard(
                             .background(appColors.surfaceChrome)
                             .clickable { onOpenPhoto(idx) }
                     ) {
-                        val bmp = rememberImage(photo.key, ImageLoader.THUMB_PX)
+                        val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
                         if (bmp != null) {
                             Image(
                                 bitmap = bmp,
-                                contentDescription = photo.name,
+                                contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )

@@ -98,6 +98,7 @@ import com.alpher.phototime.location.TrailPhotoCluster
 import com.alpher.phototime.location.TrailSpaceFilter
 import com.alpher.phototime.location.TrailSpaceTab
 import com.alpher.phototime.location.TrailTimeFilter
+import com.alpher.phototime.location.TrailTimeFilterTab
 import com.alpher.phototime.location.TrailTrack
 import com.alpher.phototime.media.ImageLoader
 import com.alpher.phototime.model.Geo
@@ -330,14 +331,7 @@ fun TrailMapScreen(
     var filterDragging by remember { mutableStateOf(false) }
     val filterSheetOpen = filterExtraPx.value > 1.5f
     var filterSheetDimension by remember(track) { mutableStateOf(TrailFilterDimension.TIME) }
-    var filterTimeTab by remember(track) {
-        mutableStateOf(
-            TrailGeometry.defaultTimeFilterTab(
-                TrailGeometry.buildDayBuckets(track),
-                TrailGeometry.buildMonthBuckets(track)
-            )
-        )
-    }
+    var filterTimeTab by remember(track) { mutableStateOf(TrailTimeFilterTab.YEAR) }
     var filterSpaceTab by remember(track) { mutableStateOf(TrailSpaceTab.CITY) }
     var layersSheetOpen by remember { mutableStateOf(false) }
     var moreMenuOpen by remember { mutableStateOf(false) }

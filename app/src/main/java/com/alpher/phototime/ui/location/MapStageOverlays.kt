@@ -1,8 +1,12 @@
 package com.alpher.phototime.ui.location
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.widget.Toast
+import java.util.Locale
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -24,10 +28,13 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas as ComposeCanvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -708,10 +715,25 @@ internal fun MapStageState.MapStageBottomBar() {
     } else {
         pin?.let { p ->
             var pendingExternalPin by remember(p.wgs, p.label) { mutableStateOf<MapPin?>(null) }
-            // 拍摄位置贴底栏：地图上已直接展示目标照片缩略图，底栏不再重复放缩略图，保持两段精简布局
+            val haptic = LocalHapticFeedback.current
+            // 拍摄位置贴底栏：地图上已直接展示目标照片缩略图，底栏不再重复放缩略图，保持两段精简布局；长按复制经纬度
+            @OptIn(ExperimentalFoundationApi::class)
             Surface(
                 color = appColors.surfaceChrome,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                        onLongClick = {
+                            val coordText = String.format(Locale.US, "%.6f, %.6f", p.wgs.lat, p.wgs.lon)
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("经纬度", coordText))
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            Toast.makeText(ctx, "已复制经纬度：$coordText", Toast.LENGTH_SHORT).show()
+                        }
+                    )
             ) {
                 Column {
                     AppDivider()

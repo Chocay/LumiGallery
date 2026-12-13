@@ -827,14 +827,82 @@ internal fun SearchOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(1
 }
 
 /** 极简线性设置图标：圆润六齿极简轮廓，替换厚重实心齿轮 */
+/** 极简线性圆角设置图标（空心圆角齿轮，光学边距对齐 24dp 标准圆角图标） */
 @Composable
 internal fun SettingsOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(AppSize.topBarIcon)) {
-    Icon(
-        imageVector = Icons.Rounded.Settings,
-        contentDescription = "设置",
-        tint = tint,
-        modifier = modifier
-    )
+    Canvas(modifier) {
+        val s = size.minDimension
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val sw = (s * 0.075f).coerceAtLeast(1.6f)
+        val innerR = s * 0.13f
+        val baseR = s * 0.27f
+        val tipR = s * 0.35f
+        drawCircle(color = tint, radius = innerR, center = Offset(cx, cy), style = Stroke(width = sw))
+        val teeth = 6
+        val gear = Path().apply {
+            val seg = (2.0 * kotlin.math.PI) / teeth
+            for (i in 0 until teeth) {
+                val mid = i * seg - kotlin.math.PI / 2.0
+                val a0 = mid - seg * 0.32
+                val a1 = mid - seg * 0.14
+                val a2 = mid + seg * 0.14
+                val a3 = mid + seg * 0.32
+                fun px(r: Float, a: Double) = cx + (r * kotlin.math.cos(a)).toFloat()
+                fun py(r: Float, a: Double) = cy + (r * kotlin.math.sin(a)).toFloat()
+                if (i == 0) moveTo(px(baseR, a0), py(baseR, a0))
+                else lineTo(px(baseR, a0), py(baseR, a0))
+                quadraticTo(px(tipR, a1), py(tipR, a1), px(tipR, mid), py(tipR, mid))
+                quadraticTo(px(tipR, a2), py(tipR, a2), px(baseR, a3), py(baseR, a3))
+            }
+            close()
+        }
+        drawPath(gear, color = tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+/** 首页专属圆角线性「地图足迹」图标：蜿蜒轨迹线 + 起止圆角定位点（光学边距对齐 24dp 标准圆角图标） */
+@Composable
+internal fun HomeTrailFootprintIcon(tint: Color, modifier: Modifier = Modifier.size(AppSize.topBarIcon)) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = (size.minDimension * 0.078f).coerceAtLeast(1.6f)
+        // 起点（左下圆环）
+        drawCircle(
+            color = tint,
+            radius = w * 0.095f,
+            center = Offset(w * 0.25f, h * 0.74f),
+            style = Stroke(width = sw)
+        )
+        // 终点（右上圆环）
+        drawCircle(
+            color = tint,
+            radius = w * 0.095f,
+            center = Offset(w * 0.75f, h * 0.26f),
+            style = Stroke(width = sw)
+        )
+        // 中间圆润 S 型足迹轨迹
+        val route = Path().apply {
+            moveTo(w * 0.33f, h * 0.67f)
+            cubicTo(
+                w * 0.56f, h * 0.56f,
+                w * 0.24f, h * 0.34f,
+                w * 0.65f, h * 0.31f
+            )
+        }
+        drawPath(
+            route,
+            color = tint,
+            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // 轨迹中段小圆点，强化「足迹节点」视觉辨识度
+        drawCircle(
+            color = tint,
+            radius = w * 0.048f,
+            center = Offset(w * 0.43f, h * 0.48f)
+        )
+    }
 }
 
 /** 极简圆角地图图标：三折地图轮廓 + 折痕线（光学边距对齐 24dp 标准圆角图标） */
@@ -924,7 +992,7 @@ private fun DeleteOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(26
 
 /** 极简圆角线性复制图标（双圆角方框） */
 @Composable
-private fun CopyOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(26.dp)) {
+internal fun CopyOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(26.dp)) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height

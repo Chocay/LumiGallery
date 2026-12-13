@@ -98,6 +98,20 @@ object GeoCoder {
         metaPrefs ?: ctx.applicationContext.getSharedPreferences(PREFS_META, Context.MODE_PRIVATE)
             .also { metaPrefs = it }
 
+    /** 在后台线程预热本地地名与结构化元数据缓存，避免首次打开相册时在主线程解析 SharedPreferences XML 导致掉帧 */
+    fun warmUp(ctx: Context) {
+        runCatching {
+            prefsOf(ctx).all.forEach { (k, v) ->
+                if (v is String) cache.putIfAbsent(k, v)
+            }
+            metaPrefsOf(ctx).all.forEach { (k, v) ->
+                if (v is String) {
+                    decodeMeta(v)?.let { metaCache.putIfAbsent(k, it) }
+                }
+            }
+        }
+    }
+
     /** 仅同步查询内存与本地缓存中的地名（不发起网络请求），供快滑浮卡等同步场景使用 */
     fun peek(ctx: Context, wgs: GeoPoint): String? {
         if (!wgs.isValid) return null

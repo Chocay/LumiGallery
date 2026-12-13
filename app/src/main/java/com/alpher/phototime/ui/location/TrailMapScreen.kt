@@ -1445,12 +1445,6 @@ fun TrailMapScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .padding(
-                    start = barMetrics.horizontalMargin,
-                    end = barMetrics.horizontalMargin,
-                    top = 8.dp,
-                    bottom = barMetrics.bottomMargin
-                )
         ) {
             AnimatedContent(
                 targetState = if (playbackActive) "playback" else "stop",
@@ -1459,41 +1453,50 @@ fun TrailMapScreen(
             ) { modeKey ->
                 if (modeKey == "playback") {
                     val curPhoto = activeTrack.photos.getOrNull(playbackPhotoIndex)
-                    TrailPlaybackCard(
-                        currentPhoto = curPhoto,
-                        progress = playbackProgress,
-                        playing = playbackPlaying,
-                        speed = playbackSpeed,
-                        followCamera = playbackFollowCamera,
-                        onProgressChange = { v ->
-                            playbackPlaying = false
-                            playbackProgress = v
-                        },
-                        onTogglePlay = {
-                            if (playbackProgress >= 1f) playbackProgress = 0f
-                            playbackPlaying = !playbackPlaying
-                        },
-                        onCycleSpeed = {
-                            playbackSpeed = when (playbackSpeed) {
-                                1f -> 2f
-                                2f -> 4f
-                                else -> 1f
+                    Box(
+                        modifier = Modifier.padding(
+                            start = barMetrics.horizontalMargin,
+                            end = barMetrics.horizontalMargin,
+                            top = 8.dp,
+                            bottom = barMetrics.bottomMargin
+                        )
+                    ) {
+                        TrailPlaybackCard(
+                            currentPhoto = curPhoto,
+                            progress = playbackProgress,
+                            playing = playbackPlaying,
+                            speed = playbackSpeed,
+                            followCamera = playbackFollowCamera,
+                            onProgressChange = { v ->
+                                playbackPlaying = false
+                                playbackProgress = v
+                            },
+                            onTogglePlay = {
+                                if (playbackProgress >= 1f) playbackProgress = 0f
+                                playbackPlaying = !playbackPlaying
+                            },
+                            onCycleSpeed = {
+                                playbackSpeed = when (playbackSpeed) {
+                                    1f -> 2f
+                                    2f -> 4f
+                                    else -> 1f
+                                }
+                            },
+                            onToggleFollow = {
+                                playbackFollowCamera = !playbackFollowCamera
+                                if (!playbackFollowCamera) fitAllBounds(animate = true)
+                            },
+                            onOpenPhoto = { key ->
+                                val keys = activeTrack.photos.map { it.key }
+                                val idx = keys.indexOf(key).coerceAtLeast(0)
+                                onOpenPhoto(keys, idx)
+                            },
+                            onExit = {
+                                playbackActive = false
+                                playbackPlaying = false
                             }
-                        },
-                        onToggleFollow = {
-                            playbackFollowCamera = !playbackFollowCamera
-                            if (!playbackFollowCamera) fitAllBounds(animate = true)
-                        },
-                        onOpenPhoto = { key ->
-                            val keys = activeTrack.photos.map { it.key }
-                            val idx = keys.indexOf(key).coerceAtLeast(0)
-                            onOpenPhoto(keys, idx)
-                        },
-                        onExit = {
-                            playbackActive = false
-                            playbackPlaying = false
-                        }
-                    )
+                        )
+                    }
                 } else {
                     val c = selectedCluster ?: lastStopCluster
                     if (c != null) {
@@ -1507,7 +1510,8 @@ fun TrailMapScreen(
                             },
                             onOpenPhoto = { photoIdx ->
                                 onOpenPhoto(c.photos.map { it.key }, photoIdx)
-                            }
+                            },
+                            applyFloatingOuterMargins = true
                         )
                     }
                 }

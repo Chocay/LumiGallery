@@ -268,6 +268,11 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
         coverPickerAlbum?.let { lastCoverPickerAlbum = it }
         currentAlbum?.let { albumMemo[it.key] = it }
         BackHandler(enabled = backStack.size > 1) { back() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.alpher.phototime.location.GeoCoder.warmUp(ctx)
+        }
+    }
     LaunchedEffect(indexing) { if (!indexing) pullIndex = false }
     LaunchedEffect(loadingAlbum, currentAlbum?.path) {
         if (!loadingAlbum) pullAlbum = false
@@ -766,7 +771,7 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                                             openTrail(allVisible, "全部照片")
                                                         }
                                                     }) {
-                                                        TrailMapOutlineIcon(tint = appColors.text1)
+                                                        HomeTrailFootprintIcon(tint = appColors.text1)
                                                     }
                                                 }
                                                 AppTopBarIconButton(onClick = { go(AppRoute.SETTINGS) }) {

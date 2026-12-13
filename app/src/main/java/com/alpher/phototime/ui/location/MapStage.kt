@@ -955,12 +955,7 @@ fun MapStage(
             androidx.compose.animation.slideOutVertically(tween(180)) { it / 3 },
         modifier = Modifier
             .align(Alignment.BottomCenter)
-            .padding(
-                start = barMetrics.horizontalMargin,
-                end = barMetrics.horizontalMargin,
-                top = 8.dp,
-                bottom = barMetrics.bottomMargin
-            )
+            .fillMaxWidth()
     ) {
         val cl = selectedRefCluster ?: lastRefCluster
         if (cl != null) {
@@ -985,7 +980,8 @@ fun MapStage(
                 onOpenPhoto = { idx ->
                     val targetKey = cl.refs.getOrNull(idx)?.key ?: return@StopPhotoPreviewCard
                     onOpenPhoto?.invoke(targetKey)
-                }
+                },
+                applyFloatingOuterMargins = true
             )
         }
     }

@@ -625,12 +625,12 @@ internal fun AppScreenState.AppDialogsOverlay() {
                         if (m == MediaTransfer.Mode.MOVE) {
                             MoveTransferVectorIcon(
                                 tint = tint,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         } else {
-                            CopyTransferVectorIcon(
+                            CopyOutlineIcon(
                                 tint = tint,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                         Text(
@@ -1489,7 +1489,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
     }
 }
 
-/** 移动分段控制圆角矢量图标（文件夹 + 向右移出箭头） */
+/** 移动分段控制圆角矢量图标（圆角文件夹 + 向右移出圆头箭头） */
 @Composable
 private fun MoveTransferVectorIcon(
     tint: androidx.compose.ui.graphics.Color,
@@ -1498,66 +1498,37 @@ private fun MoveTransferVectorIcon(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
+        val sw = (size.minDimension * 0.082f).coerceAtLeast(1.5.dp.toPx())
         val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
-            width = 1.6.dp.toPx(),
+            width = sw,
             cap = androidx.compose.ui.graphics.StrokeCap.Round,
             join = androidx.compose.ui.graphics.StrokeJoin.Round
         )
         val folderPath = androidx.compose.ui.graphics.Path().apply {
-            moveTo(w * 0.14f, h * 0.28f)
-            lineTo(w * 0.14f, h * 0.78f)
-            lineTo(w * 0.62f, h * 0.78f)
-            moveTo(w * 0.14f, h * 0.28f)
-            lineTo(w * 0.36f, h * 0.28f)
-            lineTo(w * 0.44f, h * 0.36f)
-            lineTo(w * 0.66f, h * 0.36f)
+            moveTo(w * 0.56f, h * 0.80f)
+            lineTo(w * 0.24f, h * 0.80f)
+            quadraticTo(w * 0.14f, h * 0.80f, w * 0.14f, h * 0.70f)
+            lineTo(w * 0.14f, h * 0.30f)
+            quadraticTo(w * 0.14f, h * 0.20f, w * 0.24f, h * 0.20f)
+            lineTo(w * 0.36f, h * 0.20f)
+            quadraticTo(w * 0.42f, h * 0.20f, w * 0.46f, h * 0.26f)
+            lineTo(w * 0.49f, h * 0.30f)
+            lineTo(w * 0.64f, h * 0.30f)
+            quadraticTo(w * 0.72f, h * 0.30f, w * 0.72f, h * 0.38f)
         }
         drawPath(folderPath, color = tint, style = stroke)
         drawLine(
             color = tint,
-            start = androidx.compose.ui.geometry.Offset(w * 0.42f, h * 0.58f),
-            end = androidx.compose.ui.geometry.Offset(w * 0.86f, h * 0.58f),
-            strokeWidth = 1.6.dp.toPx(),
+            start = androidx.compose.ui.geometry.Offset(w * 0.44f, h * 0.56f),
+            end = androidx.compose.ui.geometry.Offset(w * 0.86f, h * 0.56f),
+            strokeWidth = sw,
             cap = androidx.compose.ui.graphics.StrokeCap.Round
         )
         val arrowHead = androidx.compose.ui.graphics.Path().apply {
-            moveTo(w * 0.71f, h * 0.43f)
-            lineTo(w * 0.86f, h * 0.58f)
-            lineTo(w * 0.71f, h * 0.73f)
+            moveTo(w * 0.72f, h * 0.42f)
+            lineTo(w * 0.86f, h * 0.56f)
+            lineTo(w * 0.72f, h * 0.70f)
         }
         drawPath(arrowHead, color = tint, style = stroke)
-    }
-}
-
-/** 复制分段控制圆角矢量图标（双层圆角卡片） */
-@Composable
-private fun CopyTransferVectorIcon(
-    tint: androidx.compose.ui.graphics.Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
-            width = 1.6.dp.toPx(),
-            cap = androidx.compose.ui.graphics.StrokeCap.Round,
-            join = androidx.compose.ui.graphics.StrokeJoin.Round
-        )
-        val cr = androidx.compose.ui.geometry.CornerRadius(2.2.dp.toPx(), 2.2.dp.toPx())
-        drawRoundRect(
-            color = tint,
-            topLeft = androidx.compose.ui.geometry.Offset(w * 0.34f, h * 0.32f),
-            size = androidx.compose.ui.geometry.Size(w * 0.52f, h * 0.54f),
-            cornerRadius = cr,
-            style = stroke
-        )
-        val backPath = androidx.compose.ui.graphics.Path().apply {
-            moveTo(w * 0.34f, h * 0.70f)
-            lineTo(w * 0.22f, h * 0.70f)
-            lineTo(w * 0.22f, h * 0.16f)
-            lineTo(w * 0.68f, h * 0.16f)
-            lineTo(w * 0.68f, h * 0.32f)
-        }
-        drawPath(backPath, color = tint, style = stroke)
     }
 }

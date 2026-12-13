@@ -1,8 +1,16 @@
 package com.alpher.phototime.ui.location
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -94,6 +102,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import com.alpher.phototime.location.GeoCoder
@@ -128,6 +137,7 @@ import com.alpher.phototime.ui.components.AppSegmentedControl
 import com.alpher.phototime.ui.components.AppSelectSurface
 import com.alpher.phototime.ui.components.AppSelectablePill
 import com.alpher.phototime.ui.components.AppTopBarIconButton
+import com.alpher.phototime.ui.components.rememberSheetCornerRadius
 import com.alpher.phototime.ui.components.FloatingGlassBarContainer
 import com.alpher.phototime.ui.components.FloatingGlassCircleButton
 import com.alpher.phototime.ui.components.LiquidGlassSurface
@@ -195,32 +205,42 @@ internal fun TrailTopFloatingBar(
             LiquidGlassSurface(
                 shape = CircleShape,
                 shadowElevation = 5.dp,
-                modifier = Modifier.height(42.dp)
+                modifier = Modifier
+                    .height(42.dp)
+                    .animateContentSize(
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f)
+                    )
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxHeight()
                         .clip(CircleShape)
                         .clickable(onClick = onOpenFilter)
-                        .animateContentSize(
-                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
-                        )
                         .padding(
                             start = 16.dp,
                             end = if (isFiltered) 10.dp else 14.dp
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = filterLabel,
-                        style = AppTnum.secondary.copy(letterSpacing = (-0.3).sp),
-                        fontWeight = FontWeight.Medium,
-                        color = if (isFiltered) appColors.primary else appColors.text1,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
+                    AnimatedContent(
+                        targetState = filterLabel,
+                        transitionSpec = {
+                            (fadeIn(tween(160)) togetherWith fadeOut(tween(120)))
+                                .using(SizeTransform(clip = false))
+                        },
+                        label = "trail_top_capsule_text",
                         modifier = Modifier.weight(1f, fill = false)
-                    )
+                    ) { labelText ->
+                        Text(
+                            text = labelText,
+                            style = AppTnum.secondary.copy(letterSpacing = (-0.3).sp),
+                            fontWeight = FontWeight.Medium,
+                            color = if (isFiltered) appColors.primary else appColors.text1,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Spacer(Modifier.width(2.dp))
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -347,50 +367,50 @@ internal fun TrailTopRightControls(
             } else {
                 MapLayersVectorIcon(
                     tint = if (hasCustomLayers) appColors.primary else appColors.text1,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(AppSize.topBarIcon)
                 )
             }
         }
         FloatingGlassCircleButton(onClick = onFitAll) {
             CompassVectorIcon(
                 tint = appColors.text1,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(AppSize.topBarIcon)
             )
         }
     }
 }
 
-/** 极简叠层矢量图标（图层） */
+/** 极简叠层圆角矢量图标（图层，光学边距对齐 24dp 标准圆角图标） */
 @Composable
 private fun MapLayersVectorIcon(tint: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val stroke = Stroke(width = 1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         val topDiamond = Path().apply {
-            moveTo(w * 0.50f, h * 0.14f)
-            lineTo(w * 0.88f, h * 0.36f)
-            lineTo(w * 0.50f, h * 0.58f)
-            lineTo(w * 0.12f, h * 0.36f)
+            moveTo(w * 0.50f, h * 0.17f)
+            lineTo(w * 0.84f, h * 0.36f)
+            lineTo(w * 0.50f, h * 0.55f)
+            lineTo(w * 0.16f, h * 0.36f)
             close()
         }
         drawPath(topDiamond, color = tint, style = stroke)
         val midChevron = Path().apply {
-            moveTo(w * 0.14f, h * 0.56f)
-            lineTo(w * 0.50f, h * 0.76f)
-            lineTo(w * 0.86f, h * 0.56f)
+            moveTo(w * 0.18f, h * 0.54f)
+            lineTo(w * 0.50f, h * 0.72f)
+            lineTo(w * 0.82f, h * 0.54f)
         }
         drawPath(midChevron, color = tint, style = stroke)
         val botChevron = Path().apply {
-            moveTo(w * 0.18f, h * 0.73f)
-            lineTo(w * 0.50f, h * 0.90f)
-            lineTo(w * 0.82f, h * 0.73f)
+            moveTo(w * 0.21f, h * 0.69f)
+            lineTo(w * 0.50f, h * 0.85f)
+            lineTo(w * 0.79f, h * 0.69f)
         }
         drawPath(botChevron, color = tint.copy(alpha = 0.72f), style = stroke)
     }
 }
 
-/** 极简指南针矢量图标（点击恢复正北正方向） */
+/** 极简指南针圆角矢量图标（光学边距对齐 24dp 标准圆角图标） */
 @Composable
 private fun CompassVectorIcon(tint: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
@@ -398,8 +418,8 @@ private fun CompassVectorIcon(tint: Color, modifier: Modifier = Modifier) {
         val h = size.height
         val cx = w * 0.5f
         val cy = h * 0.5f
-        val r = minOf(w, h) * 0.40f
-        val stroke = Stroke(width = 1.65.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val r = minOf(w, h) * 0.35f
+        val stroke = Stroke(width = 1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         drawCircle(color = tint, radius = r, center = Offset(cx, cy), style = stroke)
 
         val needleLen = r * 0.68f
@@ -418,7 +438,7 @@ private fun CompassVectorIcon(tint: Color, modifier: Modifier = Modifier) {
             lineTo(cx - needleHalfW, cy)
             close()
         }
-        drawPath(south, color = tint, style = Stroke(width = 1.35.dp.toPx(), join = StrokeJoin.Round))
+        drawPath(south, color = tint, style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
@@ -565,7 +585,8 @@ internal fun StopPhotoPreviewCard(
     placeName: String?,
     onClose: () -> Unit,
     onOpenPhoto: (index: Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    applyFloatingOuterMargins: Boolean = false
 ) {
     val areaTitle = GeoCoder.formatAreaOnly(placeName) ?: placeName ?: Geo.formatHemi(cluster.coverPhoto.wgs)
     StopPhotoPreviewCard(
@@ -574,11 +595,16 @@ internal fun StopPhotoPreviewCard(
         photoKeys = cluster.photos.map { it.key },
         onClose = onClose,
         onOpenPhoto = onOpenPhoto,
-        modifier = modifier
+        modifier = modifier,
+        applyFloatingOuterMargins = applyFloatingOuterMargins
     )
 }
 
-/** 通用地图停留点照片预览浮卡（支持上拖展开为每行 5 列的网格抽屉，供地图足迹、拍摄位置、修改/添加位置共同复用） */
+/**
+ * 通用地图停留点照片预览浮卡：
+ * - 收起态为贴合屏幕底部的液态玻璃悬浮卡（单行横向缩略图）；
+ * - 上拖时与足迹筛选抽屉一致，连续形变为全宽大 R 角底部抽屉，内部缩略图平滑过渡为每行 5 列网格。
+ */
 @Composable
 internal fun StopPhotoPreviewCard(
     title: String,
@@ -586,10 +612,12 @@ internal fun StopPhotoPreviewCard(
     photoKeys: List<String>,
     onClose: () -> Unit,
     onOpenPhoto: (index: Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    applyFloatingOuterMargins: Boolean = false
 ) {
     val appColors = AppColor.colors
     val barMetrics = rememberFloatingBarMetrics()
+    val sheetCornerDp = rememberSheetCornerRadius()
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
@@ -619,8 +647,20 @@ internal fun StopPhotoPreviewCard(
         }
     }
 
-    val isExpanded = extraPx.value > 4f
+    val openFrac = (extraPx.value / maxExtraPx).coerceIn(0f, 1f)
+    val isExpanded = openFrac > 0.04f
     val extraDp = with(density) { extraPx.value.coerceIn(0f, maxExtraPx).toDp() }
+    val outerHPad = if (applyFloatingOuterMargins) lerp(barMetrics.horizontalMargin, 0.dp, openFrac) else 0.dp
+    val outerBottomPad = if (applyFloatingOuterMargins) lerp(barMetrics.bottomMargin, 0.dp, openFrac) else 0.dp
+    val topCorner = lerp(barMetrics.cornerRadius, sheetCornerDp, openFrac)
+    val botCorner = lerp(barMetrics.cornerRadius, 0.dp, openFrac)
+    val morphShape = RoundedCornerShape(
+        topStart = topCorner,
+        topEnd = topCorner,
+        bottomStart = botCorner,
+        bottomEnd = botCorner
+    )
+
     val gridNestedScroll = remember(maxExtraPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -652,140 +692,168 @@ internal fun StopPhotoPreviewCard(
         }
     }
 
-    FloatingGlassBarContainer(
-        metrics = barMetrics,
-        includeOuterMargins = false,
-        modifier = modifier.pointerInput(maxExtraPx) {
-            val vt = VelocityTracker()
-            detectVerticalDragGestures(
-                onDragStart = { vt.resetTracking() },
-                onVerticalDrag = { change, dragAmount ->
-                    change.consume()
-                    vt.addPosition(change.uptimeMillis, change.position)
-                    val next = (extraPx.value - dragAmount).coerceIn(0f, maxExtraPx)
-                    scope.launch { extraPx.snapTo(next) }
-                },
-                onDragEnd = {
-                    settleDrawer(vt.calculateVelocity().y)
-                },
-                onDragCancel = {
-                    settleDrawer(0f)
-                }
-            )
-        }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = outerHPad, end = outerHPad, bottom = outerBottomPad)
     ) {
-        Column(Modifier.padding(top = 6.dp, bottom = 11.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 6.dp),
-                contentAlignment = Alignment.Center
+        LiquidGlassSurface(
+            shape = morphShape,
+            shadowElevation = lerp(barMetrics.shadowElevation, 16.dp, openFrac),
+            solidBackground = appColors.surfaceChrome,
+            glassFraction = 1f - openFrac * 0.92f,
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f)
+                )
+                .pointerInput(maxExtraPx) {
+                    val vt = VelocityTracker()
+                    detectVerticalDragGestures(
+                        onDragStart = { vt.resetTracking() },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            vt.addPosition(change.uptimeMillis, change.position)
+                            val next = (extraPx.value - dragAmount).coerceIn(0f, maxExtraPx)
+                            scope.launch { extraPx.snapTo(next) }
+                        },
+                        onDragEnd = {
+                            settleDrawer(vt.calculateVelocity().y)
+                        },
+                        onDragCancel = {
+                            settleDrawer(0f)
+                        }
+                    )
+                }
+        ) {
+            Column(
+                Modifier.padding(
+                    top = 6.dp,
+                    bottom = if (applyFloatingOuterMargins) lerp(11.dp, 16.dp, openFrac) else 11.dp
+                )
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 34.dp, height = 4.dp)
-                        .clip(CircleShape)
-                        .background(appColors.text3.copy(alpha = 0.28f))
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        fontSize = AppText.Primary,
-                        lineHeight = AppText.PrimaryLine,
-                        fontWeight = FontWeight.Medium,
-                        color = appColors.text1,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 34.dp, height = 4.dp)
+                            .clip(CircleShape)
+                            .background(appColors.text3.copy(alpha = 0.28f))
                     )
-                    if (subtitle.isNotEmpty()) {
-                        Spacer(Modifier.height(2.dp))
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            text = subtitle,
-                            style = AppTnum.secondary,
-                            color = appColors.text3,
+                            text = title,
+                            fontSize = AppText.Primary,
+                            lineHeight = AppText.PrimaryLine,
+                            fontWeight = FontWeight.Medium,
+                            color = appColors.text1,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(appColors.surfaceChrome.copy(alpha = 0.85f))
-                        .clickable(onClick = onClose),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = "关闭",
-                        tint = appColors.text2,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            if (!isExpanded) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    itemsIndexed(photoKeys, key = { idx, key -> "${idx}_$key" }) { idx, photoKey ->
-                        Box(
-                            modifier = Modifier
-                                .size(68.dp)
-                                .clip(RoundedCornerShape(AppRadius.icon))
-                                .background(appColors.surfaceChrome)
-                                .clickable { onOpenPhoto(idx) }
-                        ) {
-                            val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
+                        if (subtitle.isNotEmpty()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = subtitle,
+                                style = AppTnum.secondary,
+                                color = appColors.text3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(appColors.surfaceChrome.copy(alpha = 0.85f))
+                            .clickable(onClick = onClose),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "关闭",
+                            tint = appColors.text2,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                 }
-            } else {
-                LazyVerticalGrid(
-                    state = gridState,
-                    columns = GridCells.Fixed(5),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(68.dp + extraDp)
-                        .nestedScroll(gridNestedScroll)
-                ) {
-                    gridItemsIndexed(photoKeys, key = { idx, key -> "g_${idx}_$key" }) { idx, photoKey ->
-                        Box(
-                            modifier = Modifier
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(AppRadius.icon))
-                                .background(appColors.surfaceChrome)
-                                .clickable { onOpenPhoto(idx) }
+                Spacer(Modifier.height(10.dp))
+                AnimatedContent(
+                    targetState = isExpanded,
+                    transitionSpec = {
+                        (fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.92f)) togetherWith
+                            (fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.95f)) using
+                            SizeTransform(clip = false)
+                    },
+                    label = "stop_preview_mode"
+                ) { expanded ->
+                    if (!expanded) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                            itemsIndexed(photoKeys, key = { idx, key -> "${idx}_$key" }) { idx, photoKey ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .clip(RoundedCornerShape(AppRadius.icon))
+                                        .background(appColors.surfaceChrome)
+                                        .clickable { onOpenPhoto(idx) }
+                                ) {
+                                    val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(5),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(68.dp + extraDp)
+                                .nestedScroll(gridNestedScroll)
+                        ) {
+                            gridItemsIndexed(photoKeys, key = { idx, key -> "g_${idx}_$key" }) { idx, photoKey ->
+                                Box(
+                                    modifier = Modifier
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(AppRadius.icon))
+                                        .background(appColors.surfaceChrome)
+                                        .clickable { onOpenPhoto(idx) }
+                                ) {
+                                    val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

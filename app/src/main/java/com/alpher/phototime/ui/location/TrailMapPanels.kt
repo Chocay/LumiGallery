@@ -155,8 +155,8 @@ import com.alpher.phototime.ui.components.FloatingGlassCircleButton
 import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.LocalBottomSheetDragGuard
 import com.alpher.phototime.ui.components.LocalSheetExpanded
-import com.alpher.phototime.ui.components.FastScrollBubbleInfo
-import com.alpher.phototime.ui.components.GalleryFastScroller
+import com.alpher.phototime.ui.components.GalleryPathThumbnail
+import com.alpher.phototime.ui.components.GalleryThumbConfig
 import com.alpher.phototime.ui.components.MorphingFloatingSheet
 import com.alpher.phototime.ui.components.SolidPlayIcon
 import com.alpher.phototime.ui.components.SolidStopIcon
@@ -165,6 +165,8 @@ import com.alpher.phototime.ui.components.TwoStepSheetScrollState
 import com.alpher.phototime.ui.components.computeStandardMediumSheetHeightPx
 import com.alpher.phototime.ui.components.morphingSheetDragHandle
 import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
+import com.alpher.phototime.ui.components.rememberGalleryImageLoader
+import com.alpher.phototime.ui.components.rememberIsFastScrolling
 import com.alpher.phototime.ui.components.rememberMorphingFloatingSheetState
 import com.alpher.phototime.ui.components.rememberMorphingSheetNestedScroll
 import com.alpher.phototime.ui.components.twoStepSheetPointerReset
@@ -668,7 +670,16 @@ internal fun StopPhotoPreviewCard(
     )
     val gridState = rememberLazyGridState()
     val sheetScrollState = remember { TwoStepSheetScrollState() }
-    var isDraggingFastScroller by remember { mutableStateOf(false) }
+    val galleryImageLoader = rememberGalleryImageLoader()
+    val screenWidthPx = with(density) { screenWidthDp.toPx() }.toInt()
+    val thumbTierPx = remember(screenWidthPx) {
+        GalleryThumbConfig.forScreenWidth(screenWidthPx).decodePxFor(5)
+    }
+    val isFastScrolling = rememberIsFastScrolling(
+        gridState = gridState,
+        isDraggingFastScroller = false,
+        columns = 5
+    )
 
     LaunchedEffect(photoKeys) {
         if (gridState.firstVisibleItemIndex != 0 || gridState.firstVisibleItemScrollOffset != 0) {
@@ -736,7 +747,6 @@ internal fun StopPhotoPreviewCard(
             ) {
                 val cellSize = ((maxWidth - 28.dp - 5.dp * 4) / 5f).coerceIn(48.dp, 68.dp)
                 val rowAlpha = 1f - gridAlpha
-                val allowGridThumbLoad = !gridState.isScrollInProgress && !sheetState.isDragging && !isDraggingFastScroller
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -753,35 +763,23 @@ internal fun StopPhotoPreviewCard(
                                 .graphicsLayer { alpha = rowAlpha }
                         ) {
                             itemsIndexed(photoKeys, key = { idx, key -> "${idx}_$key" }) { idx, photoKey ->
-                                Box(
+                                GalleryPathThumbnail(
+                                    pathOrUri = photoKey,
+                                    tierPx = thumbTierPx,
+                                    imageLoader = galleryImageLoader,
+                                    isFastScrolling = false,
+                                    placeholderColor = appColors.surfacePressed,
                                     modifier = Modifier
                                         .size(cellSize)
                                         .clip(RoundedCornerShape(AppRadius.icon))
-                                        .background(appColors.surfacePressed)
                                         .clickable { onOpenPhoto(idx) }
-                                ) {
-                                    val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX)
-                                    if (bmp != null) {
-                                        Image(
-                                            bitmap = bmp,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                }
+                                )
                             }
                         }
                     }
                     if (sheetState.extraPx.value > 0.5f) {
-                        val totalGridCount = if (photoGroups.size > 1) {
-                            photoGroups.sumOf { 1 + it.items.size }
-                        } else {
-                            photoKeys.size
-                        }
                         LazyVerticalGrid(
                             state = gridState,
-                            userScrollEnabled = !isDraggingFastScroller,
                             columns = GridCells.Fixed(5),
                             contentPadding = PaddingValues(horizontal = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -833,81 +831,34 @@ internal fun StopPhotoPreviewCard(
                                         items = group.items,
                                         key = { item -> "g_${item.originalIndex}_${item.key}" }
                                     ) { item ->
-                                        Box(
+                                        GalleryPathThumbnail(
+                                            pathOrUri = item.key,
+                                            tierPx = thumbTierPx,
+                                            imageLoader = galleryImageLoader,
+                                            isFastScrolling = isFastScrolling,
+                                            placeholderColor = appColors.surfacePressed,
                                             modifier = Modifier
                                                 .aspectRatio(1f)
                                                 .clip(RoundedCornerShape(AppRadius.icon))
-                                                .background(appColors.surfacePressed)
                                                 .clickable { onOpenPhoto(item.originalIndex) }
-                                        ) {
-                                            val bmp = rememberImage(item.key, ImageLoader.THUMB_PX, allowLoad = allowGridThumbLoad)
-                                            if (bmp != null) {
-                                                Image(
-                                                    bitmap = bmp,
-                                                    contentDescription = null,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
-                                        }
+                                        )
                                     }
                                 }
                             } else {
                                 gridItemsIndexed(photoKeys, key = { idx, key -> "g_${idx}_$key" }) { idx, photoKey ->
-                                    Box(
+                                    GalleryPathThumbnail(
+                                        pathOrUri = photoKey,
+                                        tierPx = thumbTierPx,
+                                        imageLoader = galleryImageLoader,
+                                        isFastScrolling = isFastScrolling,
+                                        placeholderColor = appColors.surfacePressed,
                                         modifier = Modifier
                                             .aspectRatio(1f)
                                             .clip(RoundedCornerShape(AppRadius.icon))
-                                            .background(appColors.surfacePressed)
                                             .clickable { onOpenPhoto(idx) }
-                                    ) {
-                                        val bmp = rememberImage(photoKey, ImageLoader.THUMB_PX, allowLoad = allowGridThumbLoad)
-                                        if (bmp != null) {
-                                            Image(
-                                                bitmap = bmp,
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-                                    }
+                                    )
                                 }
                             }
-                        }
-                        if (openFrac > 0.25f && totalGridCount > 15) {
-                            GalleryFastScroller(
-                                gridState = gridState,
-                                totalItemCount = totalGridCount,
-                                yearAnchors = emptyList(),
-                                showYearTicks = false,
-                                bubbleInfoProvider = { itemIdx ->
-                                    if (photoGroups.size > 1) {
-                                        var cursor = 0
-                                        var hit: TrailGeometry.ClusterPhotoGroup? = null
-                                        for (g in photoGroups) {
-                                            val end = cursor + 1 + g.items.size
-                                            if (itemIdx < end) {
-                                                hit = g
-                                                break
-                                            }
-                                            cursor = end
-                                        }
-                                        FastScrollBubbleInfo(
-                                            dateText = hit?.title ?: title,
-                                            locationText = hit?.timeRange?.takeIf { it.isNotBlank() && it != "无拍摄时间" }
-                                        )
-                                    } else {
-                                        FastScrollBubbleInfo(
-                                            dateText = title,
-                                            locationText = "第 ${(itemIdx + 1).coerceAtMost(photoKeys.size)} / ${photoKeys.size} 张"
-                                        )
-                                    }
-                                },
-                                onDraggingChanged = { isDraggingFastScroller = it },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer { alpha = gridAlpha }
-                            )
                         }
                     }
                 }

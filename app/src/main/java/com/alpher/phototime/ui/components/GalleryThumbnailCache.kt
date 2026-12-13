@@ -464,6 +464,58 @@ fun GalleryThumbnailCell(
     }
 }
 
+/**
+ * 按文件路径/URI 复用相册 Coil 缩略图管线（80MB 内存 + 200MB 磁盘 + MediaStoreThumbFetcher + RGB_565），
+ * 并在高速度 fling 期间仅命中内存缓存，保住列表流畅度。
+ */
+@Composable
+fun GalleryPathThumbnail(
+    pathOrUri: String,
+    tierPx: Int,
+    imageLoader: ImageLoader,
+    isFastScrolling: Boolean,
+    placeholderColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val cacheKeyStr = remember(tierPx, pathOrUri) { "path_${tierPx}_$pathOrUri" }
+    if (isFastScrolling) {
+        val memBmp = remember(cacheKeyStr, imageLoader) {
+            imageLoader.memoryCache?.get(MemoryCache.Key(cacheKeyStr))?.bitmap
+        }
+        Box(modifier = modifier.background(placeholderColor)) {
+            if (memBmp != null) {
+                Image(
+                    bitmap = memBmp.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+        }
+        return
+    }
+    val context = LocalContext.current
+    val request = remember(pathOrUri, tierPx, cacheKeyStr) {
+        ImageRequest.Builder(context)
+            .data(toCoilModelData(pathOrUri))
+            .size(tierPx, tierPx)
+            .scale(Scale.FILL)
+            .allowRgb565(true)
+            .memoryCacheKey(cacheKeyStr)
+            .diskCacheKey(cacheKeyStr)
+            .build()
+    }
+    Box(modifier = modifier.background(placeholderColor)) {
+        AsyncImage(
+            model = request,
+            imageLoader = imageLoader,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize()
+        )
+    }
+}
+
 private fun parseGalleryMockSwatch(uri: String): Color? {
     if (!uri.startsWith("mock://")) return null
     val hex = uri.removePrefix("mock://").substringBefore('/').toLongOrNull(16) ?: return Color(0xFF8AA4C8)

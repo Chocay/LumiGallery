@@ -74,19 +74,14 @@ internal object TrailPhotoPinRenderer {
         // 复用拍摄位置页 [photoCardRenderBitmap] 的 48dp 圆角双层边框（外白 + 内环）与磨砂计数角标；选中态保持 48dp 不放大，仅高亮边框
         val boxDp = MARKER_DP.toFloat()
         val boxPx = (boxDp * density).toInt().coerceAtLeast(36)
-        val ringColor = when {
-            selected -> Color.parseColor("#2F6BFF")
-            isStart -> STOP_START
-            isEnd -> Color.parseColor("#EF4444")
-            else -> RING_CONTEXT
-        }
+        val ringColor = if (selected) Color.parseColor("#2F6BFF") else RING_CONTEXT
         val card = photoCardRenderBitmap(
             src = photo,
             sizePx = boxPx,
             ring = ringColor,
             badge = if (count > 1) count else 0,
             timeText = "",
-            isPrimary = selected || isStart || isEnd,
+            isPrimary = selected,
             anchorBelowCard = false
         )
 

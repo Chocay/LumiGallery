@@ -16,12 +16,14 @@ import kotlin.math.roundToInt
  * 地图足迹的连线模式：
  * - [OFF]：纯照片地图模式，只显示照片缩略图气泡，最适合离散/跨年份大相册；
  * - [SMART_ARC]：短距连续用实线，中长距或断开用优雅弧线（诚实表达跃迁，不画穿山死直线）；
- * - [ROAD_SNAP]：按需调用高德路线规划把合理距离的相邻点贴合到真实公路/步行道，超远距离仍用弧线。
+ * - [ROAD_SNAP]：按需调用高德路线规划把合理距离的相邻点贴合到真实公路/步行道，超远距离仍用弧线；
+ * - [ILLUMINATE]：地图点亮模式，隐藏照片气泡与连线，仅以光晕点亮到访区域，点击光斑弹出停留点卡片。
  */
 enum class TrailLineMode {
     OFF,
     SMART_ARC,
-    ROAD_SNAP
+    ROAD_SNAP,
+    ILLUMINATE
 }
 
 /** 地图足迹底图样式 */

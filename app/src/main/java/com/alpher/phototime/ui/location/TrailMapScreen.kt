@@ -125,6 +125,8 @@ import com.alpher.phototime.ui.theme.AppText
 import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.maps.model.CameraPosition
+import com.amap.api.maps.model.Circle
+import com.amap.api.maps.model.CircleOptions
 import com.amap.api.maps.model.LatLng
 import com.amap.api.maps.model.LatLngBounds
 import com.amap.api.maps.model.Marker
@@ -763,6 +765,7 @@ fun TrailMapScreen(
     // ---- 地图图层同步（底图样式、路线、导入 GPX、照片聚合气泡） ----
     val markerToCluster = remember { HashMap<String, TrailPhotoCluster>() }
     val clusterMarkers = remember { LinkedHashMap<String, Marker>() }
+    val illuminatedCircles = remember { ArrayList<Circle>() }
     val drawnPolylines = remember { ArrayList<Polyline>() }
     val playbackCursorRef = remember { arrayOfNulls<Marker>(1) }
     val playbackLineRef = remember { arrayOfNulls<Polyline>(1) }
@@ -811,7 +814,35 @@ fun TrailMapScreen(
         }
     }
     val latestOnMapClick by rememberUpdatedState<() -> Unit> {
-        if (selectedClusterId != null) {
+        if (lineMode == TrailLineMode.ILLUMINATE) {
+            val map = amapRef[0]
+            val tap = lastMapTouchRef[0]
+            var hit: TrailPhotoCluster? = null
+            if (map != null && tap != null && latestClusters.isNotEmpty()) {
+                val proj = runCatching { map.projection }.getOrNull()
+                if (proj != null) {
+                    val hitHalfPx = 34f * density.density
+                    for (i in latestClusters.lastIndex downTo 0) {
+                        val cand = latestClusters[i]
+                        val pt = runCatching { proj.toScreenLocation(wgsToGcjLatLng(cand.wgs)) }.getOrNull() ?: continue
+                        if (kotlin.math.abs(tap.x - pt.x) <= hitHalfPx && kotlin.math.abs(tap.y - pt.y) <= hitHalfPx) {
+                            hit = cand
+                            break
+                        }
+                    }
+                }
+            }
+            if (hit != null) {
+                playbackActive = false
+                playbackPlaying = false
+                stopsSheetOpen = false
+                selectedClusterSnap = hit
+                selectedClusterId = hit.id
+            } else if (selectedClusterId != null) {
+                selectedClusterId = null
+                selectedClusterSnap = null
+            }
+        } else if (selectedClusterId != null) {
             selectedClusterId = null
             selectedClusterSnap = null
         }
@@ -965,7 +996,7 @@ fun TrailMapScreen(
 
             // 将相邻同样式路段合并为连续 Polyline，把上千次 GL DrawCall 压缩到个位数
             val runs = ArrayList<Pair<Boolean, MutableList<LatLng>>>()
-            if (lineMode != TrailLineMode.OFF && activeTrack.stops.size >= 2) {
+            if (lineMode != TrailLineMode.OFF && lineMode != TrailLineMode.ILLUMINATE && activeTrack.stops.size >= 2) {
                 val maxStops = if (lineMode == TrailLineMode.ROAD_SNAP) 60 else 110
                 val simplified = TrailGeometry.simplifyStopsForLine(activeTrack.stops, maxStops = maxStops)
                 val arcSteps = when {
@@ -1058,11 +1089,78 @@ fun TrailMapScreen(
         }
     }
 
-    // ---- 效果 2：当前视口照片气泡 Marker（按封面时间叠放顺序 + selectedClusterId 置顶，确保绘制与点击层级一致） ----
+    // ---- 效果 2：当前视口照片气泡 Marker（或「地图点亮」光斑区域） ----
     val highlightedIdRef = remember { arrayOfNulls<String>(1) }
-    LaunchedEffect(overlayReady, clusters, amapReadyTick) {
+    LaunchedEffect(overlayReady, clusters, amapReadyTick, lineMode, mapStyle, selectedClusterId) {
         val map = amapRef[0] ?: return@LaunchedEffect
         if (!overlayReady) return@LaunchedEffect
+
+        if (lineMode == TrailLineMode.ILLUMINATE) {
+            clusterMarkers.values.forEach { runCatching { it.remove() } }
+            clusterMarkers.clear()
+            markerToCluster.clear()
+            illuminatedCircles.forEach { runCatching { it.remove() } }
+            illuminatedCircles.clear()
+            highlightedIdRef[0] = selectedClusterId
+
+            val isDarkOrSat = mapStyle != TrailMapStyle.NORMAL
+            val metersPerPx = runCatching { map.scalePerPixel }.getOrNull()?.toDouble()?.takeIf { it > 0.0 }
+                ?: (TrailGeometry.clusterCellMetersForZoom(mapZoom) / 140.0)
+            val coreRadiusM = (metersPerPx * 20.0 * density.density).coerceIn(80.0, 120_000.0)
+            val haloRadiusM = coreRadiusM * 1.75
+            val orderedForMap = if (selectedClusterId != null && clusters.any { it.id == selectedClusterId }) {
+                clusters.filter { it.id != selectedClusterId } + clusters.filter { it.id == selectedClusterId }
+            } else {
+                clusters
+            }
+            for ((idx, c) in orderedForMap.withIndex()) {
+                val isSel = c.id == selectedClusterId
+                val center = wgsToGcjLatLng(c.wgs)
+                val baseZ = if (isSel) 90f else 10f + idx * 2f
+                val haloFill = when {
+                    isSel -> 0x382F6BFF
+                    isDarkOrSat -> 0x38FFB020
+                    else -> 0x2AFF9500
+                }
+                val coreFill = when {
+                    isSel -> 0x7A2F6BFF
+                    isDarkOrSat -> 0x88FFC83D.toInt()
+                    else -> 0x66FFB300
+                }
+                val coreStroke = when {
+                    isSel -> 0xFF2F6BFF.toInt()
+                    isDarkOrSat -> 0xFFFFE082.toInt()
+                    else -> 0xFFFF9500.toInt()
+                }
+                runCatching {
+                    map.addCircle(
+                        CircleOptions()
+                            .center(center)
+                            .radius(haloRadiusM)
+                            .strokeWidth(0f)
+                            .fillColor(haloFill)
+                            .zIndex(baseZ)
+                    )
+                }.getOrNull()?.let { illuminatedCircles.add(it) }
+                runCatching {
+                    map.addCircle(
+                        CircleOptions()
+                            .center(center)
+                            .radius(coreRadiusM)
+                            .strokeWidth(with(density) { (if (isSel) 2.5.dp else 1.5.dp).toPx() })
+                            .strokeColor(coreStroke)
+                            .fillColor(coreFill)
+                            .zIndex(baseZ + 1f)
+                    )
+                }.getOrNull()?.let { illuminatedCircles.add(it) }
+            }
+            return@LaunchedEffect
+        }
+
+        if (illuminatedCircles.isNotEmpty()) {
+            illuminatedCircles.forEach { runCatching { it.remove() } }
+            illuminatedCircles.clear()
+        }
 
         // 将当前选中气泡排在最后，确保 addMarker 插入顺序与 zIndex 双重严格一致
         val orderedForMap = if (selectedClusterId != null && clusters.any { it.id == selectedClusterId }) {
@@ -1148,7 +1246,8 @@ fun TrailMapScreen(
     }
 
     // ---- 效果 3：点击选中高亮（按 latestClusters 顺序 + 选中置顶重排 Marker，确保旧选中气泡严格回到原层级） ----
-    LaunchedEffect(selectedClusterId) {
+    LaunchedEffect(selectedClusterId, lineMode) {
+        if (lineMode == TrailLineMode.ILLUMINATE) return@LaunchedEffect
         val prevId = highlightedIdRef[0]
         val nextId = selectedClusterId
         if (prevId == nextId) return@LaunchedEffect

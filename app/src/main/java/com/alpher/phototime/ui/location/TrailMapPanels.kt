@@ -828,8 +828,8 @@ internal fun StopPhotoPreviewCard(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(
-                                                    top = if (gIdx == 0) 2.dp else 10.dp,
-                                                    bottom = 2.dp
+                                                    top = if (gIdx == 0) 4.dp else 22.dp,
+                                                    bottom = 4.dp
                                                 )
                                         ) {
                                             Text(
@@ -1155,7 +1155,12 @@ internal fun TrailLayersSheet(
                     }
                 }
                 AppSegmentedControl(
-                    items = listOf(TrailLineMode.SMART_ARC, TrailLineMode.ROAD_SNAP, TrailLineMode.OFF),
+                    items = listOf(
+                        TrailLineMode.SMART_ARC,
+                        TrailLineMode.ROAD_SNAP,
+                        TrailLineMode.ILLUMINATE,
+                        TrailLineMode.OFF
+                    ),
                     selected = lineMode,
                     onSelect = onSelectLineMode,
                     modifier = Modifier.fillMaxWidth(),
@@ -1167,6 +1172,7 @@ internal fun TrailLayersSheet(
                         text = when (mode) {
                             TrailLineMode.SMART_ARC -> "智能弧线"
                             TrailLineMode.ROAD_SNAP -> "贴合道路"
+                            TrailLineMode.ILLUMINATE -> "地图点亮"
                             TrailLineMode.OFF -> "仅看照片"
                         },
                         maxLines = 1
@@ -1176,6 +1182,7 @@ internal fun TrailLayersSheet(
                     text = when (lineMode) {
                         TrailLineMode.SMART_ARC -> "短距实线、中长距弧线，清晰展示离散照片间的行程脉络。"
                         TrailLineMode.ROAD_SNAP -> "按需贴合真实公路或步行道，超远跨城仍保留弧线。"
+                        TrailLineMode.ILLUMINATE -> "隐藏照片气泡与连线，以光斑点亮到访区域，点击光斑查看照片。"
                         TrailLineMode.OFF -> "隐藏所有连线，仅展示照片聚合气泡，适合跨年大相册。"
                     },
                     fontSize = AppText.Micro,

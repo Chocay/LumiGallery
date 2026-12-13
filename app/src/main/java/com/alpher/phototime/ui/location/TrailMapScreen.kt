@@ -1307,27 +1307,10 @@ fun TrailMapScreen(
                         )
                     }
                     selectedCluster != null -> {
-                        val stopIdx = TrailGeometry.findClusterStopIndex(activeTrack.stops, selectedCluster)
                         val placeKey = "${selectedCluster.coverPhoto.wgs.lat},${selectedCluster.coverPhoto.wgs.lon}"
                         StopPhotoPreviewCard(
                             cluster = selectedCluster,
                             placeName = placeNames[placeKey],
-                            hasPrev = stopIdx > 0,
-                            hasNext = stopIdx in 0 until activeTrack.stops.lastIndex,
-                            onPrev = {
-                                val prev = TrailGeometry.stopToCluster(activeTrack.stops, stopIdx - 1)
-                                    ?: return@StopPhotoPreviewCard
-                                selectedClusterSnap = prev
-                                selectedClusterId = prev.id
-                                focusPoint(prev.wgs)
-                            },
-                            onNext = {
-                                val next = TrailGeometry.stopToCluster(activeTrack.stops, stopIdx + 1)
-                                    ?: return@StopPhotoPreviewCard
-                                selectedClusterSnap = next
-                                selectedClusterId = next.id
-                                focusPoint(next.wgs)
-                            },
                             onClose = {
                                 selectedClusterId = null
                                 selectedClusterSnap = null

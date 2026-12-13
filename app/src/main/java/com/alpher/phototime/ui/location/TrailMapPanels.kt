@@ -626,32 +626,6 @@ internal fun TrailOverviewCard(
 }
 
 @Composable
-private fun StepChevronButton(
-    isLeft: Boolean,
-    enabled: Boolean,
-    contentDescription: String,
-    onClick: () -> Unit
-) {
-    val appColors = AppColor.colors
-    Box(
-        modifier = Modifier
-            .size(26.dp)
-            .clip(CircleShape)
-            .background(appColors.surfaceChrome.copy(alpha = if (enabled) 0.9f else 0.45f))
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = if (isLeft) Icons.AutoMirrored.Filled.KeyboardArrowLeft
-            else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = contentDescription,
-            tint = if (enabled) appColors.text1 else appColors.text4,
-            modifier = Modifier.size(16.dp)
-        )
-    }
-}
-
-@Composable
 private fun MetricCell(value: String, label: String, modifier: Modifier = Modifier) {
     val appColors = AppColor.colors
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -677,10 +651,6 @@ private fun MetricCell(value: String, label: String, modifier: Modifier = Modifi
 internal fun StopPhotoPreviewCard(
     cluster: TrailPhotoCluster,
     placeName: String?,
-    hasPrev: Boolean,
-    hasNext: Boolean,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
     onClose: () -> Unit,
     onOpenPhoto: (index: Int) -> Unit
 ) {
@@ -698,7 +668,7 @@ internal fun StopPhotoPreviewCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    val areaTitle = GeoCoder.formatAreaOnly(placeName) ?: placeName ?: Geo.formatHemi(cluster.wgs)
+                    val areaTitle = GeoCoder.formatAreaOnly(placeName) ?: placeName ?: Geo.formatHemi(cluster.coverPhoto.wgs)
                     Text(
                         text = "$areaTitle · ${cluster.totalPhotos} 张",
                         fontSize = AppText.Primary,
@@ -717,23 +687,7 @@ internal fun StopPhotoPreviewCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (hasPrev || hasNext) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        StepChevronButton(
-                            isLeft = true,
-                            enabled = hasPrev,
-                            contentDescription = "上一处",
-                            onClick = onPrev
-                        )
-                        StepChevronButton(
-                            isLeft = false,
-                            enabled = hasNext,
-                            contentDescription = "下一处",
-                            onClick = onNext
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                }
+                Spacer(Modifier.width(8.dp))
                 Box(
                     modifier = Modifier
                         .size(28.dp)

@@ -43,7 +43,6 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -104,12 +103,16 @@ import com.alpher.phototime.media.ImageLoader
 import com.alpher.phototime.model.Geo
 import com.alpher.phototime.model.GeoPoint
 import com.alpher.phototime.model.PhotoItem
+import com.alpher.phototime.ui.components.AppSheetHeader
 import com.alpher.phototime.ui.components.AppTopBarIconButton
 import com.alpher.phototime.ui.components.BottomSheetDragGuard
 import com.alpher.phototime.ui.components.LiquidGlassSurface
 import com.alpher.phototime.ui.components.LocalBottomSheetDragGuard
+import com.alpher.phototime.ui.components.TOP_BAR_HEIGHT
+import com.alpher.phototime.ui.components.computeStandardMediumSheetHeightPx
 import com.alpher.phototime.ui.components.rememberFloatingBarMetrics
 import com.alpher.phototime.ui.components.rememberSheetCornerRadius
+import com.alpher.phototime.ui.components.resolveSheetSnapTarget
 import com.alpher.phototime.ui.theme.AppColor
 import com.alpher.phototime.ui.theme.AppRadius
 import com.alpher.phototime.ui.theme.AppSize
@@ -714,7 +717,8 @@ fun TrailMapScreen(
         runCatching {
             map.clear()
             map.uiSettings.isZoomControlsEnabled = false
-            map.uiSettings.isCompassEnabled = true
+            // 高德 UiSettings 未提供指南针边距调节接口，全屏底图下指南针会侵入状态栏，故交由右上角全景按钮统一复位
+            map.uiSettings.isCompassEnabled = false
             map.uiSettings.isScaleControlsEnabled = true
             map.uiSettings.isRotateGesturesEnabled = true
             map.uiSettings.isTiltGesturesEnabled = true
@@ -1257,33 +1261,34 @@ fun TrailMapScreen(
         val sheetCornerDp = rememberSheetCornerRadius()
         val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        // 吸顶态顶边紧贴状态栏下沿，刚好完整覆盖顶栏而不侵入系统状态栏
+        // 吸顶态顶边紧贴状态栏下沿，刚好完整覆盖顶栏而不侵入系统状态栏；中等展开高度复用照片详情页标准算法
+        val statusTopPx = with(density) { statusTopDp.toPx() }
+        val topBarPx = with(density) { TOP_BAR_HEIGHT.toPx() }
+        val screenHeightPx = with(density) { maxHeight.toPx() }
+        val screenWidthPx = with(density) { maxWidth.toPx() }
         val maxSheetPx = with(density) { (maxHeight - statusTopDp).toPx().coerceAtLeast(360.dp.toPx()) }
         var collapsedOverviewPx by remember { mutableFloatStateOf(with(density) { 148.dp.toPx() }) }
-        val medSheetPx = minOf(maxSheetPx * 0.66f, collapsedOverviewPx + with(density) { 460.dp.toPx() })
-            .coerceIn(collapsedOverviewPx + with(density) { 260.dp.toPx() }, maxSheetPx)
-        val medExtra = (medSheetPx - collapsedOverviewPx).coerceAtLeast(with(density) { 260.dp.toPx() })
+        val medSheetPx = computeStandardMediumSheetHeightPx(
+            screenHeightPx = screenHeightPx,
+            screenWidthPx = screenWidthPx,
+            statusBarHeightPx = statusTopPx,
+            topBarHeightPx = topBarPx,
+            minHeightPx = (collapsedOverviewPx + with(density) { 180.dp.toPx() }).coerceAtMost(maxSheetPx),
+            maxHeightPx = maxSheetPx
+        )
+        val medExtra = (medSheetPx - collapsedOverviewPx).coerceAtLeast(with(density) { 180.dp.toPx() })
         val maxExtra = (maxSheetPx - collapsedOverviewPx).coerceAtLeast(medExtra)
 
         val settleFilterSheet: (Float, Float) -> Unit = { vy, maxAllowed ->
             scope.launch {
-                val cur = filterExtraPx.value.coerceAtMost(maxAllowed)
-                val target = if (maxAllowed <= medExtra + 1f) {
-                    when {
-                        vy < -550f -> medExtra
-                        vy > 550f -> 0f
-                        cur >= medExtra * 0.35f -> medExtra
-                        else -> 0f
-                    }
-                } else {
-                    when {
-                        vy < -650f -> if (cur > medExtra * 0.5f) maxExtra else medExtra
-                        vy > 650f -> if (cur > medExtra * 1.05f) medExtra else 0f
-                        cur < medExtra * 0.38f -> 0f
-                        cur < (medExtra + maxExtra) * 0.5f -> medExtra
-                        else -> maxExtra
-                    }
-                }
+                val cur = filterExtraPx.value.coerceIn(0f, maxAllowed)
+                val target = resolveSheetSnapTarget(
+                    currentPx = cur,
+                    velocityY = vy,
+                    minPx = 0f,
+                    defaultPx = medExtra.coerceAtMost(maxAllowed),
+                    maxPx = maxAllowed
+                )
                 filterExtraPx.animateTo(
                     targetValue = target,
                     initialVelocity = vy,
@@ -1343,11 +1348,22 @@ fun TrailMapScreen(
             modifier = Modifier.align(Alignment.TopCenter)
         )
 
-        // 3. 右上角纯图标圆形玻璃浮钮（图层配置，方向复位由左上角高德指南针承担）
+        // 3. 右上角纯图标圆形玻璃浮钮（图层配置 + 全景复位）
         TrailTopRightControls(
             hasCustomLayers = mapStyle != TrailMapStyle.NORMAL || lineMode != TrailLineMode.SMART_ARC || importedGpx != null,
             roadLoading = roadLoading,
             onOpenLayers = { layersSheetOpen = true },
+            onFitAll = {
+                selectedClusterId = null
+                selectedClusterSnap = null
+                amapRef[0]?.let { m ->
+                    runCatching {
+                        m.moveCamera(CameraUpdateFactory.changeBearing(0f))
+                        m.moveCamera(CameraUpdateFactory.changeTilt(0f))
+                    }
+                }
+                fitAllBounds(animate = true)
+            },
             modifier = Modifier.align(Alignment.TopEnd)
         )
 
@@ -1607,7 +1623,7 @@ fun TrailMapScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .graphicsLayer { alpha = overviewAlpha }
-                                        .pointerInput(medExtra) {
+                                        .pointerInput(medExtra, maxExtra) {
                                             val vt = VelocityTracker()
                                             var cumulativeY = 0f
                                             detectVerticalDragGestures(
@@ -1621,19 +1637,18 @@ fun TrailMapScreen(
                                                     cumulativeY += dragAmount
                                                     vt.addPosition(change.uptimeMillis, Offset(0f, cumulativeY))
                                                     scope.launch {
-                                                        // 从收起态底栏上拉形变时，严格封顶在中等展开态 medExtra
-                                                        val next = (filterExtraPx.value - dragAmount).coerceIn(0f, medExtra)
+                                                        val next = (filterExtraPx.value - dragAmount).coerceIn(0f, maxExtra)
                                                         filterExtraPx.snapTo(next)
                                                     }
                                                 },
                                                 onDragEnd = {
                                                     val vy = vt.calculateVelocity().y
                                                     filterDragging = false
-                                                    settleFilterSheet(vy, medExtra)
+                                                    settleFilterSheet(vy, maxExtra)
                                                 },
                                                 onDragCancel = {
                                                     filterDragging = false
-                                                    settleFilterSheet(0f, medExtra)
+                                                    settleFilterSheet(0f, maxExtra)
                                                 }
                                             )
                                         }
@@ -1662,29 +1677,46 @@ fun TrailMapScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .graphicsLayer { alpha = filterAlpha }
-                                        .padding(horizontal = 16.dp)
                                 ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .pointerInput(medExtra, maxExtra) {
-                                                val vt = VelocityTracker()
-                                                var cumulativeY = 0f
-                                                detectVerticalDragGestures(
-                                                    onDragStart = {
-                                                        filterDragging = true
-                                                        vt.resetTracking()
-                                                        cumulativeY = 0f
-                                                    },
-                                                    onVerticalDrag = { change, dragAmount ->
-                                                        change.consume()
-                                                        cumulativeY += dragAmount
-                                                        vt.addPosition(change.uptimeMillis, Offset(0f, cumulativeY))
-                                                        scope.launch {
-                                                            val next = (filterExtraPx.value - dragAmount).coerceIn(0f, maxExtra)
-                                                            filterExtraPx.snapTo(next)
-                                                        }
-                                                    },
+                                    AppSheetHeader(
+                                        title = "足迹筛选",
+                                        onClose = closeFilterDrawer,
+                                        leadingAction = {
+                                            AppTopBarIconButton(
+                                                onClick = {
+                                                    timeFilter = TrailTimeFilter.All
+                                                    spaceFilter = TrailSpaceFilter.All
+                                                    selectedClusterId = null
+                                                    selectedClusterSnap = null
+                                                },
+                                                enabled = isAnyFiltered
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Refresh,
+                                                    contentDescription = "重置筛选",
+                                                    tint = if (isAnyFiltered) appColors.primary else appColors.text4,
+                                                    modifier = Modifier.size(AppSize.topBarIcon)
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.pointerInput(medExtra, maxExtra) {
+                                            val vt = VelocityTracker()
+                                            var cumulativeY = 0f
+                                            detectVerticalDragGestures(
+                                                onDragStart = {
+                                                    filterDragging = true
+                                                    vt.resetTracking()
+                                                    cumulativeY = 0f
+                                                },
+                                                onVerticalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    cumulativeY += dragAmount
+                                                    vt.addPosition(change.uptimeMillis, Offset(0f, cumulativeY))
+                                                    scope.launch {
+                                                        val next = (filterExtraPx.value - dragAmount).coerceIn(0f, maxExtra)
+                                                        filterExtraPx.snapTo(next)
+                                                    }
+                                                },
                                                 onDragEnd = {
                                                     val vy = vt.calculateVelocity().y
                                                     filterDragging = false
@@ -1694,66 +1726,10 @@ fun TrailMapScreen(
                                                     filterDragging = false
                                                     settleFilterSheet(0f, maxExtra)
                                                 }
-                                                )
-                                            }
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(top = 10.dp, bottom = 6.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(width = 36.dp, height = 4.dp)
-                                                    .clip(RoundedCornerShape(2.dp))
-                                                    .background(appColors.grabber)
                                             )
                                         }
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(42.dp)
-                                        ) {
-                                            AppTopBarIconButton(
-                                                onClick = {
-                                                    timeFilter = TrailTimeFilter.All
-                                                    spaceFilter = TrailSpaceFilter.All
-                                                    selectedClusterId = null
-                                                    selectedClusterSnap = null
-                                                },
-                                                enabled = isAnyFiltered,
-                                                modifier = Modifier.align(Alignment.CenterStart)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Refresh,
-                                                    contentDescription = "重置筛选",
-                                                    tint = if (isAnyFiltered) appColors.primary else appColors.text4,
-                                                    modifier = Modifier.size(AppSize.topBarIcon)
-                                                )
-                                            }
-                                            Text(
-                                                text = "足迹筛选",
-                                                fontSize = AppText.Title,
-                                                lineHeight = AppText.TitleLine,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = appColors.text1,
-                                                maxLines = 1,
-                                                modifier = Modifier.align(Alignment.Center)
-                                            )
-                                            AppTopBarIconButton(
-                                                onClick = closeFilterDrawer,
-                                                modifier = Modifier.align(Alignment.CenterEnd)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Close,
-                                                    contentDescription = "关闭",
-                                                    modifier = Modifier.size(AppSize.topBarIcon)
-                                                )
-                                            }
-                                        }
-                                    }
-
+                                    )
+                                    Spacer(Modifier.height(6.dp))
                                     TrailFilterContent(
                                         dimension = filterSheetDimension,
                                         onDimensionChange = { filterSheetDimension = it },
@@ -1784,7 +1760,11 @@ fun TrailMapScreen(
                                         },
                                         modifier = Modifier
                                             .weight(1f)
-                                            .padding(bottom = (navBottomDp + 12.dp).coerceAtLeast(16.dp))
+                                            .padding(
+                                                start = 16.dp,
+                                                end = 16.dp,
+                                                bottom = (navBottomDp + 18.dp).coerceAtLeast(20.dp)
+                                            )
                                     )
                                 }
                             }

@@ -245,6 +245,45 @@ internal fun computeFloatingBarMetrics(
 internal fun computeSheetCornerRadiusDp(screenCornerDp: Float): Dp =
     if (screenCornerDp > 0f) screenCornerDp.coerceIn(24f, 44f).dp else 30.dp
 
+/**
+ * 与照片详情页完全一致的标准抽屉中等展开高度：
+ * 预留顶栏（statusBar + topBar）及一张横向 4:3 照片展示区，确保各处底栏上拉展开观感统一。
+ */
+internal fun computeStandardMediumSheetHeightPx(
+    screenHeightPx: Float,
+    screenWidthPx: Float,
+    statusBarHeightPx: Float,
+    topBarHeightPx: Float,
+    minHeightPx: Float,
+    maxHeightPx: Float
+): Float {
+    val photoBoxH = screenWidthPx * 3f / 4f
+    return (screenHeightPx - statusBarHeightPx - topBarHeightPx - photoBoxH)
+        .coerceIn(minHeightPx, maxHeightPx)
+}
+
+/**
+ * 三档抽屉松手后统一吸附逻辑（收起态 / 中等展开态 / 吸顶全屏态）：
+ * - 轻扫（|vy| > 650）只按顺序跨到下一档，绝不会在底部轻轻一划直接跳过中等态冲顶；
+ * - 慢速松手则就近吸附。
+ */
+internal fun resolveSheetSnapTarget(
+    currentPx: Float,
+    velocityY: Float,
+    minPx: Float,
+    defaultPx: Float,
+    maxPx: Float
+): Float {
+    val anchors = floatArrayOf(minPx, defaultPx, maxPx).sortedArray()
+    if (velocityY > 650f) {
+        return anchors.lastOrNull { it < currentPx - 8f } ?: minPx
+    }
+    if (velocityY < -650f) {
+        return anchors.firstOrNull { it > currentPx + 8f } ?: maxPx
+    }
+    return anchors.minByOrNull { kotlin.math.abs(it - currentPx) } ?: currentPx
+}
+
 @Composable
 fun rememberScreenCornerDp(): Float {
     val ctx = LocalContext.current

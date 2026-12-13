@@ -788,64 +788,16 @@ fun AppBottomSheet(
                             .navigationBarsPadding()
                     ) {
                         // 顶部把手 + 居中标题栏（支持上拉吸附顶部 / 下拉收起关闭）
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .draggable(
-                                    orientation = Orientation.Vertical,
-                                    state = headerDragState,
-                                    onDragStopped = { vel -> settleAfterDrag(vel) }
-                                )
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 10.dp, bottom = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    Modifier
-                                        .size(width = 36.dp, height = 4.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(colors.grabber)
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .padding(horizontal = 8.dp)
-                            ) {
-                                if (leadingAction != null) {
-                                    Box(modifier = Modifier.align(Alignment.CenterStart)) {
-                                        leadingAction()
-                                    }
-                                }
-                                Text(
-                                    text = title,
-                                    fontSize = AppText.Title,
-                                    lineHeight = AppText.TitleLine,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.text1,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .padding(horizontal = 48.dp)
-                                )
-                                AppTopBarIconButton(
-                                    onClick = { dismissWithAnimation() },
-                                    modifier = Modifier.align(Alignment.CenterEnd)
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Close,
-                                        contentDescription = "关闭",
-                                        modifier = Modifier.size(AppSize.topBarIcon)
-                                    )
-                                }
-                            }
-                        }
+                        AppSheetHeader(
+                            title = title,
+                            onClose = { dismissWithAnimation() },
+                            leadingAction = leadingAction,
+                            modifier = Modifier.draggable(
+                                orientation = Orientation.Vertical,
+                                state = headerDragState,
+                                onDragStopped = { vel -> settleAfterDrag(vel) }
+                            )
+                        )
                         Spacer(Modifier.height(6.dp))
                         Column(
                             modifier = Modifier
@@ -856,6 +808,67 @@ fun AppBottomSheet(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 所有底部抽屉共用的顶部把手与标题栏组件（居中标题 + 左扩展操作 + 右侧关闭） */
+@Composable
+internal fun AppSheetHeader(
+    title: String,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingAction: (@Composable () -> Unit)? = null
+) {
+    val colors = AppColor.colors
+    Column(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp, bottom = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(colors.grabber)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .padding(horizontal = 8.dp)
+        ) {
+            if (leadingAction != null) {
+                Box(modifier = Modifier.align(Alignment.CenterStart)) {
+                    leadingAction()
+                }
+            }
+            Text(
+                text = title,
+                fontSize = AppText.Title,
+                lineHeight = AppText.TitleLine,
+                fontWeight = FontWeight.Medium,
+                color = colors.text1,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 48.dp)
+            )
+            AppTopBarIconButton(
+                onClick = onClose,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                Icon(
+                    Icons.Filled.Close,
+                    contentDescription = "关闭",
+                    modifier = Modifier.size(AppSize.topBarIcon)
+                )
             }
         }
     }
@@ -1205,7 +1218,7 @@ fun TimeEditorDialog(
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(36.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AppButton(
                     text = "取消",

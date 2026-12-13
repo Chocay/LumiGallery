@@ -74,12 +74,19 @@ enum class TrailSpaceTab {
     DISTRICT
 }
 
-/** 地图足迹内置时间筛选状态（支持按月、按天多选） */
+/** 地图足迹内置时间筛选状态（按月与按天互斥：仅可按月或按天多选） */
 data class TrailTimeFilter(
     val months: Set<YearMonth> = emptySet(),
     val days: Set<LocalDate> = emptySet()
 ) {
     val isAll: Boolean get() = months.isEmpty() && days.isEmpty()
+
+    fun withMonths(next: Set<YearMonth>): TrailTimeFilter =
+        if (next.isEmpty()) copy(months = emptySet()) else TrailTimeFilter(months = next, days = emptySet())
+
+    fun withDays(next: Set<LocalDate>): TrailTimeFilter =
+        if (next.isEmpty()) copy(days = emptySet()) else TrailTimeFilter(months = emptySet(), days = next)
+
     companion object {
         val All = TrailTimeFilter()
     }
@@ -99,12 +106,19 @@ data class TrailDistrictGroup(
     val districts: List<TrailRegionBucket>
 )
 
-/** 地图足迹空间筛选状态（支持按城市、按区县多选） */
+/** 地图足迹空间筛选状态（城市与区县互斥：仅可按城市或按区县多选） */
 data class TrailSpaceFilter(
     val cities: Set<String> = emptySet(),
     val districts: Set<String> = emptySet()
 ) {
     val isAll: Boolean get() = cities.isEmpty() && districts.isEmpty()
+
+    fun withCities(next: Set<String>): TrailSpaceFilter =
+        if (next.isEmpty()) copy(cities = emptySet()) else TrailSpaceFilter(cities = next, districts = emptySet())
+
+    fun withDistricts(next: Set<String>): TrailSpaceFilter =
+        if (next.isEmpty()) copy(districts = emptySet()) else TrailSpaceFilter(cities = emptySet(), districts = next)
+
     companion object {
         val All = TrailSpaceFilter()
     }

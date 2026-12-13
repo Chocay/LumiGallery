@@ -413,9 +413,15 @@ fun PhotoViewer(
         val minPx = pillBodyPx + pillLiftPx
         // 最高档（full）：抽屉顶边正好贴住顶栏底边 —— "和顶栏刚好闭合"，灯箱被压到 0 高。
         val maxPx = (fullPx - topBarPx).coerceAtLeast(minPx + 1f)
-        // 中档（默认）：照片区留成横向 4:3 满宽那么高
-        val photoBoxH = widthPx * 3f / 4f
-        val defaultPx = (fullPx - topBarPx - photoBoxH).coerceIn(minPx, maxPx)
+        // 中档（默认）：复用全应用统一中等高度算法（照片区留成横向 4:3 满宽）
+        val defaultPx = com.alpher.phototime.ui.components.computeStandardMediumSheetHeightPx(
+            screenHeightPx = fullPx,
+            screenWidthPx = widthPx,
+            statusBarHeightPx = cachedStatusBarPx.toFloat(),
+            topBarHeightPx = with(density) { TOP_BAR_HEIGHT.toPx() },
+            minHeightPx = minPx,
+            maxHeightPx = maxPx
+        )
         var sheetPx by remember {
             mutableFloatStateOf(
                 if (initialDrawerTier == ViewerDrawerTier.BOTTOM) minPx else defaultPx

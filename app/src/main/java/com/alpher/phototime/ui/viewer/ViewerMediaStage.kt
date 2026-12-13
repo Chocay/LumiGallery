@@ -1341,16 +1341,13 @@ internal fun resolveSheetSnapTarget(
     minPx: Float,
     defaultPx: Float,
     maxPx: Float
-): Float {
-    val anchors = floatArrayOf(minPx, defaultPx, maxPx).sortedArray()
-    if (velocityY > 650f) {
-        return anchors.lastOrNull { it < currentPx - 8f } ?: minPx
-    }
-    if (velocityY < -650f) {
-        return anchors.firstOrNull { it > currentPx + 8f } ?: maxPx
-    }
-    return anchors.minByOrNull { kotlin.math.abs(it - currentPx) } ?: currentPx
-}
+): Float = com.alpher.phototime.ui.components.resolveSheetSnapTarget(
+    currentPx = currentPx,
+    velocityY = velocityY,
+    minPx = minPx,
+    defaultPx = defaultPx,
+    maxPx = maxPx
+)
 
 /**
  * 灯箱尺寸变化后，照片该多大。

@@ -338,12 +338,13 @@ internal fun TrailTopFloatingBar(
     }
 }
 
-/** 右上角纯图标圆形玻璃浮钮组：图层配置，与顶栏右按钮严格对齐（方向复位由地图左上角指南针承担） */
+/** 右上角纯图标圆形玻璃浮钮组：图层配置 + 全景复位，与顶栏右按钮严格对齐 */
 @Composable
 internal fun TrailTopRightControls(
     hasCustomLayers: Boolean,
     roadLoading: Boolean,
     onOpenLayers: () -> Unit,
+    onFitAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val appColors = AppColor.colors
@@ -370,6 +371,12 @@ internal fun TrailTopRightControls(
                     modifier = Modifier.size(19.dp)
                 )
             }
+        }
+        TrailFloatingCircleButton(onClick = onFitAll) {
+            FitBoundsVectorIcon(
+                tint = appColors.text1,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
@@ -401,6 +408,41 @@ private fun MapLayersVectorIcon(tint: Color, modifier: Modifier = Modifier) {
             lineTo(w * 0.82f, h * 0.73f)
         }
         drawPath(botChevron, color = tint.copy(alpha = 0.72f), style = stroke)
+    }
+}
+
+/** 极简四角全览复位矢量图标（全景） */
+@Composable
+private fun FitBoundsVectorIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val pad = w * 0.14f
+        val arm = w * 0.24f
+        val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val corners = Path().apply {
+            moveTo(pad, pad + arm)
+            lineTo(pad, pad)
+            lineTo(pad + arm, pad)
+
+            moveTo(w - pad - arm, pad)
+            lineTo(w - pad, pad)
+            lineTo(w - pad, pad + arm)
+
+            moveTo(w - pad, h - pad - arm)
+            lineTo(w - pad, h - pad)
+            lineTo(w - pad - arm, h - pad)
+
+            moveTo(pad + arm, h - pad)
+            lineTo(pad, h - pad)
+            lineTo(pad, h - pad - arm)
+        }
+        drawPath(corners, color = tint, style = stroke)
+        drawCircle(
+            color = tint,
+            radius = 2.dp.toPx(),
+            center = Offset(w * 0.5f, h * 0.5f)
+        )
     }
 }
 
@@ -880,8 +922,8 @@ internal fun TrailLayersSheet(
                     onSelect = onSelectLineMode,
                     modifier = Modifier.fillMaxWidth(),
                     height = AppSize.segmented,
-                    surface = AppSelectSurface.OnCard,
-                    textStyle = AppTnum.micro
+                    surface = AppSelectSurface.OnChrome,
+                    textStyle = AppTnum.secondary
                 ) { mode, _ ->
                     Text(
                         text = when (mode) {
@@ -1133,7 +1175,7 @@ internal fun TrailFilterContent(
                 onSelect = onDimensionChange,
                 modifier = Modifier.fillMaxWidth(),
                 height = AppSize.segmented,
-                surface = AppSelectSurface.OnCard,
+                surface = AppSelectSurface.OnChrome,
                 textStyle = AppTnum.secondary
             ) { dim, _ ->
                 Text(
@@ -1146,14 +1188,14 @@ internal fun TrailFilterContent(
             }
 
             if (dimension == TrailFilterDimension.TIME) {
-                // 时间二级切换器：按月 / 按天
+                // 时间二级切换器：按月 / 按天（二者互斥，选中任一项自动清空另一粒度）
                 AppSegmentedControl(
                     items = listOf(TrailTimeFilterTab.MONTH, TrailTimeFilterTab.DAY),
                     selected = timeTab,
                     onSelect = onTimeTabChange,
                     modifier = Modifier.fillMaxWidth(),
                     height = AppSize.segmented,
-                    surface = AppSelectSurface.OnCard,
+                    surface = AppSelectSurface.OnChrome,
                     textStyle = AppTnum.secondary
                 ) { tab, _ ->
                     Text(
@@ -1181,7 +1223,7 @@ internal fun TrailFilterContent(
                                 orderedKeys = orderedKeys,
                                 selectedKeys = currentTimeFilter.months,
                                 onUpdateSelection = { next ->
-                                    onSelectTimeFilter(currentTimeFilter.copy(months = next))
+                                    onSelectTimeFilter(currentTimeFilter.withMonths(next))
                                 },
                                 modifier = Modifier.fillMaxWidth().weight(1f)
                             ) { cardBoundsModifier ->
@@ -1218,7 +1260,7 @@ internal fun TrailFilterContent(
                                                             val next = currentTimeFilter.months.toMutableSet().apply {
                                                                 if (sel) remove(b.yearMonth) else add(b.yearMonth)
                                                             }
-                                                            onSelectTimeFilter(currentTimeFilter.copy(months = next))
+                                                            onSelectTimeFilter(currentTimeFilter.withMonths(next))
                                                         },
                                                         modifier = Modifier
                                                             .weight(1f)
@@ -1248,7 +1290,7 @@ internal fun TrailFilterContent(
                                 orderedKeys = orderedKeys,
                                 selectedKeys = currentTimeFilter.days,
                                 onUpdateSelection = { next ->
-                                    onSelectTimeFilter(currentTimeFilter.copy(days = next))
+                                    onSelectTimeFilter(currentTimeFilter.withDays(next))
                                 },
                                 modifier = Modifier.fillMaxWidth().weight(1f)
                             ) { cardBoundsModifier ->
@@ -1283,7 +1325,7 @@ internal fun TrailFilterContent(
                                                             val next = currentTimeFilter.days.toMutableSet().apply {
                                                                 if (sel) remove(b.date) else add(b.date)
                                                             }
-                                                            onSelectTimeFilter(currentTimeFilter.copy(days = next))
+                                                            onSelectTimeFilter(currentTimeFilter.withDays(next))
                                                         },
                                                         modifier = Modifier
                                                             .weight(1f)
@@ -1300,14 +1342,14 @@ internal fun TrailFilterContent(
                     }
                 }
             } else {
-                // ---- 空间筛选模式：城市 / 区县二选一联动下方多选直选（支持滑动多选） ----
+                // ---- 空间筛选模式：城市 / 区县二选一（二者互斥，选中任一项自动清空另一粒度） ----
                 AppSegmentedControl(
                     items = listOf(TrailSpaceTab.CITY, TrailSpaceTab.DISTRICT),
                     selected = spaceTab,
                     onSelect = onSpaceTabChange,
                     modifier = Modifier.fillMaxWidth(),
                     height = AppSize.segmented,
-                    surface = AppSelectSurface.OnCard,
+                    surface = AppSelectSurface.OnChrome,
                     textStyle = AppTnum.secondary
                 ) { tab, _ ->
                     Text(
@@ -1359,7 +1401,7 @@ internal fun TrailFilterContent(
                             orderedKeys = orderedCities,
                             selectedKeys = currentSpaceFilter.cities,
                             onUpdateSelection = { next ->
-                                onSelectSpaceFilter(currentSpaceFilter.copy(cities = next))
+                                onSelectSpaceFilter(currentSpaceFilter.withCities(next))
                             },
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         ) { cardBoundsModifier ->
@@ -1385,7 +1427,7 @@ internal fun TrailFilterContent(
                                                     val next = currentSpaceFilter.cities.toMutableSet().apply {
                                                         if (sel) remove(b.key) else add(b.key)
                                                     }
-                                                    onSelectSpaceFilter(currentSpaceFilter.copy(cities = next))
+                                                    onSelectSpaceFilter(currentSpaceFilter.withCities(next))
                                                 },
                                                 modifier = Modifier
                                                     .weight(1f)
@@ -1419,7 +1461,7 @@ internal fun TrailFilterContent(
                             orderedKeys = orderedDistricts,
                             selectedKeys = currentSpaceFilter.districts,
                             onUpdateSelection = { next ->
-                                onSelectSpaceFilter(currentSpaceFilter.copy(districts = next))
+                                onSelectSpaceFilter(currentSpaceFilter.withDistricts(next))
                             },
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         ) { cardBoundsModifier ->
@@ -1456,7 +1498,7 @@ internal fun TrailFilterContent(
                                                         val next = currentSpaceFilter.districts.toMutableSet().apply {
                                                             if (sel) remove(b.key) else add(b.key)
                                                         }
-                                                        onSelectSpaceFilter(currentSpaceFilter.copy(districts = next))
+                                                        onSelectSpaceFilter(currentSpaceFilter.withDistricts(next))
                                                     },
                                                     modifier = Modifier
                                                         .weight(1f)

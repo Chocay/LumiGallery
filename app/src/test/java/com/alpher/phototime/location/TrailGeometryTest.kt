@@ -332,4 +332,25 @@ class TrailGeometryTest {
             TrailGeometry.formatSpaceFilterLabel(TrailSpaceFilter(districts = setOf("石家庄市|桥西区")))
         )
     }
+
+    @Test
+    fun timeAndSpaceCombineWhileGranularitiesAreMutuallyExclusive() {
+        val monthOnly = TrailTimeFilter.All.withMonths(setOf(YearMonth.of(2026, 5)))
+        val switchedToDay = monthOnly.withDays(setOf(LocalDate.of(2026, 5, 2)))
+        assertTrue(switchedToDay.months.isEmpty())
+        assertEquals(setOf(LocalDate.of(2026, 5, 2)), switchedToDay.days)
+
+        val switchedBackToMonth = switchedToDay.withMonths(setOf(YearMonth.of(2026, 6)))
+        assertTrue(switchedBackToMonth.days.isEmpty())
+        assertEquals(setOf(YearMonth.of(2026, 6)), switchedBackToMonth.months)
+
+        val cityOnly = TrailSpaceFilter.All.withCities(setOf("石家庄市"))
+        val switchedToDist = cityOnly.withDistricts(setOf("石家庄市|桥西区"))
+        assertTrue(switchedToDist.cities.isEmpty())
+        assertEquals(setOf("石家庄市|桥西区"), switchedToDist.districts)
+
+        val switchedBackToCity = switchedToDist.withCities(setOf("成都市"))
+        assertTrue(switchedBackToCity.districts.isEmpty())
+        assertEquals(setOf("成都市"), switchedBackToCity.cities)
+    }
 }

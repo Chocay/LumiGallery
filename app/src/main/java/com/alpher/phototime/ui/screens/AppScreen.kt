@@ -1085,11 +1085,6 @@ fun AppScreen(hasAccess: Boolean, onRequestAccess: () -> Unit) {
                                         applying = applying || transferring || deleting,
                                         renaming = renaming,
                                         onRename = { renameOpen = true },
-                                        onMove = {
-                                            val picked = ordered.filter { it.path in selectionState.pathSet }
-                                            if (picked.isEmpty()) toast("还没勾选项目")
-                                            else transferPending = picked to MediaTransfer.Mode.MOVE
-                                        },
                                         onCopy = {
                                             val picked = ordered.filter { it.path in selectionState.pathSet }
                                             if (picked.isEmpty()) toast("还没勾选项目")

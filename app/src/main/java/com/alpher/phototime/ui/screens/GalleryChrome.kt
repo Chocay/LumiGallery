@@ -17,6 +17,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -32,6 +33,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
@@ -118,6 +120,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -930,33 +934,6 @@ private fun DeleteOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(26
     }
 }
 
-/** 极简线性移动图标（文件夹 + 右箭头） */
-@Composable
-private fun MoveAlbumOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(26.dp)) {
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        val sw = (size.minDimension * 0.075f).coerceAtLeast(1.75f)
-        val folder = Path().apply {
-            moveTo(w * 0.10f, h * 0.22f)
-            lineTo(w * 0.39f, h * 0.22f)
-            lineTo(w * 0.48f, h * 0.33f)
-            lineTo(w * 0.90f, h * 0.33f)
-            lineTo(w * 0.90f, h * 0.84f)
-            lineTo(w * 0.10f, h * 0.84f)
-            close()
-        }
-        drawPath(folder, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawLine(tint, Offset(w * 0.34f, h * 0.59f), Offset(w * 0.66f, h * 0.59f), sw, cap = StrokeCap.Round)
-        val arrow = Path().apply {
-            moveTo(w * 0.55f, h * 0.47f)
-            lineTo(w * 0.67f, h * 0.59f)
-            lineTo(w * 0.55f, h * 0.71f)
-        }
-        drawPath(arrow, tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-}
-
 /** 极简线性复制图标（双圆角方框） */
 @Composable
 private fun CopyOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(26.dp)) {
@@ -1029,7 +1006,8 @@ private fun ClockOutlineIcon(tint: Color, modifier: Modifier = Modifier.size(26.
 }
 
 /**
- * 多选浮层底栏：5 个等宽图标 + Micro 标签动作位（删除 / 移动 / 复制 / 重命名 / 设置时间）。
+ * 多选浮层底栏：4 个等宽图标 + Micro 标签动作位（删除 / 复制 / 重命名 / 设置时间），
+ * 并支持从「复制 / 重命名 / 设置时间」按钮向上拖拽直接展开对应抽屉。
  */
 @Composable
 internal fun GalleryBottomBar(
@@ -1041,15 +1019,20 @@ internal fun GalleryBottomBar(
     applying: Boolean,
     renaming: Boolean,
     onRename: () -> Unit,
-    onMove: () -> Unit,
     onCopy: () -> Unit,
     onSetTime: () -> Unit,
     onDelete: () -> Unit
 ) {
     val colors = AppColor.colors
     val barMetrics = rememberFloatingBarMetrics()
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dragLift = remember { Animatable(0f) }
+    val triggerPx = with(density) { 22.dp.toPx() }
+    val maxLiftPx = with(density) { 26.dp.toPx() }
+
     FloatingGlassBarContainer(
-        modifier = modifier,
+        modifier = modifier.graphicsLayer { translationY = dragLift.value },
         metrics = barMetrics
     ) {
         Row(
@@ -1068,17 +1051,14 @@ internal fun GalleryBottomBar(
                 modifier = Modifier.weight(1f)
             ) { tint -> DeleteOutlineIcon(tint = tint) }
             BottomBarAction(
-                text = "移动",
-                color = colors.text1,
-                enabled = canAct,
-                onClick = onMove,
-                modifier = Modifier.weight(1f)
-            ) { tint -> MoveAlbumOutlineIcon(tint = tint) }
-            BottomBarAction(
                 text = "复制",
                 color = colors.text1,
                 enabled = canAct,
                 onClick = onCopy,
+                onSwipeUp = onCopy,
+                dragLift = dragLift,
+                triggerPx = triggerPx,
+                maxLiftPx = maxLiftPx,
                 modifier = Modifier.weight(1f)
             ) { tint -> CopyOutlineIcon(tint = tint) }
             BottomBarAction(
@@ -1086,6 +1066,10 @@ internal fun GalleryBottomBar(
                 color = colors.text1,
                 enabled = canAct && !renaming,
                 onClick = onRename,
+                onSwipeUp = onRename,
+                dragLift = dragLift,
+                triggerPx = triggerPx,
+                maxLiftPx = maxLiftPx,
                 modifier = Modifier.weight(1f)
             ) { tint -> RenameOutlineIcon(tint = tint) }
             BottomBarAction(
@@ -1093,6 +1077,10 @@ internal fun GalleryBottomBar(
                 color = colors.primary,
                 enabled = canAct,
                 onClick = onSetTime,
+                onSwipeUp = onSetTime,
+                dragLift = dragLift,
+                triggerPx = triggerPx,
+                maxLiftPx = maxLiftPx,
                 modifier = Modifier.weight(1f)
             ) { tint ->
                 if (applying) {
@@ -1116,18 +1104,73 @@ internal fun BottomBarAction(
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onSwipeUp: (() -> Unit)? = null,
+    dragLift: Animatable<Float, *>? = null,
+    triggerPx: Float = 0f,
+    maxLiftPx: Float = 0f,
     icon: @Composable (tint: Color) -> Unit
 ) {
     val colors = AppColor.colors
+    val scope = rememberCoroutineScope()
+    val latestSwipeUp by rememberUpdatedState(onSwipeUp)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val shape = RoundedCornerShape(AppRadius.ctrl)
     val fg = if (enabled) color else colors.text4
+    val swipeUpMod = if (enabled && onSwipeUp != null) {
+        Modifier.pointerInput(enabled) {
+            val vt = VelocityTracker()
+            var totalY = 0f
+            var triggered = false
+            detectVerticalDragGestures(
+                onDragStart = {
+                    totalY = 0f
+                    triggered = false
+                    vt.resetTracking()
+                },
+                onVerticalDrag = { change, dragAmount ->
+                    change.consume()
+                    totalY += dragAmount
+                    vt.addPosition(change.uptimeMillis, Offset(0f, totalY))
+                    if (dragLift != null && maxLiftPx > 0f) {
+                        val lifted = (totalY * 0.45f).coerceIn(-maxLiftPx, 0f)
+                        scope.launch { dragLift.snapTo(lifted) }
+                    }
+                    if (!triggered && triggerPx > 0f && totalY <= -triggerPx) {
+                        triggered = true
+                        latestSwipeUp?.invoke()
+                    }
+                },
+                onDragEnd = {
+                    val vy = vt.calculateVelocity().y
+                    if (!triggered && ((triggerPx > 0f && totalY <= -triggerPx) || vy < -450f)) {
+                        triggered = true
+                        latestSwipeUp?.invoke()
+                    }
+                    if (dragLift != null) {
+                        scope.launch {
+                            dragLift.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 460f))
+                        }
+                    }
+                },
+                onDragCancel = {
+                    if (dragLift != null) {
+                        scope.launch {
+                            dragLift.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 460f))
+                        }
+                    }
+                }
+            )
+        }
+    } else {
+        Modifier
+    }
     Column(
         modifier = modifier
             .height(56.dp)
             .clip(shape)
             .background(if (pressed && enabled) colors.surfacePressed else Color.Transparent)
+            .then(swipeUpMod)
             .clickable(
                 enabled = enabled,
                 interactionSource = interaction,

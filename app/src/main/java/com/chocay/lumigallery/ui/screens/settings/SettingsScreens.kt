@@ -665,35 +665,31 @@ internal fun AboutScreen(
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Text(
+                    appName,
+                    fontSize = 20.sp,
+                    lineHeight = 26.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.text1
+                )
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    onClick = {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(
+                            ClipData.newPlainText("版本信息", "$appName v${BuildConfig.VERSION_NAME}")
+                        )
+                        Toast.makeText(ctx, "已复制版本信息", Toast.LENGTH_SHORT).show()
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.surfaceCard
                 ) {
                     Text(
-                        appName,
-                        fontSize = 20.sp,
-                        lineHeight = 26.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.text1
+                        "v${BuildConfig.VERSION_NAME}",
+                        style = AppTnum.secondary,
+                        color = colors.text2,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
-                    Surface(
-                        onClick = {
-                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(
-                                ClipData.newPlainText("版本信息", "$appName v${BuildConfig.VERSION_NAME}")
-                            )
-                            Toast.makeText(ctx, "已复制版本信息", Toast.LENGTH_SHORT).show()
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        color = colors.surfaceCard
-                    ) {
-                        Text(
-                            "v${BuildConfig.VERSION_NAME}",
-                            style = AppTnum.secondary,
-                            color = colors.text2,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
                 }
             }
 

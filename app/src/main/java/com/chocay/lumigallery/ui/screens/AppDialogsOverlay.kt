@@ -1562,7 +1562,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
                     }
                 )
                 AppButton(
-                    text = if (release.apkUrl != null) "浏览器下载" else "前往发布页",
+                    text = if (release.apkUrl != null) "前往下载" else "前往发布页",
                     style = AppButtonStyle.Primary,
                     fillWidth = true,
                     modifier = Modifier.weight(1f),

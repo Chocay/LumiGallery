@@ -1500,15 +1500,15 @@ internal fun AppScreenState.AppDialogsOverlay() {
             title = "需要完整文件访问权限"
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "「$actionLabel」需要修改或整理本地文件，请在系统设置中为「$appName」开启「允许访问所有文件」。",
+                    text = "修改或整理本地文件，需在系统中为${appName}开启 “允许管理所有文件”。",
                     fontSize = AppText.Primary,
                     lineHeight = AppText.PrimaryLine,
                     color = appColors.text1
                 )
+                Spacer(Modifier.height(24.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)

@@ -303,7 +303,22 @@ fun RenameDialog(
     AppBottomSheet(
         onDismissRequest = onDismiss,
         title = "按拍摄时间重命名（${orderedItems.size} 项）",
-        pullBridge = pullBridge
+        pullBridge = pullBridge,
+        bottomButtons = {
+            AppButton(
+                text = "取消",
+                onClick = onDismiss,
+                style = AppButtonStyle.Secondary,
+                modifier = Modifier.weight(1f)
+            )
+            AppButton(
+                text = "重命名",
+                onClick = { onConfirm(text, orderedItems.map { it.path }) },
+                enabled = err == null && orderedItems.isNotEmpty(),
+                style = AppButtonStyle.Primary,
+                modifier = Modifier.weight(1f)
+            )
+        }
     ) {
         val sheetExpanded = LocalSheetExpanded.current
         Column(
@@ -457,25 +472,6 @@ fun RenameDialog(
                         color = colors.text3
                     )
                 }
-            }
-            Spacer(Modifier.height(36.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                AppButton(
-                    text = "取消",
-                    onClick = onDismiss,
-                    style = AppButtonStyle.Secondary,
-                    modifier = Modifier.weight(1f)
-                )
-                AppButton(
-                    text = "重命名",
-                    onClick = { onConfirm(text, orderedItems.map { it.path }) },
-                    enabled = err == null && orderedItems.isNotEmpty(),
-                    style = AppButtonStyle.Primary,
-                    modifier = Modifier.weight(1f)
-                )
             }
         }
     }

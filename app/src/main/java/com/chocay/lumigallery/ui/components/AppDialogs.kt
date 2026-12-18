@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -621,6 +622,7 @@ fun AppBottomSheet(
     allowTallCompact: Boolean = false,
     pullBridge: SheetPullBridge? = null,
     leadingAction: (@Composable () -> Unit)? = null,
+    bottomButtons: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = AppColor.colors
@@ -1001,9 +1003,23 @@ fun AppBottomSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f, fill = sheetExpanded)
-                                .padding(start = 16.dp, end = 16.dp, bottom = 18.dp),
+                                .padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    bottom = if (bottomButtons == null) 18.dp else 0.dp
+                                ),
                             content = content
                         )
+                        if (bottomButtons != null) {
+                            Spacer(Modifier.height(36.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, bottom = 18.dp),
+                                content = bottomButtons
+                            )
+                        }
                     }
                 }
             }
@@ -1215,7 +1231,28 @@ fun TimeEditorDialog(
         onDismissRequest = onDismiss,
         title = title,
         allowTallCompact = shotExpanded || modifyExpanded,
-        pullBridge = pullBridge
+        pullBridge = pullBridge,
+        bottomButtons = {
+            AppButton(
+                text = "取消",
+                onClick = onDismiss,
+                style = AppButtonStyle.Secondary,
+                modifier = Modifier.weight(1f)
+            )
+            AppButton(
+                text = "确定",
+                onClick = {
+                    if (!hasFormatError) {
+                        val outShot = if (shotActiveInput) parsedShot else null
+                        val outModify = if (modifyActiveInput) parsedModify else null
+                        onConfirm(outShot, outModify, followShot, useGuess, isBatch && stepByOneSecond)
+                    }
+                },
+                enabled = !hasFormatError,
+                style = AppButtonStyle.Primary,
+                modifier = Modifier.weight(1f)
+            )
+        }
     ) {
         val sheetExpanded = LocalSheetExpanded.current
         val bodyScrollState = rememberScrollState()
@@ -1408,29 +1445,6 @@ fun TimeEditorDialog(
                         color = colors.text3
                     )
                 }
-            }
-
-            Spacer(Modifier.height(36.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AppButton(
-                    text = "取消",
-                    onClick = onDismiss,
-                    style = AppButtonStyle.Secondary,
-                    modifier = Modifier.weight(1f)
-                )
-                AppButton(
-                    text = "确定",
-                    onClick = {
-                        if (!hasFormatError) {
-                            val outShot = if (shotActiveInput) parsedShot else null
-                            val outModify = if (modifyActiveInput) parsedModify else null
-                            onConfirm(outShot, outModify, followShot, useGuess, isBatch && stepByOneSecond)
-                        }
-                    },
-                    enabled = !hasFormatError,
-                    style = AppButtonStyle.Primary,
-                    modifier = Modifier.weight(1f)
-                )
             }
         }
     }

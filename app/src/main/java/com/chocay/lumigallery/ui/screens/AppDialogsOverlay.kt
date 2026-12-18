@@ -124,8 +124,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -600,7 +603,24 @@ internal fun AppScreenState.AppDialogsOverlay() {
                 transferPending = null
             },
             title = "${activeMode.label}（${itemsToTransfer.size} 项）",
-            pullBridge = gallerySheetPullBridge
+            pullBridge = gallerySheetPullBridge,
+            bottomButtons = {
+                AppButton(
+                    text = "取消",
+                    onClick = { transferPending = null },
+                    style = AppButtonStyle.Secondary,
+                    modifier = Modifier.weight(1f)
+                )
+                AppButton(
+                    text = "确认",
+                    enabled = selectedTarget != null,
+                    onClick = {
+                        selectedTarget?.let { runTransfer(itemsToTransfer, it, activeMode) }
+                    },
+                    style = AppButtonStyle.Primary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         ) {
             val sheetExpanded = LocalSheetExpanded.current
             Column(
@@ -752,28 +772,6 @@ internal fun AppScreenState.AppDialogsOverlay() {
                             }
                         }
                     }
-                }
-
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    AppButton(
-                        text = "取消",
-                        onClick = { transferPending = null },
-                        style = AppButtonStyle.Secondary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    AppButton(
-                        text = "确认",
-                        enabled = selectedTarget != null,
-                        onClick = {
-                            selectedTarget?.let { runTransfer(itemsToTransfer, it, activeMode) }
-                        },
-                        style = AppButtonStyle.Primary,
-                        modifier = Modifier.weight(1f)
-                    )
                 }
             }
         }
@@ -1489,51 +1487,49 @@ internal fun AppScreenState.AppDialogsOverlay() {
         )
     }
 
-    // ---- 方案 B 按需完整文件权限引导抽屉（与 AppBottomSheet 内边距严格对齐，只保留 Primary 字号重点文案） ----
-    fullAccessPromptAction?.let { actionLabel ->
+    // ---- 方案 B 按需完整文件权限引导抽屉（复用 AppBottomSheet 统一底部按钮间距，重点词主色加粗） ----
+    fullAccessPromptAction?.let {
         val appName = stringResource(R.string.app_name)
         AppBottomSheet(
             onDismissRequest = {
                 fullAccessPromptAction = null
                 pendingFullAccessAction = null
             },
-            title = "需要完整文件访问权限"
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "修改或整理本地文件，需在系统中为${appName}开启 “允许管理所有文件”。",
-                    fontSize = AppText.Primary,
-                    lineHeight = AppText.PrimaryLine,
-                    color = appColors.text1
+            title = "需要完整文件访问权限",
+            bottomButtons = {
+                AppButton(
+                    text = "暂不",
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        fullAccessPromptAction = null
+                        pendingFullAccessAction = null
+                    }
                 )
-                Spacer(Modifier.height(24.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    AppButton(
-                        text = "暂不",
-                        style = AppButtonStyle.Secondary,
-                        fillWidth = true,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            fullAccessPromptAction = null
-                            pendingFullAccessAction = null
-                        }
-                    )
-                    AppButton(
-                        text = "前往开启",
-                        style = AppButtonStyle.Primary,
-                        fillWidth = true,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onRequestFullAccessCallback?.invoke()
-                        }
-                    )
-                }
+                AppButton(
+                    text = "前往开启",
+                    style = AppButtonStyle.Primary,
+                    fillWidth = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onRequestFullAccessCallback?.invoke()
+                    }
+                )
             }
+        ) {
+            Text(
+                text = buildAnnotatedString {
+                    append("修改或整理本地文件，需在系统设置中为${appName}开启 “")
+                    withStyle(SpanStyle(color = appColors.primary, fontWeight = FontWeight.Bold)) {
+                        append("允许管理所有文件")
+                    }
+                    append("” 权限。")
+                },
+                fontSize = AppText.Primary,
+                lineHeight = AppText.PrimaryLine,
+                color = appColors.text1
+            )
         }
     }
 }

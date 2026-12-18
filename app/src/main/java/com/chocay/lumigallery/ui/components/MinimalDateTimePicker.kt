@@ -544,8 +544,8 @@ internal fun DateTimePickerField(
                             if (text.isEmpty() && placeholder.isNotEmpty()) {
                                 Text(
                                     text = placeholder,
-                                    fontSize = AppText.Primary,
-                                    lineHeight = AppText.PrimaryLine,
+                                    fontSize = AppText.Secondary,
+                                    lineHeight = AppText.SecondaryLine,
                                     fontWeight = FontWeight.Normal,
                                     color = colors.text4,
                                     maxLines = 1,

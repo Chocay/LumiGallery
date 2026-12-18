@@ -1489,7 +1489,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
         )
     }
 
-    // ---- 方案 B 按需完整文件权限引导抽屉 ----
+    // ---- 方案 B 按需完整文件权限引导抽屉（与 AppBottomSheet 内边距严格对齐，只保留 Primary 字号重点文案） ----
     fullAccessPromptAction?.let { actionLabel ->
         val appName = stringResource(R.string.app_name)
         AppBottomSheet(
@@ -1500,36 +1500,17 @@ internal fun AppScreenState.AppDialogsOverlay() {
             title = "需要完整文件访问权限"
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text(
-                    text = "执行「$actionLabel」需要原位修改照片 EXIF、保留文件修改时间或跨目录整理文件，仅靠系统照片读取权限无法完成。",
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
-                    color = appColors.text2
+                    text = "「$actionLabel」需要修改或整理本地文件，请在系统设置中为「$appName」开启「允许访问所有文件」。",
+                    fontSize = AppText.Primary,
+                    lineHeight = AppText.PrimaryLine,
+                    color = appColors.text1
                 )
-                Surface(
-                    shape = RoundedCornerShape(AppRadius.card),
-                    color = appColors.surfaceCard,
-                    border = BorderStroke(0.5.dp, appColors.line),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "请前往系统设置找到「$appName」→ 打开「允许访问所有文件」→ 返回即可自动继续。",
-                        fontSize = AppText.Micro,
-                        lineHeight = AppText.MicroLine,
-                        color = appColors.text3,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
-                    )
-                }
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     AppButton(

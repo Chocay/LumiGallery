@@ -161,13 +161,73 @@ object AppUpdater {
         """href\s*=\s*["']([^"']*?/releases/download/[^"']+\.apk(?:\?[^"']*)?)["']""",
         RegexOption.IGNORE_CASE
     )
+    private val WEB_TITLE_REGEX = Regex(
+        """<title>\s*Release\s+(.+?)\s+·\s+[^<]+</title>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val WEB_MARKDOWN_BODY_REGEX = Regex(
+        """<div[^>]*class=["'][^"']*markdown-body[^"']*["'][^>]*>(.*?)</div>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
+
+    private fun decodeHtmlEntities(text: String): String = text
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+
+    /** 清洗 Release 正文中的常见 Markdown 标记，便于原生抽屉阅读 */
+    fun formatReleaseNotes(raw: String): String {
+        if (raw.isBlank()) return ""
+        val lines = raw.replace("\r\n", "\n").split('\n').map { line ->
+            val trimmed = line.trim()
+            when {
+                trimmed.startsWith("#") -> trimmed.dropWhile { it == '#' }.trim()
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> "• ${trimmed.substring(2).trim()}"
+                else -> line.trimEnd()
+            }
+        }
+        return lines.joinToString("\n")
+            .replace("**", "")
+            .replace("`", "")
+            .replace(Regex("""\[([^\]]+)]\([^)]+\)"""), "$1")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .trim()
+    }
+
+    internal fun parseWebReleaseMetadata(pageHtml: String, fallbackTag: String): Pair<String, String> {
+        if (pageHtml.isBlank()) return fallbackTag to ""
+        val rawTitle = WEB_TITLE_REGEX.find(pageHtml)?.groupValues?.getOrNull(1)
+            ?.let(::decodeHtmlEntities)
+            ?.trim()
+            .orEmpty()
+        val title = rawTitle.ifEmpty { fallbackTag }
+        val rawBodyHtml = WEB_MARKDOWN_BODY_REGEX.find(pageHtml)?.groupValues?.getOrNull(1).orEmpty()
+        val body = if (rawBodyHtml.isBlank()) {
+            ""
+        } else {
+            val withNewlines = rawBodyHtml
+                .replace(Regex("""<li[^>]*>""", RegexOption.IGNORE_CASE), "• ")
+                .replace(Regex("""<br\s*/?>|</p>|</li>|</h[1-6]>""", RegexOption.IGNORE_CASE), "\n")
+            decodeHtmlEntities(HTML_TAG_REGEX.replace(withNewlines, ""))
+                .lines()
+                .joinToString("\n") { it.trim() }
+                .replace(Regex("""\n{3,}"""), "\n\n")
+                .trim()
+        }
+        return title to body
+    }
 
     /** 网页兜底解析（当 api.github.com 触发限流 403/429 时使用） */
     internal fun parseWebFallbackRelease(
         tagName: String,
         assetsHtml: String,
         currentVersion: String,
-        supportedAbis: Array<String> = Build.SUPPORTED_ABIS
+        supportedAbis: Array<String> = Build.SUPPORTED_ABIS,
+        pageHtml: String = ""
     ): ReleaseInfo? {
         val cleanTag = tagName.trim()
         if (cleanTag.isEmpty() || !isNewerVersion(cleanTag, currentVersion)) {
@@ -190,11 +250,12 @@ object AppUpdater {
         }
         val apk = selectPreferredApk(apks, supportedAbis)
         val cleanVer = cleanTag.removePrefix("v").removePrefix("V")
+        val (title, body) = parseWebReleaseMetadata(pageHtml, cleanTag)
         return ReleaseInfo(
             tagName = cleanTag,
             versionName = cleanVer,
-            releaseTitle = cleanTag,
-            body = "",
+            releaseTitle = title,
+            body = body,
             htmlUrl = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/tag/$cleanTag",
             apkUrl = apk?.downloadUrl,
             apkName = apk?.name,
@@ -346,29 +407,26 @@ object AppUpdater {
                 CheckResult.UpToDate
             }
         } catch (e: Exception) {
-            CheckResult.Error("网络异常，无法连接 GitHub")
+            CheckResult.Error("无法连接 GitHub，请检查网络或代理设置")
         } finally {
             conn?.disconnect()
         }
     }
 
     private fun checkViaWebFallback(currentVersion: String): CheckResult? {
-        var redirectConn: HttpURLConnection? = null
+        var pageConn: HttpURLConnection? = null
         var assetsConn: HttpURLConnection? = null
         return try {
-            redirectConn = (URL(RELEASES_PAGE_URL).openConnection() as HttpURLConnection).apply {
+            pageConn = (URL(RELEASES_PAGE_URL).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                instanceFollowRedirects = false
+                instanceFollowRedirects = true
                 connectTimeout = 8000
                 readTimeout = 8000
                 setRequestProperty("User-Agent", "$GITHUB_REPO-Android/$currentVersion")
             }
-            val code = redirectConn.responseCode
-            val resolvedUrl = when {
-                code in 300..399 -> redirectConn.getHeaderField("Location").orEmpty()
-                code in 200..299 -> redirectConn.url.toString()
-                else -> return null
-            }
+            val code = pageConn.responseCode
+            if (code !in 200..299) return null
+            val resolvedUrl = pageConn.url.toString()
             if (!resolvedUrl.contains("/releases/tag/")) {
                 return if (resolvedUrl.endsWith("/releases")) CheckResult.UpToDate else null
             }
@@ -380,6 +438,7 @@ object AppUpdater {
             if (!isNewerVersion(tagName, currentVersion)) {
                 return CheckResult.UpToDate
             }
+            val pageHtml = pageConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val assetsUrl = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/expanded_assets/$tagName"
             assetsConn = (URL(assetsUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -387,27 +446,22 @@ object AppUpdater {
                 readTimeout = 8000
                 setRequestProperty("User-Agent", "$GITHUB_REPO-Android/$currentVersion")
             }
-            if (assetsConn.responseCode !in 200..299) {
-                return CheckResult.UpdateAvailable(
-                    ReleaseInfo(
-                        tagName = tagName,
-                        versionName = tagName.removePrefix("v").removePrefix("V"),
-                        releaseTitle = tagName,
-                        body = "",
-                        htmlUrl = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/tag/$tagName",
-                        apkUrl = null,
-                        apkName = null,
-                        apkSizeBytes = 0L
-                    )
-                )
+            val assetsHtml = if (assetsConn.responseCode in 200..299) {
+                assetsConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } else {
+                ""
             }
-            val html = assetsConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val info = parseWebFallbackRelease(tagName, html, currentVersion)
+            val info = parseWebFallbackRelease(
+                tagName = tagName,
+                assetsHtml = assetsHtml,
+                currentVersion = currentVersion,
+                pageHtml = pageHtml
+            )
             if (info != null) CheckResult.UpdateAvailable(info) else CheckResult.UpToDate
         } catch (_: Exception) {
             null
         } finally {
-            redirectConn?.disconnect()
+            pageConn?.disconnect()
             assetsConn?.disconnect()
         }
     }

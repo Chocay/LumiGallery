@@ -80,21 +80,40 @@ class AppUpdaterTest {
             </ul>
         """.trimIndent()
 
+        val pageHtml = """
+            <html>
+              <head>
+                <title>Release 增加更新弹窗 · Chocay/LumiGallery · GitHub</title>
+              </head>
+              <body>
+                <div class="markdown-body tmp-my-3"><p>通过检查 GitHub 开源版本以更新应用</p></div>
+              </body>
+            </html>
+        """.trimIndent()
+
         val parsed = AppUpdater.parseWebFallbackRelease(
             tagName = "v1.2.376",
             assetsHtml = html,
             currentVersion = "1.2.375",
-            supportedAbis = arrayOf("arm64-v8a")
+            supportedAbis = arrayOf("arm64-v8a"),
+            pageHtml = pageHtml
         )
         assertNotNull(parsed)
         assertEquals("v1.2.376", parsed!!.tagName)
         assertEquals("1.2.376", parsed.versionName)
+        assertEquals("增加更新弹窗", parsed.releaseTitle)
+        assertEquals("通过检查 GitHub 开源版本以更新应用", parsed.body)
         assertEquals(
             "https://github.com/Chocay/LumiGallery/releases/download/v1.2.376/app-release.apk",
             parsed.apkUrl
         )
         assertEquals("app-release.apk", parsed.apkName)
         assertEquals("https://github.com/Chocay/LumiGallery/releases/tag/v1.2.376", parsed.htmlUrl)
+
+        assertEquals(
+            "更新日志\n• 修复已知问题\n• 优化地图足迹",
+            AppUpdater.formatReleaseNotes("### 更新日志\n- **修复已知问题**\n* `优化地图足迹`")
+        )
 
         assertNull(
             AppUpdater.parseWebFallbackRelease(

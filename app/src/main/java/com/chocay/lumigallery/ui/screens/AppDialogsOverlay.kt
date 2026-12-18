@@ -1536,10 +1536,16 @@ internal fun AppScreenState.AppDialogsOverlay() {
     // ---- GitHub Releases 应用更新抽屉（拉起系统浏览器下载，无需额外安装权限） ----
     updateAvailable?.let { release ->
         val sizeText = com.chocay.lumigallery.update.AppUpdater.formatSize(release.apkSizeBytes)
-        val versionLine = buildString {
-            append("v${com.chocay.lumigallery.BuildConfig.VERSION_NAME} → ${release.tagName}")
-            if (sizeText.isNotEmpty()) append(" · $sizeText")
-        }
+        val fileSummary = listOfNotNull(
+            release.apkName?.takeIf { it.isNotBlank() },
+            sizeText.takeIf { it.isNotBlank() }
+        ).joinToString("  ")
+        val showReleaseTitle = release.releaseTitle.isNotBlank() &&
+            !release.releaseTitle.equals(release.tagName, ignoreCase = true) &&
+            !release.releaseTitle.equals(release.versionName, ignoreCase = true)
+        val formattedNotes = com.chocay.lumigallery.update.AppUpdater.formatReleaseNotes(release.body)
+            .ifBlank { "点击下方按钮将调用系统浏览器下载最新安装包。" }
+
         AppBottomSheet(
             onDismissRequest = { updateAvailable = null },
             title = "发现新版本",
@@ -1555,7 +1561,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
                     }
                 )
                 AppButton(
-                    text = "浏览器下载",
+                    text = if (release.apkUrl != null) "浏览器下载" else "前往发布页",
                     style = AppButtonStyle.Primary,
                     fillWidth = true,
                     modifier = Modifier.weight(1f),
@@ -1571,26 +1577,117 @@ internal fun AppScreenState.AppDialogsOverlay() {
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = versionLine,
-                    style = AppTnum.primary.copy(fontWeight = FontWeight.Medium),
-                    color = appColors.primary
-                )
-                val notes = release.body.ifBlank { "点击下方按钮将调用系统浏览器下载最新安装包。" }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 220.dp)
-                        .verticalScroll(rememberScrollState())
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = appColors.surfaceCard
+                        ) {
+                            Text(
+                                text = "v${com.chocay.lumigallery.BuildConfig.VERSION_NAME}",
+                                style = AppTnum.secondary,
+                                color = appColors.text2,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Text(
+                            text = "→",
+                            fontSize = AppText.Secondary,
+                            color = appColors.text3
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = appColors.primary.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = release.tagName,
+                                style = AppTnum.secondary.copy(fontWeight = FontWeight.Medium),
+                                color = appColors.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (fileSummary.isNotEmpty()) {
+                        Text(
+                            text = fileSummary,
+                            style = AppTnum.micro,
+                            color = appColors.text3
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(AppRadius.card),
+                    color = appColors.surfaceCard,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = notes,
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
-                        color = appColors.text2
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "更新说明",
+                                fontSize = AppText.Micro,
+                                lineHeight = AppText.MicroLine,
+                                fontWeight = FontWeight.Medium,
+                                color = appColors.text3,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "发布页 ›",
+                                fontSize = AppText.Micro,
+                                lineHeight = AppText.MicroLine,
+                                fontWeight = FontWeight.Medium,
+                                color = appColors.primary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        val opened = com.chocay.lumigallery.update.AppUpdater.openInBrowser(
+                                            ctx,
+                                            release,
+                                            preferPage = true
+                                        )
+                                        if (!opened) {
+                                            message = "无法打开系统浏览器，请手动访问 GitHub Releases"
+                                        }
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (showReleaseTitle) {
+                            Text(
+                                text = release.releaseTitle,
+                                fontSize = AppText.Primary,
+                                lineHeight = AppText.PrimaryLine,
+                                fontWeight = FontWeight.Medium,
+                                color = appColors.text1
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Text(
+                                text = formattedNotes,
+                                fontSize = AppText.Secondary,
+                                lineHeight = AppText.SecondaryLine,
+                                color = appColors.text2
+                            )
+                        }
+                    }
                 }
             }
         }

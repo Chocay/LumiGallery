@@ -62,7 +62,7 @@ android {
         }
     }
 
-    namespace = "com.alpher.lumigallery"
+    namespace = "com.chocay.lumigallery"
     compileSdk = 35
 
     // 纯逻辑单测（扫描/解析）里会碰到 android.util.Log：默认会抛「not mocked」，
@@ -72,14 +72,14 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.alpher.lumigallery"
+        applicationId = "com.chocay.lumigallery"
         minSdk = 30
         targetSdk = 35
         // 版本号从 1.2.0 起只走最后一位：**修 bug 和小功能都 PATCH +1**（1.2.0 → 1.2.1 → 1.2.2），
         // MINOR/MAJOR 只留给真正的大改版，避免版本号越涨越夸张。
         // versionCode 与名字解耦，单独严格单调 +1（安装升级只认它）。
-        versionCode = 10772
-        versionName = "1.2.369"
+        versionCode = 10773
+        versionName = "1.2.370"
 
         buildConfigField("String", "AMAP_KEY", "\"$amapKey\"")
         manifestPlaceholders["amapKey"] = amapKey

@@ -287,6 +287,10 @@ fun AppScreen(
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             com.chocay.lumigallery.location.GeoCoder.warmUp(ctx)
         }
+        if (com.chocay.lumigallery.update.AppUpdater.shouldAutoCheck(ctx)) {
+            delay(2_500)
+            checkForUpdate(manual = false)
+        }
     }
     LaunchedEffect(indexing) { if (!indexing) pullIndex = false }
     LaunchedEffect(loadingAlbum, currentAlbum?.path) {

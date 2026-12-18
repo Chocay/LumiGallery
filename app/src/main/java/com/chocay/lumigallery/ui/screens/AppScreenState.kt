@@ -267,6 +267,36 @@ internal class AppScreenState(
     var onRequestFullAccessCallback: (() -> Unit)? = null
     var fullAccessPromptAction by mutableStateOf<String?>(null)
     var pendingFullAccessAction: (() -> Unit)? = null
+    var updateAvailable by mutableStateOf<com.chocay.lumigallery.update.AppUpdater.ReleaseInfo?>(null)
+    var checkingUpdate by mutableStateOf(false)
+
+    fun checkForUpdate(manual: Boolean) {
+        if (checkingUpdate) return
+        checkingUpdate = true
+        scope.launch {
+            try {
+                when (val res = com.chocay.lumigallery.update.AppUpdater.checkLatestRelease()) {
+                    is com.chocay.lumigallery.update.AppUpdater.CheckResult.UpdateAvailable -> {
+                        if (!manual && com.chocay.lumigallery.update.AppUpdater.isVersionIgnored(ctx, res.release.tagName)) {
+                            return@launch
+                        }
+                        updateAvailable = res.release
+                    }
+                    com.chocay.lumigallery.update.AppUpdater.CheckResult.UpToDate -> {
+                        if (manual) message = "当前已是最新版本"
+                    }
+                    is com.chocay.lumigallery.update.AppUpdater.CheckResult.Error -> {
+                        if (manual) message = res.message
+                    }
+                }
+                if (!manual) {
+                    com.chocay.lumigallery.update.AppUpdater.recordAutoCheck(ctx)
+                }
+            } finally {
+                checkingUpdate = false
+            }
+        }
+    }
 
     /**
      * 方案 B：读权限即可浏览相册与地图足迹；触发修改时间、补全位置、移动/重命名/删除等写操作时，

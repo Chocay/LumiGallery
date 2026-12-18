@@ -1532,6 +1532,69 @@ internal fun AppScreenState.AppDialogsOverlay() {
             )
         }
     }
+
+    // ---- GitHub Releases 应用更新抽屉（拉起系统浏览器下载，无需额外安装权限） ----
+    updateAvailable?.let { release ->
+        val sizeText = com.chocay.lumigallery.update.AppUpdater.formatSize(release.apkSizeBytes)
+        val versionLine = buildString {
+            append("v${com.chocay.lumigallery.BuildConfig.VERSION_NAME} → ${release.tagName}")
+            if (sizeText.isNotEmpty()) append(" · $sizeText")
+        }
+        AppBottomSheet(
+            onDismissRequest = { updateAvailable = null },
+            title = "发现新版本",
+            bottomButtons = {
+                AppButton(
+                    text = "忽略此版",
+                    style = AppButtonStyle.Secondary,
+                    fillWidth = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        com.chocay.lumigallery.update.AppUpdater.ignoreVersion(ctx, release.tagName)
+                        updateAvailable = null
+                    }
+                )
+                AppButton(
+                    text = "浏览器下载",
+                    style = AppButtonStyle.Primary,
+                    fillWidth = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val opened = com.chocay.lumigallery.update.AppUpdater.openInBrowser(ctx, release)
+                        updateAvailable = null
+                        if (!opened) {
+                            message = "无法打开系统浏览器，请手动访问 GitHub Releases"
+                        }
+                    }
+                )
+            }
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = versionLine,
+                    style = AppTnum.primary.copy(fontWeight = FontWeight.Medium),
+                    color = appColors.primary
+                )
+                val notes = release.body.ifBlank { "点击下方按钮将调用系统浏览器下载最新安装包。" }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = notes,
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = appColors.text2
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** 移动分段控制圆角矢量图标（圆角文件夹 + 向右移出圆头箭头） */

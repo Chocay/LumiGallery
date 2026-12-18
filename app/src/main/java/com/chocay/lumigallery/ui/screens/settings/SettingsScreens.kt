@@ -356,6 +356,8 @@ internal fun SettingsScreen(
     hiddenAlbumCount: Int,
     onOpenHiddenAlbums: () -> Unit,
     onOpenAbout: () -> Unit,
+    checkingUpdate: Boolean = false,
+    onCheckUpdate: () -> Unit = {},
     scroll: ScrollState,
     onBack: () -> Unit
 ) {
@@ -440,6 +442,35 @@ internal fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(AppRadius.icon))
+                        .clickable(enabled = !checkingUpdate, onClick = onCheckUpdate)
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "检查更新",
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine,
+                        color = colors.text1,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        if (checkingUpdate) "检查中…" else "v${BuildConfig.VERSION_NAME}",
+                        style = AppTnum.secondary,
+                        color = colors.text3
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "›",
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine,
+                        color = colors.text3
+                    )
+                }
+                AppDivider(modifier = Modifier.padding(vertical = 6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(AppRadius.icon))
                         .clickable(onClick = onOpenAbout)
                         .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -451,12 +482,6 @@ internal fun SettingsScreen(
                         color = colors.text1,
                         modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        "v${BuildConfig.VERSION_NAME}",
-                        style = AppTnum.secondary,
-                        color = colors.text3
-                    )
-                    Spacer(Modifier.width(6.dp))
                     Text(
                         "›",
                         fontSize = AppText.Primary,
@@ -607,7 +632,12 @@ internal fun HiddenAlbumsScreen(
 }
 
 @Composable
-internal fun AboutScreen(scroll: ScrollState, onBack: () -> Unit) {
+internal fun AboutScreen(
+    scroll: ScrollState,
+    checkingUpdate: Boolean = false,
+    onCheckUpdate: () -> Unit = {},
+    onBack: () -> Unit
+) {
     val colors = AppColor.colors
     PanelScaffold(title = "关于", onBack = onBack) {
         Column(
@@ -622,6 +652,29 @@ internal fun AboutScreen(scroll: ScrollState, onBack: () -> Unit) {
                 InfoRow("名称", stringResource(R.string.app_name))
                 AppDivider(modifier = Modifier.padding(vertical = 6.dp))
                 InfoRow("版本", BuildConfig.VERSION_NAME)
+                AppDivider(modifier = Modifier.padding(vertical = 6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(AppRadius.icon))
+                        .clickable(enabled = !checkingUpdate, onClick = onCheckUpdate)
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "检查更新",
+                        fontSize = AppText.Primary,
+                        lineHeight = AppText.PrimaryLine,
+                        color = colors.text1,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        if (checkingUpdate) "检查中…" else "GitHub Releases",
+                        fontSize = AppText.Secondary,
+                        lineHeight = AppText.SecondaryLine,
+                        color = colors.primary
+                    )
+                }
             }
 
             SectionCard(title = "功能") {

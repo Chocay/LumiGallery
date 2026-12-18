@@ -765,6 +765,8 @@ internal fun AppScreenState.AppRouteViews(
                             hiddenAlbumCount = hiddenAlbums.count { p -> albums.any { it.path == p } },
                             onOpenHiddenAlbums = { go(AppRoute.HIDDEN_ALBUMS) },
                             onOpenAbout = { go(AppRoute.ABOUT) },
+                            checkingUpdate = checkingUpdate,
+                            onCheckUpdate = { checkForUpdate(manual = true) },
                             scroll = settingsScroll,
                             onBack = { back() }
                         )
@@ -810,7 +812,12 @@ internal fun AppScreenState.AppRouteViews(
                     }
 
                     AppRoute.ABOUT -> {
-                        AboutScreen(scroll = aboutScroll, onBack = { back() })
+                        AboutScreen(
+                            scroll = aboutScroll,
+                            checkingUpdate = checkingUpdate,
+                            onCheckUpdate = { checkForUpdate(manual = true) },
+                            onBack = { back() }
+                        )
                     }
     }
 }

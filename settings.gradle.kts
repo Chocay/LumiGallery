@@ -21,5 +21,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PhotoTimeFixer"
+rootProject.name = "LumiGallery"
 include(":app")

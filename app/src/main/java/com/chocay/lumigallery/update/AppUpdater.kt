@@ -101,6 +101,14 @@ object AppUpdater {
             }
         }
         if (apks.isEmpty()) return null
+        return selectPreferredApk(apks, supportedAbis)
+    }
+
+    private fun selectPreferredApk(
+        apks: List<ApkAsset>,
+        supportedAbis: Array<String>
+    ): ApkAsset? {
+        if (apks.isEmpty()) return null
         val preferArm64 = supportedAbis.any { it.contains("arm64", ignoreCase = true) }
         if (preferArm64) {
             apks.firstOrNull { it.name.contains("arm64", ignoreCase = true) }?.let { return it }
@@ -146,6 +154,51 @@ object AppUpdater {
             apkUrl = apk?.downloadUrl,
             apkName = apk?.name,
             apkSizeBytes = apk?.sizeBytes ?: 0L
+        )
+    }
+
+    private val WEB_APK_HREF_REGEX = Regex(
+        """href\s*=\s*["']([^"']*?/releases/download/[^"']+\.apk(?:\?[^"']*)?)["']""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** 网页兜底解析（当 api.github.com 触发限流 403/429 时使用） */
+    internal fun parseWebFallbackRelease(
+        tagName: String,
+        assetsHtml: String,
+        currentVersion: String,
+        supportedAbis: Array<String> = Build.SUPPORTED_ABIS
+    ): ReleaseInfo? {
+        val cleanTag = tagName.trim()
+        if (cleanTag.isEmpty() || !isNewerVersion(cleanTag, currentVersion)) {
+            return null
+        }
+        val seenUrls = LinkedHashSet<String>()
+        val apks = ArrayList<ApkAsset>()
+        for (match in WEB_APK_HREF_REGEX.findAll(assetsHtml)) {
+            val rawHref = match.groupValues[1].trim()
+            val fullUrl = if (rawHref.startsWith("http", ignoreCase = true)) {
+                rawHref
+            } else {
+                "https://github.com${if (rawHref.startsWith("/")) rawHref else "/$rawHref"}"
+            }
+            if (!seenUrls.add(fullUrl)) continue
+            val name = fullUrl.substringBefore('?').substringAfterLast('/')
+            if (name.endsWith(".apk", ignoreCase = true)) {
+                apks.add(ApkAsset(name = name, downloadUrl = fullUrl, sizeBytes = 0L))
+            }
+        }
+        val apk = selectPreferredApk(apks, supportedAbis)
+        val cleanVer = cleanTag.removePrefix("v").removePrefix("V")
+        return ReleaseInfo(
+            tagName = cleanTag,
+            versionName = cleanVer,
+            releaseTitle = cleanTag,
+            body = "",
+            htmlUrl = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/tag/$cleanTag",
+            apkUrl = apk?.downloadUrl,
+            apkName = apk?.name,
+            apkSizeBytes = 0L
         )
     }
 
@@ -279,6 +332,9 @@ object AppUpdater {
             if (code == 404) {
                 return@withContext CheckResult.UpToDate
             }
+            if (code == 403 || code == 429) {
+                checkViaWebFallback(currentVersion)?.let { return@withContext it }
+            }
             if (code !in 200..299) {
                 return@withContext CheckResult.Error("检查更新失败（HTTP $code）")
             }
@@ -293,6 +349,66 @@ object AppUpdater {
             CheckResult.Error("网络异常，无法连接 GitHub")
         } finally {
             conn?.disconnect()
+        }
+    }
+
+    private fun checkViaWebFallback(currentVersion: String): CheckResult? {
+        var redirectConn: HttpURLConnection? = null
+        var assetsConn: HttpURLConnection? = null
+        return try {
+            redirectConn = (URL(RELEASES_PAGE_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("User-Agent", "$GITHUB_REPO-Android/$currentVersion")
+            }
+            val code = redirectConn.responseCode
+            val resolvedUrl = when {
+                code in 300..399 -> redirectConn.getHeaderField("Location").orEmpty()
+                code in 200..299 -> redirectConn.url.toString()
+                else -> return null
+            }
+            if (!resolvedUrl.contains("/releases/tag/")) {
+                return if (resolvedUrl.endsWith("/releases")) CheckResult.UpToDate else null
+            }
+            val tagName = resolvedUrl.substringAfter("/releases/tag/")
+                .substringBefore('?')
+                .substringBefore('#')
+                .trim()
+            if (tagName.isEmpty()) return null
+            if (!isNewerVersion(tagName, currentVersion)) {
+                return CheckResult.UpToDate
+            }
+            val assetsUrl = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/expanded_assets/$tagName"
+            assetsConn = (URL(assetsUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("User-Agent", "$GITHUB_REPO-Android/$currentVersion")
+            }
+            if (assetsConn.responseCode !in 200..299) {
+                return CheckResult.UpdateAvailable(
+                    ReleaseInfo(
+                        tagName = tagName,
+                        versionName = tagName.removePrefix("v").removePrefix("V"),
+                        releaseTitle = tagName,
+                        body = "",
+                        htmlUrl = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/tag/$tagName",
+                        apkUrl = null,
+                        apkName = null,
+                        apkSizeBytes = 0L
+                    )
+                )
+            }
+            val html = assetsConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val info = parseWebFallbackRelease(tagName, html, currentVersion)
+            if (info != null) CheckResult.UpdateAvailable(info) else CheckResult.UpToDate
+        } catch (_: Exception) {
+            null
+        } finally {
+            redirectConn?.disconnect()
+            assetsConn?.disconnect()
         }
     }
 

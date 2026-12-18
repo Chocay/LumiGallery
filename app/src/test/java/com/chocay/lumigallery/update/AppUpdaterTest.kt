@@ -64,4 +64,45 @@ class AppUpdaterTest {
         val pre = json.replace("\"prerelease\": false", "\"prerelease\": true")
         assertNull(AppUpdater.parseLatestRelease(pre, "1.2.374", arrayOf("arm64-v8a")))
     }
+
+    @Test
+    fun parseWebFallbackReleaseExtractsApkUrlForNewerTag() {
+        val html = """
+            <ul>
+              <li>
+                <a href="/Chocay/LumiGallery/releases/download/v1.2.376/app-release.apk" rel="nofollow" data-turbo="false" class="wb-break-all">
+                  <span class="text-bold">app-release.apk</span>
+                </a>
+              </li>
+              <li>
+                <a href="/Chocay/LumiGallery/archive/refs/tags/v1.2.376.zip">Source code (zip)</a>
+              </li>
+            </ul>
+        """.trimIndent()
+
+        val parsed = AppUpdater.parseWebFallbackRelease(
+            tagName = "v1.2.376",
+            assetsHtml = html,
+            currentVersion = "1.2.375",
+            supportedAbis = arrayOf("arm64-v8a")
+        )
+        assertNotNull(parsed)
+        assertEquals("v1.2.376", parsed!!.tagName)
+        assertEquals("1.2.376", parsed.versionName)
+        assertEquals(
+            "https://github.com/Chocay/LumiGallery/releases/download/v1.2.376/app-release.apk",
+            parsed.apkUrl
+        )
+        assertEquals("app-release.apk", parsed.apkName)
+        assertEquals("https://github.com/Chocay/LumiGallery/releases/tag/v1.2.376", parsed.htmlUrl)
+
+        assertNull(
+            AppUpdater.parseWebFallbackRelease(
+                tagName = "v1.2.376",
+                assetsHtml = html,
+                currentVersion = "1.2.376",
+                supportedAbis = arrayOf("arm64-v8a")
+            )
+        )
+    }
 }

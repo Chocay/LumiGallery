@@ -26,6 +26,7 @@ object AppUpdater {
     private const val PREFS = "app_updater"
     private const val KEY_LAST_AUTO_CHECK_MS = "last_auto_check_ms"
     private const val KEY_IGNORED_TAG = "ignored_tag"
+    private const val KEY_CACHED_LATEST_TAG = "cached_latest_tag"
     private const val AUTO_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
 
     data class ApkAsset(
@@ -374,6 +375,29 @@ object AppUpdater {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_IGNORED_TAG, tagName)
+            .apply()
+    }
+
+    fun getCachedLatestTag(
+        ctx: Context,
+        currentVersion: String = BuildConfig.VERSION_NAME
+    ): String? {
+        val cached = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_CACHED_LATEST_TAG, null)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        // 若本地版本已高于缓存版本，则视为过期缓存
+        if (isNewerVersion(currentVersion, cached)) return null
+        return cached
+    }
+
+    fun cacheLatestTag(ctx: Context, tagName: String) {
+        val cleaned = tagName.trim()
+        if (cleaned.isEmpty()) return
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CACHED_LATEST_TAG, cleaned)
             .apply()
     }
 

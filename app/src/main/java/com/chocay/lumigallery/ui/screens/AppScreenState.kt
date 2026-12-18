@@ -277,12 +277,15 @@ internal class AppScreenState(
             try {
                 when (val res = com.chocay.lumigallery.update.AppUpdater.checkLatestRelease()) {
                     is com.chocay.lumigallery.update.AppUpdater.CheckResult.UpdateAvailable -> {
+                        com.chocay.lumigallery.update.AppUpdater.cacheLatestTag(ctx, res.release.tagName)
                         if (!manual && com.chocay.lumigallery.update.AppUpdater.isVersionIgnored(ctx, res.release.tagName)) {
                             return@launch
                         }
                         updateAvailable = res.release
                     }
                     com.chocay.lumigallery.update.AppUpdater.CheckResult.UpToDate -> {
+                        val localTag = "v${com.chocay.lumigallery.BuildConfig.VERSION_NAME.removePrefix("v").removePrefix("V")}"
+                        com.chocay.lumigallery.update.AppUpdater.cacheLatestTag(ctx, localTag)
                         if (manual) message = "当前已是最新版本"
                     }
                     is com.chocay.lumigallery.update.AppUpdater.CheckResult.Error -> {

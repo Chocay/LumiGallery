@@ -1534,6 +1534,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
     }
 
     // ---- GitHub Releases 应用更新抽屉（拉起系统浏览器下载，无需额外安装权限） ----
+    var confirmOpenReleasePage by remember { mutableStateOf<com.chocay.lumigallery.update.AppUpdater.ReleaseInfo?>(null) }
     updateAvailable?.let { release ->
         val sizeText = com.chocay.lumigallery.update.AppUpdater.formatSize(release.apkSizeBytes)
         val fileSummary = listOfNotNull(
@@ -1579,10 +1580,15 @@ internal fun AppScreenState.AppDialogsOverlay() {
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -1636,42 +1642,29 @@ internal fun AppScreenState.AppDialogsOverlay() {
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "更新说明",
-                                fontSize = AppText.Micro,
-                                lineHeight = AppText.MicroLine,
-                                fontWeight = FontWeight.Medium,
-                                color = appColors.text3,
-                                modifier = Modifier.weight(1f)
-                            )
+                            if (showReleaseTitle) {
+                                Text(
+                                    text = release.releaseTitle,
+                                    fontSize = AppText.Primary,
+                                    lineHeight = AppText.PrimaryLine,
+                                    fontWeight = FontWeight.Medium,
+                                    color = appColors.text1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "发布页 ›",
-                                fontSize = AppText.Micro,
-                                lineHeight = AppText.MicroLine,
+                                fontSize = AppText.Primary,
+                                lineHeight = AppText.PrimaryLine,
                                 fontWeight = FontWeight.Medium,
                                 color = appColors.primary,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .clickable {
-                                        val opened = com.chocay.lumigallery.update.AppUpdater.openInBrowser(
-                                            ctx,
-                                            release,
-                                            preferPage = true
-                                        )
-                                        if (!opened) {
-                                            message = "无法打开系统浏览器，请手动访问 GitHub Releases"
-                                        }
-                                    }
+                                    .clickable { confirmOpenReleasePage = release }
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        if (showReleaseTitle) {
-                            Text(
-                                text = release.releaseTitle,
-                                fontSize = AppText.Primary,
-                                lineHeight = AppText.PrimaryLine,
-                                fontWeight = FontWeight.Medium,
-                                color = appColors.text1
                             )
                         }
                         Column(
@@ -1691,6 +1684,40 @@ internal fun AppScreenState.AppDialogsOverlay() {
                 }
             }
         }
+    }
+
+    confirmOpenReleasePage?.let { targetRelease ->
+        AppAlertDialog(
+            onDismissRequest = { confirmOpenReleasePage = null },
+            title = { Text("前往发布页") },
+            text = {
+                Text("将使用系统浏览器打开 ${targetRelease.tagName} 的 GitHub Release 页面。")
+            },
+            dismissButton = {
+                AppButton(
+                    text = "取消",
+                    style = AppButtonStyle.Secondary,
+                    onClick = { confirmOpenReleasePage = null }
+                )
+            },
+            confirmButton = {
+                AppButton(
+                    text = "打开",
+                    style = AppButtonStyle.Primary,
+                    onClick = {
+                        confirmOpenReleasePage = null
+                        val opened = com.chocay.lumigallery.update.AppUpdater.openInBrowser(
+                            ctx,
+                            targetRelease,
+                            preferPage = true
+                        )
+                        if (!opened) {
+                            message = "无法打开系统浏览器，请手动访问 GitHub Releases"
+                        }
+                    }
+                )
+            }
+        )
     }
 }
 

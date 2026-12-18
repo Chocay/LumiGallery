@@ -629,6 +629,8 @@ internal fun AboutScreen(
     val appName = stringResource(R.string.app_name)
     val repoSlug = "${AppUpdater.GITHUB_OWNER}/${AppUpdater.GITHUB_REPO}"
     val repoUrl = "https://github.com/$repoSlug"
+    val cachedLatestTag = remember(checkingUpdate) { AppUpdater.getCachedLatestTag(ctx) }
+    var confirmOpenRepo by remember { mutableStateOf(false) }
 
     PanelScaffold(title = "关于应用", onBack = onBack) {
         Column(
@@ -663,49 +665,55 @@ internal fun AboutScreen(
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                Text(
-                    appName,
-                    fontSize = 20.sp,
-                    lineHeight = 26.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.text1
-                )
-                Spacer(Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        appName,
+                        fontSize = 20.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.text1
+                    )
+                    Surface(
+                        onClick = {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(
+                                ClipData.newPlainText("版本信息", "$appName v${BuildConfig.VERSION_NAME}")
+                            )
+                            Toast.makeText(ctx, "已复制版本信息", Toast.LENGTH_SHORT).show()
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = colors.surfaceCard
+                    ) {
+                        Text(
+                            "v${BuildConfig.VERSION_NAME}",
+                            style = AppTnum.secondary,
+                            color = colors.text2,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            SectionCard(title = "应用简介") {
                 Text(
                     "本地相册整理、拍摄时间修复与地图足迹",
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
-                    color = colors.text3,
-                    textAlign = TextAlign.Center
+                    color = colors.text2
                 )
-                Spacer(Modifier.height(10.dp))
-                Surface(
-                    onClick = {
-                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(
-                            ClipData.newPlainText(
-                                "版本信息",
-                                "$appName v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
-                            )
-                        )
-                        Toast.makeText(ctx, "已复制版本信息", Toast.LENGTH_SHORT).show()
-                    },
-                    shape = RoundedCornerShape(999.dp),
-                    color = colors.surfaceCard
-                ) {
-                    Text(
-                        "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                        style = AppTnum.secondary,
-                        color = colors.text2,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
-                }
             }
 
             SectionCard(title = "应用与开源") {
                 AboutActionRow(
                     title = "检查更新",
-                    value = if (checkingUpdate) "检查中…" else "GitHub Releases",
+                    value = when {
+                        checkingUpdate -> "检查中…"
+                        !cachedLatestTag.isNullOrBlank() -> cachedLatestTag
+                        else -> "Release"
+                    },
                     valueColor = colors.primary,
                     showChevron = false,
                     enabled = !checkingUpdate,
@@ -717,16 +725,7 @@ internal fun AboutScreen(
                     value = repoSlug,
                     valueColor = colors.text3,
                     showChevron = true,
-                    onClick = {
-                        runCatching {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(repoUrl)).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            ctx.startActivity(intent)
-                        }.onFailure {
-                            Toast.makeText(ctx, "未找到可用浏览器", Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    onClick = { confirmOpenRepo = true }
                 )
             }
 
@@ -746,6 +745,40 @@ internal fun AboutScreen(
                 )
             }
         }
+    }
+
+    if (confirmOpenRepo) {
+        AppAlertDialog(
+            onDismissRequest = { confirmOpenRepo = false },
+            title = { Text("前往开源仓库") },
+            text = {
+                Text("将使用系统浏览器打开 GitHub 仓库页面：\n$repoUrl")
+            },
+            dismissButton = {
+                AppButton(
+                    text = "取消",
+                    style = AppButtonStyle.Secondary,
+                    onClick = { confirmOpenRepo = false }
+                )
+            },
+            confirmButton = {
+                AppButton(
+                    text = "打开",
+                    style = AppButtonStyle.Primary,
+                    onClick = {
+                        confirmOpenRepo = false
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(repoUrl)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            ctx.startActivity(intent)
+                        }.onFailure {
+                            Toast.makeText(ctx, "未找到可用浏览器", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                )
+            }
+        )
     }
 }
 

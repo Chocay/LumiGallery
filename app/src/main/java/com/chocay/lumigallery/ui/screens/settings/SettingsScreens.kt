@@ -1,6 +1,8 @@
 package com.chocay.lumigallery.ui.screens
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -10,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.RoundedCorner
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -178,6 +181,7 @@ import com.chocay.lumigallery.time.Applier
 import com.chocay.lumigallery.time.PhotoSync
 import com.chocay.lumigallery.time.TimeResolver
 import com.chocay.lumigallery.time.WriteDecider
+import com.chocay.lumigallery.update.AppUpdater
 import com.chocay.lumigallery.ui.components.AppAlertDialog
 import com.chocay.lumigallery.ui.components.AppButton
 import com.chocay.lumigallery.ui.components.AppButtonStyle
@@ -437,51 +441,33 @@ internal fun SettingsScreen(
                 )
             }
 
-            SectionCard(title = "关于") {
+            Surface(
+                onClick = onOpenAbout,
+                shape = RoundedCornerShape(AppRadius.card),
+                color = colors.surfaceCard,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(AppRadius.icon))
-                        .clickable(enabled = !checkingUpdate, onClick = onCheckUpdate)
-                        .padding(vertical = 6.dp),
+                        .heightIn(min = 52.dp)
+                        .padding(horizontal = AppSize.cardPadH, vertical = AppSize.cardPadV),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "检查更新",
+                        "关于应用",
+                        fontWeight = FontWeight.Medium,
                         fontSize = AppText.Primary,
                         lineHeight = AppText.PrimaryLine,
                         color = colors.text1,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        if (checkingUpdate) "检查中…" else "v${BuildConfig.VERSION_NAME}",
+                        "v${BuildConfig.VERSION_NAME}",
                         style = AppTnum.secondary,
                         color = colors.text3
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text(
-                        "›",
-                        fontSize = AppText.Primary,
-                        lineHeight = AppText.PrimaryLine,
-                        color = colors.text3
-                    )
-                }
-                AppDivider(modifier = Modifier.padding(vertical = 6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(AppRadius.icon))
-                        .clickable(onClick = onOpenAbout)
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "关于本应用",
-                        fontSize = AppText.Primary,
-                        lineHeight = AppText.PrimaryLine,
-                        color = colors.text1,
-                        modifier = Modifier.weight(1f)
-                    )
                     Text(
                         "›",
                         fontSize = AppText.Primary,
@@ -639,7 +625,12 @@ internal fun AboutScreen(
     onBack: () -> Unit
 ) {
     val colors = AppColor.colors
-    PanelScaffold(title = "关于", onBack = onBack) {
+    val ctx = LocalContext.current
+    val appName = stringResource(R.string.app_name)
+    val repoSlug = "${AppUpdater.GITHUB_OWNER}/${AppUpdater.GITHUB_REPO}"
+    val repoUrl = "https://github.com/$repoSlug"
+
+    PanelScaffold(title = "关于应用", onBack = onBack) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -648,67 +639,107 @@ internal fun AboutScreen(
                 .padding(horizontal = AppSize.pageMargin, vertical = AppSize.cardGap),
             verticalArrangement = Arrangement.spacedBy(AppSize.cardGap)
         ) {
-            SectionCard(title = "应用信息") {
-                InfoRow("名称", stringResource(R.string.app_name))
-                AppDivider(modifier = Modifier.padding(vertical = 6.dp))
-                InfoRow("版本", BuildConfig.VERSION_NAME)
-                AppDivider(modifier = Modifier.padding(vertical = 6.dp))
-                Row(
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(AppRadius.icon))
-                        .clickable(enabled = !checkingUpdate, onClick = onCheckUpdate)
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(18.dp)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        "检查更新",
-                        fontSize = AppText.Primary,
-                        lineHeight = AppText.PrimaryLine,
-                        color = colors.text1,
-                        modifier = Modifier.weight(1f)
+                    Image(
+                        painter = painterResource(R.drawable.ic_launcher_background),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize()
                     )
-                    Text(
-                        if (checkingUpdate) "检查中…" else "GitHub Releases",
-                        fontSize = AppText.Secondary,
-                        lineHeight = AppText.SecondaryLine,
-                        color = colors.primary
+                    Image(
+                        painter = painterResource(R.drawable.ic_launcher_foreground),
+                        contentDescription = appName,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
-            }
-
-            SectionCard(title = "功能") {
+                Spacer(Modifier.height(12.dp))
                 Text(
-                    "修复照片与视频的拍摄时间、文件修改时间等，并为缺少位置的照片推算并补全位置信息。",
-                    fontSize = AppText.Secondary,
-                    lineHeight = AppText.SecondaryLine,
-                    color = colors.text2
-                )
-            }
-
-            SectionCard(title = "第三方组件") {
-                Text(
-                    "高德地图 SDK",
-                    fontSize = AppText.Primary,
-                    lineHeight = AppText.PrimaryLine,
-                    fontWeight = FontWeight.Medium,
+                    appName,
+                    fontSize = 20.sp,
+                    lineHeight = 26.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = colors.text1
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "用于内置地图显示与地名查询，加载时会联网并请求高德服务器。"
-                        + "把当前视野或坐标发送给高德服务器。",
+                    "本地相册整理、拍摄时间修复与地图足迹",
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
-                    color = colors.text3
+                    color = colors.text3,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    onClick = {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(
+                            ClipData.newPlainText(
+                                "版本信息",
+                                "$appName v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+                            )
+                        )
+                        Toast.makeText(ctx, "已复制版本信息", Toast.LENGTH_SHORT).show()
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.surfaceCard
+                ) {
+                    Text(
+                        "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        style = AppTnum.secondary,
+                        color = colors.text2,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            SectionCard(title = "应用与开源") {
+                AboutActionRow(
+                    title = "检查更新",
+                    value = if (checkingUpdate) "检查中…" else "GitHub Releases",
+                    valueColor = colors.primary,
+                    showChevron = false,
+                    enabled = !checkingUpdate,
+                    onClick = onCheckUpdate
+                )
+                AppDivider(modifier = Modifier.padding(vertical = 2.dp))
+                AboutActionRow(
+                    title = "开源仓库",
+                    value = repoSlug,
+                    valueColor = colors.text3,
+                    showChevron = true,
+                    onClick = {
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(repoUrl)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            ctx.startActivity(intent)
+                        }.onFailure {
+                            Toast.makeText(ctx, "未找到可用浏览器", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 )
             }
 
-            SectionCard(title = "隐私") {
+            SectionCard(title = "联网与隐私") {
                 Text(
-                    "照片、视频及其元数据均在本机处理，应用不会收集或上传照片内容；"
-                        + "联网仅用于加载内置地图（由高德提供）。"
-                        + "应用不含统计、广告或账号体系。",
+                    "照片、视频及其元数据均在本机处理，应用不会收集或上传任何媒体内容，不含统计、广告或账号体系。",
+                    fontSize = AppText.Secondary,
+                    lineHeight = AppText.SecondaryLine,
+                    color = colors.text2
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "仅在以下场景按需联网：加载内置地图与解析地名时访问高德地图 SDK，检查应用更新时访问 GitHub。",
                     fontSize = AppText.Secondary,
                     lineHeight = AppText.SecondaryLine,
                     color = colors.text3
@@ -719,26 +750,47 @@ internal fun AboutScreen(
 }
 
 @Composable
-internal fun InfoRow(label: String, value: String) {
+private fun AboutActionRow(
+    title: String,
+    value: String,
+    valueColor: Color,
+    showChevron: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
     val colors = AppColor.colors
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(AppRadius.icon))
+            .clickable(enabled = enabled, onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 4.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            label,
-            fontSize = AppText.Micro,
-            lineHeight = AppText.MicroLine,
-            fontWeight = FontWeight.Medium,
-            color = colors.text3,
-            modifier = Modifier.width(64.dp)
-        )
-        Text(
-            value,
-            style = AppTnum.primary,
+            title,
+            fontSize = AppText.Primary,
+            lineHeight = AppText.PrimaryLine,
             color = colors.text1,
             modifier = Modifier.weight(1f)
         )
+        Text(
+            value,
+            fontSize = AppText.Secondary,
+            lineHeight = AppText.SecondaryLine,
+            fontWeight = FontWeight.Medium,
+            color = valueColor
+        )
+        if (showChevron) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "›",
+                fontSize = AppText.Primary,
+                lineHeight = AppText.PrimaryLine,
+                color = colors.text3
+            )
+        }
     }
 }
 

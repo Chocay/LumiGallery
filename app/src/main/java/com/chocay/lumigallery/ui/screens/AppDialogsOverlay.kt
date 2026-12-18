@@ -1697,6 +1697,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
                 AppButton(
                     text = "取消",
                     style = AppButtonStyle.Secondary,
+                    fillWidth = true,
                     onClick = { confirmOpenReleasePage = null }
                 )
             },
@@ -1704,6 +1705,7 @@ internal fun AppScreenState.AppDialogsOverlay() {
                 AppButton(
                     text = "打开",
                     style = AppButtonStyle.Primary,
+                    fillWidth = true,
                     onClick = {
                         confirmOpenReleasePage = null
                         val opened = com.chocay.lumigallery.update.AppUpdater.openInBrowser(

@@ -754,6 +754,7 @@ internal fun AboutScreen(
                 AppButton(
                     text = "取消",
                     style = AppButtonStyle.Secondary,
+                    fillWidth = true,
                     onClick = { confirmOpenRepo = false }
                 )
             },
@@ -761,6 +762,7 @@ internal fun AboutScreen(
                 AppButton(
                     text = "打开",
                     style = AppButtonStyle.Primary,
+                    fillWidth = true,
                     onClick = {
                         confirmOpenRepo = false
                         runCatching {
